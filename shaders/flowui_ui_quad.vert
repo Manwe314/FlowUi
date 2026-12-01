@@ -49,12 +49,16 @@ layout(location = 6) out vec2 vUv;
 layout(location = 7) flat out uint vTexIndex;
 layout(location = 8) flat out uint vAtlasLayer;
 
+vec3 srgbToLinear(vec3 color) {
+    return mix(pow((color + 0.055) / 1.055, vec3(2.4)), color / 12.92, lessThanEqual(color, vec3(0.04045)));
+}
+
 vec4 unpackColor(uint packedRgba8) {
     float r = float((packedRgba8 >> 0u) & 0xFFu) / 255.0;
     float g = float((packedRgba8 >> 8u) & 0xFFu) / 255.0;
     float b = float((packedRgba8 >> 16u) & 0xFFu) / 255.0;
     float a = float((packedRgba8 >> 24u) & 0xFFu) / 255.0;
-    return vec4(r, g, b, a);
+    return vec4(srgbToLinear(vec3(r, g, b)) * a, a);
 }
 
 void main() {

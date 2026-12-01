@@ -1,0 +1,85 @@
+#pragma once
+
+#include "FlowUi/Private/renderer/RendererReadbackConcept.hpp"
+#include "FlowUi/Private/renderer/RendererRuntimeTypes.hpp"
+#include "FlowUi/Private/storageSystem/StorageTypes.hpp"
+#include "FlowUi/Public/configurationStructs/RendererConfig.hpp"
+#include "FlowUi/Public/configurationStructs/ResourceConfig.hpp"
+#include "FlowUi/Public/configurationStructs/UiConfig.hpp"
+#include "FlowUi/Public/configurationStructs/WindowConfig.hpp"
+
+#include <concepts>
+#include <cstdint>
+
+namespace FlowUi::detail::renderer {
+
+/** Root ownership and storage attachment contract, independent of a graphics SDK. */
+template <typename Renderer, typename Storage>
+concept RendererDomainOwnerConcept =
+	requires(Renderer& renderer, const Renderer& observed, Storage& storageSystem) {
+		typename Renderer::Manifest;
+		typename Renderer::GraphicsTypes;
+		typename Renderer::ResourceOps;
+		typename Renderer::Manifest::Options;
+		{
+			renderer.configureOptions(std::declval<const typename Renderer::Manifest::Options&>())
+		} noexcept -> std::same_as<Status>;
+		requires std::same_as<decltype(Renderer::contractRevision), const std::uint32_t>;
+		requires Renderer::contractRevision == rendererServiceContractRevision;
+		{ observed.runtimeSnapshot() } noexcept -> std::same_as<RendererRuntimeSnapshot>;
+		{ renderer.resourceOps() } noexcept -> std::same_as<typename Renderer::ResourceOps&>;
+		{ renderer.attachStorage(storageSystem) } noexcept -> std::same_as<Status>;
+		{ renderer.detachStorage() } noexcept -> std::same_as<void>;
+		{ renderer.beginShutdown() } noexcept -> std::same_as<void>;
+		{
+			renderer.progressTransfers(std::declval<ProgressBudget>())
+		} noexcept -> std::same_as<Result<ProgressReport>>;
+		{ renderer.drainTransfers() } noexcept -> std::same_as<Status>;
+		{ renderer.destroyDrained() } noexcept -> std::same_as<Status>;
+	};
+
+/** Complete window lifecycle and presentation progress surface, expressed in neutral inputs. */
+template <typename Renderer>
+concept RendererWindowRuntimeConcept =
+	!std::is_copy_constructible_v<typename Renderer::WindowState> &&
+	!std::is_move_constructible_v<typename Renderer::WindowState> &&
+	!std::is_copy_constructible_v<FrameAcquisition> &&
+	std::is_nothrow_move_constructible_v<FrameAcquisition> &&
+	requires(Renderer& renderer, const Renderer& observed, typename Renderer::WindowState& window,
+			 const typename Renderer::WindowState& observedWindow, WindowId windowId,
+			 const WindowConfig& nativeConfig, const RendererConfig& rendererConfig,
+			 const UiConfig& uiConfig, const ResourceConfig& resources, PixelExtent extent,
+			 std::uint64_t instanceBytes, std::uint32_t descriptorCapacity, bool allowGrowth,
+			 storage::SubmissionSerial lastUse, ProgressBudget budget) {
+		{
+			renderer.createWindow(window, windowId, nativeConfig, rendererConfig, uiConfig,
+								  resources, extent, instanceBytes, descriptorCapacity, allowGrowth)
+		} noexcept -> std::same_as<Status>;
+		{ renderer.drainWindow(window, windowId) } noexcept -> std::same_as<Status>;
+		{ renderer.collectRetiredTargets(window, windowId) } noexcept -> std::same_as<Status>;
+		{ renderer.releaseWindow(window, windowId, lastUse) } noexcept -> std::same_as<Status>;
+		{
+			renderer.requestTargetConfiguration(window, windowId, nativeConfig, rendererConfig,
+												extent, lastUse)
+		} noexcept -> std::same_as<Result<bool>>;
+		{ observed.targetExtent(observedWindow) } noexcept -> std::same_as<PixelExtent>;
+		{
+			observed.targetSnapshot(observedWindow)
+		} noexcept -> std::same_as<RendererTargetSnapshot>;
+		{ observed.drawable(observedWindow) } noexcept -> std::same_as<bool>;
+		{ observed.frameSlot(observedWindow) } noexcept -> std::same_as<std::uint32_t>;
+		{ renderer.beginFrame(window) } noexcept -> std::same_as<Status>;
+		{ renderer.advanceFrame(window) } noexcept -> std::same_as<Status>;
+		{
+			renderer.acquireFrame(window, windowId)
+		} noexcept -> std::same_as<Result<FrameAcquisition>>;
+		{ renderer.progress(window, budget) } noexcept -> std::same_as<Result<ProgressReport>>;
+	};
+
+/** Runtime responsibilities are implemented on the same selected domain owner. */
+template <typename Renderer, typename Storage>
+concept RendererServiceRuntimeConcept =
+	RendererDomainOwnerConcept<Renderer, Storage> && RendererWindowRuntimeConcept<Renderer> &&
+	RendererReadbackConcept<Renderer>;
+
+} // namespace FlowUi::detail::renderer

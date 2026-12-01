@@ -2,13 +2,14 @@
 
 #include <cstdint>
 
+#include "FlowUi/Private/renderer/RendererTypesSelection.hpp"
 #include "FlowUi/Private/storageSystem/StorageTypes.hpp"
 #include "FlowUi/Public/BuildConfig.hpp"
 
 namespace FlowUi::detail::storage {
 
-inline constexpr uint32_t storageContractRevision = 1u;
-inline constexpr uint32_t currentStorageInterfaceVersion = 8u;
+inline constexpr uint32_t storageContractRevision = 2u;
+inline constexpr uint32_t currentStorageInterfaceVersion = 9u;
 
 [[nodiscard]] constexpr uint64_t storageCapabilityMask(StorageCapability capability) noexcept {
 	return static_cast<uint64_t>(capability);
@@ -26,24 +27,30 @@ inline constexpr uint64_t requiredStorageCapabilities =
 	storageCapabilityMask(StorageCapability::WorkerArenas) |
 	storageCapabilityMask(StorageCapability::GenerationalHandles) |
 	storageCapabilityMask(StorageCapability::BatchedBindingResolution) |
-	storageCapabilityMask(StorageCapability::SynchronousUploads) |
 	storageCapabilityMask(StorageCapability::DeferredRetirement) |
-	storageCapabilityMask(StorageCapability::VulkanInterop) |
-	storageCapabilityMask(StorageCapability::DirectMappedWrites) |
 	storageCapabilityMask(StorageCapability::HostScratchBufferWrites) |
 	storageCapabilityMask(StorageCapability::BindingWriteBatches) |
 	storageCapabilityMask(StorageCapability::FrameReadLeases) |
-	storageCapabilityMask(StorageCapability::RendererResourceBundles) |
+	storageCapabilityMask(StorageCapability::ResourceBindingTargets) |
 	storageCapabilityMask(StorageCapability::ManagerRecords) |
 	storageCapabilityMask(StorageCapability::ManagerFrameSnapshots) |
-	storageCapabilityMask(StorageCapability::PersistentRecords)
+	storageCapabilityMask(StorageCapability::PersistentRecords) |
+	storageCapabilityMask(StorageCapability::AccountedTransfers) |
+	storageCapabilityMask(StorageCapability::CpuWriteProtocol) |
+	storageCapabilityMask(StorageCapability::NativeObjectGroups)
 #if FLOW_UI_DEV_MODE
 	| storageCapabilityMask(StorageCapability::DevelopmentTelemetry)
 #endif
 	;
 
-// Exactly the current default mask, including optional runtime growth support.
+// Semantic required capabilities are independent of optional native/write strategies.
 inline constexpr uint64_t flowStorageSupportedCapabilities =
-	requiredStorageCapabilities | storageCapabilityMask(StorageCapability::RuntimeGrowth);
+	requiredStorageCapabilities | storageCapabilityMask(StorageCapability::RuntimeGrowth) |
+	(renderer::ActiveGraphicsTypes::supportsDirectMappedWrites
+		 ? storageCapabilityMask(StorageCapability::DirectMappedWrites)
+		 : 0) |
+	(renderer::ActiveRendererManifest::nativeViewportAvailable
+		 ? storageCapabilityMask(StorageCapability::NativeGraphicsInterop)
+		 : 0);
 
 } // namespace FlowUi::detail::storage

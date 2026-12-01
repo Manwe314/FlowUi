@@ -1,4 +1,5 @@
 #include "FlowUi/Private/resourceService/FontCatalogController.hpp"
+#include "FlowUi/Private/ApiBoundary.hpp"
 #include "FlowUi/Private/resourceService/providerTypes/Rgba8Image.hpp"
 
 #include <algorithm>
@@ -85,6 +86,22 @@ create_dev_atlas_layer(storage::ActiveStorageSystem& storage_system, storage::Im
 
 } // namespace
 
+FrameAtlasPublication::FrameAtlasPublication(storage::ActiveStorageSystem& storageSystem,
+											 const storage::TextureViewDesc& description)
+	: storage_(&storageSystem) {
+	texture_ = storage_->createAnonymousTexture(description);
+}
+
+FrameAtlasPublication::~FrameAtlasPublication() noexcept {
+	try {
+		storage_->releaseAnonymousTexture(texture_);
+	} catch (...) {
+		detail::reportErrorEvent(
+			{.error = detail::currentExceptionError(ErrorSite::FontPublishAtlas),
+			 .kind = ErrorEventKind::Reported});
+	}
+}
+
 FontCatalogController::FontCatalogController(storage::ActiveStorageSystem& storageSystem,
 											 uint32_t atlasSize)
 	: storage(&storageSystem), atlasSizeHint(atlasSize) {
@@ -107,6 +124,10 @@ FontCatalogController::~FontCatalogController() noexcept {
 	release_dev_atlas_layers(*storage, dev_atlas_layers);
 #endif
 	try {
+		if (atlasTexture)
+			storage->releaseAnonymousTexture(atlasTexture);
+	} catch (...) {}
+	try {
 		if (atlasView)
 			storage->releaseImageView(atlasView);
 	} catch (...) {}
@@ -125,16 +146,6 @@ void FontCatalogController::refreshBorrowedAtlas() {
 	borrowedAtlas.width = atlasSizeHint;
 	borrowedAtlas.height = atlasSizeHint;
 	borrowedAtlas.layersUsed = static_cast<uint32_t>(atlasLayerPixels.size());
-	if (atlasImage) {
-		const storage::NativeImageView native = storage->nativeImage(atlasImage);
-		borrowedAtlas.image = reinterpret_cast<VkImage>(static_cast<uintptr_t>(native.nativeImage));
-		borrowedAtlas.view = reinterpret_cast<VkImageView>(static_cast<uintptr_t>(
-			storage->nativeImageView(atlasView).nativeImageView));
-	}
-	if (atlasSampler) {
-		borrowedAtlas.sampler = reinterpret_cast<VkSampler>(static_cast<uintptr_t>(
-			storage->nativeSampler(atlasSampler).nativeSampler));
-	}
 }
 
 void FontCatalogController::discard_atlas_layers(size_t layer_count) noexcept {
@@ -168,7 +179,8 @@ void FontCatalogController::uploadLayerTransactional(uint32_t layer,
 	const uint32_t candidateCapacity = nextLayerCapacity(currentCapacity, requiredLayers);
 	std::vector<uint8_t> pending_pixels(rgbaPixels);
 	atlasLayerPixels.reserve(candidateCapacity);
-	if (atlasImage && requiredLayers <= currentCapacity) {
+	if (atlasImage && requiredLayers <= currentCapacity &&
+		!storage->imageSnapshotPinned(atlasImage)) {
 		const storage::StringId name = storage->intern("flowui.font.atlas.layer");
 		storage::BlobHandle blob{};
 #if FLOW_UI_DEV_MODE
@@ -198,7 +210,6 @@ void FontCatalogController::uploadLayerTransactional(uint32_t layer,
 				.destination = storage::UploadDestination::Image,
 				.releaseSourceWhenComplete = true,
 			});
-			storage->flushUploads();
 			blob = {};
 		} catch (...) {
 #if FLOW_UI_DEV_MODE
@@ -235,12 +246,13 @@ void FontCatalogController::uploadLayerTransactional(uint32_t layer,
 
 	storage::ImageHandle candidateImage{};
 	storage::ImageViewHandle candidateView{};
+	TextureHandle candidateTexture{};
 	storage::BlobHandle candidateBlob{};
 #if FLOW_UI_DEV_MODE
 	std::vector<FontManager::DevAtlasLayerView> candidate_preview_layers{};
 	candidate_preview_layers.reserve(candidateCapacity);
 #endif
-	Font::AtlasArrayResource candidate_atlas{};
+	Font::AtlasPublication candidate_atlas{};
 	const storage::StringId name = storage->intern("flowui.font.atlas");
 	try {
 		candidateImage = storage->createImage(storage::ImageDesc{
@@ -249,7 +261,8 @@ void FontCatalogController::uploadLayerTransactional(uint32_t layer,
 			.layers = candidateCapacity,
 			.format = storage::PixelFormat::Rgba8Unorm,
 			.type = storage::ImageType::Image2DArray,
-			.usage = storage::ImageUsage::Sampled | storage::ImageUsage::TransferDestination,
+			.usage = storage::ImageUsage::Sampled | storage::ImageUsage::TransferDestination |
+					 storage::ImageUsage::TransferSource,
 			.sharing = storage::ResourceSharing::AppShared,
 			.debugName = name,
 		});
@@ -275,8 +288,13 @@ void FontCatalogController::uploadLayerTransactional(uint32_t layer,
 			.destination = storage::UploadDestination::Image,
 			.releaseSourceWhenComplete = true,
 		});
-		storage->flushUploads();
 		candidateBlob = {};
+		candidateTexture = storage->createAnonymousTexture(storage::TextureViewDesc{
+			.imageView = candidateView,
+			.sampler = atlasSampler,
+			.sourceWidth = static_cast<int32_t>(atlasSizeHint),
+			.sourceHeight = static_cast<int32_t>(atlasSizeHint),
+		});
 #if FLOW_UI_DEV_MODE
 		for (uint32_t layer_index = 0; layer_index < requiredLayers; ++layer_index) {
 			auto created = create_dev_atlas_layer(*storage, candidateImage, atlasSampler,
@@ -286,12 +304,7 @@ void FontCatalogController::uploadLayerTransactional(uint32_t layer,
 			candidate_preview_layers.emplace_back(*created);
 		}
 #endif
-		candidate_atlas = Font::AtlasArrayResource{
-			.image = reinterpret_cast<VkImage>(
-				static_cast<uintptr_t>(storage->nativeImage(candidateImage).nativeImage)),
-			.view = reinterpret_cast<VkImageView>(
-				static_cast<uintptr_t>(storage->nativeImageView(candidateView).nativeImageView)),
-			.sampler = borrowedAtlas.sampler,
+		candidate_atlas = Font::AtlasPublication{
 			.width = atlasSizeHint,
 			.height = atlasSizeHint,
 			.layersUsed = requiredLayers,
@@ -304,6 +317,8 @@ void FontCatalogController::uploadLayerTransactional(uint32_t layer,
 #endif
 		if (candidateBlob)
 			storage->releaseBlob(candidateBlob);
+		if (candidateTexture)
+			storage->releaseAnonymousTexture(candidateTexture);
 		if (candidateView)
 			storage->releaseImageView(candidateView);
 		if (candidateImage)
@@ -313,17 +328,21 @@ void FontCatalogController::uploadLayerTransactional(uint32_t layer,
 
 	const storage::ImageViewHandle oldView = atlasView;
 	const storage::ImageHandle oldImage = atlasImage;
+	const TextureHandle oldTexture = atlasTexture;
 #if FLOW_UI_DEV_MODE
 	const auto old_preview_layers = std::move(dev_atlas_layers);
 	dev_atlas_layers = std::move(candidate_preview_layers);
 #endif
 	atlasView = candidateView;
 	atlasImage = candidateImage;
+	atlasTexture = candidateTexture;
 	atlasLayerPixels.emplace_back(std::move(pending_pixels));
 	borrowedAtlas = candidate_atlas;
 #if FLOW_UI_DEV_MODE
 	release_dev_atlas_layers(*storage, old_preview_layers);
 #endif
+	if (oldTexture)
+		storage->releaseAnonymousTexture(oldTexture);
 	if (oldView)
 		storage->releaseImageView(oldView);
 	if (oldImage)

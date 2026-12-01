@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="(empty)"
+	tests="1"
+	failures="0"
+	disabled="0"
+	skipped="0"
+	hostname=""
+	time="0"
+	timestamp="2026-12-01T17:38:44"
+	>
+	<testcase name="flowui.renderer.resource_allocation" classname="flowui.renderer.resource_allocation" time="0.00122519" status="run">
+		<properties>
+			<property name="cmake_labels" value="concepts;flowui;renderer;storage;unit"/>
+		</properties>
+		<system-out>[PASS] SDK-free typed native buffers perform writes and preserve sole ownership
+[PASS] SDK-free image layers, mips, views and sampling retain exact native meaning
+[PASS] native failure checkpoints roll back every resource candidate
+[PASS] invalid descriptions and unsupported mapping return explicit errors
+4 passed, 0 failed
+</system-out>
+	</testcase>
+</testsuite>

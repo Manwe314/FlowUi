@@ -32,7 +32,7 @@ int main() {
 	config.window.title = "Inspector subtree regression";
 	config.window.width = 320;
 	config.window.height = 240;
-	config.vk.enableValidation = false;
+	config.renderer.enableValidation = false;
 	auto app = ::FlowUi::test::requireValue(FlowUi::makeApplication(config));
 	auto& ui = ::FlowUi::test::requireValue(app.ui()).get();
 	require(app.beginFrame(), "Initial frame must begin");

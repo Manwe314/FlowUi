@@ -44,7 +44,6 @@ layout(location = 1) out vec2 vUv;
 layout(location = 2) flat out uint vAtlasLayer;
 layout(location = 3) out float vDistanceRangePx;
 
-layout(constant_id = 0) const uint kDecodeVertexColorFromSrgb = 0u;
 
 vec3 srgbToLinear(vec3 srgb) {
 	vec3 linearLow = srgb / 12.92;
@@ -59,9 +58,7 @@ vec4 unpackColor(uint packedRgba8) {
 	float b = float((packedRgba8 >> 16u) & 0xFFu) / 255.0;
 	float a = float((packedRgba8 >> 24u) & 0xFFu) / 255.0;
 	vec4 color = vec4(r, g, b, a);
-	if (kDecodeVertexColorFromSrgb != 0u) {
-		color.rgb = srgbToLinear(color.rgb);
-	}
+	color.rgb = srgbToLinear(color.rgb) * color.a;
 	return color;
 }
 

@@ -37,7 +37,7 @@ void test_metadata_and_semantic_crops() {
 	image.tree_artifact_id = "tree_exact_fixture";
 	image.logical_to_physical_scale_y = 1.5f;
 	image.color_space = "srgb_nonlinear";
-	image.source_format = 44u;
+	image.source_format = FlowUi::detail::storage::PixelFormat::Bgra8Unorm;
 	image.device_id = 3u;
 	image.queue_id = 8u;
 	image.submission_serial = UINT64_MAX - 5u;

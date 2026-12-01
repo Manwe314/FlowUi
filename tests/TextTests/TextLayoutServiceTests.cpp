@@ -315,20 +315,25 @@ void testCoreFinalizationRejectsInvalidProviderRecords() {
 
 void testConsumersOnlyUseTextLayoutService() {
 	for (const char* path : {
-		FLOWUI_UI_MANAGER_SOURCE,
-		FLOWUI_INPUT_FIELD_MANAGER_SOURCE,
-		FLOWUI_UI_RENDERER_SOURCE,
-	}) {
+			 FLOWUI_UI_MANAGER_SOURCE,
+			 FLOWUI_INPUT_FIELD_MANAGER_SOURCE,
+			 FLOWUI_UI_COMPILER_SOURCE,
+		 }) {
 		std::ifstream source(path, std::ios::binary);
 		FLOWUI_CHECK(source.good());
-		const std::string contents(
-			(std::istreambuf_iterator<char>(source)),
-			std::istreambuf_iterator<char>());
+		const std::string contents((std::istreambuf_iterator<char>(source)),
+								   std::istreambuf_iterator<char>());
 		FLOWUI_CHECK(contents.find("TextLayoutService") != std::string::npos);
 		FLOWUI_CHECK(contents.find("TextLayoutEngine") == std::string::npos);
 		FLOWUI_CHECK(contents.find("LayoutTextLine") == std::string::npos);
 		FLOWUI_CHECK(contents.find("CurrentTextShaper") == std::string::npos);
 	}
+	std::ifstream encoderSource(FLOWUI_UI_RENDERER_SOURCE, std::ios::binary);
+	FLOWUI_CHECK(encoderSource.good());
+	const std::string encoderContents((std::istreambuf_iterator<char>(encoderSource)),
+									  std::istreambuf_iterator<char>());
+	FLOWUI_CHECK(encoderContents.find("TextLayoutService") == std::string::npos);
+	FLOWUI_CHECK(encoderContents.find("Clay_RenderCommand") == std::string::npos);
 }
 
 } // namespace

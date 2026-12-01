@@ -3,7 +3,6 @@
 #include "FlowUi/Public/errorManagement/Result.hpp"
 #include <concepts>
 #include <type_traits>
-#include <vector>
 namespace FlowUi::detail::platform {
 /** Native runtime acquisition, single-pump and owner-thread contract. */
 template <class Runtime>
@@ -15,6 +14,5 @@ concept PlatformRuntimeConcept =
 		{ runtime.shutdown() } noexcept -> std::same_as<void>;
 		{ observed.validate() } noexcept -> std::same_as<Status>;
 		{ observed.ready() } noexcept -> std::same_as<bool>;
-		{ observed.requiredInstanceExtensions() } -> std::same_as<Result<std::vector<const char*>>>;
 	};
 } // namespace FlowUi::detail::platform

@@ -102,15 +102,17 @@ void DevMemory::setConfig(const DevMemoryConfig& config) noexcept {
 }
 
 #if FLOWUI_DEV_MEMORY_LEVEL >= 1
-void DevMemory::initializeEnvironmentProbes(const ::VulkanContext& context) noexcept {
+Status DevMemory::initializeEnvironmentProbes(const GpuMemoryProbeBinding& binding) noexcept {
 	impl_->environment.setConfig(config());
-	impl_->environment.initializeVulkan(context);
+	return impl_->environment.bindGpuProbe(binding);
 }
 
-void DevMemory::detachEnvironmentProbes() noexcept { impl_->environment.detachVulkan(); }
+void DevMemory::detachEnvironmentProbes() noexcept {
+	impl_->environment.detachGpuProbe();
+}
 
 void DevMemory::advanceGpuFrameIndex(uint32_t frameIndex) noexcept {
-	impl_->environment.advanceVmaFrameIndex(frameIndex);
+	impl_->environment.advanceGpuFrameIndex(frameIndex);
 }
 
 MemoryEnvironmentSnapshot DevMemory::sampleEnvironment(

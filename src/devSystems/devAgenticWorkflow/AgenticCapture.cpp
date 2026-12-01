@@ -150,13 +150,18 @@ Result<AgenticCaptureRequest> capture_request_from_json(const Json& input) noexc
 		AgenticCaptureRequest request;
 		if (const auto* mode = input.find("mode")) {
 			bool found = false;
-			for (const auto candidate : {ExecutionMode::offline, ExecutionMode::cpu_scenario,
-										 ExecutionMode::layout_scenario,
-										 ExecutionMode::offscreen_vulkan, ExecutionMode::windowed})
+			for (const auto candidate :
+				 {ExecutionMode::offline, ExecutionMode::cpu_scenario,
+				  ExecutionMode::layout_scenario, ExecutionMode::offscreen_renderer,
+				  ExecutionMode::windowed})
 				if (mode->string_or() == name(candidate)) {
 					request.mode = candidate;
 					found = true;
 				}
+			if (!found && mode->string_or() == "offscreen_vulkan") {
+				request.mode = ExecutionMode::offscreen_renderer;
+				found = true;
+			}
 			if (!found)
 				return unexpectedError(agentic_error(AgenticError::invalid_request));
 		}

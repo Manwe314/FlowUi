@@ -34,11 +34,11 @@ struct MissingConst : Complete { using Complete::Complete; uint64_t capabilities
 struct ThrowingObserver : Complete { using Complete::Complete; uint64_t capabilities() const; };
 struct ThrowingShutdown : Complete { using Complete::Complete; void shutdown(); };
 struct AbsentRevision : Complete { using Complete::Complete; private: using Complete::contractRevision; };
-struct WrongRevision : Complete { using Complete::Complete; static constexpr uint32_t contractRevision = 2u; };
-struct RuntimeRevision : Complete { using Complete::Complete; inline static uint32_t contractRevision = 1u; };
-struct WrongRevisionType : Complete { using Complete::Complete; static constexpr uint64_t contractRevision = 1u; };
-struct WrongVersion : Complete { using Complete::Complete; static constexpr uint32_t interfaceVersionValue = 7u; };
-struct WrongVersionType : Complete { using Complete::Complete; static constexpr uint64_t interfaceVersionValue = 8u; };
+struct WrongRevision : Complete { using Complete::Complete; static constexpr uint32_t contractRevision = storageContractRevision + 1u; };
+struct RuntimeRevision : Complete { using Complete::Complete; inline static uint32_t contractRevision = storageContractRevision; };
+struct WrongRevisionType : Complete { using Complete::Complete; static constexpr uint64_t contractRevision = storageContractRevision; };
+struct WrongVersion : Complete { using Complete::Complete; static constexpr uint32_t interfaceVersionValue = currentStorageInterfaceVersion - 1u; };
+struct WrongVersionType : Complete { using Complete::Complete; static constexpr uint64_t interfaceVersionValue = currentStorageInterfaceVersion; };
 struct RuntimeCapabilities : Complete { using Complete::Complete; inline static uint64_t supportedCapabilities = flowStorageSupportedCapabilities; };
 struct WrongCapabilityType : Complete { using Complete::Complete; static constexpr uint32_t supportedCapabilities = 0xffffffffu; };
 struct MissingCapabilities : Complete { using Complete::Complete; static constexpr uint64_t supportedCapabilities = 0u; };

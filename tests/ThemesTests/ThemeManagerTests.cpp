@@ -42,7 +42,8 @@ struct alignas(64) TestOverAlignedTheme {
 
 void testFailedRegistrationLeavesNoThemeType(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	for (uint32_t checkpoint = 1; checkpoint <= 4; ++checkpoint) {
-		FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.context());
+		FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+		vulkan.configureStorage(storage);
 		storage.initialize(FlowUi::detail::storage::StorageConfig{});
 		FlowUi::detail::storage::StorageBinding storageBinding;
 		storageBinding.bind(storage);
@@ -62,7 +63,8 @@ void testFailedRegistrationLeavesNoThemeType(FlowUi::test::HeadlessVulkanFixture
 }
 
 void testSealedFrameRejectsThemeMutationBeforeEffects(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.context());
+	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize(FlowUi::detail::storage::StorageConfig{});
 	FlowUi::detail::storage::StorageBinding storageBinding;
 	storageBinding.bind(storage);
@@ -88,7 +90,8 @@ void testSealedFrameRejectsThemeMutationBeforeEffects(FlowUi::test::HeadlessVulk
 
 void testStagedAndDevPhaseChecksPrecedeEffects(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	using namespace FlowUi;
-	detail::storage::ActiveStorageSystem storage(vulkan.context());
+	detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize({});
 	FlowUi::detail::storage::StorageBinding storageBinding;
 	storageBinding.bind(storage);
@@ -155,7 +158,8 @@ struct ThrowingAssignmentTheme {
 
 void testArbitraryThemeFailureRequiresAbandonment(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	using namespace FlowUi;
-	detail::storage::ActiveStorageSystem storage(vulkan.context());
+	detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize({});
 	FlowUi::detail::storage::StorageBinding storageBinding;
 	storageBinding.bind(storage);
@@ -178,7 +182,8 @@ void testArbitraryThemeFailureRequiresAbandonment(FlowUi::test::HeadlessVulkanFi
 }
 
 void testThemeRegistrationAndAccess(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.context());
+	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	FlowUi::detail::storage::StorageConfig config{};
 	storage.initialize(config);
 
@@ -205,7 +210,8 @@ void testThemeRegistrationAndAccess(FlowUi::test::HeadlessVulkanFixture& vulkan)
 }
 
 void testMultipleVariantsAndSwitching(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.context());
+	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	FlowUi::detail::storage::StorageConfig config{};
 	storage.initialize(config);
 
@@ -234,7 +240,8 @@ void testMultipleVariantsAndSwitching(FlowUi::test::HeadlessVulkanFixture& vulka
 }
 
 void testDifferentThemeTypesCanShareVariantNames(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.context());
+	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	FlowUi::detail::storage::StorageConfig config{};
 	storage.initialize(config);
 
@@ -261,7 +268,8 @@ void testDifferentThemeTypesCanShareVariantNames(FlowUi::test::HeadlessVulkanFix
 }
 
 void testOverAlignedThemePayload(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.context());
+	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	FlowUi::detail::storage::StorageConfig config{};
 	storage.initialize(config);
 
@@ -278,7 +286,8 @@ void testOverAlignedThemePayload(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 }
 
 void testStagedMutations(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.context());
+	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	FlowUi::detail::storage::StorageConfig config{};
 	storage.initialize(config);
 
@@ -312,7 +321,8 @@ void testStagedMutations(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 }
 
 void testFlowUiThemeDefaultRegistration(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.context());
+	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	FlowUi::detail::storage::StorageConfig config{};
 	storage.initialize(config);
 
@@ -342,7 +352,8 @@ void testPreBakeBaselines(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 		std::string label;
 		float radius;
 	};
-	detail::storage::ActiveStorageSystem storage(vulkan.context());
+	detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize({});
 	FlowUi::detail::storage::StorageBinding storageBinding;
 	storageBinding.bind(storage);
@@ -380,7 +391,8 @@ void testPreBakeBaselines(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 void testDevThemeOverrideAndCapture(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	using namespace FlowUi;
 	using namespace FlowUi::devSystems::tooling;
-	detail::storage::ActiveStorageSystem storage(vulkan.context());
+	detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	detail::storage::StorageConfig config{};
 	storage.initialize(config);
 

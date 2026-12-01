@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <iostream>
 
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanGpuMemoryProbe.hpp"
 #include "FlowUi/Private/storageSystem/FlowStorageSystem.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevEnvironmentMemoryProbe.hpp"
 
@@ -27,7 +28,8 @@ storage::StorageConfig config() {
 }
 
 void testConsolidatedStorageSnapshot(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	storage::FlowStorageSystem system(vulkan.context());
+	storage::FlowStorageSystem system(vulkan.resourceOps());
+	vulkan.configureStorage(system);
 	system.initialize(config());
 	system.registerWindow(7u, storage::WindowStorageDesc{
 		.framesInFlight = 1u,
@@ -99,15 +101,16 @@ void testConsolidatedStorageSnapshot(FlowUi::test::HeadlessVulkanFixture& vulkan
 }
 
 void testGpuHeapSnapshot(FlowUi::test::HeadlessVulkanFixture& vulkan) {
+	FlowUi::detail::renderer::VulkanGpuMemoryProbe nativeProbe(vulkan.context());
 	FlowUi::devSystems::DevEnvironmentMemoryProbe probe;
 	probe.setConfig(FlowUi::devSystems::DevMemoryConfig{
 		.level = FlowUi::devSystems::MemoryMonitoringLevel::SubsystemCapacity,
 		.gpuMemory = true,
 		.processMemory = false,
-		.detailedVmaStatistics = true,
+		.detailedGpuStatistics = true,
 	});
-	probe.initializeVulkan(vulkan.context());
-	probe.advanceVmaFrameIndex(3u);
+	FLOWUI_CHECK(probe.bindGpuProbe(nativeProbe.binding()));
+	probe.advanceGpuFrameIndex(3u);
 	const auto snapshot = probe.sample(1u, 0u, true);
 	FLOWUI_CHECK(snapshot.gpu.available);
 	FLOWUI_CHECK(!snapshot.gpu.heaps.empty());
@@ -116,12 +119,12 @@ void testGpuHeapSnapshot(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	for (const auto& heap : snapshot.gpu.heaps) {
 		FLOWUI_CHECK(heap.allocationBytes <= heap.blockBytes);
 		FLOWUI_CHECK(heap.heapSizeBytes != 0u);
-		if (!snapshot.gpu.memoryBudgetExtensionEnabled) {
+		if (!snapshot.gpu.budgetAvailable) {
 			FLOWUI_CHECK((static_cast<uint16_t>(heap.flags) &
 				static_cast<uint16_t>(FlowUi::devSystems::MemorySampleFlag::Estimate)) != 0u);
 		}
 	}
-	probe.detachVulkan();
+	probe.detachGpuProbe();
 }
 
 } // namespace

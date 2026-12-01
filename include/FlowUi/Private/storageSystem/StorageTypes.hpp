@@ -13,12 +13,18 @@
 #include <span>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
-#include "FlowUi/Public/BuildConfig.hpp"
 #include "FlowUi/Private/storageSystem/capacity/MemoryCapacityProfile.hpp"
+#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/GraphicsTypes.hpp"
 #include "FlowUi/Public/identificationTypes/TextureHandle.hpp"
 #include "FlowUi/Public/identificationTypes/WindowId.hpp"
+
+namespace FlowUi::detail::renderer {
+class CompletionProofAuthority;
+}
 
 namespace FlowUi::detail::storage {
 
@@ -46,9 +52,7 @@ enum class ResourceKind : uint8_t {
 	SvgDocument,
 	IconVariant,
 	ViewportTarget,
-	RendererLayout,
-	RendererPipelineBundle,
-	WindowDescriptorBundle,
+	RendererBinding,
 	UiContext,
 	UiInteractionState,
 	ImageAsset,
@@ -64,6 +68,8 @@ enum class ResourceKind : uint8_t {
 	UiElementResources,
 	ActionManager,
 	AppActionBinding,
+	RendererObject,
+	RendererTransfer,
 	Count,
 };
 
@@ -122,16 +128,7 @@ enum class MemoryPreference : uint8_t {
 	HostCached,
 };
 
-enum class PixelFormat : std::uint8_t {
-	Undefined = 0,
-	R8Unorm,
-	Rgba8Unorm,
-	Rgba8Srgb,
-	Bgra8Unorm,
-	Bgra8Srgb,
-	Rgba16Float,
-	D32Float,
-};
+using PixelFormat = ::FlowUi::PixelFormat;
 
 enum class ImageType : uint8_t {
 	Image2D = 0,
@@ -187,16 +184,19 @@ enum class StorageCapability : uint64_t {
 	BatchedBindingResolution = 1ull << 4u,
 	SynchronousUploads = 1ull << 5u,
 	DeferredRetirement = 1ull << 6u,
-	VulkanInterop = 1ull << 7u,
+	NativeGraphicsInterop = 1ull << 7u,
 	DirectMappedWrites = 1ull << 8u,
 	HostScratchBufferWrites = 1ull << 9u,
 	BindingWriteBatches = 1ull << 10u,
 	FrameReadLeases = 1ull << 11u,
-	RendererResourceBundles = 1ull << 12u,
+	ResourceBindingTargets = 1ull << 12u,
 	DevelopmentTelemetry = 1ull << 13u,
 	ManagerRecords = 1ull << 15u,
 	ManagerFrameSnapshots = 1ull << 16u,
 	PersistentRecords = 1ull << 17u,
+	AccountedTransfers = 1ull << 18u,
+	CpuWriteProtocol = 1ull << 19u,
+	NativeObjectGroups = 1ull << 20u,
 };
 
 template <ResourceKind KindValue>
@@ -234,9 +234,8 @@ using FontAtlasHandle = Handle<ResourceKind::FontAtlas>;
 using SvgDocumentHandle = Handle<ResourceKind::SvgDocument>;
 using IconVariantHandle = Handle<ResourceKind::IconVariant>;
 using ViewportHandle = Handle<ResourceKind::ViewportTarget>;
-using RendererLayoutHandle = Handle<ResourceKind::RendererLayout>;
-using RendererPipelineBundleHandle = Handle<ResourceKind::RendererPipelineBundle>;
-using WindowDescriptorBundleHandle = Handle<ResourceKind::WindowDescriptorBundle>;
+using RendererBindingHandle = Handle<ResourceKind::RendererBinding>;
+using RendererObjectHandle = Handle<ResourceKind::RendererObject>;
 using ThemeVariantHandle = Handle<ResourceKind::UiTheme>;
 
 struct PersistentRecordHandle {
@@ -436,6 +435,9 @@ struct ArenaView {
 	}
 };
 
+/** Accounting scope; jobs own leases and arenas independently of presentation frames. */
+enum class FrameScope : uint8_t { WindowFrame = 0, OffscreenJob, TransferJob, IndependentJob };
+
 struct FrameToken {
 	WindowId window = 0;
 	uint32_t frameSlot = 0;
@@ -443,6 +445,8 @@ struct FrameToken {
 	FrameEpoch epoch = 0;
 	uint64_t managerSharedRevision = 0;
 	uint64_t managerWindowRevision = 0;
+	uint64_t domainIdentity = 0;
+	FrameScope scope = FrameScope::WindowFrame;
 
 	[[nodiscard]] constexpr explicit operator bool() const noexcept {
 		return window != 0 && epoch != 0;
@@ -485,7 +489,79 @@ struct SubmissionToken {
 	WindowId window = 0;
 	SubmissionSerial serial = 0;
 	uint32_t frameSlot = 0;
+	uint64_t domainIdentity = 0;
+	uint64_t domainEpoch = 0;
+	uint32_t completionLane = 0;
+	FrameScope scope = FrameScope::WindowFrame;
 	[[nodiscard]] constexpr explicit operator bool() const noexcept { return serial != 0; }
+	[[nodiscard]] constexpr bool operator==(const SubmissionToken&) const noexcept = default;
+};
+
+/** Move-only evidence issued by the selected renderer after observed native completion. */
+class CompletionProof final {
+public:
+	CompletionProof() noexcept = default;
+	CompletionProof(const CompletionProof&) = delete;
+	CompletionProof& operator=(const CompletionProof&) = delete;
+	CompletionProof(CompletionProof&& other) noexcept
+		: submission_(std::exchange(other.submission_, {})) {}
+	CompletionProof& operator=(CompletionProof&& other) noexcept {
+		if (this != &other)
+			submission_ = std::exchange(other.submission_, {});
+		return *this;
+	}
+	/** Observe the accepted work whose native completion was proved. */
+	[[nodiscard]] SubmissionToken submission() const noexcept { return submission_; }
+	[[nodiscard]] explicit operator bool() const noexcept { return bool(submission_); }
+
+private:
+	friend class ::FlowUi::detail::renderer::CompletionProofAuthority;
+	explicit CompletionProof(SubmissionToken submission) noexcept : submission_(submission) {}
+	SubmissionToken submission_{};
+};
+
+/**
+ * Single-use admission capability. Storage retains its durable record and resource
+ * interests if the capability is abandoned; only explicit no-work resolution or
+ * terminal domain cleanup can release an uncommitted reservation.
+ */
+struct SubmissionAdmissionState;
+
+class SubmissionReservation {
+public:
+	SubmissionReservation() noexcept = default;
+	SubmissionReservation(SubmissionToken submission, uint64_t readLeaseId) noexcept
+		: submission_(submission), readLeaseId_(readLeaseId) {}
+	SubmissionReservation(const SubmissionReservation&) = delete;
+	SubmissionReservation& operator=(const SubmissionReservation&) = delete;
+	SubmissionReservation(SubmissionReservation&& other) noexcept
+		: submission_(std::exchange(other.submission_, {})),
+		  readLeaseId_(std::exchange(other.readLeaseId_, 0)),
+		  admission_(std::exchange(other.admission_, nullptr)) {}
+	SubmissionReservation& operator=(SubmissionReservation&& other) noexcept {
+		if (this != &other) {
+			submission_ = std::exchange(other.submission_, {});
+			readLeaseId_ = std::exchange(other.readLeaseId_, 0);
+			admission_ = std::exchange(other.admission_, nullptr);
+		}
+		return *this;
+	}
+	/** Observe the identity to associate with the provider's acceptance receipt. */
+	[[nodiscard]] SubmissionToken submission() const noexcept { return submission_; }
+	/** Observe the sealed attempt that was admitted. */
+	[[nodiscard]] uint64_t readLeaseId() const noexcept { return readLeaseId_; }
+	[[nodiscard]] explicit operator bool() const noexcept {
+		return static_cast<bool>(submission_) && readLeaseId_ != 0;
+	}
+
+private:
+	friend class FlowStorageSystem;
+	SubmissionReservation(SubmissionToken submission, uint64_t readLeaseId,
+						  SubmissionAdmissionState* admission) noexcept
+		: submission_(submission), readLeaseId_(readLeaseId), admission_(admission) {}
+	SubmissionToken submission_{};
+	uint64_t readLeaseId_ = 0;
+	SubmissionAdmissionState* admission_ = nullptr;
 };
 
 enum class BufferWriteMode : uint8_t {
@@ -536,7 +612,7 @@ struct StorageConfig {
 	uint32_t expectedSamplers = 16;
 	/** Initial texture-view record reserve, excluding the invalid-handle sentinel. */
 	uint32_t expectedTextureViews = 512;
-	/** Initial reserve for each renderer layout, pipeline and descriptor-bundle table. */
+	/** Initial reserve for generic native groups and semantic binding destinations. */
 	uint32_t expectedRendererObjects = 32;
 	/** Initial manager-record and lookup reserves. */
 	uint32_t expectedManagerRecords = 128;
@@ -564,7 +640,8 @@ struct StorageConfig {
 
 /** @brief Per-window frame arenas and descriptor bounds, applied when storage registers a window. */
 struct WindowStorageDesc {
-	/** Frame slots for this window; clamped to at least one. */
+	/** Frame slots for this window; zero and values above maximumRendererFramesInFlight are
+	 * rejected. */
 	uint32_t framesInFlight = 2;
 	/** Worker arenas per frame slot; clamped to at least one. */
 	uint32_t workerCount = 1;
@@ -785,6 +862,9 @@ struct TextureMetadata {
 	int32_t sourceWidth = 0;
 	int32_t sourceHeight = 0;
 	uint32_t revision = 0;
+	ImageType viewType = ImageType::Image2D;
+	uint32_t arrayLayerCount = 0;
+	PixelFormat format = PixelFormat::Undefined;
 };
 
 #if FLOW_UI_DEV_MODE
@@ -792,7 +872,7 @@ struct DevTextureMetadata {
 	ResourceKey key{};
 	uint64_t gpuMemoryBytes = 0;
 	TextureMetadata texture{};
-	uint32_t formatVulkan = 0;
+	PixelFormat format = PixelFormat::Undefined;
 	bool published = false;
 };
 #endif
@@ -808,141 +888,6 @@ struct BufferWriteView {
 
 	[[nodiscard]] constexpr explicit operator bool() const noexcept {
 		return static_cast<bool>(buffer) && data != nullptr && writeId != 0;
-	}
-};
-
-struct ResolvedTextureBinding {
-	uint32_t descriptorIndex = 0;
-	uint32_t bindingRevision = 0;
-	ResourceState state = ResourceState::Invalid;
-	uint64_t nativeImageView = 0;
-	uint64_t nativeSampler = 0;
-};
-
-struct DescriptorWriteRecord {
-	TextureHandle texture{};
-	uint32_t descriptorIndex = 0;
-	uint32_t bindingRevision = 0;
-	ResourceState state = ResourceState::Invalid;
-	uint8_t reserved[3]{};
-	uint64_t nativeImageView = 0;
-	uint64_t nativeSampler = 0;
-};
-
-struct TextureHotRecord {
-	uint32_t generation = 0;
-	uint32_t revision = 0;
-	uint32_t imageViewIndex = 0;
-	uint32_t imageViewGeneration = 0;
-	uint32_t samplerIndex = 0;
-	uint32_t samplerGeneration = 0;
-	ResourceState state = ResourceState::Invalid;
-	uint8_t reserved[3]{};
-	int32_t sourceWidth = 0;
-	int32_t sourceHeight = 0;
-};
-
-struct ImageViewHotRecord {
-	uint32_t generation = 0;
-	uint32_t imageIndex = 0;
-	uint32_t imageGeneration = 0;
-	uint32_t reserved = 0;
-	uint64_t nativeImageView = 0;
-};
-
-struct SamplerHotRecord {
-	uint32_t generation = 0;
-	uint32_t reserved = 0;
-	uint64_t nativeSampler = 0;
-};
-
-struct BindingHotRecord {
-	uint32_t textureGeneration = 0;
-	uint32_t textureRevision = 0;
-	uint32_t descriptorIndex = 0;
-	uint32_t bindingRevision = 0;
-	ResourceState state = ResourceState::Invalid;
-	uint8_t reserved[3]{};
-	uint64_t nativeImageView = 0;
-	uint64_t nativeSampler = 0;
-};
-
-struct PreparedTextureBindings {
-	std::span<const DescriptorWriteRecord> dirtyBindings{};
-	std::span<const BindingHotRecord> bindingsByTextureIndex{};
-	uint32_t requiredDescriptorCapacity = 1;
-	FrameEpoch epoch = 0;
-
-	[[nodiscard]] const BindingHotRecord* binding(TextureHandle handle) const noexcept {
-		if (!handle || handle.index >= bindingsByTextureIndex.size()) return nullptr;
-		const BindingHotRecord& record = bindingsByTextureIndex[handle.index];
-		return record.textureGeneration == handle.generation ? &record : nullptr;
-	}
-};
-
-struct StorageReadView {
-	std::span<const TextureHotRecord> textures{};
-	std::span<const ImageViewHotRecord> imageViews{};
-	std::span<const SamplerHotRecord> samplers{};
-	FrameEpoch epoch = 0;
-#if FLOW_UI_DEV_MODE
-	std::shared_ptr<const ReadLeaseState> validation{};
-#endif
-
-	[[nodiscard]] bool valid() const noexcept {
-#if FLOW_UI_DEV_MODE
-		return validation && validation->valid.load(std::memory_order_acquire);
-#else
-		return epoch != 0;
-#endif
-	}
-
-	[[nodiscard]] const TextureHotRecord* texture(TextureHandle handle) const noexcept {
-		if (!valid()) return nullptr;
-		if (!handle || handle.index >= textures.size()) {
-			return nullptr;
-		}
-		const TextureHotRecord& record = textures[handle.index];
-		return record.generation == handle.generation ? &record : nullptr;
-	}
-
-	[[nodiscard]] const ImageViewHotRecord* imageView(ImageViewHandle handle) const noexcept {
-		if (!valid()) return nullptr;
-		if (!handle || handle.index >= imageViews.size()) return nullptr;
-		const ImageViewHotRecord& record = imageViews[handle.index];
-		return record.generation == handle.generation ? &record : nullptr;
-	}
-
-	[[nodiscard]] const SamplerHotRecord* sampler(SamplerHandle handle) const noexcept {
-		if (!valid()) return nullptr;
-		if (!handle || handle.index >= samplers.size()) return nullptr;
-		const SamplerHotRecord& record = samplers[handle.index];
-		return record.generation == handle.generation ? &record : nullptr;
-	}
-};
-
-struct WindowBindingView {
-	std::span<const BindingHotRecord> bindingsByTextureIndex{};
-	FrameEpoch epoch = 0;
-#if FLOW_UI_DEV_MODE
-	std::shared_ptr<const ReadLeaseState> validation{};
-#endif
-
-	[[nodiscard]] bool valid() const noexcept {
-#if FLOW_UI_DEV_MODE
-		return validation && validation->valid.load(std::memory_order_acquire);
-#else
-		return epoch != 0;
-#endif
-	}
-
-	[[nodiscard]] const BindingHotRecord* binding(TextureHandle handle) const noexcept {
-		if (!valid()) return nullptr;
-		if (!handle || handle.index >= bindingsByTextureIndex.size()) {
-			return nullptr;
-		}
-		const BindingHotRecord& record = bindingsByTextureIndex[handle.index];
-		return record.textureGeneration == handle.generation ? &record : nullptr;
 	}
 };
 
@@ -1055,6 +1000,7 @@ struct StorageAllocatorSnapshot {
 	uint32_t frameSlot = InvalidFrameSlot;
 	uint32_t workerIndex = InvalidIndex;
 	uint32_t backingAllocationCount = 0;
+	FrameScope frameScope = FrameScope::WindowFrame;
 };
 
 struct ResourceMemoryRecord {
@@ -1069,6 +1015,8 @@ struct ResourceMemoryRecord {
 	uint32_t memoryTypeIndex = InvalidIndex;
 	uint32_t memoryHeapIndex = InvalidIndex;
 	ResourceState state = ResourceState::Invalid;
+	bool allocationBytesKnown = true;
+	bool allocationBytesEstimated = false;
 };
 
 /* Diagnostic container demand; backing is estimated and overlaps parent storage metadata. */
@@ -1106,109 +1054,14 @@ enum class RetirementKind : uint8_t {
 	ImageView,
 	Sampler,
 	Texture,
-	RendererLayout,
-	RendererPipelineBundle,
-	WindowDescriptorBundle,
+	RendererBinding,
+	RendererObject,
 };
 
 struct RetirementRequest {
 	RetirementKind kind = RetirementKind::Blob;
 	uint64_t packedHandle = 0;
 	SubmissionSerial retireAfter = 0;
-};
-
-struct NativeBufferView {
-	uint64_t nativeBuffer = 0;
-	uint64_t size = 0;
-	bool hostCoherent = false;
-};
-
-struct NativeImageView {
-	uint64_t nativeImage = 0;
-	uint64_t nativeImageView = 0;
-	PixelFormat format = PixelFormat::Undefined;
-	uint32_t width = 0;
-	uint32_t height = 0;
-	uint32_t layers = 0;
-};
-
-struct NativeImageViewInfo {
-	uint64_t nativeImageView = 0;
-	ImageHandle image{};
-};
-
-struct NativeSamplerInfo {
-	uint64_t nativeSampler = 0;
-};
-
-struct RendererLayoutKey {
-	uint32_t textureDescriptorCapacity = 0;
-	uint32_t shaderInterfaceRevision = 0;
-	uint32_t pushConstantBytes = 0;
-	uint32_t descriptorFeatureFlags = 0;
-	auto operator<=>(const RendererLayoutKey&) const = default;
-};
-
-struct RendererLayoutKeyHash {
-	[[nodiscard]] constexpr size_t operator()(const RendererLayoutKey& key) const noexcept {
-		uint64_t value = key.textureDescriptorCapacity;
-		value ^= static_cast<uint64_t>(key.shaderInterfaceRevision) << 16u;
-		value ^= static_cast<uint64_t>(key.pushConstantBytes) << 32u;
-		value ^= static_cast<uint64_t>(key.descriptorFeatureFlags) << 48u;
-		return static_cast<size_t>(value ^ (value >> 33u));
-	}
-};
-
-struct NativeRendererLayout {
-	uint64_t globalsSetLayout = 0;
-	uint64_t texturesSetLayout = 0;
-	uint64_t pipelineLayout = 0;
-};
-
-struct RendererPipelineKey {
-	RendererLayoutHandle layout{};
-	uint32_t nativeColorFormat = 0;
-	uint32_t sampleCount = 1;
-	uint32_t pipelineStateRevision = 0;
-	uint64_t shaderSetFingerprint = 0;
-	auto operator<=>(const RendererPipelineKey&) const = default;
-};
-
-struct RendererPipelineKeyHash {
-	[[nodiscard]] constexpr size_t operator()(const RendererPipelineKey& key) const noexcept {
-		uint64_t value = key.layout.packed();
-		value ^= static_cast<uint64_t>(key.nativeColorFormat) << 7u;
-		value ^= static_cast<uint64_t>(key.sampleCount) << 23u;
-		value ^= static_cast<uint64_t>(key.pipelineStateRevision) << 39u;
-		value ^= key.shaderSetFingerprint + 0x9e3779b97f4a7c15ull + (value << 6u) + (value >> 2u);
-		return static_cast<size_t>(value ^ (value >> 32u));
-	}
-};
-
-struct NativeRendererPipelineBundle {
-	uint64_t pipelineLayout = 0;
-	std::array<uint64_t, 3> pipelines{};
-};
-
-struct WindowDescriptorBundleDesc {
-	WindowId window = 0;
-	RendererLayoutHandle layout{};
-	uint32_t framesInFlight = 0;
-	uint32_t descriptorCapacity = 0;
-	StringId debugName = 0;
-};
-
-struct NativeWindowDescriptorBundle {
-	uint64_t descriptorPool = 0;
-	std::span<const uint64_t> globalsSets{};
-	std::span<const uint64_t> textureSets{};
-};
-
-struct NativeWindowDescriptorView {
-	uint64_t descriptorPool = 0;
-	std::span<const uint64_t> globalsSets{};
-	std::span<const uint64_t> textureSets{};
-	uint32_t descriptorCapacity = 0;
 };
 
 template <typename HandleType>
@@ -1220,11 +1073,19 @@ struct NativePublishResult {
 struct ResourceUse {
 	ResourceKind kind = ResourceKind::Invalid;
 	uint64_t packedHandle = 0;
+	uint64_t storageDomainIdentity = 0;
+	uint64_t graphicsDomainIdentity = 0;
+	uint64_t deviceEpoch = 0;
 };
 
 template <ResourceKind Kind>
 [[nodiscard]] constexpr ResourceUse useOf(Handle<Kind> handle) noexcept {
 	return ResourceUse{Kind, handle.packed()};
+}
+
+/** Track a public logical texture through the same resource-use protocol. */
+[[nodiscard]] constexpr ResourceUse useOf(TextureHandle texture) noexcept {
+	return ResourceUse{ResourceKind::TextureView, texture.packed()};
 }
 
 } // namespace FlowUi::detail::storage

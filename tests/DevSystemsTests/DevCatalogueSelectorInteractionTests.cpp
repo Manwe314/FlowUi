@@ -31,24 +31,43 @@ template <class Identity>
 								  Identity identity) noexcept {
 	return ::FlowUi::detail::element_id::resolveLocal(parent, definition, identity.token);
 }
+#if FLOW_UI_DEV_CAPTURE_CLAY
 [[nodiscard]] const tooling::DevClayNode& clay_node(App& app, FlowElementID identity) noexcept {
 	const auto& nodes = ::FlowUi::test::requireValue(app.ui()).get().devTreeSnapshot().clay.nodes;
-	const auto found =
-		std::ranges::find(nodes, ::FlowUi::test::requireValue(app.ui()).get().toClayEID(identity).id, &tooling::DevClayNode::clayId);
+	const auto found = std::ranges::find(
+		nodes, ::FlowUi::test::requireValue(app.ui()).get().toClayEID(identity).id,
+		&tooling::DevClayNode::clayId);
 	assert(found != nodes.end());
 	return *found;
 }
-[[nodiscard]] FlowElementID node_with_text(App& app, std::string_view text) noexcept {
-	const auto& snapshot = ::FlowUi::test::requireValue(app.ui()).get().devTreeSnapshot();
-	const auto found = std::ranges::find_if(
-		snapshot.clay.nodes, [&](const auto& node) { return snapshot.string(node.text) == text; });
-	assert(found != snapshot.clay.nodes.end());
-	assert(found->directFlowOwner < snapshot.flow.nodes.size());
-	return FlowElementID{snapshot.flow.nodes[found->directFlowOwner].instance.value};
+#endif
+[[nodiscard]] FlowElementID browser_row(App& app, std::string_view name) noexcept {
+	auto& ui = ::FlowUi::test::requireValue(app.ui()).get();
+	const auto* state = ::FlowUi::test::requireValue(ui.elements().getStatePointerConst(
+		kDevCatalogueSelector, ui.windowId(), FlowElementID{catalogue_selector.value}));
+	assert(state);
+	const auto row = std::ranges::find(state->rows, name, &DevCatalogueSelector::BrowserRow::name);
+	assert(row != state->rows.end());
+	const auto identity = local(FlowElementID{catalogue_selector.value}, DevNode::definitionId,
+								Keyed("browser-node", row->identity));
+	assert(Clay_GetElementData(ui.toClayEID(identity)).found);
+#if FLOW_UI_DEV_CAPTURE_CLAY
+	const auto& snapshot = ui.devTreeSnapshot();
+	assert(std::ranges::any_of(
+		snapshot.clay.nodes, [&](const auto& node) { return snapshot.string(node.text) == name; }));
+#endif
+	return identity;
 }
 void check_left_indicator(App& app, FlowElementID identity) {
+	const auto live =
+		Clay_GetElementData(::FlowUi::test::requireValue(app.ui()).get().toClayEID(identity));
+	assert(live.found && live.boundingBox.width > 0 && live.boundingBox.height > 0);
+#if FLOW_UI_DEV_CAPTURE_CLAY
+	// Border declaration observations require raw capture; live geometry and selection remain
+	// tested.
 	const auto& width = clay_node(app, identity).declaration.border.width;
 	assert(width.left == 3 && width.right == 0 && width.top == 0 && width.bottom == 0);
+#endif
 }
 } // namespace
 
@@ -58,7 +77,8 @@ int main() {
 	config.window.width = 600;
 	config.window.height = 700;
 	config.dev.excludeInternalDevElementsFromCapture = false;
-	config.vk.enableValidation = true;
+	config.renderer.enableValidation = true;
+	config.renderer.presentMode = PresentMode::Immediate;
 	auto app = ::FlowUi::test::requireValue(makeApplication(config));
 	DevInterfaceState session{};
 	auto& catalogue = session.catalogue;
@@ -170,7 +190,7 @@ int main() {
 	click(icon_node, disclosure);
 	assert(catalogue.selected_identity == 101);
 	assert(catalogue.domains[catalogue.domain].expanded_icons == std::vector<uint64_t>{101});
-	click(node_with_text(app, "16 x 16 px · Page 0"));
+	click(browser_row(app, "16 x 16 px · Page 0"));
 	assert(catalogue.selected_identity == 101);
 	assert(catalogue.domains[catalogue.domain].view == 1);
 	assert(catalogue.domains[catalogue.domain].raster_identity == raster_texture.packed());
@@ -178,7 +198,7 @@ int main() {
 	assert(catalogue.domains[catalogue.domain].expanded_icons.empty());
 	assert(catalogue.selected_identity == 101);
 
-	const auto group_node = node_with_text(app, "toolbar");
+	const auto group_node = browser_row(app, "toolbar");
 	const auto group_disclosure =
 		local(group_node, DevNode::definitionId, LocalElementName{"disclosure"});
 	click(group_node, group_disclosure);
@@ -263,7 +283,8 @@ int main() {
 	draw();
 	click(changes_choice);
 	assert(session.changes.domain == 2);
-	::FlowUi::test::requireValue(app.ui()).get().shortcuts().setFocusedElement(::FlowUi::test::requireValue(app.ui()).get().toClayEID(changes_choice));
+	assert(::FlowUi::test::requireValue(app.ui()).get().shortcuts().setFocusedElement(
+		::FlowUi::test::requireValue(app.ui()).get().toClayEID(changes_choice)));
 	draw();
 	check_left_indicator(app, changes_choice);
 	// The shared color picker edits only this preview's caller-owned color.

@@ -5,8 +5,8 @@
 #include <string>
 #include <type_traits>
 
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_Swapchain.hpp"
 #include "FlowUi/Public/App.hpp"
-#include "FlowUi/Private/renderer/vulkan/Vk_Swapchain.hpp"
 
 namespace {
 
@@ -69,12 +69,12 @@ void testLifecycleAndIdleRegressions() {
 	for (size_t offset = 0; (offset = app.find("vkDeviceWaitIdle", offset)) != std::string::npos; ++offset) {
 		++appIdleCalls;
 	}
-	FLOWUI_CHECK(appIdleCalls == 2u); // main-only compatibility resize + final shutdown
-	FLOWUI_CHECK(app.find("windows.size() != 1u || window.id != mainWindowId") != std::string::npos);
+	FLOWUI_CHECK(appIdleCalls == 0u); // Selected renderer owns all native waits.
+	FLOWUI_CHECK(app.find("rendererService.requestTargetConfiguration") != std::string::npos);
 	FLOWUI_CHECK(swapchain.find("createInfo.oldSwapchain = oldSwapchain") != std::string::npos);
-	FLOWUI_CHECK(renderer.find("publishRendererLayout") != std::string::npos);
-	FLOWUI_CHECK(renderer.find("publishRendererPipelineBundle") != std::string::npos);
-	FLOWUI_CHECK(renderer.find("adoptWindowDescriptorBundle") != std::string::npos);
+	FLOWUI_CHECK(renderer.find("publishLayout") != std::string::npos);
+	FLOWUI_CHECK(renderer.find("publishPipelines") != std::string::npos);
+	FLOWUI_CHECK(renderer.find("createRendererBinding") != std::string::npos);
 	FLOWUI_CHECK(renderer.find("storageSystem.trackUses(frame, rendererUses)") != std::string::npos);
 }
 

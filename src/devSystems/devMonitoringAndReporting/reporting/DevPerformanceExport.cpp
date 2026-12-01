@@ -88,7 +88,7 @@ constexpr std::array<std::string_view, 132> columns{
 	"gpu_quality_query_read_failures",
 	"gpu_quality_dropped_records",
 	"gpu_quality_supported",
-	"gpu_quality_synchronization2_available",
+	"gpu_quality_timestamp_commands_available",
 	"gpu_quality_calibrated",
 	"gpu_quality_timestamp_valid_bits",
 	"gpu_quality_timestamp_period_ns",
@@ -222,7 +222,7 @@ enum class Column : size_t {
 	gpu_quality_query_read_failures,
 	gpu_quality_dropped_records,
 	gpu_quality_supported,
-	gpu_quality_synchronization2_available,
+	gpu_quality_timestamp_commands_available,
 	gpu_quality_calibrated,
 	gpu_quality_timestamp_valid_bits,
 	gpu_quality_timestamp_period_ns,
@@ -422,7 +422,7 @@ void write_gpu_quality(CsvRow& row, const GpuTimingQualitySnapshot& quality) {
 	row.field(Column::gpu_quality_query_read_failures, quality.queryReadFailures);
 	row.field(Column::gpu_quality_dropped_records, quality.droppedRecords);
 	row.field(Column::gpu_quality_supported, quality.supported);
-	row.field(Column::gpu_quality_synchronization2_available, quality.synchronization2Available);
+	row.field(Column::gpu_quality_timestamp_commands_available, quality.timestampCommandsAvailable);
 	row.field(Column::gpu_quality_calibrated, quality.calibrated);
 	row.field(Column::gpu_quality_timestamp_valid_bits, quality.timestampValidBits);
 	row.field(Column::gpu_quality_timestamp_period_ns, quality.timestampPeriodNs);

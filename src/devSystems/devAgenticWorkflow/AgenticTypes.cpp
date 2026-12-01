@@ -93,7 +93,7 @@ std::string utc_timestamp() {
 	return output.str();
 }
 std::string_view name(ExecutionMode value) noexcept {
-	constexpr std::array values{"offline", "cpu_scenario", "layout_scenario", "offscreen_vulkan",
+	constexpr std::array values{"offline", "cpu_scenario", "layout_scenario", "offscreen_renderer",
 								"windowed"};
 	return values[static_cast<unsigned>(value) < values.size() ? static_cast<unsigned>(value) : 0];
 }

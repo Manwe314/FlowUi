@@ -1,8 +1,8 @@
-#include "FlowUi/Private/ApiBoundary.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticService.hpp"
+#include "FlowUi/Private/ApiBoundary.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticInteractionRuntime.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticVerification.hpp"
-#include "devSystems/devAgenticWorkflow/frameCapture/AgenticFrameCapture.hpp"
+#include "devSystems/devAgenticWorkflow/frameCapture/AgenticFrameCaptureTypes.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
 #include "FlowUi/Public/App.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticAdapters.hpp"
@@ -1055,6 +1055,16 @@ Status AgenticWorkflowService::configure(const AgenticWorkflowConfig& configurat
 		}
 		if (!valid_identifier(config.run_id))
 			return unexpectedError(agentic_error(AgenticError::invalid_request));
+#if defined(__linux__)
+		// Prime the immutable loaded-image identity before advertising IPC readiness.
+		// A cold Debug executable hash can exceed a command deadline; later captures
+		// reuse this run-owned value and still check their own byte budget.
+		const auto binary = detail::processBinaryIdentity(
+			impl_->binaryIdentity, std::min<std::uint64_t>(config.limits.maximum_snapshot_bytes / 2,
+														   128u * 1024u * 1024u));
+		if (!binary)
+			capabilities.limitations.emplace_back("binary_hash_unavailable_or_over_budget");
+#endif
 		capabilities.run_id = config.run_id;
 		capabilities.application_id = config.application_id;
 		const auto reporting = impl_->dependencies.monitoring->timingReporting().status();

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "FlowUi/Private/renderer/vulkan/Vk_Context.hpp"
-#include "FlowUi/Private/storageSystem/vulkan/Vma.hpp"
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_Context.hpp"
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/Vma.hpp"
 #include "TestHarness.hpp"
 
 #include <array>
@@ -11,13 +11,13 @@
 
 namespace FlowUi::test {
 
-/** Sample the real uploaded icon view and straight-alpha blend after sRGB decoding. */
+/** Sample the real uploaded icon view and composite linear-premultiplied color over white. */
 class IconGpuSampler {
 public:
 	explicit IconGpuSampler(VulkanContext& context) : context_(context) {
 		try {
 			VkBufferCreateInfo bufferInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-			bufferInfo.size = sizeof(std::array<float, 8>);
+			bufferInfo.size = sizeof(std::array<float, 12>);
 			bufferInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
 			VmaAllocationCreateInfo allocationInfo{};
 			allocationInfo.usage = VMA_MEMORY_USAGE_AUTO;
@@ -108,11 +108,11 @@ public:
 	IconGpuSampler(const IconGpuSampler&) = delete;
 	IconGpuSampler& operator=(const IconGpuSampler&) = delete;
 
-	[[nodiscard]] std::array<float, 8> sample(VkImageView view, VkSampler sampler, uint32_t pixelX,
-											  uint32_t pixelY) {
+	[[nodiscard]] std::array<float, 12> sample(VkImageView view, VkSampler sampler, uint32_t pixelX,
+											   uint32_t pixelY) {
 		const VkDescriptorImageInfo imageInfo{sampler, view,
 											  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-		const VkDescriptorBufferInfo bufferInfo{buffer_, 0, sizeof(std::array<float, 8>)};
+		const VkDescriptorBufferInfo bufferInfo{buffer_, 0, sizeof(std::array<float, 12>)};
 		std::array<VkWriteDescriptorSet, 2> writes{};
 		for (uint32_t index = 0; index < writes.size(); ++index) {
 			writes[index] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -158,7 +158,7 @@ public:
 					 VK_SUCCESS);
 		FLOWUI_CHECK(vmaInvalidateAllocation(context_.allocator, allocation_, 0, VK_WHOLE_SIZE) ==
 					 VK_SUCCESS);
-		std::array<float, 8> samples{};
+		std::array<float, 12> samples{};
 		std::memcpy(samples.data(), mapped_, sizeof(samples));
 		return samples;
 	}

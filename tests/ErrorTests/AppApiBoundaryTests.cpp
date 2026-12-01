@@ -74,7 +74,7 @@ int liveFrameBoundaries() {
 	config.window.width = 240;
 	config.window.height = 160;
 	config.window.title = "FlowUi API error boundary verification";
-	config.vk.enableValidation = false;
+	config.renderer.enableValidation = false;
 	auto application = FlowUi::makeApplication(config);
 	if (!application) {
 		switch (application.error().code) {

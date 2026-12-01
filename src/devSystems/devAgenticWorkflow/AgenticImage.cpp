@@ -200,7 +200,7 @@ Json image_metadata(const AgenticCompletedImage& image) {
 		 {"origin", "top-left"},
 		 {"alpha", "discarded"},
 		 {"encoding", image.encoding},
-		 {"source_vk_format", Json::number(image.source_format)},
+		 {"source_pixel_format", Json::number(static_cast<std::uint32_t>(image.source_format))},
 		 {"source_color_space", image.color_space},
 		 {"theme_revision", decimal(image.theme_revision)},
 		 {"schema_generation", decimal(image.schema_generation)},
@@ -354,12 +354,16 @@ Status restore_image_metadata(AgenticCompletedImage& image, const Json& metadata
 			!metadata.find("origin") || metadata.find("origin")->string_or() != "top-left" ||
 			!metadata.find("alpha") || metadata.find("alpha")->string_or() != "discarded")
 			return image_error(ErrorCode::AgenticIntegrityFailed);
+		std::uint32_t sourceFormat = 0;
 		if (!dimension_field(metadata, "width", restored.width) ||
 			!dimension_field(metadata, "height", restored.height) ||
 			restored.width != image.width || restored.height != image.height ||
 			!dimension_field(metadata, "frame_slot", restored.frame_slot) ||
-			!dimension_field(metadata, "source_vk_format", restored.source_format))
+			!dimension_field(metadata, "source_pixel_format", sourceFormat) ||
+			sourceFormat >
+				static_cast<std::uint32_t>(::FlowUi::detail::storage::PixelFormat::D32Float))
 			return image_error(ErrorCode::AgenticIntegrityFailed);
+		restored.source_format = static_cast<::FlowUi::detail::storage::PixelFormat>(sourceFormat);
 		std::uint64_t window_id = 0;
 		if (!unsigned_field(metadata, "window_id", window_id) || window_id > UINT32_MAX ||
 			!unsigned_field(metadata, "app_tick", restored.app_tick) ||

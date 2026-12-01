@@ -1,6 +1,7 @@
 #include "FlowUi/Private/resourceService/iconRasterProvider/IconRasterCalculations.hpp"
 #include "FlowUi/Private/resourceService/iconRasterProvider/providers/plutoSvg/PlutoSvgIconRasterProvider.hpp"
 #include "FlowUi/Private/resourceService/iconRasterProvider/providers/plutoSvg/PlutoSvgPixelConversions.hpp"
+#include "FlowUi/Private/resourceService/providerTypes/ColorTextureConversions.hpp"
 #include "TestHarness.hpp"
 
 #include <array>
@@ -89,6 +90,32 @@ void testPaddedNativeRowsAndBounds() {
 	FLOWUI_CHECK(!copyNativeArgbRows(nativePixels, 8, 1, 0, output));
 }
 
+void testColorTextureNormalization() {
+	std::array<std::byte, 16> pixels{
+		std::byte{255}, std::byte{128}, std::byte{64},	std::byte{128}, std::byte{8},  std::byte{0},
+		std::byte{0},	std::byte{128}, std::byte{255}, std::byte{128}, std::byte{64}, std::byte{0},
+		std::byte{8},	std::byte{128}, std::byte{255}, std::byte{255}};
+	FLOWUI_CHECK(premultiplySrgbRgba8(pixels));
+	FLOWUI_CHECK(
+		(pixels == std::array{std::byte{188}, std::byte{93}, std::byte{45}, std::byte{128},
+							  std::byte{4}, std::byte{0}, std::byte{0}, std::byte{128},
+							  std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{8},
+							  std::byte{128}, std::byte{255}, std::byte{255}}));
+	std::array<std::byte, 256 * 4> opaque{};
+	for (size_t component = 0; component < 256; ++component) {
+		opaque[component * 4] = opaque[component * 4 + 1] = opaque[component * 4 + 2] =
+			std::byte{static_cast<uint8_t>(component)};
+		opaque[component * 4 + 3] = std::byte{255};
+	}
+	const auto original = opaque;
+	FLOWUI_CHECK(premultiplySrgbRgba8(opaque));
+	FLOWUI_CHECK(opaque == original);
+	std::array<std::byte, 3> truncated{std::byte{255}, std::byte{128}, std::byte{64}};
+	const auto originalTruncated = truncated;
+	FLOWUI_CHECK(!premultiplySrgbRgba8(truncated));
+	FLOWUI_CHECK(truncated == originalTruncated);
+}
+
 void testCoreFitAndPadding() {
 	const auto landscape = fitIconRasterExtent(31, 31, {12, 6}, {});
 	FLOWUI_CHECK(landscape.valid && landscape.width == 31 && landscape.height == 16);
@@ -134,6 +161,8 @@ int main() {
 	runner.run("native colored transparency produces straight-alpha RGBA",
 			   testStraightAlphaAndTransparentPixels);
 	runner.run("native padded strides and buffer bounds", testPaddedNativeRowsAndBounds);
+	runner.run("color texture normalization preserves opaque colors and linear alpha",
+			   testColorTextureNormalization);
 	runner.run("core contain fit, fallback dimensions and checked padding", testCoreFitAndPadding);
 	runner.run("SVG parse and dimension errors stay structured", testParseAndDimensionFailures);
 	return runner.finish();

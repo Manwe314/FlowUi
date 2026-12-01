@@ -3,7 +3,6 @@
 #if FLOW_UI_DEV_MODE
 #include "FlowUi/Public/managers/UiManager.hpp"
 #include <memory>
-struct VulkanUiRenderer;
 namespace FlowUi {
 namespace detail::manager_storage {
 struct FontFrameView;
@@ -16,16 +15,14 @@ public:
 	DevMemoryHistoryController();
 	~DevMemoryHistoryController();
 	/* Reset visibility after the hosting frame fence. */
-	void begin_frame(ViewPortManager& viewports, VulkanUiRenderer& renderer,
-					 uint64_t completed_serial);
+	void begin_frame(ViewPortManager& viewports);
 	/* Bind one chart, process gestures and emit the viewport image. */
 	void draw(UiManager& manager, Clay_ElementId image, DevMemoryWorkbenchState& state,
 			  DevMemoryReporting& reporting);
 	/* Resolve final layout bounds before viewport callbacks run. */
-	void prepare(const ::FlowUi::detail::manager_storage::FontFrameView& fonts, float font_scale,
-				 uint32_t texture_slot);
+	void prepare(const ::FlowUi::detail::manager_storage::FontFrameView& fonts, float font_scale);
 	/* Promote pending geometry only after successful submission. */
-	void submitted(uint64_t serial);
+	void submitted();
 	/* Clear callbacks and release freeze before window resources are destroyed. */
 	void destroy_drained();
 	/* Estimated owned CPU presentation capacity; GPU targets are reported separately. */

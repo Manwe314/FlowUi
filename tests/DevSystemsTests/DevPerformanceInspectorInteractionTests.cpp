@@ -30,18 +30,20 @@ child_id(LocalElementName name,
 	return ::FlowUi::detail::element_id::resolveLocal(FlowElementID{.value = inspector_id.value},
 													  definition, name.token);
 }
-[[nodiscard]] Clay_BoundingBox find_bounds(const App& app, uint32_t clay_id) {
-	for (const auto& node : ::FlowUi::test::requireValue(app.ui()).get().devTreeSnapshot().clay.nodes)
-		if (node.clayId == clay_id)
-			return node.bounds;
-	return {};
+[[nodiscard]] Clay_BoundingBox find_bounds(uint32_t clay_id) {
+	const auto element = Clay_GetElementData(Clay_ElementId{.id = clay_id});
+	return element.found ? element.boundingBox : Clay_BoundingBox{};
 }
 void check_bounds(App& app, float width) {
 	const auto& snapshot = ::FlowUi::test::requireValue(app.ui()).get().devTreeSnapshot();
-	const auto root_id = ::FlowUi::test::requireValue(app.ui()).get().toClayEID(FlowElementID{.value = inspector_id.value}).id;
-	const auto panel = find_bounds(app, root_id);
+	const auto root_id = ::FlowUi::test::requireValue(app.ui())
+							 .get()
+							 .toClayEID(FlowElementID{.value = inspector_id.value})
+							 .id;
+	const auto panel = find_bounds(root_id);
 	require(std::abs(panel.width - width) < 1 && panel.x + panel.width <= 1400.5f,
 			"Inspector stays inside its fixed column and screen");
+#if FLOW_UI_DEV_CAPTURE_CLAY
 	for (const auto& node : snapshot.clay.nodes) {
 		auto owner = node.directFlowOwner;
 		bool inspector_child = false;
@@ -64,6 +66,28 @@ void check_bounds(App& app, float width) {
 			require(false, "Inspector child does not overflow horizontally");
 		}
 	}
+#else
+	// The optional raw forest is absent; validate each live Flow root's horizontal bounds.
+	for (const auto& node : snapshot.flow.nodes) {
+		auto owner = node.parent;
+		bool inspectorChild = node.instance.value == inspector_id.value;
+		while (owner != tooling::InvalidFlowNode && owner < snapshot.flow.nodes.size()) {
+			if (snapshot.flow.nodes[owner].instance.value == inspector_id.value) {
+				inspectorChild = true;
+				break;
+			}
+			owner = snapshot.flow.nodes[owner].parent;
+		}
+		if (!inspectorChild || node.expectedClayId == 0)
+			continue;
+		const auto element = Clay_GetElementData(Clay_ElementId{.id = node.expectedClayId});
+		if (!element.found)
+			continue;
+		require(element.boundingBox.x >= panel.x - 1 &&
+					element.boundingBox.x + element.boundingBox.width <= panel.x + panel.width + 1,
+				"Inspector Flow child does not overflow horizontally");
+	}
+#endif
 }
 
 void check_numeric_center(App& app) {
@@ -73,8 +97,8 @@ void check_numeric_center(App& app) {
 		PartID(FSEL::kNumberInputFloat, input_id, FSEL::NumberInput<float>::Parts::content));
 	const auto text_id = FlowIDToClayID(
 		PartID(FSEL::kNumberInputFloat, input_id, FSEL::NumberInput<float>::Parts::text));
-	const auto content = find_bounds(app, content_id);
-	const auto value = find_bounds(app, text_id);
+	const auto content = find_bounds(content_id);
+	const auto value = find_bounds(text_id);
 	require(content.width > 0 && value.width > 0, "Numeric field emits centered text");
 	require(std::abs((content.x + content.width / 2) - (value.x + value.width / 2)) < 2,
 			"Numeric text is horizontally centered in its editable field");
@@ -82,7 +106,8 @@ void check_numeric_center(App& app) {
 			"Numeric text is vertically centered in its editable field");
 }
 void preview_marker(const App& app, float width, const char* phase) {
-	std::cout << "Inspector preview: frame=" << ::FlowUi::test::requireValue(app.ui()).get().devTreeSnapshot().frameNumber
+	std::cout << "Inspector preview: frame="
+			  << ::FlowUi::test::requireValue(app.ui()).get().devTreeSnapshot().frameNumber
 			  << " width=" << int(width) << " phase=" << phase << '\n';
 }
 
@@ -93,7 +118,8 @@ int main() {
 	config.window.width = 1400;
 	config.window.height = 900;
 	config.dev.excludeInternalDevElementsFromCapture = false;
-	config.vk.enableValidation = true;
+	config.renderer.enableValidation = true;
+	config.renderer.presentMode = PresentMode::Immediate;
 	auto app = ::FlowUi::test::requireValue(makeApplication(config));
 	DevInterfaceState session;
 	session.capture_windows.emplace_back(
@@ -201,7 +227,7 @@ int main() {
 			if (event == 2)
 				interaction.releasedElementIds.emplace_back(clay_id);
 			if (numeric) {
-				const auto bounds = find_bounds(app, clay_id);
+				const auto bounds = find_bounds(clay_id);
 				input.mouseX = bounds.x + bounds.width / 2;
 				input.mouseY = bounds.y + bounds.height / 2;
 			}

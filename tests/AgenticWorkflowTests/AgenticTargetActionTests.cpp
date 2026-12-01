@@ -184,8 +184,8 @@ void test_native_actions() {
 	config.window.title = "Agentic exported action contracts";
 	config.window.width = 160;
 	config.window.height = 120;
-	config.vk.enableValidation = false;
-	config.vk.enableDebugUtils = false;
+	config.renderer.enableValidation = false;
+	config.renderer.enableDebugUtils = false;
 	config.errors.observer.mode = ErrorReportingMode::SinkOnly;
 	config.agentic_workflow.enabled = false;
 	auto application = ::FlowUi::test::requireValue(makeApplication(config));

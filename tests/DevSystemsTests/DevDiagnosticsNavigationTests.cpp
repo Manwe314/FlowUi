@@ -327,7 +327,7 @@ int main() {
 	config.dev.monitoring.memory.processMemory = false;
 	config.dev.monitoring.memoryReporting.retainLifetimeEvents = true;
 	config.dev.monitoring.memoryReporting.managerSampleEveryTicks = 1;
-	config.vk.enableValidation = true;
+	config.renderer.enableValidation = true;
 	auto app = ::FlowUi::test::requireValue(makeApplication(config));
 	DevInterfaceState interface_state;
 	interface_state.activeTab = static_cast<uint64_t>(DevInterfaceTab::Diagnostics);

@@ -416,7 +416,7 @@ void InputFieldManager::setConfig(const InputManagerConfig& config) {
 void InputFieldManager::setFontFrameView(
 	const manager_storage::FontFrameView& fontView,
 	float pointsToPixelsScale) {
-	state_->fontView = fontView;
+	state_->fontView = fontView.borrowed();
 	state_->pointsToPixelsScale = std::max(pointsToPixelsScale, 1.0e-6f);
 }
 

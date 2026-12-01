@@ -3,9 +3,10 @@
 #undef NDEBUG
 #endif
 #include "FlowUi/Public/App.hpp"
-#include "devSystems/devTooling/DevTooling.hpp"
+#include "FlowUi/Public/interop/vulkan/Viewport.hpp"
 #include "FlowUi/Public/managers/UiManager.hpp"
 #include "FlowUi/Public/managers/ViewPortManager.hpp"
+#include "devSystems/devTooling/DevTooling.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -82,11 +83,17 @@ void verify_natural_render_copy_and_retention() {
 	const auto created_window = app.createWindow(overrides);
 	assert(created_window);
 	const auto source_window = *created_window;
-	assert(::FlowUi::test::requireValue(app.viewPorts(source_window)).get().create(viewport_key));
-	auto* viewport = ::FlowUi::test::requireValue(::FlowUi::test::requireValue(app.viewPorts(source_window)).get().getViewPort(viewport_key));
+	assert(::FlowUi::test::requireValue(app.viewPorts(source_window))
+			   .get()
+			   .createNativeViewPort(ResourceKey{.name = viewport_key}, VulkanViewportCreateInfo{},
+									 [&](const ViewPortRenderContext&) noexcept -> Status {
+										 ++render_callbacks;
+										 return {};
+									 }));
+	auto* viewport = ::FlowUi::test::requireValue(
+		::FlowUi::test::requireValue(app.viewPorts(source_window)).get().getViewPort(viewport_key));
 	assert(viewport);
-	viewport->setClearColor(.9f, .1f, .1f, 1);
-	viewport->setRenderCallback([&](const ViewPortRenderContext&) { ++render_callbacks; });
+	assert(viewport->setClearColor(.9f, .1f, .1f, 1));
 	const auto registered = observation(app, source_window);
 	assert(registered.capture_supported && !registered.capture_texture);
 	assert(app.request_dev_viewport_capture(source_window, viewport_key));

@@ -10,7 +10,7 @@ namespace {
 void translatedPointerActivatesButton() {
 	FlowUi::AppConfig configuration{};
 	configuration.window = {.width = 320, .height = 200, .title = "FlowUi translator integration"};
-	configuration.vk.enableValidation = false;
+	configuration.renderer.enableValidation = false;
 	auto application = ::FlowUi::test::requireValue(FlowUi::makeApplication(configuration));
 	std::uint64_t activations = 0;
 	for (std::size_t tick = 0; tick < 14; ++tick) {

@@ -142,7 +142,7 @@ struct ErrorSink {
 
 	/**
 	 * Invoke the sink synchronously if installed; event and its borrowed views expire after this call.
-	 * @par Example
+	 * @par Error Event View
 	 * @code{.cpp}
 	 * std::uint64_t errorCount = 0;
 	 * const FlowUi::ErrorSink sink{

@@ -1,7 +1,7 @@
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_UiRenderer.hpp"
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/Vma.hpp"
 #include "HeadlessVulkanFixture.hpp"
 #include "TestHarness.hpp"
-#include "FlowUi/Private/renderer/Vk_UiRenderer.hpp"
-#include "FlowUi/Private/storageSystem/vulkan/Vma.hpp"
 
 #include <algorithm>
 #include <array>
@@ -109,10 +109,10 @@ struct Image {
 		if (image)
 			vmaDestroyImage(context.allocator, image, allocation);
 	}
-	void create(uint32_t size, VkImageUsageFlags usage) {
+	void create(uint32_t size, VkImageUsageFlags usage, VkFormat format = target_format) {
 		VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
 		info.imageType = VK_IMAGE_TYPE_2D;
-		info.format = target_format;
+		info.format = format;
 		info.extent = {size, size, 1};
 		info.mipLevels = 1;
 		info.arrayLayers = 1;
@@ -126,7 +126,7 @@ struct Image {
 		VkImageViewCreateInfo view_info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
 		view_info.image = image;
 		view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
-		view_info.format = target_format;
+		view_info.format = format;
 		view_info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 		FLOWUI_CHECK(vkCreateImageView(context.device, &view_info, nullptr, &view) == VK_SUCCESS);
 	}
@@ -134,9 +134,11 @@ struct Image {
 
 class QuadFixture {
 public:
-	QuadFixture(VulkanContext& context, const std::filesystem::path& shader_directory)
+	QuadFixture(VulkanContext& context, const std::filesystem::path& shader_directory,
+				VkFormat outputFormat = target_format)
 		: context_(context), instance_buffer_{context}, vertex_buffer_{context}, readback_{context},
-		  texture_upload_{context}, target_{context}, texture_{context} {
+		  texture_upload_{context}, target_{context}, texture_{context},
+		  outputFormat_(outputFormat) {
 		instance_buffer_.create(sizeof(UiInstance), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 		constexpr std::array<float, 16> vertices{0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 1, 1};
 		vertex_buffer_.create(sizeof(vertices), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
@@ -154,7 +156,8 @@ public:
 		texture_upload_.create(sizeof(texture_pixels), VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
 		texture_upload_.upload(texture_pixels.data(), sizeof(texture_pixels));
 		target_.create(target_size,
-					   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+					   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+					   outputFormat_);
 		texture_.create(4, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 		create_render_pass();
 		create_descriptors();
@@ -267,7 +270,7 @@ public:
 private:
 	void create_render_pass() {
 		VkAttachmentDescription attachment{};
-		attachment.format = target_format;
+		attachment.format = outputFormat_;
 		attachment.samples = VK_SAMPLE_COUNT_1_BIT;
 		attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
 		attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -529,6 +532,7 @@ private:
 	VkImageView font_array_view_{};
 	VkCommandPool command_pool_{};
 	VkCommandBuffer command_buffer_{};
+	VkFormat outputFormat_ = target_format;
 };
 
 [[nodiscard]] UiInstance rectangle() noexcept {
@@ -578,15 +582,77 @@ void check_outer_feather(QuadFixture& fixture, bool textured, bool border, bool 
 		check_alpha(pixels, 8, 8, 0);
 }
 
+[[nodiscard]] float linearComponent(uint8_t component) noexcept {
+	const float encoded = static_cast<float>(component) / 255.0f;
+	return encoded <= 0.04045f ? encoded / 12.92f : std::pow((encoded + 0.055f) / 1.055f, 2.4f);
+}
+
+[[nodiscard]] int encodedComponent(float component) noexcept {
+	const float encoded = component <= 0.0031308f
+							  ? component * 12.92f
+							  : 1.055f * std::pow(component, 1.0f / 2.4f) - 0.055f;
+	return static_cast<int>(std::lround(encoded * 255.0f));
+}
+
+void check_authored_color_precision(QuadFixture& fixture) {
+	for (const uint8_t component : std::array<uint8_t, 4>{8, 32, 128, 240}) {
+		for (const uint8_t opacity : std::array<uint8_t, 3>{0, 128, 255}) {
+			UiInstance instance = rectangle();
+			instance.colorRGBA = uint32_t(component) * 0x00010101u | (uint32_t(opacity) << 24u);
+			const auto pixels = fixture.render(instance);
+			const auto& pixel = pixels[15 * target_size + 15];
+			const int expected =
+				encodedComponent(linearComponent(component) * float(opacity) / 255.0f);
+			for (size_t channel = 0; channel < 3; ++channel)
+				FLOWUI_CHECK(std::abs(int(pixel[channel]) - expected) <= 1);
+			FLOWUI_CHECK(pixel[3] == opacity);
+			if (component == 8 && opacity == 128)
+				FLOWUI_CHECK(pixel[0] > 0);
+		}
+	}
+}
+
+void check_premultiplied_glyph_color(QuadFixture& fixture) {
+	constexpr VkRect2D fullScissor{{0, 0}, {target_size, target_size}};
+	UiInstance glyph = rectangle();
+	glyph.r0 = 4;
+	const Pixel reference =
+		fixture.render(glyph, false, fullScissor, {}, true)[15 * target_size + 15];
+	glyph.colorRGBA = 0x80808080u;
+	const Pixel tinted = fixture.render(glyph, false, fullScissor, {}, true)[15 * target_size + 15];
+	const float multiplier = linearComponent(128) * (128.0f / 255.0f);
+	for (size_t channel = 0; channel < 3; ++channel)
+		FLOWUI_CHECK(std::abs(int(tinted[channel]) - int(std::lround(reference[3] * multiplier))) <=
+					 1);
+	FLOWUI_CHECK(std::abs(int(tinted[3]) - int(std::lround(reference[3] * (128.0f / 255.0f)))) <=
+				 1);
+}
+
+void check_premultiplied_tint(QuadFixture& fixture) {
+	UiInstance instance = rectangle();
+	const Pixel untinted = fixture.render(instance, true)[15 * target_size + 15];
+	instance.solidMode = 1;
+	instance.colorRGBA = 0x80808080u;
+	const Pixel tinted = fixture.render(instance, true)[15 * target_size + 15];
+	const float multiplier = linearComponent(128) * (128.0f / 255.0f);
+	for (size_t channel = 0; channel < 3; ++channel)
+		FLOWUI_CHECK(
+			std::abs(int(tinted[channel]) - int(std::lround(untinted[channel] * multiplier))) <= 1);
+	FLOWUI_CHECK(tinted[3] == 128);
+}
+
 void check_texture_mapping(QuadFixture& fixture, bool flipped,
-	const FlowUi::PrimitiveAntialiasingConfig& antialiasing = {}) {
+						   const FlowUi::PrimitiveAntialiasingConfig& antialiasing = {}) {
 	UiInstance instance = rectangle();
 	instance.w = instance.h = 12;
 	if (flipped) {
 		instance.uv0x = instance.uv0y = 1;
 		instance.uv1x = instance.uv1y = 0;
 	}
-	const auto pixels = fixture.render(instance, true, {{0, 0}, {target_size, target_size}}, antialiasing);
+	constexpr VkRect2D fullScissor{{0, 0}, {target_size, target_size}};
+	const auto solidPixels = fixture.render(instance, false, fullScissor, antialiasing);
+	const std::vector<Pixel> coverageReference(solidPixels.begin(), solidPixels.end());
+	const auto pixels = fixture.render(instance, true, fullScissor, antialiasing);
 	for (uint32_t row = 10; row <= 18; row += 4) {
 		for (uint32_t column = 10; column <= 18; column += 4) {
 			float horizontal = (static_cast<float>(column) + 0.5f - instance.x) / instance.w;
@@ -595,10 +661,14 @@ void check_texture_mapping(QuadFixture& fixture, bool flipped,
 				horizontal = 1 - horizontal;
 				vertical = 1 - vertical;
 			}
-			const int expected_red =
-				static_cast<int>(std::lround(std::clamp(horizontal * 4 - 0.5f, 0.0f, 3.0f) * 85));
-			const int expected_green =
-				static_cast<int>(std::lround(std::clamp(vertical * 4 - 0.5f, 0.0f, 3.0f) * 85));
+			// The opaque source's filtered color is attenuated by independently rendered coverage.
+			const uint8_t coverageAlpha = coverageReference[row * target_size + column][3];
+			const float coverage = static_cast<float>(coverageAlpha) / 255.0f;
+			FLOWUI_CHECK(pixels[row * target_size + column][3] == coverageAlpha);
+			const int expected_red = static_cast<int>(
+				std::lround(std::clamp(horizontal * 4 - 0.5f, 0.0f, 3.0f) * 85 * coverage));
+			const int expected_green = static_cast<int>(
+				std::lround(std::clamp(vertical * 4 - 0.5f, 0.0f, 3.0f) * 85 * coverage));
 			FLOWUI_CHECK(std::abs(static_cast<int>(pixels[row * target_size + column][0]) -
 								  expected_red) <= 1);
 			FLOWUI_CHECK(std::abs(static_cast<int>(pixels[row * target_size + column][1]) -
@@ -615,10 +685,10 @@ void check_cropped_texture(QuadFixture& fixture) {
 	const auto pixels = fixture.render(instance, true);
 	check_alpha(pixels, 8, 10, 64);
 	check_alpha(pixels, 13, 10, 64);
-	FLOWUI_CHECK(pixels[10 * target_size + 8][0] == 85);
-	FLOWUI_CHECK(pixels[10 * target_size + 13][0] == 170);
-	FLOWUI_CHECK(pixels[8 * target_size + 10][1] == 85);
-	FLOWUI_CHECK(pixels[13 * target_size + 10][1] == 170);
+	FLOWUI_CHECK(std::abs(int(pixels[10 * target_size + 8][0]) - 21) <= 1);
+	FLOWUI_CHECK(std::abs(int(pixels[10 * target_size + 13][0]) - 43) <= 1);
+	FLOWUI_CHECK(std::abs(int(pixels[8 * target_size + 10][1]) - 21) <= 1);
+	FLOWUI_CHECK(std::abs(int(pixels[13 * target_size + 10][1]) - 43) <= 1);
 }
 
 void check_configurable_coverage(QuadFixture& fixture, bool textured) {
@@ -775,6 +845,15 @@ int main(int argument_count, char** arguments) {
 			argument_count > 1 ? arguments[1] : FLOWUI_ANTIALIASING_SHADER_DIRECTORY;
 		QuadFixture fixture(shader_device.context, shader_directory);
 		FlowUi::test::Runner runner;
+		runner.run("authored sRGB colors retain dark and translucent precision", [&] {
+			QuadFixture srgbFixture(shader_device.context, shader_directory,
+									VK_FORMAT_R8G8B8A8_SRGB);
+			check_authored_color_precision(srgbFixture);
+		});
+		runner.run("image tint uses linear RGB and premultiplied opacity",
+				   [&] { check_premultiplied_tint(fixture); });
+		runner.run("glyph color and opacity follow premultiplied coverage",
+				   [&] { check_premultiplied_glyph_color(fixture); });
 		runner.run("solid outer feather on all four edges",
 				   [&] { check_outer_feather(fixture, false, false, false); });
 		runner.run("border outer feather and hollow interior",

@@ -55,6 +55,29 @@ void fact(DevCatalogueAsset& asset, std::string label, std::string value) {
 std::string dimensions(uint32_t width, uint32_t height) {
 	return std::to_string(width) + " x " + std::to_string(height);
 }
+[[nodiscard]] std::string_view
+pixelFormatName(::FlowUi::detail::storage::PixelFormat format) noexcept {
+	using ::FlowUi::detail::storage::PixelFormat;
+	switch (format) {
+	case PixelFormat::Undefined:
+		return "Unavailable";
+	case PixelFormat::R8Unorm:
+		return "R8 UNORM";
+	case PixelFormat::Rgba8Unorm:
+		return "RGBA8 UNORM";
+	case PixelFormat::Rgba8Srgb:
+		return "RGBA8 sRGB";
+	case PixelFormat::Bgra8Unorm:
+		return "BGRA8 UNORM";
+	case PixelFormat::Bgra8Srgb:
+		return "BGRA8 sRGB";
+	case PixelFormat::Rgba16Float:
+		return "RGBA16 float";
+	case PixelFormat::D32Float:
+		return "D32 float";
+	}
+	return "Unknown";
+}
 [[nodiscard]] std::string display_type_name(std::string_view name) {
 	if (const auto marker = name.find("T = "); marker != std::string_view::npos) {
 		name.remove_prefix(marker + 4);
@@ -245,7 +268,7 @@ void collect(App& app, DevInterfaceState& interface_state) {
 		asset.status = resource_status(entry.status);
 		asset.generation = entry.textureHandle.packed();
 		fact(asset, "Intrinsic texels", dimensions(entry.width, entry.height));
-		fact(asset, "Uploaded Vulkan format", std::to_string(entry.formatVulkan));
+		fact(asset, "Uploaded pixel format", std::string(pixelFormatName(entry.format)));
 		fact(asset, "Reported GPU allocation bytes", std::to_string(entry.gpuMemoryBytes));
 		fact(asset, "Texture generation", std::to_string(entry.textureHandle.packed()));
 		fact(asset, "Representation", "Decoded RGBA8 sRGB");
@@ -347,7 +370,7 @@ void collect(App& app, DevInterfaceState& interface_state) {
 		fact(asset, "Window", std::to_string(window));
 		fact(asset, "Observed extent", dimensions(entry.width, entry.height));
 		fact(asset, "Resource generation", std::to_string(entry.generation));
-		fact(asset, "Vulkan format", std::to_string(entry.format));
+		fact(asset, "Pixel format", std::string(pixelFormatName(entry.format)));
 		fact(asset, "Render callback", entry.has_callback ? "Present" : "Absent");
 		fact(asset, "Clear each render", entry.clear_every_frame ? "Yes" : "No");
 		if (entry.capture_texture) {

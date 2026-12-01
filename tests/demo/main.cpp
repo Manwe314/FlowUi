@@ -1659,6 +1659,10 @@ int main(int argument_count, char** arguments) {
 			std::cerr << "Unsupported demo option: " << argument << '\n';
 			return 2;
 		}
+#if FLOW_UI_AGENTIC_WORKFLOW
+		if (config.agentic_workflow.input_control_enabled)
+			config.renderer.presentMode = PresentMode::Immediate;
+#endif
 		App app = ::FlowUi::test::requireValue(makeApplication(config));
 #if FLOW_UI_DEV_MODE
 		devSystems::tooling::register_element_catalogue(
@@ -1693,7 +1697,13 @@ int main(int argument_count, char** arguments) {
 				.setParameters(parameters)
 				.draw();
 			requireStatus(app.endFrame());
+#if FLOW_UI_AGENTIC_WORKFLOW && !FLOW_UI_DEV_CAPTURE_CLAY
+			interaction_harness.mainClayContext = Clay_GetCurrentContext();
+#endif
 			requireStatus(app.drawFrame());
+#if FLOW_UI_AGENTIC_WORKFLOW && FLOW_UI_DEV_MODE && !FLOW_UI_DEV_CAPTURE_CLAY
+			requireStatus(observe_demo_agentic_verification_window(app, verification_harness));
+#endif
 #if FLOW_UI_AGENTIC_WORKFLOW
 			requireStatus(publish_demo_agentic_targets(app, agentic_harness, interaction_harness,
 													   config.ui.uiScale));

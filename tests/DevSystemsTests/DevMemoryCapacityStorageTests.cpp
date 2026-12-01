@@ -11,7 +11,8 @@
 using namespace FlowUi;
 namespace storage = FlowUi::detail::storage;
 namespace {
-[[nodiscard]] std::pair<size_t, size_t> run_string_workload(VulkanContext& vulkan, uint64_t hint) {
+[[nodiscard]] std::pair<size_t, size_t>
+run_string_workload(FlowUi::test::HeadlessVulkanFixture& vulkan, uint64_t hint) {
 	MemoryCapacityProfile profile;
 	profile.settings = {
 		{makeMemoryCapacityTargetId("flowui.tuning.storage.strings_entries"), hint},
@@ -20,7 +21,8 @@ namespace {
 	assert(resolved);
 	storage::StorageConfig config;
 	assert(storage::applyMemoryCapacityProfile(config, *resolved) >= 2);
-	storage::FlowStorageSystem system(vulkan);
+	storage::FlowStorageSystem system(vulkan.resourceOps());
+	vulkan.configureStorage(system);
 	system.initialize(config);
 	storage::StorageMemorySnapshot snapshot;
 	const auto capacities = [&] {
@@ -58,8 +60,8 @@ namespace {
 int main() {
 	try {
 		FlowUi::test::HeadlessVulkanFixture fixture;
-		const auto baseline = run_string_workload(fixture.context(), 0);
-		const auto reserved = run_string_workload(fixture.context(), 128);
+		const auto baseline = run_string_workload(fixture, 0);
+		const auto reserved = run_string_workload(fixture, 128);
 		assert(baseline.first > 0 && baseline.second > 0);
 		assert(reserved.first == 0 && reserved.second == 0);
 		std::cout << "Real storage string workload: vector growth " << baseline.first << " -> "

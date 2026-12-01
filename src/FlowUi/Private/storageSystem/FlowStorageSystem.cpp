@@ -1,8 +1,9 @@
 #include "FlowUi/Private/storageSystem/FlowStorageSystem.hpp"
+#include "FlowUi/Private/ApiBoundary.hpp"
 #include "FlowUi/Private/storageSystem/StorageCalculations.hpp"
 #include "FlowUi/Private/storageSystem/capacity/InitialMemoryCapacity.hpp"
 #include "FlowUi/Private/storageSystem/capacity/MemoryDemandPeaks.hpp"
-#include "FlowUi/Private/storageSystem/vulkan/StorageFormatConversions.hpp"
+#include "FlowUi/Public/configurationStructs/RendererConfig.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -15,6 +16,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -22,14 +24,21 @@
 #include <utility>
 #include <vector>
 
-#include <vulkan/vulkan.h>
-
-#include "FlowUi/Private/renderer/vulkan/Vk_Context.hpp"
-#include "FlowUi/Private/storageSystem/vulkan/Vma.hpp"
+#include "FlowUi/Private/renderer/RendererResourceOpsSelection.hpp"
 #include "FlowUi/Private/storageSystem/AlignedRecord.hpp"
 
 namespace FlowUi::detail::storage {
 namespace {
+
+[[nodiscard]] uint64_t acquireStorageDomainIdentity() noexcept {
+	static std::atomic<uint64_t> nextIdentity{1};
+	const uint64_t identity = nextIdentity.fetch_add(1, std::memory_order_relaxed);
+	if (identity == 0 || identity == std::numeric_limits<uint64_t>::max()) {
+		::FlowUi::detail::terminateForFatalError(
+			makeError(ErrorCode::IdentitySpaceExhausted, ErrorSite::StorageInitialize));
+	}
+	return identity;
+}
 
 [[noreturn]] void storageError(
 	ErrorCode code,
@@ -39,19 +48,6 @@ namespace {
 		::FlowUi::detail::terminateForFatalError(error);
 	}
 	throw FlowUiException(error);
-}
-
-void checkVk(VkResult result, ErrorSite site) {
-	if (result != VK_SUCCESS) {
-		ErrorCode code = result == VK_ERROR_DEVICE_LOST
-			? ErrorCode::VulkanDeviceLost : ErrorCode::VulkanNativeCallFailed;
-		if (result == VK_ERROR_OUT_OF_HOST_MEMORY || result == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
-			code = ErrorCode::AllocationFailed;
-		}
-		throw FlowUiException(makeError(
-			code, site, 0u, 0u,
-			static_cast<std::uint32_t>(result)));
-	}
 }
 
 uint64_t nextCapacity(uint64_t current, uint64_t required, float factor) {
@@ -67,39 +63,6 @@ uint64_t nextCapacity(uint64_t current, uint64_t required, float factor) {
 		capacity = grown;
 	}
 	return capacity;
-}
-
-[[nodiscard]] constexpr VmaMemoryUsage toVmaMemoryUsage(MemoryPreference preference) noexcept {
-	switch (preference) {
-	case MemoryPreference::DeviceLocal: return VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-	case MemoryPreference::HostVisible: return VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
-	case MemoryPreference::HostCached: return VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
-	default: return VMA_MEMORY_USAGE_AUTO;
-	}
-}
-
-static_assert(toVmaMemoryUsage(MemoryPreference::Automatic) == VMA_MEMORY_USAGE_AUTO);
-static_assert(toVmaMemoryUsage(MemoryPreference::DeviceLocal) ==
-			  VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE);
-static_assert(toVmaMemoryUsage(MemoryPreference::HostVisible) == VMA_MEMORY_USAGE_AUTO_PREFER_HOST);
-static_assert(toVmaMemoryUsage(MemoryPreference::HostCached) == VMA_MEMORY_USAGE_AUTO_PREFER_HOST);
-
-template <typename Pointer>
-uint64_t nativeHandle(Pointer pointer) noexcept {
-	if constexpr (std::is_pointer_v<Pointer>) {
-		return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(pointer));
-	} else {
-		return static_cast<uint64_t>(pointer);
-	}
-}
-
-template <typename HandleType>
-HandleType fromNativeHandle(uint64_t value) noexcept {
-	if constexpr (std::is_pointer_v<HandleType>) {
-		return reinterpret_cast<HandleType>(static_cast<uintptr_t>(value));
-	} else {
-		return static_cast<HandleType>(value);
-	}
 }
 
 struct StringViewHash {
@@ -766,6 +729,23 @@ struct UsedResource {
 
 } // namespace
 
+/** Stable pooled authority; immutable identity fields are published before its affine owner
+ * escapes. */
+enum class SubmissionAdmissionDisposition : uint8_t { Available, Reserved, Accepted, Quarantined };
+struct SubmissionAdmissionState {
+	SubmissionToken token{};
+	const void* registryOwner = nullptr;
+	const void* payloadIdentity = nullptr;
+	uint64_t leaseId = 0;
+#if FLOW_UI_DEV_MODE
+	std::shared_ptr<ReadLeaseState> validation{};
+#endif
+	std::atomic<SubmissionAdmissionDisposition> disposition{
+		SubmissionAdmissionDisposition::Available};
+};
+static_assert(std::atomic<SubmissionAdmissionDisposition>::is_always_lock_free);
+static_assert(std::atomic_bool::is_always_lock_free);
+
 struct FlowStorageSystem::Impl {
 	struct DiagnosticKey {
 		ResourceKey resource{};
@@ -779,7 +759,20 @@ struct FlowStorageSystem::Impl {
 				 (ResourceKeyHash{}(key.resource) << 6u) + (ResourceKeyHash{}(key.resource) >> 2u));
 		}
 	};
-	explicit Impl(VulkanContext& context) : vk(context) {}
+	/** Ordinary registry acquisition joins already-accepted work; native commit never acquires it.
+	 */
+	class RegistryMutex {
+	public:
+		explicit RegistryMutex(Impl& owner) noexcept : owner_(owner) {}
+		void lock();
+		[[nodiscard]] bool try_lock();
+		void unlock() noexcept;
+
+	private:
+		std::recursive_mutex native_{};
+		Impl& owner_;
+	};
+	explicit Impl(renderer::ActiveResourceOps& operations) : resourceOps(operations) {}
 
 	struct BlobRecord {
 #if FLOW_UI_DEV_MODE
@@ -793,58 +786,80 @@ struct FlowStorageSystem::Impl {
 	};
 
 	struct BufferRecord {
-		uint32_t generation = 0;
-		ResourceState state = ResourceState::Invalid;
-		VkBuffer buffer = VK_NULL_HANDLE;
-		VmaAllocation allocation = nullptr;
-		void* mapped = nullptr;
-		VkMemoryPropertyFlags memoryProperties = 0;
+		renderer::ActiveGraphicsTypes::BufferPayload native{};
+		BufferDesc desc{};
 		uint64_t size = 0;
 		uint64_t allocationBytes = 0;
+		SubmissionSerial lastUse = 0;
+		uint32_t generation = 0;
 		uint32_t memoryTypeIndex = InvalidIndex;
 		uint32_t referenceCount = 0;
-		SubmissionSerial lastUse = 0;
-		BufferDesc desc{};
+		uint32_t unacceptedTransferCount = 0;
+		uint32_t pendingTransferCount = 0;
+		ResourceState state = ResourceState::Invalid;
 	};
 
 	struct ImageRecord {
-		uint32_t generation = 0;
-		ResourceState state = ResourceState::Invalid;
-		VkImage image = VK_NULL_HANDLE;
-		VmaAllocation allocation = nullptr;
-		VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+		renderer::ActiveGraphicsTypes::ImagePayload native{};
+		ImageDesc desc{};
 		uint64_t requestedBytes = 0;
 		uint64_t byteSize = 0;
+		SubmissionSerial lastUse = 0;
+		uint32_t generation = 0;
 		uint32_t memoryTypeIndex = InvalidIndex;
 		uint32_t referenceCount = 0;
-		SubmissionSerial lastUse = 0;
-		ImageDesc desc{};
+		uint32_t unacceptedTransferCount = 0;
+		uint32_t pendingTransferCount = 0;
+		uint32_t readbackPinCount = 0;
+		uint32_t snapshotPinCount = 0;
+		ResourceState state = ResourceState::Invalid;
 	};
 
 	struct ImageViewRecord {
-		VkImageView view = VK_NULL_HANDLE;
-		SubmissionSerial lastUse = 0;
 		ImageViewDesc desc{};
+		renderer::ActiveGraphicsTypes::ImageViewPayload native{};
+		SubmissionSerial lastUse = 0;
 		ImageHandle image{};
 		uint32_t generation = 0;
-		ResourceState state = ResourceState::Invalid;
 		uint32_t referenceCount = 0;
+		ResourceState state = ResourceState::Invalid;
 	};
 
 	struct SamplerRecord {
-		VkSampler sampler = VK_NULL_HANDLE;
-		SubmissionSerial lastUse = 0;
 		SamplerDesc desc{};
 		SamplerKey key{};
+		renderer::ActiveGraphicsTypes::SamplerPayload native{};
+		SubmissionSerial lastUse = 0;
 		uint32_t generation = 0;
-		ResourceState state = ResourceState::Invalid;
 		uint32_t referenceCount = 0;
+		ResourceState state = ResourceState::Invalid;
 	};
+
+	struct NativeGroupRecord {
+		MemoryBlock memory{};
+		std::vector<ResourceUse> dependencies;
+		NativeGroupAllocationFacts nativeAllocation{};
+		NativeGroupMetadataFacts metadata{};
+		const void* typeIdentity = nullptr;
+		void (*destroy)(void*) noexcept = nullptr;
+		WindowId window = InvalidWindowId;
+		SubmissionSerial lastUse = 0;
+		uint32_t generation = 0;
+		uint32_t referenceCount = 0;
+		ResourceState state = ResourceState::Invalid;
+		uint64_t adoptionOrdinal = 0;
+		bool bindingDestinationRegistered = false;
+		bool retirementReserved = false;
+	};
+	std::vector<NativeGroupRecord> nativeGroups = std::vector<NativeGroupRecord>(1);
+	std::vector<uint32_t> freeNativeGroups;
 
 	struct TextureColdRecord {
 		ResourceKey key{};
 		SubmissionSerial lastUse = 0;
 		TextureViewDesc desc{};
+		TextureHandle sourcePublication{};
+		ImageHandle snapshotImage{};
 		uint32_t referenceCount = 0;
 		bool published = false;
 	};
@@ -871,37 +886,20 @@ struct FlowStorageSystem::Impl {
 		PersistentRecordDestroy destroy = nullptr;
 	};
 
-	struct RendererLayoutRecord {
-#if FLOW_UI_DEV_MODE
-#endif
-		NativeRendererLayout native{};
-		SubmissionSerial lastUse = 0;
-		StringId debugName = 0;
-		RendererLayoutKey key{};
-		uint32_t generation = 0;
-		ResourceState state = ResourceState::Invalid;
-		uint32_t referenceCount = 0;
+	struct BindingDependencies {
+		ImageViewHandle imageView{};
+		SamplerHandle sampler{};
+		[[nodiscard]] constexpr bool
+		operator==(const BindingDependencies&) const noexcept = default;
 	};
 
-	struct RendererPipelineBundleRecord {
-#if FLOW_UI_DEV_MODE
-#endif
-		RendererPipelineKey key{};
-		NativeRendererPipelineBundle native{};
-		SubmissionSerial lastUse = 0;
-		StringId debugName = 0;
+	struct RendererBindingRecord {
 		uint32_t generation = 0;
 		ResourceState state = ResourceState::Invalid;
-		uint32_t referenceCount = 0;
-	};
-
-	struct WindowDescriptorBundleRecord {
-		uint32_t generation = 0;
-		ResourceState state = ResourceState::Invalid;
-		WindowDescriptorBundleDesc desc{};
-		uint64_t nativePool = 0;
-		std::vector<uint64_t> globalsSets;
-		std::vector<uint64_t> textureSets;
+		RendererBindingDesc desc{};
+		// Native descriptor arrays keep their applied children alive independently of
+		// logical texture publication and of which indices a later packet samples.
+		std::vector<BindingDependencies> bindingDependencies;
 		uint32_t referenceCount = 0;
 		SubmissionSerial lastUse = 0;
 	};
@@ -932,6 +930,16 @@ struct FlowStorageSystem::Impl {
 		uint32_t generation = 0;
 	};
 
+	struct BindingPlanState {
+		std::vector<uint32_t> appliedBindingRevisions;
+		std::vector<uint32_t> preparedBindingBatches;
+		std::vector<BindingDependencies> preparedBindingDependencies;
+		RendererBindingHandle bundle{};
+		RendererBindingHandle preparedBindingDestination{};
+		size_t bindingRetirementCapacity = 0;
+		uint64_t bindingPlanId = 0;
+		uint32_t currentBindingBatch = 0;
+	};
 	struct FrameState {
 		::FlowUi::detail::MemoryDemandPeaks capacity_demand{};
 #if FLOW_UI_DEV_MODE
@@ -946,12 +954,9 @@ struct FlowStorageSystem::Impl {
 		std::vector<UseEpochMarker> usedImageViewEpochs;
 		std::vector<UseEpochMarker> usedSamplerEpochs;
 		std::vector<UseEpochMarker> usedTextureEpochs;
-		std::vector<UseEpochMarker> usedRendererLayoutEpochs;
-		std::vector<UseEpochMarker> usedRendererPipelineEpochs;
-		std::vector<UseEpochMarker> usedDescriptorBundleEpochs;
-		std::vector<uint32_t> appliedBindingRevisions;
-		std::vector<uint32_t> preparedBindingBatches;
+		std::vector<UseEpochMarker> usedBindingDestinationEpochs;
 		std::vector<PendingBufferWrite> pendingBufferWrites;
+		std::vector<BindingPlanState> bindingPlans;
 #if FLOW_UI_DEV_MODE
 		std::shared_ptr<ReadLeaseState> leaseValidation{};
 		std::shared_ptr<ArenaLeaseState> arenaValidation{};
@@ -960,8 +965,8 @@ struct FlowStorageSystem::Impl {
 		uint64_t frameNumber = 0;
 		uint64_t leaseId = 0;
 		SubmissionSerial inFlightSerial = 0;
+		SubmissionSerial reservedSerial = 0;
 		size_t activeBufferCommits = 0;
-		uint32_t currentBindingBatch = 0;
 		bool active = false;
 		bool sealed = false;
 	};
@@ -978,7 +983,7 @@ struct FlowStorageSystem::Impl {
 		uint32_t liveBindings = 0;
 		uint32_t retiredBindings = 0;
 #endif
-		WindowDescriptorBundleHandle activeDescriptorBundle{};
+		RendererBindingHandle activeBindingDestination{};
 		bool closing = false;
 		SubmissionSerial retireAfter = 0;
 		uint64_t managerRevision = 1;
@@ -995,19 +1000,63 @@ struct FlowStorageSystem::Impl {
 	StorageConfig config{};
 	::FlowUi::detail::MemoryDemandPeaks capacity_demand{};
 	std::deque<UploadRecord> uploads;
+	struct QuarantinedUpload {
+		renderer::ActiveGraphicsTypes::TransferPayload transfer;
+		UploadRecord upload;
+		renderer::ActiveGraphicsTypes::AllocationFacts allocation{};
+	};
+	struct TransferAllocationRecord {
+		UploadTicket ticket{};
+		renderer::ActiveGraphicsTypes::AllocationFacts allocation{};
+	};
+	struct PendingTransferJob {
+		renderer::ActiveGraphicsTypes::TransferPayload payload;
+		UploadRecord upload;
+		renderer::ActiveGraphicsTypes::AllocationFacts allocation{};
+		SubmissionToken submission{};
+	};
+	std::vector<std::unique_ptr<PendingTransferJob>> pendingTransferJobs;
+	struct IndependentJob {
+		std::vector<UsedResource> uses;
+		SubmissionToken submission{};
+	};
+	std::vector<std::unique_ptr<IndependentJob>> independentJobs;
+	std::vector<TextureHandle> readbackPins;
+	std::optional<TransferAllocationRecord> activeTransfer;
+	std::vector<QuarantinedUpload> quarantinedUploads;
+	renderer::TransferExecutor transferExecutor{};
+	bool uploadFlushActive = false;
 	std::condition_variable_any bufferCommitCondition;
 	std::unordered_map<std::string_view, StringId, StringViewHash, StringViewEqual> stringIds;
 	std::unordered_set<DiagnosticKey, DiagnosticKeyHash> diagnosticMarks;
 	std::unordered_map<ResourceKey, ManagerRecordHandle, ResourceKeyHash> managerRecordByKey;
 	std::unordered_map<SamplerKey, SamplerHandle, SamplerKeyHash> samplerByKey;
 	std::unordered_map<ResourceKey, TextureHandle, ResourceKeyHash> textureByKey;
-	std::unordered_map<RendererLayoutKey, RendererLayoutHandle, RendererLayoutKeyHash> rendererLayoutByKey;
-	std::unordered_map<RendererPipelineKey, RendererPipelineBundleHandle, RendererPipelineKeyHash> rendererPipelineByKey;
 
 	std::unordered_map<WindowId, std::unique_ptr<WindowState>> windows;
 	std::unordered_set<WindowId> registeredWindowIds;
 	std::unordered_map<UploadId, ResourceState> uploadStates;
-	std::unordered_set<SubmissionSerial> completedOutOfOrder;
+	enum class SubmissionState : uint8_t {
+		Reserved,
+		Accepted,
+		Completed,
+		ResolvedNoWork,
+		Quarantined
+	};
+	struct SubmissionRecord {
+		SubmissionToken token{};
+		uint64_t leaseId = 0;
+		size_t retirementCapacity = 0;
+		SubmissionAdmissionState* admission = nullptr;
+		SubmissionState state = SubmissionState::Reserved;
+	};
+	std::vector<SubmissionRecord> submissions;
+	std::vector<std::unique_ptr<SubmissionAdmissionState>> admissionCells;
+	std::vector<SubmissionAdmissionState*> freeAdmissionCells;
+	std::atomic_bool admissionRegistryOpen{false};
+	std::atomic_bool acceptancePending{false};
+	std::atomic_bool admissionProtocolFailed{false};
+	bool joiningAcceptedAdmissions = false;
 #if FLOW_UI_DEV_MODE
 	template <typename T>
 	[[nodiscard]] static uint64_t vectorCapacityBytes(const std::vector<T>& values) noexcept {
@@ -1048,12 +1097,17 @@ struct FlowStorageSystem::Impl {
 		FLOWUI_STORAGE_ADD_VECTOR_CAPACITY(textureHot);
 		FLOWUI_STORAGE_ADD_VECTOR_CAPACITY(textureCold);
 		FLOWUI_STORAGE_ADD_VECTOR_CAPACITY(freeTextures);
-		FLOWUI_STORAGE_ADD_VECTOR_CAPACITY(rendererLayouts);
-		FLOWUI_STORAGE_ADD_VECTOR_CAPACITY(freeRendererLayouts);
-		FLOWUI_STORAGE_ADD_VECTOR_CAPACITY(rendererPipelineBundles);
-		FLOWUI_STORAGE_ADD_VECTOR_CAPACITY(freeRendererPipelineBundles);
-		FLOWUI_STORAGE_ADD_VECTOR_CAPACITY(windowDescriptorBundles);
-		FLOWUI_STORAGE_ADD_VECTOR_CAPACITY(freeWindowDescriptorBundles);
+		FLOWUI_STORAGE_ADD_VECTOR_CAPACITY(rendererBindings);
+		FLOWUI_STORAGE_ADD_VECTOR_CAPACITY(freeRendererBindings);
+		FLOWUI_STORAGE_ADD_VECTOR_CAPACITY(nativeGroups);
+		FLOWUI_STORAGE_ADD_VECTOR_CAPACITY(freeNativeGroups);
+		FLOWUI_STORAGE_ADD_VECTOR_CAPACITY(quarantinedUploads);
+		FLOWUI_STORAGE_ADD_VECTOR_CAPACITY(pendingTransferJobs);
+		FLOWUI_STORAGE_ADD_VECTOR_CAPACITY(independentJobs);
+		FLOWUI_STORAGE_ADD_VECTOR_CAPACITY(readbackPins);
+		for (const auto& job : independentJobs)
+			bytes += sizeof(IndependentJob) + vectorCapacityBytes(job->uses);
+		bytes += pendingTransferJobs.size() * sizeof(PendingTransferJob);
 		FLOWUI_STORAGE_ADD_VECTOR_CAPACITY(retirements);
 #undef FLOWUI_STORAGE_ADD_VECTOR_CAPACITY
 		bytes += static_cast<uint64_t>(uploads.size()) * sizeof(UploadRecord);
@@ -1062,12 +1116,12 @@ struct FlowStorageSystem::Impl {
 		bytes += unorderedEstimatedBytes(managerRecordByKey);
 		bytes += unorderedEstimatedBytes(samplerByKey);
 		bytes += unorderedEstimatedBytes(textureByKey);
-		bytes += unorderedEstimatedBytes(rendererLayoutByKey);
-		bytes += unorderedEstimatedBytes(rendererPipelineByKey);
 		bytes += unorderedEstimatedBytes(windows);
 		bytes += unorderedEstimatedBytes(registeredWindowIds);
 		bytes += unorderedEstimatedBytes(uploadStates);
-		bytes += unorderedEstimatedBytes(completedOutOfOrder);
+		bytes += vectorCapacityBytes(submissions) + vectorCapacityBytes(admissionCells) +
+				 vectorCapacityBytes(freeAdmissionCells) +
+				 admissionCells.size() * sizeof(SubmissionAdmissionState);
 		for (const auto& [_, window] : windows) {
 			bytes += sizeof(WindowState);
 			bytes += vectorCapacityBytes(window->frames);
@@ -1082,17 +1136,21 @@ struct FlowStorageSystem::Impl {
 				bytes += vectorCapacityBytes(frame->usedImageViewEpochs);
 				bytes += vectorCapacityBytes(frame->usedSamplerEpochs);
 				bytes += vectorCapacityBytes(frame->usedTextureEpochs);
-				bytes += vectorCapacityBytes(frame->usedRendererLayoutEpochs);
-				bytes += vectorCapacityBytes(frame->usedRendererPipelineEpochs);
-				bytes += vectorCapacityBytes(frame->usedDescriptorBundleEpochs);
-				bytes += vectorCapacityBytes(frame->appliedBindingRevisions);
-				bytes += vectorCapacityBytes(frame->preparedBindingBatches);
+				bytes += vectorCapacityBytes(frame->usedBindingDestinationEpochs);
+
 				bytes += vectorCapacityBytes(frame->pendingBufferWrites);
+				bytes += vectorCapacityBytes(frame->bindingPlans);
+				for (const auto& plan : frame->bindingPlans) {
+					bytes += vectorCapacityBytes(plan.appliedBindingRevisions);
+					bytes += vectorCapacityBytes(plan.preparedBindingBatches);
+					bytes += vectorCapacityBytes(plan.preparedBindingDependencies);
+				}
 			}
 		}
-		for (const WindowDescriptorBundleRecord& bundle : windowDescriptorBundles) {
-			bytes += vectorCapacityBytes(bundle.globalsSets);
-			bytes += vectorCapacityBytes(bundle.textureSets);
+		for (const auto& group : nativeGroups)
+			bytes += vectorCapacityBytes(group.dependencies) + group.metadata.capacityBytes;
+		for (const RendererBindingRecord& bundle : rendererBindings) {
+			bytes += vectorCapacityBytes(bundle.bindingDependencies);
 		}
 		return bytes;
 	}
@@ -1112,9 +1170,15 @@ struct FlowStorageSystem::Impl {
 		FLOWUI_STORAGE_ADD_VECTOR_LIVE(samplerHot);
 		FLOWUI_STORAGE_ADD_VECTOR_LIVE(textureHot);
 		FLOWUI_STORAGE_ADD_VECTOR_LIVE(textureCold);
-		FLOWUI_STORAGE_ADD_VECTOR_LIVE(rendererLayouts);
-		FLOWUI_STORAGE_ADD_VECTOR_LIVE(rendererPipelineBundles);
-		FLOWUI_STORAGE_ADD_VECTOR_LIVE(windowDescriptorBundles);
+		FLOWUI_STORAGE_ADD_VECTOR_LIVE(rendererBindings);
+		FLOWUI_STORAGE_ADD_VECTOR_LIVE(nativeGroups);
+		FLOWUI_STORAGE_ADD_VECTOR_LIVE(quarantinedUploads);
+		FLOWUI_STORAGE_ADD_VECTOR_LIVE(pendingTransferJobs);
+		FLOWUI_STORAGE_ADD_VECTOR_LIVE(independentJobs);
+		FLOWUI_STORAGE_ADD_VECTOR_LIVE(readbackPins);
+		for (const auto& job : independentJobs)
+			bytes += sizeof(IndependentJob) + vectorLiveBytes(job->uses);
+		bytes += pendingTransferJobs.size() * sizeof(PendingTransferJob);
 		FLOWUI_STORAGE_ADD_VECTOR_LIVE(retirements);
 #undef FLOWUI_STORAGE_ADD_VECTOR_LIVE
 		bytes += static_cast<uint64_t>(uploads.size()) * sizeof(UploadRecord);
@@ -1123,12 +1187,20 @@ struct FlowStorageSystem::Impl {
 		bytes += unorderedEstimatedBytes(managerRecordByKey);
 		bytes += unorderedEstimatedBytes(samplerByKey);
 		bytes += unorderedEstimatedBytes(textureByKey);
-		bytes += unorderedEstimatedBytes(rendererLayoutByKey);
-		bytes += unorderedEstimatedBytes(rendererPipelineByKey);
 		bytes += unorderedEstimatedBytes(windows);
 		bytes += unorderedEstimatedBytes(registeredWindowIds);
 		bytes += unorderedEstimatedBytes(uploadStates);
-		bytes += unorderedEstimatedBytes(completedOutOfOrder);
+		bytes += vectorLiveBytes(submissions) + vectorLiveBytes(admissionCells) +
+				 vectorLiveBytes(freeAdmissionCells) +
+				 admissionCells.size() * sizeof(SubmissionAdmissionState);
+		for (const auto& [windowId, window] : windows)
+			for (const auto& frame : window->frames)
+				for (const auto& plan : frame->bindingPlans)
+					bytes += vectorLiveBytes(plan.preparedBindingDependencies);
+		for (const auto& group : nativeGroups)
+			bytes += vectorLiveBytes(group.dependencies) + group.metadata.liveBytes;
+		for (const RendererBindingRecord& bundle : rendererBindings)
+			bytes += vectorLiveBytes(bundle.bindingDependencies);
 		return bytes;
 	}
 #endif
@@ -1382,7 +1454,12 @@ struct FlowStorageSystem::Impl {
 
 	bool textureVisibleToFrame(TextureHandle handle, const FrameToken& frame) const noexcept {
 		if (!usableTexture(handle)) return false;
-		return imageVisibleToFrame(textureBackingImage(handle), frame);
+		const auto image = textureBackingImage(handle);
+		// An immutable observation grants sampling across window lifetimes, never raw image writes.
+		if (textureCold[handle.index].snapshotImage == image && usableImage(image) &&
+			images[image.index].snapshotPinCount != 0)
+			return frame.domainIdentity == domainIdentity;
+		return imageVisibleToFrame(image, frame);
 	}
 
 	void validateTextureOwnership(ResourceKey key, const TextureViewDesc& desc) const {
@@ -1397,10 +1474,19 @@ struct FlowStorageSystem::Impl {
 		}
 	}
 
+	[[nodiscard]] static size_t accountingSlot(const WindowState& window, uint32_t resourceSlot,
+											   FrameScope scope) {
+		if (resourceSlot >= window.desc.framesInFlight ||
+			(scope != FrameScope::WindowFrame && scope != FrameScope::OffscreenJob))
+			storageError(ErrorCode::StorageFrameProtocolViolation, ErrorSite::StorageValidateFrame);
+		return resourceSlot + (scope == FrameScope::OffscreenJob ? window.desc.framesInFlight : 0u);
+	}
+
 	FrameState& requireFrame(const FrameToken& token, bool allowSealed = true) {
+		if (token.domainIdentity != domainIdentity)
+			storageError(ErrorCode::StorageFrameProtocolViolation, ErrorSite::StorageValidateFrame);
 		WindowState& window = requireWindow(token.window);
-		if (token.frameSlot >= window.frames.size()) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageValidateFrame);
-		FrameState& frame = *window.frames[token.frameSlot];
+		FrameState& frame = *window.frames[accountingSlot(window, token.frameSlot, token.scope)];
 		if (!frame.active || frame.epoch != token.epoch) storageError(ErrorCode::StorageFrameProtocolViolation, ErrorSite::StorageValidateFrame);
 		if (!allowSealed && frame.sealed) storageError(ErrorCode::StorageMutationSealed, ErrorSite::StorageValidateFrame);
 		return frame;
@@ -1426,6 +1512,216 @@ struct FlowStorageSystem::Impl {
 		return frame;
 	}
 
+	[[nodiscard]] SubmissionAdmissionState*
+	acquireAdmission(SubmissionToken token, uint64_t leaseId, const void* payloadIdentity = nullptr
+#if FLOW_UI_DEV_MODE
+					 ,
+					 std::shared_ptr<ReadLeaseState> validation = {}
+#endif
+	) {
+		SubmissionAdmissionState* cell = nullptr;
+		if (freeAdmissionCells.empty()) {
+			const size_t capacity = std::max<size_t>(8, admissionCells.size() + 1);
+			admissionCells.reserve(capacity);
+			// Every future completion can return its cell without allocating.
+			freeAdmissionCells.reserve(admissionCells.capacity());
+			auto candidate = std::make_unique<SubmissionAdmissionState>();
+			cell = candidate.get();
+			admissionCells.emplace_back(std::move(candidate));
+		} else {
+			cell = freeAdmissionCells.back();
+			freeAdmissionCells.pop_back();
+		}
+		cell->token = token;
+		cell->registryOwner = this;
+		cell->leaseId = leaseId;
+		cell->payloadIdentity = payloadIdentity;
+#if FLOW_UI_DEV_MODE
+		cell->validation = std::move(validation);
+#endif
+		cell->disposition.store(SubmissionAdmissionDisposition::Reserved,
+								std::memory_order_release);
+		return cell;
+	}
+	void recycleAdmission(SubmissionRecord& record) noexcept {
+		if (!record.admission)
+			return;
+		auto* cell = record.admission;
+		record.admission = nullptr;
+		cell->disposition.store(SubmissionAdmissionDisposition::Available,
+								std::memory_order_relaxed);
+		freeAdmissionCells.emplace_back(cell);
+	}
+	/** Publish only to pre-existing atomics. The cell may be recycled immediately after this store.
+	 */
+	[[nodiscard]] Status publishAdmission(SubmissionAdmissionState* cell, SubmissionToken token,
+										  SubmissionToken receipt, uint64_t leaseId,
+										  const void* payloadIdentity = nullptr,
+										  SubmissionAdmissionDisposition outcome =
+											  SubmissionAdmissionDisposition::Accepted) noexcept {
+		if (!cell || !admissionRegistryOpen.load(std::memory_order_acquire) ||
+			token.domainIdentity != domainIdentity || cell->registryOwner != this ||
+			cell->token != token || cell->leaseId != leaseId ||
+			cell->payloadIdentity != payloadIdentity) {
+			admissionProtocolFailed.store(true, std::memory_order_release);
+			acceptancePending.store(true, std::memory_order_release);
+			return unexpectedError(
+				makeError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteSubmission));
+		}
+#if FLOW_UI_DEV_MODE
+		if (cell->validation)
+			cell->validation->valid.store(false, std::memory_order_release);
+#endif
+		auto expected = SubmissionAdmissionDisposition::Reserved;
+		if (receipt != token) {
+			cell->disposition.compare_exchange_strong(
+				expected, SubmissionAdmissionDisposition::Quarantined, std::memory_order_release,
+				std::memory_order_relaxed);
+			admissionProtocolFailed.store(true, std::memory_order_release);
+			acceptancePending.store(true, std::memory_order_release);
+			return unexpectedError(
+				makeError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteSubmission));
+		}
+		const bool published = cell->disposition.compare_exchange_strong(
+			expected, outcome, std::memory_order_release, std::memory_order_relaxed);
+		// Do not dereference cell after publication: an exact concurrent proof may recycle it.
+		if (!published || outcome == SubmissionAdmissionDisposition::Quarantined)
+			admissionProtocolFailed.store(true, std::memory_order_release);
+		acceptancePending.store(true, std::memory_order_release);
+		if (!published)
+			return unexpectedError(
+				makeError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteSubmission));
+		return {};
+	}
+	void joinAcceptedRecord(SubmissionRecord& record) noexcept {
+		const auto token = record.token;
+		if (token.scope == FrameScope::TransferJob) {
+			const auto found = std::find_if(
+				pendingTransferJobs.begin(), pendingTransferJobs.end(),
+				[token](const auto& job) noexcept { return job->submission == token; });
+			if (found == pendingTransferJobs.end()) {
+				record.state = SubmissionState::Quarantined;
+				submissionAdmissionStopped = true;
+				return;
+			}
+			const auto& upload = (*found)->upload;
+			blobs[upload.request.source.index].lastUse =
+				std::max(blobs[upload.request.source.index].lastUse, token.serial);
+			if (upload.request.destination == UploadDestination::Buffer) {
+				auto& destination = buffers[upload.request.destinationBuffer.index];
+				destination.lastUse = std::max(destination.lastUse, token.serial);
+			} else {
+				auto& destination = images[upload.request.destinationImage.index];
+				destination.lastUse = std::max(destination.lastUse, token.serial);
+				resourceOps.completeTransfer(destination.native);
+			}
+			acceptUploadDestination(upload.request);
+		} else if (token.scope == FrameScope::IndependentJob) {
+			const auto found = std::find_if(
+				independentJobs.begin(), independentJobs.end(),
+				[token](const auto& job) noexcept { return job->submission == token; });
+			if (found == independentJobs.end()) {
+				record.state = SubmissionState::Quarantined;
+				submissionAdmissionStopped = true;
+				return;
+			}
+			reservedRetirementCapacity -= record.retirementCapacity;
+			record.retirementCapacity = 0;
+			for (const auto use : (*found)->uses) {
+				stampUse(use, token.serial);
+				releaseUsed(use, token.serial);
+			}
+			independentJobs.erase(found);
+		} else {
+			const auto found = windows.find(token.window);
+			if (found == windows.end() || token.frameSlot >= found->second->desc.framesInFlight) {
+				record.state = SubmissionState::Quarantined;
+				submissionAdmissionStopped = true;
+				return;
+			}
+			auto& frame =
+				*found->second
+					 ->frames[accountingSlot(*found->second, token.frameSlot, token.scope)];
+			if (!frame.active || !frame.sealed || frame.reservedSerial != token.serial ||
+				frame.leaseId != record.leaseId || frame.inFlightSerial != 0) {
+				record.state = SubmissionState::Quarantined;
+				submissionAdmissionStopped = true;
+				return;
+			}
+			reservedRetirementCapacity -= record.retirementCapacity;
+			record.retirementCapacity = 0;
+			for (const auto used : frame.used) {
+				stampUse(used, token.serial);
+				releaseUsed(used, token.serial);
+			}
+			FLOWUI_MEMORY_DEMAND_RECORD(frame.capacity_demand,
+										FlowUi::detail::InitialCapacityTarget::frame_used_resources,
+										frame.used.size());
+			frame.used.clear();
+			frame.inFlightSerial = token.serial;
+			frame.reservedSerial = 0;
+			invalidateLease(frame);
+			invalidateArena(frame);
+			frame.active = false;
+			frame.sealed = false;
+		}
+		record.state = SubmissionState::Accepted;
+#if FLOW_UI_DEV_MODE
+		telemetry.currentSubmissionSerial = token.serial;
+#endif
+	}
+	void joinAcceptedAdmissions() noexcept {
+		if (joiningAcceptedAdmissions || !acceptancePending.load(std::memory_order_acquire))
+			return;
+		joiningAcceptedAdmissions = true;
+		acceptancePending.exchange(false, std::memory_order_acq_rel);
+		if (admissionProtocolFailed.exchange(false, std::memory_order_acq_rel))
+			submissionAdmissionStopped = true;
+		for (auto& record : submissions) {
+			if (!record.admission || record.state != SubmissionState::Reserved)
+				continue;
+			const auto published = record.admission->disposition.load(std::memory_order_acquire);
+			if (published == SubmissionAdmissionDisposition::Accepted)
+				joinAcceptedRecord(record);
+			else if (published == SubmissionAdmissionDisposition::Quarantined) {
+				record.state = SubmissionState::Quarantined;
+				submissionAdmissionStopped = true;
+			}
+		}
+		joiningAcceptedAdmissions = false;
+	}
+	[[nodiscard]] SubmissionRecord* findSubmission(SubmissionToken token) noexcept {
+		if (token.domainIdentity != domainIdentity || token.domainEpoch != 1 ||
+			token.completionLane != 0)
+			return nullptr;
+		const auto found =
+			std::lower_bound(submissions.begin(), submissions.end(), token.serial,
+							 [](const SubmissionRecord& record, SubmissionSerial serial) {
+								 return record.token.serial < serial;
+							 });
+		if (found == submissions.end() || found->token != token)
+			return nullptr;
+		if (found->state == SubmissionState::Reserved && found->admission &&
+			found->admission->disposition.load(std::memory_order_acquire) ==
+				SubmissionAdmissionDisposition::Accepted)
+			joinAcceptedRecord(*found);
+		return &*found;
+	}
+
+	void advanceCompletionWatermark() noexcept {
+		size_t resolvedCount = 0;
+		for (const SubmissionRecord& record : submissions) {
+			if (record.state != SubmissionState::Completed &&
+				record.state != SubmissionState::ResolvedNoWork)
+				break;
+			completedWatermark = record.token.serial;
+			++resolvedCount;
+		}
+		for (size_t index = 0; index < resolvedCount; ++index)
+			recycleAdmission(submissions[index]);
+		submissions.erase(submissions.begin(), submissions.begin() + resolvedCount);
+	}
+
 	static void invalidateLease(FrameState& frame) noexcept {
 #if FLOW_UI_DEV_MODE
 		if (frame.leaseValidation) frame.leaseValidation->valid.store(false, std::memory_order_release);
@@ -1444,11 +1740,102 @@ struct FlowStorageSystem::Impl {
 	}
 
 	const FrameState& requireFrame(const FrameToken& token) const {
+		if (token.domainIdentity != domainIdentity)
+			storageError(ErrorCode::StorageFrameProtocolViolation, ErrorSite::StorageValidateFrame);
 		const WindowState& window = requireWindow(token.window);
-		if (token.frameSlot >= window.frames.size()) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageValidateFrame);
-		const FrameState& frame = *window.frames[token.frameSlot];
+		const FrameState& frame =
+			*window.frames[accountingSlot(window, token.frameSlot, token.scope)];
 		if (!frame.active || frame.epoch != token.epoch) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageValidateFrame);
 		return frame;
+	}
+
+	[[nodiscard]] bool validNativeGroup(RendererObjectHandle handle) const noexcept {
+		return handle && handle.index < nativeGroups.size() &&
+			   nativeGroups[handle.index].generation == handle.generation &&
+			   nativeGroups[handle.index].state != ResourceState::Invalid;
+	}
+	void retainNativeGroup(RendererObjectHandle handle) {
+		if (!validNativeGroup(handle) || nativeGroups[handle.index].state != ResourceState::Ready ||
+			nativeGroups[handle.index].referenceCount == UINT32_MAX)
+			storageError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceValidateHandle);
+		++nativeGroups[handle.index].referenceCount;
+	}
+	void releaseNativeGroupReference(RendererObjectHandle handle, SubmissionSerial lastUse) {
+		if (!validNativeGroup(handle))
+			return;
+		auto& record = nativeGroups[handle.index];
+		if (record.referenceCount == 0)
+			return;
+		record.lastUse = std::max(record.lastUse, lastUse);
+		if (record.referenceCount == 1) {
+			if (record.retirementReserved) {
+				--reservedRetirementCapacity;
+				record.retirementReserved = false;
+			} else
+				reserveRetirements(1);
+		}
+		--record.referenceCount;
+		if (record.referenceCount == 0) {
+			enqueueRetirement(RetirementKind::RendererObject, handle.packed(), record.lastUse,
+							  record.nativeAllocation.allocatedBytes);
+			record.state = ResourceState::Retiring;
+		}
+	}
+	void retainNativeDependency(ResourceUse resource, WindowId ownerWindow) {
+		const auto allowedWindow = [ownerWindow](WindowId resourceWindow) noexcept {
+			return resourceWindow == InvalidWindowId || resourceWindow == ownerWindow;
+		};
+		switch (resource.kind) {
+		case ResourceKind::GpuBuffer: {
+			const auto handle = BufferHandle::fromPacked(resource.packedHandle);
+			if (!usableBuffer(handle) || !allowedWindow(buffers[handle.index].desc.window))
+				storageError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceValidateHandle);
+			retainBuffer(handle);
+			break;
+		}
+		case ResourceKind::GpuImage: {
+			const auto handle = ImageHandle::fromPacked(resource.packedHandle);
+			if (!usableImage(handle) || !allowedWindow(images[handle.index].desc.window))
+				storageError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceValidateHandle);
+			retainImage(handle);
+			break;
+		}
+		case ResourceKind::ImageView: {
+			const auto handle = ImageViewHandle::fromPacked(resource.packedHandle);
+			if (!usableImageView(handle) ||
+				!allowedWindow(images[imageViews[handle.index].image.index].desc.window))
+				storageError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceValidateHandle);
+			retainImageView(handle);
+			break;
+		}
+		case ResourceKind::Sampler:
+			retainSampler(SamplerHandle::fromPacked(resource.packedHandle));
+			break;
+		case ResourceKind::TextureView: {
+			const auto handle = TextureHandle::fromPacked(resource.packedHandle);
+			if (!usableTexture(handle) || !allowedWindow(textureCold[handle.index].key.window))
+				storageError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceValidateHandle);
+			retainTexture(handle);
+			break;
+		}
+		case ResourceKind::RendererBinding: {
+			const auto handle = RendererBindingHandle::fromPacked(resource.packedHandle);
+			if (!usableRendererBinding(handle) ||
+				!allowedWindow(rendererBindings[handle.index].desc.window))
+				storageError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceValidateHandle);
+			retainRendererBinding(handle);
+			break;
+		}
+		case ResourceKind::RendererObject: {
+			const auto handle = RendererObjectHandle::fromPacked(resource.packedHandle);
+			if (!validNativeGroup(handle) || !allowedWindow(nativeGroups[handle.index].window))
+				storageError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceValidateHandle);
+			retainNativeGroup(handle);
+			break;
+		}
+		default:
+			storageError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceValidateHandle);
+		}
 	}
 
 	void addUse(FrameState& frame, ResourceKind kind, uint64_t packed) {
@@ -1463,9 +1850,9 @@ struct FlowStorageSystem::Impl {
 		case ResourceKind::ImageView: markers = &frame.usedImageViewEpochs; break;
 		case ResourceKind::Sampler: markers = &frame.usedSamplerEpochs; break;
 		case ResourceKind::TextureView: markers = &frame.usedTextureEpochs; break;
-		case ResourceKind::RendererLayout: markers = &frame.usedRendererLayoutEpochs; break;
-		case ResourceKind::RendererPipelineBundle: markers = &frame.usedRendererPipelineEpochs; break;
-		case ResourceKind::WindowDescriptorBundle: markers = &frame.usedDescriptorBundleEpochs; break;
+		case ResourceKind::RendererBinding:
+			markers = &frame.usedBindingDestinationEpochs;
+			break;
 		default: break;
 		}
 		if (markers) {
@@ -1473,19 +1860,25 @@ struct FlowStorageSystem::Impl {
 			marker = &(*markers)[index];
 			if (marker->epoch == frame.epoch && marker->generation == generation) return;
 		}
+		if (kind == ResourceKind::RendererObject &&
+			std::any_of(frame.used.begin(), frame.used.end(),
+						[packed](const UsedResource& existing) noexcept {
+							return existing.kind == ResourceKind::RendererObject &&
+								   existing.packedHandle == packed;
+						}))
+			return;
 		const UsedResource used{kind, packed};
 		switch (kind) {
+		case ResourceKind::RendererObject:
+			retainNativeGroup(RendererObjectHandle::fromPacked(packed));
+			break;
 		case ResourceKind::GpuBuffer: retainBuffer(BufferHandle::fromPacked(packed)); break;
 		case ResourceKind::GpuImage: retainImage(ImageHandle::fromPacked(packed)); break;
 		case ResourceKind::ImageView: retainImageView(ImageViewHandle::fromPacked(packed)); break;
 		case ResourceKind::Sampler: retainSampler(SamplerHandle::fromPacked(packed)); break;
 		case ResourceKind::TextureView: retainTexture(TextureHandle::fromPacked(packed)); break;
-		case ResourceKind::RendererLayout: retainRendererLayout(RendererLayoutHandle::fromPacked(packed)); break;
-		case ResourceKind::RendererPipelineBundle:
-			retainRendererPipelineBundle(RendererPipelineBundleHandle::fromPacked(packed));
-			break;
-		case ResourceKind::WindowDescriptorBundle:
-			retainWindowDescriptorBundle(WindowDescriptorBundleHandle::fromPacked(packed));
+		case ResourceKind::RendererBinding:
+			retainRendererBinding(RendererBindingHandle::fromPacked(packed));
 			break;
 		default: break;
 		}
@@ -1513,6 +1906,7 @@ struct FlowStorageSystem::Impl {
 	}
 
 	void enqueueRetirement(RetirementKind kind, uint64_t packed, SubmissionSerial serial, uint64_t bytes = 0) {
+		reserveRetirements(1);
 		retirements.push_back(RetirementRecord{
 			.request = RetirementRequest{kind, packed, serial},
 			.byteSize = bytes,
@@ -1526,14 +1920,62 @@ struct FlowStorageSystem::Impl {
 	}
 
 	void reserveRetirements(size_t additional) {
-		if (additional > retirements.max_size() - retirements.size()) {
+		if (reservedRetirementCapacity > retirements.max_size() - retirements.size() ||
+			additional > retirements.max_size() - retirements.size() - reservedRetirementCapacity) {
 			storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageRetire);
 		}
-		retirements.reserve(retirements.size() + additional);
+		retirements.reserve(retirements.size() + reservedRetirementCapacity + additional);
+	}
+
+	void releasePreparedBindingDependencies(BindingPlanState& plan) noexcept {
+		plan.preparedBindingDestination = {};
+		if (plan.bindingRetirementCapacity == 0)
+			return;
+		reservedRetirementCapacity -= plan.bindingRetirementCapacity;
+		plan.bindingRetirementCapacity = 0;
+		for (BindingDependencies& dependencies : plan.preparedBindingDependencies) {
+			const auto released = std::exchange(dependencies, {});
+			releaseImageViewReference(released.imageView, 0);
+			releaseSamplerReference(released.sampler, 0);
+		}
+	}
+
+	void releasePreparedBindingDependencies(FrameState& frame) noexcept {
+		for (auto& plan : frame.bindingPlans)
+			releasePreparedBindingDependencies(plan);
+	}
+	[[nodiscard]] BindingPlanState& bindingPlan(FrameState& frame, RendererBindingHandle bundle) {
+		for (auto& plan : frame.bindingPlans) {
+			if (plan.bundle == bundle)
+				return plan;
+		}
+		for (auto& plan : frame.bindingPlans) {
+			if (plan.bundle && !usableRendererBinding(plan.bundle)) {
+				releasePreparedBindingDependencies(plan);
+				plan.bundle = bundle;
+				plan.appliedBindingRevisions.clear();
+				plan.preparedBindingBatches.clear();
+				plan.currentBindingBatch = 0;
+				return plan;
+			}
+		}
+		frame.bindingPlans.emplace_back();
+		frame.bindingPlans.back().bundle = bundle;
+		return frame.bindingPlans.back();
+	}
+
+	[[nodiscard]] bool
+	bindingDependenciesMatch(const BindingDependencies& dependencies,
+							 const DescriptorWriteRecord& applied) const noexcept {
+		return validImageView(dependencies.imageView) && validSampler(dependencies.sampler) &&
+			   imageViewHot[dependencies.imageView.index].nativeImageView ==
+				   applied.nativeImageView &&
+			   samplerHot[dependencies.sampler.index].nativeSampler == applied.nativeSampler;
 	}
 
 	void retainImage(ImageHandle handle) {
-		if (!usableImage(handle)) storageError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceValidateHandle);
+		if (!usableImage(handle))
+			storageError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceValidateHandle);
 		incrementReference(images[handle.index].referenceCount);
 	}
 
@@ -1558,12 +2000,127 @@ struct FlowStorageSystem::Impl {
 		incrementReference(samplers[handle.index].referenceCount);
 	}
 
+	[[nodiscard]] BindingDependencies
+	appliedBindingDependencies(const DescriptorWriteRecord& applied) const {
+		const TextureHandle source = applied.nativeImageView == fallbackBinding.nativeImageView &&
+											 applied.nativeSampler == fallbackBinding.nativeSampler
+										 ? fallbackTexture
+										 : applied.texture;
+		if (!usableTexture(source))
+			storageError(ErrorCode::StoragePublicationFailed,
+						 ErrorSite::ResourcePublishTextureBindings);
+		const TextureHotRecord& texture = textureHot[source.index];
+		const BindingDependencies dependencies{
+			.imageView = {texture.imageViewIndex, texture.imageViewGeneration},
+			.sampler = {texture.samplerIndex, texture.samplerGeneration}};
+		if (!usableImageView(dependencies.imageView) || !usableSampler(dependencies.sampler) ||
+			imageViewHot[dependencies.imageView.index].nativeImageView != applied.nativeImageView ||
+			samplerHot[dependencies.sampler.index].nativeSampler != applied.nativeSampler) {
+			storageError(ErrorCode::StoragePublicationFailed,
+						 ErrorSite::ResourcePublishTextureBindings);
+		}
+		return dependencies;
+	}
+
+	template <typename Visitor>
+	void visitUploadDestination(const UploadRequest& request, Visitor&& visitor) {
+		if (request.destination == UploadDestination::Buffer)
+			visitor(buffers[request.destinationBuffer.index]);
+		else
+			visitor(images[request.destinationImage.index]);
+	}
+	void acceptUploadDestination(const UploadRequest& request) noexcept {
+		visitUploadDestination(request, [](auto& destination) noexcept {
+			if (destination.unacceptedTransferCount)
+				--destination.unacceptedTransferCount;
+			if (destination.state != ResourceState::Failed)
+				destination.state = ResourceState::Uploading;
+		});
+	}
+	void finishUploadDestination(const UploadRequest& request, bool accepted, bool completed) {
+		visitUploadDestination(request, [&](auto& destination) noexcept {
+			if (!accepted && destination.unacceptedTransferCount)
+				--destination.unacceptedTransferCount;
+			if (destination.pendingTransferCount)
+				--destination.pendingTransferCount;
+			if (!completed)
+				destination.state = ResourceState::Failed;
+			else if (destination.state != ResourceState::Failed &&
+					 destination.pendingTransferCount == 0)
+				destination.state = request.finalState;
+		});
+		if (request.destination == UploadDestination::Image)
+			refreshTexturesForImage(request.destinationImage);
+	}
+	void requireTransferAcceptance(UsedResource used, bool physicalTexture = false,
+								   bool observation = false) const {
+		switch (used.kind) {
+		case ResourceKind::GpuBuffer: {
+			const auto handle = BufferHandle::fromPacked(used.packedHandle);
+			if (!validBuffer(handle) || buffers[handle.index].unacceptedTransferCount ||
+				buffers[handle.index].state == ResourceState::Failed)
+				storageError(ErrorCode::StorageFrameProtocolViolation, ErrorSite::StorageSealFrame);
+			break;
+		}
+		case ResourceKind::GpuImage: {
+			const auto handle = ImageHandle::fromPacked(used.packedHandle);
+			if (!validImage(handle) || images[handle.index].unacceptedTransferCount ||
+				images[handle.index].state == ResourceState::Failed ||
+				(!observation && images[handle.index].readbackPinCount))
+				storageError(ErrorCode::StorageFrameProtocolViolation, ErrorSite::StorageSealFrame);
+			break;
+		}
+		case ResourceKind::ImageView: {
+			const auto handle = ImageViewHandle::fromPacked(used.packedHandle);
+			if (validImageView(handle))
+				requireTransferAcceptance(
+					{ResourceKind::GpuImage, imageViews[handle.index].image.packed()}, true,
+					observation);
+			break;
+		}
+		case ResourceKind::TextureView: {
+			const auto handle = TextureHandle::fromPacked(used.packedHandle);
+			// A logical pending texture can be retained while its physically applied fallback is
+			// used.
+			if (physicalTexture && validTexture(handle))
+				requireTransferAcceptance(
+					{ResourceKind::ImageView, textureCold[handle.index].desc.imageView.packed()},
+					true, observation);
+			break;
+		}
+		case ResourceKind::RendererObject: {
+			const auto handle = RendererObjectHandle::fromPacked(used.packedHandle);
+			if (validNativeGroup(handle))
+				for (const auto dependency : nativeGroups[handle.index].dependencies)
+					requireTransferAcceptance({dependency.kind, dependency.packedHandle}, true,
+											  observation);
+			break;
+		}
+		case ResourceKind::RendererBinding: {
+			const auto handle = RendererBindingHandle::fromPacked(used.packedHandle);
+			if (validRendererBinding(handle)) {
+				const auto& binding = rendererBindings[handle.index];
+				requireTransferAcceptance(
+					{ResourceKind::RendererObject, binding.desc.owner.packedHandle}, true,
+					observation);
+				// Sampled children are chosen by exact ready/fallback plans; archived inactive
+				// slots only retain lifetime.
+			}
+			break;
+		}
+		default:
+			break;
+		}
+	}
+
 	void refreshTexturesForImage(ImageHandle image) {
-		if (!validImage(image)) return;
+		if (!validImage(image))
+			return;
 		const ResourceState imageState = images[image.index].state;
 		for (size_t textureIndex = 1; textureIndex < textureHot.size(); ++textureIndex) {
 			TextureHotRecord& hot = textureHot[textureIndex];
-			if (hot.state == ResourceState::Invalid || hot.imageViewIndex >= imageViews.size()) continue;
+			if (hot.state == ResourceState::Invalid || hot.imageViewIndex >= imageViews.size())
+				continue;
 			const ImageViewRecord& view = imageViews[hot.imageViewIndex];
 			if (view.generation != hot.imageViewGeneration || view.image != image) continue;
 			if (hot.state != imageState) {
@@ -1613,84 +2170,39 @@ struct FlowStorageSystem::Impl {
 		return validTexture(handle) && textureHot[handle.index].state != ResourceState::Retiring &&
 			(textureCold[handle.index].published || handle == fallbackTexture);
 	}
-	bool usableRendererLayout(RendererLayoutHandle handle) const noexcept {
-		return validRendererLayout(handle) && rendererLayouts[handle.index].state != ResourceState::Retiring;
-	}
-	bool usableRendererPipelineBundle(RendererPipelineBundleHandle handle) const noexcept {
-		return validRendererPipelineBundle(handle) &&
-			rendererPipelineBundles[handle.index].state != ResourceState::Retiring;
-	}
-	bool usableWindowDescriptorBundle(WindowDescriptorBundleHandle handle) const noexcept {
-		return validWindowDescriptorBundle(handle) &&
-			windowDescriptorBundles[handle.index].state != ResourceState::Retiring;
+	bool usableRendererBinding(RendererBindingHandle handle) const noexcept {
+		return validRendererBinding(handle) &&
+			   rendererBindings[handle.index].state != ResourceState::Retiring;
 	}
 
 	static void incrementReference(uint32_t& count) {
 		if (count == std::numeric_limits<uint32_t>::max()) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceValidateHandle);
 		++count;
 	}
-	bool validRendererLayout(RendererLayoutHandle handle) const noexcept {
-		return handle && handle.index < rendererLayouts.size() &&
-			rendererLayouts[handle.index].generation == handle.generation &&
-			rendererLayouts[handle.index].state != ResourceState::Invalid;
-	}
-	bool validRendererPipelineBundle(RendererPipelineBundleHandle handle) const noexcept {
-		return handle && handle.index < rendererPipelineBundles.size() &&
-			rendererPipelineBundles[handle.index].generation == handle.generation &&
-			rendererPipelineBundles[handle.index].state != ResourceState::Invalid;
-	}
-	bool validWindowDescriptorBundle(WindowDescriptorBundleHandle handle) const noexcept {
-		return handle && handle.index < windowDescriptorBundles.size() &&
-			windowDescriptorBundles[handle.index].generation == handle.generation &&
-			windowDescriptorBundles[handle.index].state != ResourceState::Invalid;
+	bool validRendererBinding(RendererBindingHandle handle) const noexcept {
+		return handle && handle.index < rendererBindings.size() &&
+			   rendererBindings[handle.index].generation == handle.generation &&
+			   rendererBindings[handle.index].state != ResourceState::Invalid;
 	}
 
 	void retainTexture(TextureHandle handle) {
 		if (!usableTexture(handle)) storageError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceValidateHandle);
 		incrementReference(textureCold[handle.index].referenceCount);
 	}
-	void retainRendererLayout(RendererLayoutHandle handle) {
-		if (!usableRendererLayout(handle)) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceValidateHandle);
-		incrementReference(rendererLayouts[handle.index].referenceCount);
-	}
-	void retainRendererPipelineBundle(RendererPipelineBundleHandle handle) {
-		if (!usableRendererPipelineBundle(handle)) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceValidateHandle);
-		incrementReference(rendererPipelineBundles[handle.index].referenceCount);
-	}
-	void retainWindowDescriptorBundle(WindowDescriptorBundleHandle handle) {
-		if (!usableWindowDescriptorBundle(handle)) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceValidateHandle);
-		incrementReference(windowDescriptorBundles[handle.index].referenceCount);
+	void retainRendererBinding(RendererBindingHandle handle) {
+		if (!usableRendererBinding(handle))
+			storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceValidateHandle);
+		incrementReference(rendererBindings[handle.index].referenceCount);
 	}
 
-	void releaseRendererLayoutReference(RendererLayoutHandle handle, SubmissionSerial lastUse) {
-		if (!validRendererLayout(handle)) return;
-		RendererLayoutRecord& record = rendererLayouts[handle.index];
+	void releaseRendererBindingReference(RendererBindingHandle handle, SubmissionSerial lastUse) {
+		if (!validRendererBinding(handle))
+			return;
+		RendererBindingRecord& record = rendererBindings[handle.index];
 		record.lastUse = std::max(record.lastUse, lastUse);
 		if (record.referenceCount == 0) return;
 		if (record.referenceCount > 1) { --record.referenceCount; return; }
-		enqueueRetirement(RetirementKind::RendererLayout, handle.packed(), record.lastUse);
-		record.referenceCount = 0;
-		record.state = ResourceState::Retiring;
-		rendererLayoutByKey.erase(record.key);
-	}
-	void releaseRendererPipelineBundleReference(RendererPipelineBundleHandle handle, SubmissionSerial lastUse) {
-		if (!validRendererPipelineBundle(handle)) return;
-		RendererPipelineBundleRecord& record = rendererPipelineBundles[handle.index];
-		record.lastUse = std::max(record.lastUse, lastUse);
-		if (record.referenceCount == 0) return;
-		if (record.referenceCount > 1) { --record.referenceCount; return; }
-		enqueueRetirement(RetirementKind::RendererPipelineBundle, handle.packed(), record.lastUse);
-		record.referenceCount = 0;
-		record.state = ResourceState::Retiring;
-		rendererPipelineByKey.erase(record.key);
-	}
-	void releaseWindowDescriptorBundleReference(WindowDescriptorBundleHandle handle, SubmissionSerial lastUse) {
-		if (!validWindowDescriptorBundle(handle)) return;
-		WindowDescriptorBundleRecord& record = windowDescriptorBundles[handle.index];
-		record.lastUse = std::max(record.lastUse, lastUse);
-		if (record.referenceCount == 0) return;
-		if (record.referenceCount > 1) { --record.referenceCount; return; }
-		enqueueRetirement(RetirementKind::WindowDescriptorBundle, handle.packed(), record.lastUse);
+		enqueueRetirement(RetirementKind::RendererBinding, handle.packed(), record.lastUse);
 		record.referenceCount = 0;
 		record.state = ResourceState::Retiring;
 	}
@@ -1727,22 +2239,24 @@ struct FlowStorageSystem::Impl {
 			}
 			break;
 		}
-		case ResourceKind::RendererLayout: {
-			const RendererLayoutHandle handle = RendererLayoutHandle::fromPacked(used.packedHandle);
-			if (validRendererLayout(handle)) rendererLayouts[handle.index].lastUse =
-				std::max(rendererLayouts[handle.index].lastUse, serial);
+		case ResourceKind::RendererBinding: {
+			const RendererBindingHandle handle =
+				RendererBindingHandle::fromPacked(used.packedHandle);
+			if (validRendererBinding(handle)) {
+				auto& binding = rendererBindings[handle.index];
+				binding.lastUse = std::max(binding.lastUse, serial);
+				stampUse({ResourceKind::RendererObject, binding.desc.owner.packedHandle}, serial);
+			}
 			break;
 		}
-		case ResourceKind::RendererPipelineBundle: {
-			const RendererPipelineBundleHandle handle = RendererPipelineBundleHandle::fromPacked(used.packedHandle);
-			if (validRendererPipelineBundle(handle)) rendererPipelineBundles[handle.index].lastUse =
-				std::max(rendererPipelineBundles[handle.index].lastUse, serial);
-			break;
-		}
-		case ResourceKind::WindowDescriptorBundle: {
-			const WindowDescriptorBundleHandle handle = WindowDescriptorBundleHandle::fromPacked(used.packedHandle);
-			if (validWindowDescriptorBundle(handle)) windowDescriptorBundles[handle.index].lastUse =
-				std::max(windowDescriptorBundles[handle.index].lastUse, serial);
+		case ResourceKind::RendererObject: {
+			const auto handle = RendererObjectHandle::fromPacked(used.packedHandle);
+			if (validNativeGroup(handle)) {
+				auto& group = nativeGroups[handle.index];
+				group.lastUse = std::max(group.lastUse, serial);
+				for (const auto dependency : group.dependencies)
+					stampUse({dependency.kind, dependency.packedHandle}, serial);
+			}
 			break;
 		}
 		default: break;
@@ -1764,6 +2278,7 @@ struct FlowStorageSystem::Impl {
 				.descriptorIndex = 0,
 				.bindingRevision = fallbackBinding.bindingRevision,
 				.state = fallbackBinding.state,
+				.format = fallbackBinding.format,
 				.nativeImageView = fallbackBinding.nativeImageView,
 				.nativeSampler = fallbackBinding.nativeSampler,
 			};
@@ -1777,6 +2292,7 @@ struct FlowStorageSystem::Impl {
 				.descriptorIndex = 0,
 				.bindingRevision = fallbackBinding.bindingRevision,
 				.state = fallbackBinding.state,
+				.format = fallbackBinding.format,
 				.nativeImageView = fallbackBinding.nativeImageView,
 				.nativeSampler = fallbackBinding.nativeSampler,
 			};
@@ -1819,11 +2335,15 @@ struct FlowStorageSystem::Impl {
 			}
 			binding.bindingRevision = ++window.bindingRevision;
 			binding.state = hot.state;
+			binding.format = fallbackBinding.format;
 			binding.nativeImageView = fallbackBinding.nativeImageView;
 			binding.nativeSampler = fallbackBinding.nativeSampler;
 				if (hot.state == ResourceState::Ready && hot.imageViewIndex < imageViewHot.size()) {
 				const ImageViewHotRecord& view = imageViewHot[hot.imageViewIndex];
-				if (view.generation == hot.imageViewGeneration) binding.nativeImageView = view.nativeImageView;
+				if (view.generation == hot.imageViewGeneration) {
+					binding.nativeImageView = view.nativeImageView;
+					binding.format = view.format;
+				}
 				if (hot.samplerIndex < samplerHot.size()) {
 				const SamplerHotRecord& sampler = samplerHot[hot.samplerIndex];
 				if (sampler.generation == hot.samplerGeneration) binding.nativeSampler = sampler.nativeSampler;
@@ -1840,6 +2360,7 @@ struct FlowStorageSystem::Impl {
 			.descriptorIndex = binding.descriptorIndex,
 			.bindingRevision = binding.bindingRevision,
 			.state = binding.state,
+			.format = binding.format,
 			.nativeImageView = binding.nativeImageView,
 			.nativeSampler = binding.nativeSampler,
 		};
@@ -1929,23 +2450,20 @@ struct FlowStorageSystem::Impl {
 		case ResourceKind::TextureView:
 			releaseTextureReference(TextureHandle::fromPacked(used.packedHandle), lastUse);
 			break;
-		case ResourceKind::RendererLayout:
-			releaseRendererLayoutReference(RendererLayoutHandle::fromPacked(used.packedHandle), lastUse);
+		case ResourceKind::RendererBinding:
+			releaseRendererBindingReference(RendererBindingHandle::fromPacked(used.packedHandle),
+											lastUse);
 			break;
-		case ResourceKind::RendererPipelineBundle:
-			releaseRendererPipelineBundleReference(
-				RendererPipelineBundleHandle::fromPacked(used.packedHandle), lastUse);
-			break;
-		case ResourceKind::WindowDescriptorBundle:
-			releaseWindowDescriptorBundleReference(
-				WindowDescriptorBundleHandle::fromPacked(used.packedHandle), lastUse);
+		case ResourceKind::RendererObject:
+			releaseNativeGroupReference(RendererObjectHandle::fromPacked(used.packedHandle),
+										lastUse);
 			break;
 		default:
 			break;
 		}
 	}
 
-	void destroyRetired(const RetirementRecord& retired) {
+	void destroyRetired(const RetirementRecord& retired, std::unique_lock<RegistryMutex>& lock) {
 		const RetirementRequest& request = retired.request;
 		switch (request.kind) {
 		case RetirementKind::Blob: {
@@ -1965,9 +2483,12 @@ struct FlowStorageSystem::Impl {
 			if (handle.index >= buffers.size()) break;
 			BufferRecord& record = buffers[handle.index];
 			if (record.generation != handle.generation) break;
-			if (record.buffer != VK_NULL_HANDLE) vmaDestroyBuffer(vk.allocator, record.buffer, record.allocation);
+			auto native = std::move(record.native);
 			record = BufferRecord{.generation = nextGeneration(record.generation)};
 			freeBuffers.push_back(handle.index);
+			lock.unlock();
+			resourceOps.destroy(native);
+			lock.lock();
 			break;
 		}
 		case RetirementKind::Image: {
@@ -1975,9 +2496,12 @@ struct FlowStorageSystem::Impl {
 			if (handle.index >= images.size()) break;
 			ImageRecord& record = images[handle.index];
 			if (record.generation != handle.generation) break;
-			if (record.image != VK_NULL_HANDLE) vmaDestroyImage(vk.allocator, record.image, record.allocation);
+			auto native = std::move(record.native);
 			record = ImageRecord{.generation = nextGeneration(record.generation)};
 			freeImages.push_back(handle.index);
+			lock.unlock();
+			resourceOps.destroy(native);
+			lock.lock();
 			break;
 		}
 		case RetirementKind::ImageView: {
@@ -1986,10 +2510,13 @@ struct FlowStorageSystem::Impl {
 			ImageViewRecord& record = imageViews[handle.index];
 			if (record.generation != handle.generation) break;
 			const ImageHandle image = record.image;
-			if (record.view != VK_NULL_HANDLE) vkDestroyImageView(vk.device, record.view, nullptr);
+			auto native = std::move(record.native);
 			record = ImageViewRecord{.generation = nextGeneration(record.generation)};
 			imageViewHot[handle.index] = ImageViewHotRecord{.generation = record.generation};
 			freeImageViews.push_back(handle.index);
+			lock.unlock();
+			resourceOps.destroy(native);
+			lock.lock();
 			releaseImageReference(image, request.retireAfter);
 			break;
 		}
@@ -1998,10 +2525,13 @@ struct FlowStorageSystem::Impl {
 			if (handle.index >= samplers.size()) break;
 			SamplerRecord& record = samplers[handle.index];
 			if (record.generation != handle.generation) break;
-			if (record.sampler != VK_NULL_HANDLE) vkDestroySampler(vk.device, record.sampler, nullptr);
+			auto native = std::move(record.native);
 			record = SamplerRecord{.generation = nextGeneration(record.generation)};
 			samplerHot[handle.index] = SamplerHotRecord{.generation = record.generation};
 			freeSamplers.push_back(handle.index);
+			lock.unlock();
+			resourceOps.destroy(native);
+			lock.lock();
 			break;
 		}
 		case RetirementKind::Texture: {
@@ -2012,16 +2542,23 @@ struct FlowStorageSystem::Impl {
 			TextureColdRecord& cold = textureCold[handle.index];
 			const ImageViewHandle view = cold.desc.imageView;
 			const SamplerHandle sampler = cold.desc.sampler;
-				hot = TextureHotRecord{.generation = nextGeneration(hot.generation)};
+			const auto sourcePublication = cold.sourcePublication;
+			const auto snapshotImage = cold.snapshotImage;
+			if (validImage(snapshotImage) && images[snapshotImage.index].snapshotPinCount)
+				--images[snapshotImage.index].snapshotPinCount;
+			hot = TextureHotRecord{.generation = nextGeneration(hot.generation)};
 			cold = {};
 			freeTextures.push_back(handle.index);
 				releaseImageViewReference(view, request.retireAfter);
 				releaseSamplerReference(sampler, request.retireAfter);
-			for (auto& [_, window] : windows) {
-				if (window->bindingsByTextureIndex.size() <= handle.index) continue;
-				BindingHotRecord& binding = window->bindingsByTextureIndex[handle.index];
-				if (binding.descriptorIndex != 0) {
-					window->freeDescriptorIndices.push_back(binding.descriptorIndex);
+				if (sourcePublication)
+					releaseTextureReference(sourcePublication, request.retireAfter);
+				for (auto& [_, window] : windows) {
+					if (window->bindingsByTextureIndex.size() <= handle.index)
+						continue;
+					BindingHotRecord& binding = window->bindingsByTextureIndex[handle.index];
+					if (binding.descriptorIndex != 0) {
+						window->freeDescriptorIndices.push_back(binding.descriptorIndex);
 #if FLOW_UI_DEV_MODE
 					if (window->liveBindings > 0) --window->liveBindings;
 					if (window->retiredBindings > 0) --window->retiredBindings;
@@ -2031,59 +2568,23 @@ struct FlowStorageSystem::Impl {
 			}
 			break;
 		}
-		case RetirementKind::RendererPipelineBundle: {
-			const RendererPipelineBundleHandle handle =
-				RendererPipelineBundleHandle::fromPacked(request.packedHandle);
-			if (handle.index >= rendererPipelineBundles.size()) break;
-			RendererPipelineBundleRecord& record = rendererPipelineBundles[handle.index];
-			if (record.generation != handle.generation) break;
-			const RendererLayoutHandle layout = record.key.layout;
-			if (vk.device != VK_NULL_HANDLE) {
-				for (uint64_t native : record.native.pipelines) {
-					if (native != 0) vkDestroyPipeline(vk.device, fromNativeHandle<VkPipeline>(native), nullptr);
-				}
+		case RetirementKind::RendererBinding: {
+			const auto handle = RendererBindingHandle::fromPacked(request.packedHandle);
+			if (!validRendererBinding(handle))
+				break;
+			auto& record = rendererBindings[handle.index];
+			const auto ownerHandle =
+				RendererObjectHandle::fromPacked(record.desc.owner.packedHandle);
+			auto& owner = nativeGroups[ownerHandle.index];
+			for (const auto& dependency : record.bindingDependencies) {
+				if (dependency.imageView)
+					owner.dependencies.emplace_back(useOf(dependency.imageView));
+				if (dependency.sampler)
+					owner.dependencies.emplace_back(useOf(dependency.sampler));
 			}
-			record = RendererPipelineBundleRecord{.generation = nextGeneration(record.generation)};
-			freeRendererPipelineBundles.push_back(handle.index);
-			releaseRendererLayoutReference(layout, request.retireAfter);
-			break;
-		}
-		case RetirementKind::WindowDescriptorBundle: {
-			const WindowDescriptorBundleHandle handle =
-				WindowDescriptorBundleHandle::fromPacked(request.packedHandle);
-			if (handle.index >= windowDescriptorBundles.size()) break;
-			WindowDescriptorBundleRecord& record = windowDescriptorBundles[handle.index];
-			if (record.generation != handle.generation) break;
-			const RendererLayoutHandle layout = record.desc.layout;
-			if (record.nativePool != 0 && vk.device != VK_NULL_HANDLE) {
-				vkDestroyDescriptorPool(vk.device, fromNativeHandle<VkDescriptorPool>(record.nativePool), nullptr);
-			}
-			record = WindowDescriptorBundleRecord{.generation = nextGeneration(record.generation)};
-			freeWindowDescriptorBundles.push_back(handle.index);
-			releaseRendererLayoutReference(layout, request.retireAfter);
-			break;
-		}
-		case RetirementKind::RendererLayout: {
-			const RendererLayoutHandle handle = RendererLayoutHandle::fromPacked(request.packedHandle);
-			if (handle.index >= rendererLayouts.size()) break;
-			RendererLayoutRecord& record = rendererLayouts[handle.index];
-			if (record.generation != handle.generation) break;
-			if (vk.device != VK_NULL_HANDLE) {
-				if (record.native.pipelineLayout != 0) {
-					vkDestroyPipelineLayout(
-						vk.device, fromNativeHandle<VkPipelineLayout>(record.native.pipelineLayout), nullptr);
-				}
-				if (record.native.texturesSetLayout != 0) {
-					vkDestroyDescriptorSetLayout(
-						vk.device, fromNativeHandle<VkDescriptorSetLayout>(record.native.texturesSetLayout), nullptr);
-				}
-				if (record.native.globalsSetLayout != 0) {
-					vkDestroyDescriptorSetLayout(
-						vk.device, fromNativeHandle<VkDescriptorSetLayout>(record.native.globalsSetLayout), nullptr);
-				}
-			}
-			record = RendererLayoutRecord{.generation = nextGeneration(record.generation)};
-			freeRendererLayouts.push_back(handle.index);
+			record = RendererBindingRecord{.generation = nextGeneration(record.generation)};
+			freeRendererBindings.emplace_back(handle.index);
+			releaseNativeGroupReference(ownerHandle, request.retireAfter);
 			break;
 		}
 		}
@@ -2096,63 +2597,7 @@ struct FlowStorageSystem::Impl {
 #endif
 	}
 
-	void immediateDestroyAll() noexcept {
-		try {
-			if (vk.device != VK_NULL_HANDLE) {
-				for (size_t i = 1; i < windowDescriptorBundles.size(); ++i) {
-					const WindowDescriptorBundleRecord& record = windowDescriptorBundles[i];
-					if (record.state != ResourceState::Invalid && record.nativePool != 0) {
-						vkDestroyDescriptorPool(
-							vk.device, fromNativeHandle<VkDescriptorPool>(record.nativePool), nullptr);
-					}
-				}
-				for (size_t i = 1; i < rendererPipelineBundles.size(); ++i) {
-					const RendererPipelineBundleRecord& record = rendererPipelineBundles[i];
-					if (record.state == ResourceState::Invalid) continue;
-					for (uint64_t native : record.native.pipelines) {
-						if (native != 0) vkDestroyPipeline(vk.device, fromNativeHandle<VkPipeline>(native), nullptr);
-					}
-				}
-				for (size_t i = 1; i < rendererLayouts.size(); ++i) {
-					const RendererLayoutRecord& record = rendererLayouts[i];
-					if (record.state == ResourceState::Invalid) continue;
-					if (record.native.pipelineLayout != 0) {
-						vkDestroyPipelineLayout(
-							vk.device, fromNativeHandle<VkPipelineLayout>(record.native.pipelineLayout), nullptr);
-					}
-					if (record.native.texturesSetLayout != 0) {
-						vkDestroyDescriptorSetLayout(
-							vk.device, fromNativeHandle<VkDescriptorSetLayout>(record.native.texturesSetLayout), nullptr);
-					}
-					if (record.native.globalsSetLayout != 0) {
-						vkDestroyDescriptorSetLayout(
-							vk.device, fromNativeHandle<VkDescriptorSetLayout>(record.native.globalsSetLayout), nullptr);
-					}
-				}
-			}
-			for (size_t i = 1; i < imageViews.size(); ++i) {
-				if (imageViews[i].view != VK_NULL_HANDLE && vk.device != VK_NULL_HANDLE)
-					vkDestroyImageView(vk.device, imageViews[i].view, nullptr);
-			}
-			for (size_t i = 1; i < samplers.size(); ++i) {
-				if (samplers[i].sampler != VK_NULL_HANDLE && vk.device != VK_NULL_HANDLE)
-					vkDestroySampler(vk.device, samplers[i].sampler, nullptr);
-			}
-			if (vk.allocator) {
-				for (size_t i = 1; i < buffers.size(); ++i) {
-					if (buffers[i].buffer != VK_NULL_HANDLE) vmaDestroyBuffer(vk.allocator, buffers[i].buffer, buffers[i].allocation);
-				}
-				for (size_t i = 1; i < images.size(); ++i) {
-					if (images[i].image != VK_NULL_HANDLE) vmaDestroyImage(vk.allocator, images[i].image, images[i].allocation);
-				}
-			}
-			if (uploadCommandPool != VK_NULL_HANDLE && vk.device != VK_NULL_HANDLE)
-				vkDestroyCommandPool(vk.device, uploadCommandPool, nullptr);
-		} catch (...) {
-		}
-		uploadCommandPool = VK_NULL_HANDLE;
-	}
-	mutable std::recursive_mutex mutex;
+	mutable RegistryMutex mutex{*this};
 	BindingHotRecord fallbackBinding{};
 	std::vector<std::string_view> strings{std::string_view{}};
 	std::vector<ManagerRecord> managerRecords{ManagerRecord{}};
@@ -2162,41 +2607,41 @@ struct FlowStorageSystem::Impl {
 
 	std::vector<BlobRecord> blobs{BlobRecord{}};
 	std::vector<uint32_t> freeBlobs;
-	std::vector<BufferRecord> buffers{BufferRecord{}};
+	std::vector<BufferRecord> buffers = std::vector<BufferRecord>(1);
 	std::vector<uint32_t> freeBuffers;
-	std::vector<ImageRecord> images{ImageRecord{}};
+	std::vector<ImageRecord> images = std::vector<ImageRecord>(1);
 	std::vector<uint32_t> freeImages;
-	std::vector<ImageViewRecord> imageViews{ImageViewRecord{}};
+	std::vector<ImageViewRecord> imageViews = std::vector<ImageViewRecord>(1);
 	std::vector<ImageViewHotRecord> imageViewHot{ImageViewHotRecord{}};
 	std::vector<uint32_t> freeImageViews;
-	std::vector<SamplerRecord> samplers{SamplerRecord{}};
+	std::vector<SamplerRecord> samplers = std::vector<SamplerRecord>(1);
 	std::vector<SamplerHotRecord> samplerHot{SamplerHotRecord{}};
 	std::vector<uint32_t> freeSamplers;
 	std::vector<TextureHotRecord> textureHot{TextureHotRecord{.generation = 1, .revision = 1, .state = ResourceState::Ready}};
 	std::vector<TextureColdRecord> textureCold{TextureColdRecord{}};
 	std::vector<uint32_t> freeTextures;
-	std::vector<RendererLayoutRecord> rendererLayouts{RendererLayoutRecord{}};
-	std::vector<uint32_t> freeRendererLayouts;
-	std::vector<RendererPipelineBundleRecord> rendererPipelineBundles{RendererPipelineBundleRecord{}};
-	std::vector<uint32_t> freeRendererPipelineBundles;
-	std::vector<WindowDescriptorBundleRecord> windowDescriptorBundles{WindowDescriptorBundleRecord{}};
-	std::vector<uint32_t> freeWindowDescriptorBundles;
+	std::vector<RendererBindingRecord> rendererBindings{RendererBindingRecord{}};
+	std::vector<uint32_t> freeRendererBindings;
 	std::vector<RetirementRecord> retirements;
 
-	VulkanContext& vk;
+	renderer::ActiveResourceOps& resourceOps;
 	uint64_t cpuSoftBudgetBytes = 0;
 	uint64_t gpuSoftBudgetBytes = 0;
 	uint64_t gpuLiveBytes = 0;
 	uint64_t gpuRetiredBytes = 0;
 	uint64_t sharedManagerRevision = 1;
 
-	VkCommandPool uploadCommandPool = VK_NULL_HANDLE;
 	UploadId nextUploadId = 1;
 	FrameEpoch nextFrameEpoch = 1;
 	uint64_t nextReadLeaseId = 1;
 	uint64_t nextBufferWriteId = 1;
+	uint64_t nextBindingPlanId = 1;
+	uint64_t nextNativeGroupOrdinal = 1;
 	SubmissionSerial nextSubmissionSerial = 1;
 	SubmissionSerial completedWatermark = 0;
+	const uint64_t domainIdentity = acquireStorageDomainIdentity();
+	size_t reservedRetirementCapacity = 0;
+	bool submissionAdmissionStopped = false;
 	mutable uint64_t memorySnapshotSequence = 0u;
 	mutable uint64_t memorySnapshotSignature = 0u;
 	mutable uint64_t resourceMetadataPeakBytes = 0u;
@@ -2206,20 +2651,70 @@ struct FlowStorageSystem::Impl {
 	bool terminated = false;
 };
 
-FlowStorageSystem::FlowStorageSystem(VulkanContext& vulkanContext)
-	: impl_(std::make_unique<Impl>(vulkanContext)) {}
+void FlowStorageSystem::Impl::RegistryMutex::lock() {
+	native_.lock();
+	owner_.joinAcceptedAdmissions();
+}
+bool FlowStorageSystem::Impl::RegistryMutex::try_lock() {
+	if (!native_.try_lock())
+		return false;
+	owner_.joinAcceptedAdmissions();
+	return true;
+}
+void FlowStorageSystem::Impl::RegistryMutex::unlock() noexcept {
+	native_.unlock();
+}
+
+FlowStorageSystem::FlowStorageSystem(renderer::ActiveResourceOps& resourceOps)
+	: impl_(std::make_unique<Impl>(resourceOps)) {}
 
 FlowStorageSystem::~FlowStorageSystem() noexcept {
 	shutdown();
+}
+
+bool FlowStorageSystem::usesResourceOps(
+	const renderer::ActiveResourceOps& operations) const noexcept {
+	return &impl_->resourceOps == &operations;
+}
+
+uint64_t FlowStorageSystem::storageDomainIdentity() const noexcept {
+	return impl_->domainIdentity;
+}
+bool FlowStorageSystem::matchesNativeGroupDomain(ResourceUse resource) const noexcept {
+	return resource.kind == ResourceKind::RendererObject &&
+		   resource.storageDomainIdentity == impl_->domainIdentity &&
+		   resource.graphicsDomainIdentity == graphicsDomainIdentity() &&
+		   resource.deviceEpoch == graphicsDeviceEpoch();
+}
+bool FlowStorageSystem::nativeGroupRegistrationAlive(ResourceUse resource) const noexcept {
+	std::scoped_lock lock(impl_->mutex);
+	return matchesNativeGroupDomain(resource) &&
+		   impl_->validNativeGroup(RendererObjectHandle::fromPacked(resource.packedHandle));
+}
+Result<WindowId> FlowStorageSystem::nativeGroupWindow(ResourceUse resource) const noexcept {
+	std::scoped_lock lock(impl_->mutex);
+	const auto handle = RendererObjectHandle::fromPacked(resource.packedHandle);
+	if (!matchesNativeGroupDomain(resource) || !impl_->validNativeGroup(handle))
+		return unexpectedError(
+			makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceValidateHandle));
+	return impl_->nativeGroups[handle.index].window;
+}
+uint64_t FlowStorageSystem::graphicsDomainIdentity() const noexcept {
+	return impl_->resourceOps.domainIdentity();
+}
+uint64_t FlowStorageSystem::graphicsDeviceEpoch() const noexcept {
+	return impl_->resourceOps.deviceEpoch();
 }
 
 void FlowStorageSystem::initialize(const StorageConfig& config) {
 	std::scoped_lock lock(impl_->mutex);
 	if (impl_->initialized) storageError(ErrorCode::ObjectAlreadyInitialized, ErrorSite::StorageInitialize);
 	if (impl_->terminated) storageError(ErrorCode::ObjectAlreadyInitialized, ErrorSite::StorageInitialize);
-	if (impl_->vk.device == VK_NULL_HANDLE || impl_->vk.allocator == nullptr) {
+	if (!impl_->resourceOps.ready()) {
 		storageError(ErrorCode::ObjectNotInitialized, ErrorSite::StorageInitialize);
 	}
+	if (config.framesInFlight == 0 || config.framesInFlight > maximumRendererFramesInFlight)
+		storageError(ErrorCode::StorageConfigurationInvalid, ErrorSite::StorageInitialize);
 	if (config.growthFactor <= 1.0f) storageError(ErrorCode::StorageConfigurationInvalid, ErrorSite::StorageInitialize);
 	if (config.cpuSoftBudgetBytes == 0 || config.gpuSoftBudgetBytes == 0) {
 		storageError(ErrorCode::StorageConfigurationInvalid, ErrorSite::StorageInitialize);
@@ -2233,7 +2728,6 @@ void FlowStorageSystem::initialize(const StorageConfig& config) {
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
 	impl_->capacity_demand.bind(config.memory_demand_control);
 #endif
-	impl_->config.framesInFlight = std::max(1u, config.framesInFlight);
 	impl_->config.expectedWorkerCount = std::max(1u, config.expectedWorkerCount);
 	const ::FlowUi::detail::MemoryDemandControl* demand_control = nullptr;
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
@@ -2254,16 +2748,16 @@ void FlowStorageSystem::initialize(const StorageConfig& config) {
 	impl_->samplerHot.reserve(static_cast<size_t>(config.expectedSamplers) + 1u);
 	impl_->textureHot.reserve(static_cast<size_t>(config.expectedTextureViews) + 1u);
 	impl_->textureCold.reserve(static_cast<size_t>(config.expectedTextureViews) + 1u);
-	impl_->rendererLayouts.reserve(static_cast<size_t>(config.expectedRendererObjects) + 1u);
-	impl_->rendererPipelineBundles.reserve(static_cast<size_t>(config.expectedRendererObjects) + 1u);
-	impl_->windowDescriptorBundles.reserve(static_cast<size_t>(config.expectedRendererObjects) + 1u);
+	impl_->rendererBindings.reserve(static_cast<size_t>(config.expectedRendererObjects) + 1u);
 	impl_->managerRecords.reserve(static_cast<size_t>(config.expectedManagerRecords) + 1u);
 	impl_->managerRecordByKey.reserve(config.expectedManagerRecords);
 	impl_->persistentRecords.reserve(static_cast<size_t>(config.expectedPersistentRecords) + 1u);
-	impl_->retirements.reserve(
-		static_cast<size_t>(config.expectedBlobs) + config.expectedBuffers + config.expectedImages +
-		config.expectedImageViews + config.expectedSamplers + config.expectedTextureViews +
-		static_cast<size_t>(config.expectedRendererObjects) * 3u);
+	impl_->retirements.reserve(static_cast<size_t>(config.expectedBlobs) + config.expectedBuffers +
+							   config.expectedImages + config.expectedImageViews +
+							   config.expectedSamplers + config.expectedTextureViews +
+							   static_cast<size_t>(config.expectedRendererObjects) * 2u);
+	impl_->nativeGroups.reserve(static_cast<size_t>(config.expectedRendererObjects) + 1);
+	impl_->freeNativeGroups.reserve(config.expectedRendererObjects);
 	impl_->windows.reserve(config.expectedWindows);
 	impl_->registeredWindowIds.reserve(config.expectedWindows);
 
@@ -2280,18 +2774,10 @@ void FlowStorageSystem::initialize(const StorageConfig& config) {
 		impl_->samplerByKey, config.initial_capacities.get(
 								 FlowUi::detail::InitialCapacityTarget::storage_sampler_lookup));
 	::FlowUi::detail::reserve_initial_capacity(
-		impl_->rendererLayoutByKey,
-		config.initial_capacities.get(
-			FlowUi::detail::InitialCapacityTarget::storage_renderer_layout_lookup));
-	::FlowUi::detail::reserve_initial_capacity(
-		impl_->rendererPipelineByKey,
-		config.initial_capacities.get(
-			FlowUi::detail::InitialCapacityTarget::storage_renderer_pipeline_lookup));
-	::FlowUi::detail::reserve_initial_capacity(
 		impl_->uploadStates, config.initial_capacities.get(
 								 FlowUi::detail::InitialCapacityTarget::storage_upload_states));
 	::FlowUi::detail::reserve_initial_capacity(
-		impl_->completedOutOfOrder,
+		impl_->submissions,
 		config.initial_capacities.get(
 			FlowUi::detail::InitialCapacityTarget::storage_completed_submissions));
 	::FlowUi::detail::reserve_initial_capacity(
@@ -2319,15 +2805,7 @@ void FlowStorageSystem::initialize(const StorageConfig& config) {
 		impl_->freeTextures,
 		config.initial_capacities.get(FlowUi::detail::InitialCapacityTarget::storage_textures));
 	::FlowUi::detail::reserve_initial_capacity(
-		impl_->freeRendererLayouts,
-		config.initial_capacities.get(
-			FlowUi::detail::InitialCapacityTarget::storage_renderer_objects));
-	::FlowUi::detail::reserve_initial_capacity(
-		impl_->freeRendererPipelineBundles,
-		config.initial_capacities.get(
-			FlowUi::detail::InitialCapacityTarget::storage_renderer_objects));
-	::FlowUi::detail::reserve_initial_capacity(
-		impl_->freeWindowDescriptorBundles,
+		impl_->freeRendererBindings,
 		config.initial_capacities.get(
 			FlowUi::detail::InitialCapacityTarget::storage_renderer_objects));
 	::FlowUi::detail::reserve_initial_capacity(
@@ -2338,11 +2816,6 @@ void FlowStorageSystem::initialize(const StorageConfig& config) {
 		impl_->freePersistentRecords,
 		config.initial_capacities.get(
 			FlowUi::detail::InitialCapacityTarget::storage_persistent_records));
-	VkCommandPoolCreateInfo poolInfo{};
-	poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-	poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT | VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-	poolInfo.queueFamilyIndex = impl_->vk.graphicsQFamily;
-	checkVk(vkCreateCommandPool(impl_->vk.device, &poolInfo, nullptr, &impl_->uploadCommandPool), ErrorSite::StorageInitialize);
 
 	impl_->cpuSoftBudgetBytes = config.cpuSoftBudgetBytes;
 	impl_->gpuSoftBudgetBytes = config.gpuSoftBudgetBytes;
@@ -2351,21 +2824,25 @@ void FlowStorageSystem::initialize(const StorageConfig& config) {
 	impl_->telemetry.gpuSoftBudgetBytes = config.gpuSoftBudgetBytes;
 #endif
 	impl_->initialized = true;
+	impl_->admissionRegistryOpen.store(true, std::memory_order_release);
 }
 
 void FlowStorageSystem::shutdown() noexcept {
 	if (!impl_) return;
 	std::unique_lock lock(impl_->mutex);
 	if (!impl_->initialized) return;
+	impl_->admissionRegistryOpen.store(false, std::memory_order_release);
 	impl_->bufferCommitCondition.wait(lock, [this] {
+		if (impl_->uploadFlushActive)
+			return false;
 		for (const auto& [_, window] : impl_->windows) {
 			for (const auto& frame : window->frames) {
-				if (frame->activeBufferCommits != 0) return false;
+				if (frame->activeBufferCommits != 0)
+					return false;
 			}
 		}
 		return true;
 	});
-	if (impl_->vk.device != VK_NULL_HANDLE) vkDeviceWaitIdle(impl_->vk.device);
 	for (auto& [_, window] : impl_->windows) {
 		for (auto& frame : window->frames) {
 			Impl::invalidateLease(*frame);
@@ -2374,7 +2851,60 @@ void FlowStorageSystem::shutdown() noexcept {
 	}
 	impl_->destroyAllPersistentRecords();
 	impl_->destroyAllManagerRecords();
-	impl_->immediateDestroyAll();
+	// Terminal teardown detaches all selected payload owners before native callbacks run.
+	// Graphics roots still belong to the renderer and outlive every detached cleanup owner.
+	impl_->initialized = false;
+	impl_->terminated = true;
+	auto nativeGroups = std::move(impl_->nativeGroups);
+	std::sort(nativeGroups.begin(), nativeGroups.end(),
+			  [](const auto& first, const auto& second) noexcept {
+				  return first.adoptionOrdinal > second.adoptionOrdinal;
+			  });
+	auto quarantinedUploads = std::move(impl_->quarantinedUploads);
+	auto pendingTransferJobs = std::move(impl_->pendingTransferJobs);
+	impl_->independentJobs.clear();
+	auto descriptorBundles = std::move(impl_->rendererBindings);
+	auto imageViews = std::move(impl_->imageViews);
+	auto samplers = std::move(impl_->samplers);
+	auto buffers = std::move(impl_->buffers);
+	auto images = std::move(impl_->images);
+	lock.unlock();
+	for (auto& group : nativeGroups)
+		if (group.memory && group.destroy)
+			group.destroy(group.memory.data);
+	quarantinedUploads.clear();
+	pendingTransferJobs.clear();
+	for (auto& view : imageViews)
+		impl_->resourceOps.destroy(view.native);
+	for (auto& sampler : samplers)
+		impl_->resourceOps.destroy(sampler.native);
+	for (auto& buffer : buffers)
+		impl_->resourceOps.destroy(buffer.native);
+	for (auto& image : images)
+		impl_->resourceOps.destroy(image.native);
+	const auto resetRegistry = [](auto& records) noexcept {
+		records.clear();
+		// Every initialized registry has its invalid sentinel and retains that capacity.
+		records.emplace_back();
+	};
+	resetRegistry(descriptorBundles);
+	resetRegistry(imageViews);
+	resetRegistry(samplers);
+	resetRegistry(buffers);
+	resetRegistry(images);
+	lock.lock();
+	for (auto& group : nativeGroups)
+		if (group.memory)
+			releasePersistent(group.memory);
+	resetRegistry(nativeGroups);
+	impl_->nativeGroups = std::move(nativeGroups);
+	impl_->quarantinedUploads = std::move(quarantinedUploads);
+	impl_->rendererBindings = std::move(descriptorBundles);
+	impl_->imageViews = std::move(imageViews);
+	impl_->samplers = std::move(samplers);
+	impl_->buffers = std::move(buffers);
+	impl_->images = std::move(images);
+	impl_->freeNativeGroups.clear();
 	impl_->uploads.clear();
 	FLOWUI_MEMORY_DEMAND_RECORD(impl_->capacity_demand,
 								FlowUi::detail::InitialCapacityTarget::storage_upload_states,
@@ -2394,16 +2924,6 @@ void FlowStorageSystem::shutdown() noexcept {
 								FlowUi::detail::InitialCapacityTarget::storage_sampler_lookup,
 								impl_->samplerByKey.size());
 	impl_->samplerByKey.clear();
-	FLOWUI_MEMORY_DEMAND_RECORD(
-		impl_->capacity_demand,
-		FlowUi::detail::InitialCapacityTarget::storage_renderer_layout_lookup,
-		impl_->rendererLayoutByKey.size());
-	impl_->rendererLayoutByKey.clear();
-	FLOWUI_MEMORY_DEMAND_RECORD(
-		impl_->capacity_demand,
-		FlowUi::detail::InitialCapacityTarget::storage_renderer_pipeline_lookup,
-		impl_->rendererPipelineByKey.size());
-	impl_->rendererPipelineByKey.clear();
 	impl_->persistentPool.clear();
 	impl_->stringPool.clear();
 	impl_->strings.assign(1u, std::string_view{});
@@ -2424,14 +2944,18 @@ void FlowStorageSystem::shutdown() noexcept {
 	impl_->recordFailureCountdown = 0;
 	impl_->blobs.assign(1u, Impl::BlobRecord{});
 	impl_->freeBlobs.clear();
-	impl_->buffers.assign(1u, Impl::BufferRecord{});
+	impl_->buffers.clear();
+	impl_->buffers.resize(1u);
 	impl_->freeBuffers.clear();
-	impl_->images.assign(1u, Impl::ImageRecord{});
+	impl_->images.clear();
+	impl_->images.resize(1u);
 	impl_->freeImages.clear();
-	impl_->imageViews.assign(1u, Impl::ImageViewRecord{});
+	impl_->imageViews.clear();
+	impl_->imageViews.resize(1u);
 	impl_->imageViewHot.assign(1u, ImageViewHotRecord{});
 	impl_->freeImageViews.clear();
-	impl_->samplers.assign(1u, Impl::SamplerRecord{});
+	impl_->samplers.clear();
+	impl_->samplers.resize(1u);
 	impl_->samplerHot.assign(1u, SamplerHotRecord{});
 	impl_->freeSamplers.clear();
 	impl_->textureHot.assign(1u, TextureHotRecord{.generation = 1, .revision = 1, .state = ResourceState::Ready});
@@ -2439,17 +2963,16 @@ void FlowStorageSystem::shutdown() noexcept {
 	impl_->freeTextures.clear();
 	impl_->fallbackTexture = {};
 	impl_->fallbackBinding = {};
-	impl_->rendererLayouts.assign(1u, Impl::RendererLayoutRecord{});
-	impl_->freeRendererLayouts.clear();
-	impl_->rendererPipelineBundles.assign(1u, Impl::RendererPipelineBundleRecord{});
-	impl_->freeRendererPipelineBundles.clear();
-	impl_->windowDescriptorBundles.assign(1u, Impl::WindowDescriptorBundleRecord{});
-	impl_->freeWindowDescriptorBundles.clear();
+	impl_->rendererBindings.assign(1u, Impl::RendererBindingRecord{});
+	impl_->freeRendererBindings.clear();
 	FLOWUI_MEMORY_DEMAND_RECORD(
 		impl_->capacity_demand,
 		FlowUi::detail::InitialCapacityTarget::storage_completed_submissions,
-		impl_->completedOutOfOrder.size());
-	impl_->completedOutOfOrder.clear();
+		impl_->submissions.size());
+	impl_->submissions.clear();
+	impl_->freeAdmissionCells.clear(); // One-shot cell backing survives until Impl destruction.
+	impl_->acceptancePending.store(false, std::memory_order_relaxed);
+	impl_->admissionProtocolFailed.store(false, std::memory_order_relaxed);
 	impl_->gpuLiveBytes = 0;
 	impl_->gpuRetiredBytes = 0;
 	impl_->nextUploadId = 1;
@@ -2458,6 +2981,8 @@ void FlowStorageSystem::shutdown() noexcept {
 	impl_->nextBufferWriteId = 1;
 	impl_->nextSubmissionSerial = 1;
 	impl_->completedWatermark = 0;
+	impl_->reservedRetirementCapacity = 0;
+	impl_->submissionAdmissionStopped = false;
 #if FLOW_UI_DEV_MODE
 	impl_->telemetry = {};
 	impl_->memorySnapshotSequence = 0u;
@@ -2490,6 +3015,8 @@ void FlowStorageSystem::registerWindow(WindowId id, const WindowStorageDesc& des
 	std::scoped_lock lock(impl_->mutex);
 	impl_->requireInitialized();
 	if (id == 0) storageError(ErrorCode::InvalidWindowId, ErrorSite::StorageRegisterWindow);
+	if (desc.framesInFlight == 0 || desc.framesInFlight > maximumRendererFramesInFlight)
+		storageError(ErrorCode::StorageConfigurationInvalid, ErrorSite::StorageRegisterWindow);
 	if (impl_->registeredWindowIds.contains(id)) {
 		storageError(ErrorCode::InvalidWindowId, ErrorSite::StorageRegisterWindow);
 	}
@@ -2497,7 +3024,6 @@ void FlowStorageSystem::registerWindow(WindowId id, const WindowStorageDesc& des
 	auto window = std::make_unique<Impl::WindowState>();
 	window->id = id;
 	window->desc = desc;
-	window->desc.framesInFlight = std::max(1u, desc.framesInFlight);
 	window->desc.workerCount = std::max(1u, desc.workerCount);
 	window->desc.maxTextureBindings = std::max(1u, desc.maxTextureBindings);
 	if (desc.initialTextureBindings > window->desc.maxTextureBindings) {
@@ -2520,11 +3046,13 @@ void FlowStorageSystem::registerWindow(WindowId id, const WindowStorageDesc& des
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
 	demand_control = impl_->config.memory_demand_control;
 #endif
-	window->frames.reserve(window->desc.framesInFlight);
+	const size_t accountingSlotCount =
+		checkedSize(checkedMultiply(window->desc.framesInFlight, 2u));
+	window->frames.reserve(accountingSlotCount);
 	const auto expectedSlots = [](uint32_t expected) {
 		return checkedSize(static_cast<uint64_t>(expected) + 1u);
 	};
-	for (uint32_t slot = 0; slot < window->desc.framesInFlight; ++slot) {
+	for (size_t slot = 0; slot < accountingSlotCount; ++slot) {
 		auto frame = std::make_unique<Impl::FrameState>();
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
 		frame->capacity_demand.bind(impl_->config.memory_demand_control);
@@ -2551,11 +3079,15 @@ void FlowStorageSystem::registerWindow(WindowId id, const WindowStorageDesc& des
 		frame->usedImageViewEpochs.resize(expectedSlots(impl_->config.expectedImageViews));
 		frame->usedSamplerEpochs.resize(expectedSlots(impl_->config.expectedSamplers));
 		frame->usedTextureEpochs.resize(expectedSlots(impl_->config.expectedTextureViews));
-		frame->usedRendererLayoutEpochs.resize(expectedSlots(impl_->config.expectedRendererObjects));
-		frame->usedRendererPipelineEpochs.resize(expectedSlots(impl_->config.expectedRendererObjects));
-		frame->usedDescriptorBundleEpochs.resize(expectedSlots(impl_->config.expectedRendererObjects));
-		frame->appliedBindingRevisions.reserve(window->desc.maxTextureBindings);
-		frame->preparedBindingBatches.reserve(window->desc.maxTextureBindings);
+		frame->usedBindingDestinationEpochs.resize(
+			expectedSlots(impl_->config.expectedRendererObjects));
+		frame->bindingPlans.reserve(2);
+		frame->bindingPlans.emplace_back();
+		frame->bindingPlans.front().appliedBindingRevisions.reserve(
+			window->desc.maxTextureBindings);
+		frame->bindingPlans.front().preparedBindingBatches.reserve(window->desc.maxTextureBindings);
+		frame->bindingPlans.front().preparedBindingDependencies.reserve(
+			window->desc.maxTextureBindings);
 		for (uint32_t worker = 0; worker < window->desc.workerCount; ++worker) {
 			auto arena = std::make_unique<LinearArena>();
 			arena->initialize(checkedSize(desc.transientBytesPerWorker), impl_->config.growthFactor,
@@ -2594,9 +3126,9 @@ void FlowStorageSystem::unregisterWindow(WindowId id, SubmissionSerial lastUse) 
 		storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageUnregisterWindow);
 	}
 	lastUse = std::max(lastUse, highestOutstanding);
-	if (it->second->activeDescriptorBundle) {
-		impl_->releaseWindowDescriptorBundleReference(it->second->activeDescriptorBundle, lastUse);
-		it->second->activeDescriptorBundle = {};
+	if (it->second->activeBindingDestination) {
+		impl_->releaseRendererBindingReference(it->second->activeBindingDestination, lastUse);
+		it->second->activeBindingDestination = {};
 	}
 	if (highestOutstanding == 0 && lastUse <= impl_->completedWatermark) {
 		impl_->windows.erase(it);
@@ -2610,11 +3142,20 @@ void FlowStorageSystem::unregisterWindow(WindowId id, SubmissionSerial lastUse) 
 }
 
 FrameToken FlowStorageSystem::beginFrame(WindowId id, const FrameStorageDesc& desc) {
+	return beginScopedFrame(id, desc, FrameScope::WindowFrame);
+}
+FrameToken FlowStorageSystem::beginJob(WindowId owner, const FrameStorageDesc& desc) {
+	return beginScopedFrame(owner, desc, FrameScope::OffscreenJob);
+}
+FrameToken FlowStorageSystem::beginScopedFrame(WindowId id, const FrameStorageDesc& desc,
+											   FrameScope scope) {
 	std::scoped_lock lock(impl_->mutex);
 	impl_->requireInitialized();
 	Impl::WindowState& window = impl_->requireWindow(id);
-	if (desc.frameSlot >= window.frames.size()) storageError(ErrorCode::StorageFrameProtocolViolation, ErrorSite::StorageBeginFrame);
-	Impl::FrameState& frame = *window.frames[desc.frameSlot];
+	Impl::FrameState& frame = *window.frames[Impl::accountingSlot(window, desc.frameSlot, scope)];
+	if (impl_->submissionAdmissionStopped || frame.reservedSerial != 0) {
+		storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageBeginFrame);
+	}
 	if (frame.active) storageError(ErrorCode::StorageFrameProtocolViolation, ErrorSite::StorageBeginFrame);
 	if (frame.inFlightSerial != 0) {
 		storageError(ErrorCode::StorageFrameProtocolViolation, ErrorSite::StorageBeginFrame);
@@ -2655,18 +3196,33 @@ FrameToken FlowStorageSystem::beginFrame(WindowId id, const FrameStorageDesc& de
 		.epoch = frame.epoch,
 		.managerSharedRevision = impl_->sharedManagerRevision,
 		.managerWindowRevision = window.managerRevision,
+		.domainIdentity = impl_->domainIdentity,
+		.scope = scope,
 	};
 }
 
 FrameReadLease FlowStorageSystem::sealFrame(const FrameToken& frame) {
+	if (frame.scope != FrameScope::WindowFrame)
+		storageError(ErrorCode::StorageFrameProtocolViolation, ErrorSite::StorageSealFrame);
+	return sealScopedFrame(frame);
+}
+FrameReadLease FlowStorageSystem::sealJob(const FrameToken& job) {
+	if (job.scope != FrameScope::OffscreenJob)
+		storageError(ErrorCode::StorageFrameProtocolViolation, ErrorSite::StorageSealFrame);
+	return sealScopedFrame(job);
+}
+FrameReadLease FlowStorageSystem::sealScopedFrame(const FrameToken& frame) {
 	std::scoped_lock lock(impl_->mutex);
 	Impl::FrameState& state = impl_->requireFrame(frame, false);
 	if (!state.pendingBufferWrites.empty()) storageError(ErrorCode::StorageFrameProtocolViolation, ErrorSite::StorageSealFrame);
+	impl_->releasePreparedBindingDependencies(state);
 	const Impl::WindowState& window = impl_->requireWindow(frame.window);
-	if (window.activeDescriptorBundle) {
-		impl_->addUse(state, ResourceKind::WindowDescriptorBundle,
-			window.activeDescriptorBundle.packed());
+	if (frame.scope == FrameScope::WindowFrame && window.activeBindingDestination) {
+		impl_->addUse(state, ResourceKind::RendererBinding,
+					  window.activeBindingDestination.packed());
 	}
+	for (const auto used : state.used)
+		impl_->requireTransferAcceptance(used);
 	if (impl_->nextReadLeaseId == 0 || impl_->nextReadLeaseId == std::numeric_limits<uint64_t>::max()) {
 		storageError(ErrorCode::StorageGenerationExhausted, ErrorSite::StorageSealFrame);
 	}
@@ -2690,6 +3246,9 @@ void FlowStorageSystem::cancelFrame(const FrameToken& frame) noexcept {
 	try {
 		std::unique_lock lock(impl_->mutex);
 		Impl::FrameState& state = impl_->requireFrame(frame);
+		if (state.reservedSerial != 0)
+			return;
+		impl_->releasePreparedBindingDependencies(state);
 		impl_->bufferCommitCondition.wait(lock, [&state] { return state.activeBufferCommits == 0; });
 		const size_t pendingReleases = state.pendingBufferWrites.size() + state.used.size();
 		impl_->reserveRetirements(pendingReleases);
@@ -2791,7 +3350,6 @@ BufferWriteView FlowStorageSystem::beginBufferWrite(
 	if (destinationOffset > record.size || bytes > record.size - destinationOffset) {
 		storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceWriteBuffer);
 	}
-	if (record.mapped == nullptr) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceWriteBuffer);
 	for (const auto& [_, window] : impl_->windows) {
 		for (const auto& frameState : window->frames) {
 			for (const Impl::PendingBufferWrite& active : frameState->pendingBufferWrites) {
@@ -2804,12 +3362,18 @@ BufferWriteView FlowStorageSystem::beginBufferWrite(
 			}
 		}
 	}
-	if (mode == BufferWriteMode::Default) mode = impl_->config.defaultBufferWriteMode;
+	if (mode == BufferWriteMode::Default) {
+		mode = impl_->config.defaultBufferWriteMode;
+		if (impl_->resourceOps.mappedBytes(record.native).empty())
+			mode = BufferWriteMode::HostScratchThenCopy;
+	}
 	if (mode == BufferWriteMode::Default) mode = BufferWriteMode::DirectMapped;
 
 	std::byte* writeData = nullptr;
 	if (mode == BufferWriteMode::DirectMapped) {
-		writeData = static_cast<std::byte*>(record.mapped) + destinationOffset;
+		if (impl_->resourceOps.mappedBytes(record.native).empty())
+			storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceWriteBuffer);
+		writeData = impl_->resourceOps.mappedBytes(record.native).data() + destinationOffset;
 	} else if (mode == BufferWriteMode::HostScratchThenCopy) {
 		if (bytes > std::numeric_limits<size_t>::max()) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceWriteBuffer);
 		writeData = static_cast<std::byte*>(state.upload.allocate(
@@ -2878,9 +3442,11 @@ void FlowStorageSystem::commitBufferWriteInternal(
 	if (!impl_->validBuffer(pending.buffer)) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceWriteBuffer);
 
 	Impl::BufferRecord& record = impl_->buffers[pending.buffer.index];
-	void* destination = static_cast<std::byte*>(record.mapped) + pending.destinationOffset;
-	const VmaAllocation allocation = record.allocation;
-	const bool hostCoherent = (record.memoryProperties & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
+	// Retain the typed write borrow across unlock; its backing cannot relocate with the table.
+	const auto nativeWriteView = impl_->resourceOps.nativeView(record.native);
+	const auto mappedWriteBytes = impl_->resourceOps.mappedBytes(record.native);
+	void* destination =
+		mappedWriteBytes.empty() ? nullptr : mappedWriteBytes.data() + pending.destinationOffset;
 	impl_->retainBuffer(pending.buffer);
 	pendingIt->committing = true;
 	++state.activeBufferCommits;
@@ -2889,12 +3455,31 @@ void FlowStorageSystem::commitBufferWriteInternal(
 		if (bytesWritten > 0 && sourceData != nullptr) {
 			std::memcpy(pending.data, sourceData, static_cast<size_t>(bytesWritten));
 		}
-		if (bytesWritten > 0 && pending.mode == BufferWriteMode::HostScratchThenCopy) {
-			std::memcpy(destination, pending.data, static_cast<size_t>(bytesWritten));
-		}
-		if (bytesWritten > 0 && !hostCoherent) {
-			checkVk(vmaFlushAllocation(
-				impl_->vk.allocator, allocation, pending.destinationOffset, bytesWritten), ErrorSite::ResourceWriteBuffer);
+		if (bytesWritten > 0 && mappedWriteBytes.empty()) {
+			const auto source = createBlob(
+				std::span<const std::byte>(pending.data, static_cast<size_t>(bytesWritten)), 0);
+			try {
+				const auto upload = enqueueUpload(
+					UploadRequest{.byteCount = bytesWritten,
+								  .destinationBufferOffset = pending.destinationOffset,
+								  .source = source,
+								  .destinationBuffer = pending.buffer,
+								  .destination = UploadDestination::Buffer,
+								  .releaseSourceWhenComplete = true});
+				if (!upload)
+					storageError(ErrorCode::StoragePublicationFailed,
+								 ErrorSite::ResourceWriteBuffer);
+			} catch (...) {
+				releaseBlob(source);
+				throw;
+			}
+		} else if (bytesWritten > 0) {
+			if (pending.mode == BufferWriteMode::HostScratchThenCopy)
+				std::memcpy(destination, pending.data, static_cast<size_t>(bytesWritten));
+			const auto status = impl_->resourceOps.flushWrite(
+				nativeWriteView, pending.destinationOffset, bytesWritten);
+			if (!status)
+				throw FlowUiException(status.error());
 		}
 	} catch (...) {
 		lock.lock();
@@ -2939,8 +3524,8 @@ void FlowStorageSystem::writeBuffer(
 	uint64_t destinationOffset,
 	std::span<const std::byte> bytes) {
 	if (bytes.empty()) return;
-	BufferWriteView write = beginBufferWrite(
-		frame, buffer, destinationOffset, bytes.size(), BufferWriteMode::DirectMapped);
+	BufferWriteView write =
+		beginBufferWrite(frame, buffer, destinationOffset, bytes.size(), BufferWriteMode::Default);
 	commitBufferWriteInternal(frame, write, bytes.size(), bytes.data());
 }
 
@@ -3251,9 +3836,16 @@ void FlowStorageSystem::noteManagerMutation(WindowId window) {
 
 ManagerFrameView FlowStorageSystem::managerFrameView(const FrameToken& frame) const noexcept {
 	std::scoped_lock lock(impl_->mutex);
+	if (frame.domainIdentity != impl_->domainIdentity)
+		return {};
 	const auto windowIt = impl_->windows.find(frame.window);
-	if (windowIt == impl_->windows.end() || frame.frameSlot >= windowIt->second->frames.size()) return {};
-	const Impl::FrameState& state = *windowIt->second->frames[frame.frameSlot];
+	if (windowIt == impl_->windows.end() ||
+		frame.frameSlot >= windowIt->second->desc.framesInFlight ||
+		(frame.scope != FrameScope::WindowFrame && frame.scope != FrameScope::OffscreenJob))
+		return {};
+	const Impl::FrameState& state =
+		*windowIt->second
+			 ->frames[Impl::accountingSlot(*windowIt->second, frame.frameSlot, frame.scope)];
 	if (!state.active || state.epoch != frame.epoch) return {};
 	return ManagerFrameView{
 		.sharedRevision = frame.managerSharedRevision,
@@ -3332,7 +3924,8 @@ void FlowStorageSystem::releaseBlob(BlobHandle handle, SubmissionSerial lastUse)
 BufferHandle FlowStorageSystem::createBuffer(const BufferDesc& desc) {
 	std::scoped_lock lock(impl_->mutex);
 	impl_->requireInitialized();
-	if (desc.size == 0 || toVkBufferUsage(desc.usage) == 0) storageError(ErrorCode::ResourceCreationFailed, ErrorSite::ResourceCreateBuffer);
+	if (desc.size == 0 || desc.usage == BufferUsage::None)
+		storageError(ErrorCode::ResourceCreationFailed, ErrorSite::ResourceCreateBuffer);
 	impl_->validateSharingAttribution(desc.sharing, desc.window, desc.frameSlot, "buffer");
 	if (desc.persistentlyMapped && desc.access != AccessMode::CpuWrite && desc.access != AccessMode::CpuAndGpuWrite) {
 		storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceCreateBuffer);
@@ -3349,30 +3942,19 @@ BufferHandle FlowStorageSystem::createBuffer(const BufferDesc& desc) {
 	record.referenceCount = 1;
 	record.state = ResourceState::Queued;
 
-	VkBufferCreateInfo bufferInfo{};
-	bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-	bufferInfo.size = desc.size;
-	bufferInfo.usage = toVkBufferUsage(desc.usage);
-	bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
-	VmaAllocationCreateInfo allocationInfo{};
-	allocationInfo.usage = toVmaMemoryUsage(desc.memory);
-	if (desc.persistentlyMapped) {
-		allocationInfo.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
-	}
-	VmaAllocationInfo resultInfo{};
-	if (vmaCreateBuffer(impl_->vk.allocator, &bufferInfo, &allocationInfo, &record.buffer, &record.allocation, &resultInfo) != VK_SUCCESS) {
+	auto candidate = impl_->resourceOps.createBuffer(desc);
+	if (!candidate) {
 		record.state = ResourceState::Invalid;
 		impl_->freeBuffers.push_back(index);
-		storageError(ErrorCode::ResourceCreationFailed, ErrorSite::ResourceCreateBuffer);
+		throw FlowUiException(candidate.error());
 	}
-	record.mapped = resultInfo.pMappedData;
-	vmaGetAllocationMemoryProperties(impl_->vk.allocator, record.allocation, &record.memoryProperties);
-	record.allocationBytes = std::max<uint64_t>(record.size, resultInfo.size);
-	record.memoryTypeIndex = resultInfo.memoryType;
+	record.native = std::move(*candidate);
+	const auto allocationFacts = impl_->resourceOps.allocationFacts(record.native);
+	record.allocationBytes = allocationFacts.allocatedBytes;
+	record.memoryTypeIndex = allocationFacts.memoryTypeIndex;
 	if (record.allocationBytes > impl_->gpuSoftBudgetBytes ||
 		impl_->gpuLiveBytes + impl_->gpuRetiredBytes > impl_->gpuSoftBudgetBytes - record.allocationBytes) {
-		vmaDestroyBuffer(impl_->vk.allocator, record.buffer, record.allocation);
+		impl_->resourceOps.destroy(record.native);
 		record = Impl::BufferRecord{.generation = record.generation};
 		impl_->freeBuffers.push_back(index);
 		storageError(ErrorCode::StorageBudgetExceeded, ErrorSite::ResourceCreateBuffer);
@@ -3390,9 +3972,10 @@ BufferHandle FlowStorageSystem::createBuffer(const BufferDesc& desc) {
 ImageHandle FlowStorageSystem::createImage(const ImageDesc& desc) {
 	std::scoped_lock lock(impl_->mutex);
 	impl_->requireInitialized();
-	const VkFormat format = toVkFormat(desc.format);
-	if (desc.width == 0 || desc.height == 0 || desc.depth == 0 || desc.layers == 0 || desc.mipLevels == 0 ||
-		format == VK_FORMAT_UNDEFINED || toVkImageUsage(desc.usage) == 0) storageError(ErrorCode::ResourceCreationFailed, ErrorSite::ResourceCreateImage);
+	if (desc.width == 0 || desc.height == 0 || desc.depth == 0 || desc.layers == 0 ||
+		desc.mipLevels == 0 || desc.format == PixelFormat::Undefined ||
+		desc.usage == ImageUsage::None)
+		storageError(ErrorCode::ResourceCreationFailed, ErrorSite::ResourceCreateImage);
 	const uint64_t estimatedBytes = estimateImageBytes(desc);
 	impl_->validateSharingAttribution(desc.sharing, desc.window, desc.frameSlot, "image");
 	if (estimatedBytes > impl_->gpuSoftBudgetBytes ||
@@ -3408,34 +3991,27 @@ ImageHandle FlowStorageSystem::createImage(const ImageDesc& desc) {
 	record.byteSize = estimatedBytes;
 	record.state = ResourceState::Queued;
 
-	VkImageCreateInfo imageInfo{};
-	imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-	imageInfo.imageType = desc.depth > 1 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
-	imageInfo.format = format;
-	imageInfo.extent = VkExtent3D{desc.width, desc.height, desc.depth};
-	imageInfo.mipLevels = desc.mipLevels;
-	imageInfo.arrayLayers = desc.layers;
-	imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
-	imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-	imageInfo.usage = toVkImageUsage(desc.usage);
-	imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-	imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-
-	VmaAllocationCreateInfo allocationInfo{};
-	allocationInfo.usage = toVmaMemoryUsage(desc.memory);
-	VmaAllocationInfo resultInfo{};
-	if (vmaCreateImage(impl_->vk.allocator, &imageInfo, &allocationInfo, &record.image, &record.allocation, &resultInfo) != VK_SUCCESS) {
+	auto candidate = impl_->resourceOps.createImage(desc);
+	if (!candidate) {
 		record.state = ResourceState::Invalid;
 		impl_->freeImages.push_back(index);
-		storageError(ErrorCode::ResourceCreationFailed, ErrorSite::ResourceCreateImage);
+		throw FlowUiException(candidate.error());
 	}
-	if (resultInfo.size > 0) record.byteSize = resultInfo.size;
-	record.memoryTypeIndex = resultInfo.memoryType;
-	record.layout = VK_IMAGE_LAYOUT_UNDEFINED;
-	record.state = hasFlag(desc.usage, ImageUsage::TransferDestination) ? ResourceState::Queued : ResourceState::Ready;
+	record.native = std::move(*candidate);
+	const auto allocationFacts = impl_->resourceOps.allocationFacts(record.native);
+	record.byteSize = allocationFacts.allocatedBytes;
+	record.memoryTypeIndex = allocationFacts.memoryTypeIndex;
+	const bool rendererProduced = hasFlag(desc.usage, ImageUsage::ColorAttachment) ||
+								  hasFlag(desc.usage, ImageUsage::DepthAttachment) ||
+								  desc.access == AccessMode::GpuWrite ||
+								  desc.access == AccessMode::CpuAndGpuWrite;
+	record.state = hasFlag(desc.usage, ImageUsage::TransferDestination) && !rendererProduced
+					   ? ResourceState::Queued
+					   : ResourceState::Ready;
 	if (record.byteSize > impl_->gpuSoftBudgetBytes ||
-		impl_->gpuLiveBytes + impl_->gpuRetiredBytes > impl_->gpuSoftBudgetBytes - record.byteSize) {
-		vmaDestroyImage(impl_->vk.allocator, record.image, record.allocation);
+		impl_->gpuLiveBytes + impl_->gpuRetiredBytes >
+			impl_->gpuSoftBudgetBytes - record.byteSize) {
+		impl_->resourceOps.destroy(record.native);
 		record = Impl::ImageRecord{.generation = record.generation};
 		impl_->freeImages.push_back(index);
 		storageError(ErrorCode::StorageBudgetExceeded, ErrorSite::ResourceCreateImage);
@@ -3479,31 +4055,24 @@ ImageViewHandle FlowStorageSystem::createImageView(ImageHandle image, const Imag
 		throw;
 	}
 
-	VkImageViewCreateInfo viewInfo{};
-	viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-	viewInfo.image = imageRecord.image;
-	viewInfo.viewType = desc.type == ImageType::Image2DArray ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
-	viewInfo.format = desc.format == PixelFormat::Undefined ? toVkFormat(imageRecord.desc.format) : toVkFormat(desc.format);
-	viewInfo.components.a =
-		desc.opaque_alpha ? VK_COMPONENT_SWIZZLE_ONE : VK_COMPONENT_SWIZZLE_IDENTITY;
-	viewInfo.subresourceRange.aspectMask = desc.depthAspect ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-	viewInfo.subresourceRange.baseMipLevel = desc.baseMipLevel;
-	viewInfo.subresourceRange.levelCount = desc.mipLevelCount;
-	viewInfo.subresourceRange.baseArrayLayer = desc.baseArrayLayer;
-	viewInfo.subresourceRange.layerCount = desc.arrayLayerCount;
-	if (vkCreateImageView(impl_->vk.device, &viewInfo, nullptr, &record.view) != VK_SUCCESS) {
+	auto candidate = impl_->resourceOps.createImageView(imageRecord.native, imageRecord.desc, desc);
+	if (!candidate) {
 		impl_->releaseImageReference(image, 0);
 		record = Impl::ImageViewRecord{.generation = record.generation};
 		impl_->imageViewHot[index] = ImageViewHotRecord{.generation = record.generation};
 		impl_->freeImageViews.push_back(index);
-		storageError(ErrorCode::ResourceCreationFailed, ErrorSite::ResourceCreateImageView);
+		throw FlowUiException(candidate.error());
 	}
+	record.native = std::move(*candidate);
+
 	record.state = ResourceState::Ready;
 	impl_->imageViewHot[index] = ImageViewHotRecord{
 		.generation = record.generation,
 		.imageIndex = image.index,
 		.imageGeneration = image.generation,
-		.nativeImageView = nativeHandle(record.view),
+		.format = desc.format == PixelFormat::Undefined ? impl_->images[image.index].desc.format
+														: desc.format,
+		.nativeImageView = impl_->resourceOps.nativeView(record.native),
 	};
 	return ImageViewHandle{index, record.generation};
 }
@@ -3526,37 +4095,28 @@ SamplerHandle FlowStorageSystem::acquireSampler(const SamplerDesc& desc) {
 	record.referenceCount = 1;
 	record.state = ResourceState::Queued;
 
-	VkSamplerCreateInfo info{};
-	info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-	info.minFilter = toVkFilter(desc.minFilter);
-	info.magFilter = toVkFilter(desc.magFilter);
-	info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-	info.addressModeU = toVkAddressMode(desc.addressU);
-	info.addressModeV = toVkAddressMode(desc.addressV);
-	info.addressModeW = toVkAddressMode(desc.addressW);
-	info.minLod = desc.minLod;
-	info.maxLod = desc.maxLod;
-	info.anisotropyEnable = desc.anisotropy ? VK_TRUE : VK_FALSE;
-	info.maxAnisotropy = std::max(1.0f, desc.maxAnisotropy);
-	info.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
-	if (vkCreateSampler(impl_->vk.device, &info, nullptr, &record.sampler) != VK_SUCCESS) {
+	auto candidate = impl_->resourceOps.createSampler(desc);
+	if (!candidate) {
 		record = Impl::SamplerRecord{.generation = record.generation};
 		impl_->samplerHot[index] = SamplerHotRecord{.generation = record.generation};
 		impl_->freeSamplers.push_back(index);
-		storageError(ErrorCode::ResourceCreationFailed, ErrorSite::ResourceAcquireSampler);
+		throw FlowUiException(candidate.error());
 	}
+	record.native = std::move(*candidate);
+
 	record.state = ResourceState::Ready;
 	const SamplerHandle handle{index, record.generation};
 	try {
 		impl_->samplerByKey.emplace(key, handle);
 	} catch (...) {
-		vkDestroySampler(impl_->vk.device, record.sampler, nullptr);
+		impl_->resourceOps.destroy(record.native);
 		record = Impl::SamplerRecord{.generation = record.generation};
 		impl_->samplerHot[index] = SamplerHotRecord{.generation = record.generation};
 		impl_->freeSamplers.push_back(index);
 		throw;
 	}
-	impl_->samplerHot[index] = SamplerHotRecord{record.generation, 0, nativeHandle(record.sampler)};
+	impl_->samplerHot[index] =
+		SamplerHotRecord{record.generation, 0, impl_->resourceOps.nativeView(record.native)};
 	return handle;
 }
 
@@ -3674,11 +4234,56 @@ TextureHandle FlowStorageSystem::createAnonymousTexture(const TextureViewDesc& d
 		.sourceHeight = desc.sourceHeight,
 	};
 	impl_->textureCold[index] = Impl::TextureColdRecord{
+		.key = ResourceKey{.domain = ResourceDomain::Internal, .window = imageDesc.window},
 		.desc = desc,
 		.referenceCount = 1,
 		.published = true,
 	};
 	return TextureHandle{index, generation};
+}
+
+Result<TextureHandle> FlowStorageSystem::snapshotTexture(TextureHandle texture) noexcept {
+	return snapshotTextureImpl(texture, true);
+}
+Result<TextureHandle> FlowStorageSystem::snapshotTextureImpl(TextureHandle texture,
+															 bool immutable) noexcept {
+	bool sourceRetained = false;
+	std::unique_lock<Impl::RegistryMutex> lock;
+	try {
+		lock = std::unique_lock(impl_->mutex);
+		impl_->requireInitialized();
+		impl_->requireSharedMutationPhase();
+		if (!impl_->usableTexture(texture))
+			return unexpectedError(
+				makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourcePublishTexture));
+		const auto publication = impl_->textureCold[texture.index].desc;
+		if (!impl_->usableImageView(publication.imageView))
+			return unexpectedError(
+				makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourcePublishTexture));
+		const auto image = impl_->imageViews[publication.imageView.index].image;
+		if (!impl_->usableImage(image) ||
+			(immutable && impl_->images[image.index].snapshotPinCount == UINT32_MAX))
+			return unexpectedError(
+				makeError(ErrorCode::StorageCapacityExceeded, ErrorSite::ResourcePublishTexture));
+		impl_->reserveRetirements(3);
+		impl_->retainTexture(texture);
+		sourceRetained = true;
+		const auto alias = createAnonymousTexture(publication);
+		auto& cold = impl_->textureCold[alias.index];
+		cold.sourcePublication = texture;
+		cold.key.window = InvalidWindowId;
+		if (immutable) {
+			cold.snapshotImage = image;
+			++impl_->images[image.index].snapshotPinCount;
+		}
+		return alias;
+	} catch (...) {
+		const auto error =
+			::FlowUi::detail::currentExceptionError(ErrorSite::ResourcePublishTexture);
+		if (sourceRetained)
+			impl_->releaseTextureReference(texture, 0);
+		return unexpectedError(error);
+	}
 }
 
 void FlowStorageSystem::releaseAnonymousTexture(TextureHandle texture, SubmissionSerial lastUse) {
@@ -3752,6 +4357,7 @@ TextureHandle FlowStorageSystem::replaceTexture(ResourceKey key, const TextureVi
 			.descriptorIndex = 0,
 			.bindingRevision = impl_->fallbackBinding.bindingRevision + 1u,
 			.state = ResourceState::Ready,
+			.format = view.format,
 			.nativeImageView = view.nativeImageView,
 			.nativeSampler = sampler.nativeSampler,
 		};
@@ -3793,7 +4399,14 @@ TextureMetadata FlowStorageSystem::textureMetadata(TextureHandle texture) const 
 	std::scoped_lock lock(impl_->mutex);
 	if (!impl_->validTexture(texture)) return {};
 	const TextureHotRecord& hot = impl_->textureHot[texture.index];
-	return TextureMetadata{hot.state, hot.sourceWidth, hot.sourceHeight, hot.revision};
+	const auto& view = impl_->imageViews[hot.imageViewIndex].desc;
+	return TextureMetadata{hot.state,
+						   hot.sourceWidth,
+						   hot.sourceHeight,
+						   hot.revision,
+						   view.type,
+						   view.arrayLayerCount,
+						   impl_->imageViewHot[hot.imageViewIndex].format};
 }
 
 bool FlowStorageSystem::textureRetirementComplete(TextureHandle texture) const noexcept {
@@ -3809,13 +4422,14 @@ DevTextureMetadata FlowStorageSystem::devTextureMetadata(TextureHandle texture) 
 	const Impl::TextureColdRecord& cold = impl_->textureCold[texture.index];
 	DevTextureMetadata result{
 		.key = cold.key,
-		.texture = TextureMetadata{hot.state, hot.sourceWidth, hot.sourceHeight, hot.revision},
-		.published = cold.published,};
+		.texture = textureMetadata(texture),
+		.published = cold.published,
+	};
 	if (impl_->validImageView(cold.desc.imageView)) {
 		const ImageHandle image = impl_->imageViews[cold.desc.imageView.index].image;
 		if (impl_->validImage(image)) {
 			const Impl::ImageRecord& record = impl_->images[image.index];
-			result.formatVulkan = static_cast<uint32_t>(toVkFormat(record.desc.format));
+			result.format = record.desc.format;
 			result.gpuMemoryBytes = record.byteSize;
 		}
 	}
@@ -3882,6 +4496,7 @@ void FlowStorageSystem::setFallbackTexture(TextureHandle texture) {
 		.descriptorIndex = 0,
 		.bindingRevision = impl_->fallbackBinding.bindingRevision + 1u,
 		.state = ResourceState::Ready,
+		.format = view.format,
 		.nativeImageView = view.nativeImageView,
 		.nativeSampler = sampler.nativeSampler,
 	};
@@ -3898,13 +4513,29 @@ void FlowStorageSystem::setFallbackTexture(TextureHandle texture) {
 	if (previous) impl_->releaseTextureReference(previous, 0);
 }
 
-PreparedTextureBindings FlowStorageSystem::prepareTextureBindings(
-	const FrameToken& frame,
-	std::span<const TextureHandle> textures) {
+PreparedTextureBindings
+FlowStorageSystem::prepareTextureBindings(const FrameToken& frame,
+										  std::span<const TextureHandle> textures) {
+	std::scoped_lock lock(impl_->mutex);
+	return prepareTextureBindings(frame, textures,
+								  impl_->requireWindow(frame.window).activeBindingDestination);
+}
+
+PreparedTextureBindings
+FlowStorageSystem::prepareTextureBindings(const FrameToken& frame,
+										  std::span<const TextureHandle> textures,
+										  RendererBindingHandle targetBundle) {
 	std::scoped_lock lock(impl_->mutex);
 	Impl::FrameState& state = impl_->requireFrame(frame, false);
+	auto& plan = impl_->bindingPlan(state, targetBundle);
+	impl_->releasePreparedBindingDependencies(plan);
 	Impl::WindowState& window = impl_->requireWindow(frame.window);
 	impl_->requireWindowBindingMutationPhase(window, frame.frameSlot);
+	if (targetBundle && (!impl_->usableRendererBinding(targetBundle) ||
+						 impl_->rendererBindings[targetBundle.index].desc.window != frame.window))
+		storageError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourcePrepareTextureBindings);
+	if (targetBundle)
+		impl_->addUse(state, ResourceKind::RendererBinding, targetBundle.packed());
 	if (!impl_->fallbackTexture) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourcePrepareTextureBindings);
 	if (textures.size() >= std::numeric_limits<size_t>::max() ||
 		textures.size() + 1u > std::numeric_limits<size_t>::max() / sizeof(DescriptorWriteRecord)) {
@@ -3940,102 +4571,215 @@ PreparedTextureBindings FlowStorageSystem::prepareTextureBindings(
 		storageError(ErrorCode::StorageCapacityExceeded, ErrorSite::ResourcePrepareTextureBindings);
 	}
 
-	if (state.currentBindingBatch == std::numeric_limits<uint32_t>::max()) {
-		std::fill(state.preparedBindingBatches.begin(), state.preparedBindingBatches.end(), 0u);
-		state.currentBindingBatch = 1u;
+	if (plan.currentBindingBatch == std::numeric_limits<uint32_t>::max()) {
+		std::fill(plan.preparedBindingBatches.begin(), plan.preparedBindingBatches.end(), 0u);
+		plan.currentBindingBatch = 1u;
 	} else {
-		++state.currentBindingBatch;
+		++plan.currentBindingBatch;
 	}
-	const uint32_t batch = state.currentBindingBatch;
+	const uint32_t batch = plan.currentBindingBatch;
+	if (impl_->nextBindingPlanId == UINT64_MAX)
+		storageError(ErrorCode::IdentitySpaceExhausted, ErrorSite::ResourcePrepareTextureBindings);
+	plan.bindingPlanId = impl_->nextBindingPlanId++;
 	size_t writeCount = 0;
 	auto appendIfDirty = [&](TextureHandle texture, const ResolvedTextureBinding& resolved) {
 		const size_t descriptorIndex = resolved.descriptorIndex;
-		if (state.appliedBindingRevisions.size() <= descriptorIndex) {
-			state.appliedBindingRevisions.resize(descriptorIndex + 1u, 0u);
+		if (plan.appliedBindingRevisions.size() <= descriptorIndex) {
+			plan.appliedBindingRevisions.resize(descriptorIndex + 1u, 0u);
 		}
-		if (state.preparedBindingBatches.size() <= descriptorIndex) {
-			state.preparedBindingBatches.resize(descriptorIndex + 1u, 0u);
+		if (plan.preparedBindingBatches.size() <= descriptorIndex) {
+			plan.preparedBindingBatches.resize(descriptorIndex + 1u, 0u);
 		}
-		if (state.preparedBindingBatches[descriptorIndex] == batch ||
-			state.appliedBindingRevisions[descriptorIndex] == resolved.bindingRevision) return;
-		state.preparedBindingBatches[descriptorIndex] = batch;
+		if (plan.preparedBindingBatches[descriptorIndex] == batch ||
+			plan.appliedBindingRevisions[descriptorIndex] == resolved.bindingRevision)
+			return;
+		plan.preparedBindingBatches[descriptorIndex] = batch;
 		writes[writeCount++] = DescriptorWriteRecord{
+			.planId = plan.bindingPlanId,
+			.domainIdentity = impl_->domainIdentity,
 			.texture = texture,
 			.descriptorIndex = resolved.descriptorIndex,
 			.bindingRevision = resolved.bindingRevision,
 			.state = resolved.state,
+			.format = resolved.format,
 			.nativeImageView = resolved.nativeImageView,
 			.nativeSampler = resolved.nativeSampler,
 		};
 	};
-	appendIfDirty(impl_->fallbackTexture, ResolvedTextureBinding{
-		.descriptorIndex = 0,
-		.bindingRevision = impl_->fallbackBinding.bindingRevision,
-		.state = impl_->fallbackBinding.state,
-		.nativeImageView = impl_->fallbackBinding.nativeImageView,
-		.nativeSampler = impl_->fallbackBinding.nativeSampler,
-	});
+	appendIfDirty(impl_->fallbackTexture,
+				  ResolvedTextureBinding{
+					  .descriptorIndex = 0,
+					  .bindingRevision = impl_->fallbackBinding.bindingRevision,
+					  .state = impl_->fallbackBinding.state,
+					  .format = impl_->fallbackBinding.format,
+					  .nativeImageView = impl_->fallbackBinding.nativeImageView,
+					  .nativeSampler = impl_->fallbackBinding.nativeSampler,
+				  });
 	impl_->addUse(state, ResourceKind::TextureView, impl_->fallbackTexture.packed());
 	for (TextureHandle texture : textures) {
 		appendIfDirty(texture, impl_->resolve(window, state, frame, texture));
 	}
+	if (targetBundle && writeCount != 0) {
+		if (!impl_->usableRendererBinding(targetBundle))
+			storageError(ErrorCode::StoragePublicationFailed,
+						 ErrorSite::ResourcePrepareTextureBindings);
+		plan.preparedBindingDependencies.resize(plan.appliedBindingRevisions.size());
+		const size_t retirementCapacity = checkedSize(checkedMultiply(writeCount, 2));
+		impl_->reserveRetirements(retirementCapacity);
+		impl_->reservedRetirementCapacity += retirementCapacity;
+		plan.bindingRetirementCapacity = retirementCapacity;
+		plan.preparedBindingDestination = targetBundle;
+		for (const DescriptorWriteRecord& write : std::span(writes, writeCount)) {
+			const auto dependencies = impl_->appliedBindingDependencies(write);
+			impl_->retainImageView(dependencies.imageView);
+			try {
+				impl_->retainSampler(dependencies.sampler);
+			} catch (...) {
+				impl_->releaseImageViewReference(dependencies.imageView, 0);
+				throw;
+			}
+			plan.preparedBindingDependencies[write.descriptorIndex] = dependencies;
+		}
+	}
 	return PreparedTextureBindings{
 		.dirtyBindings = std::span<const DescriptorWriteRecord>(writes, writeCount),
 		.bindingsByTextureIndex = window.bindingsByTextureIndex,
+		.planId = plan.bindingPlanId,
+		.domainIdentity = impl_->domainIdentity,
+		.targetBundle = targetBundle,
 		.requiredDescriptorCapacity = std::max(1u, window.nextDescriptorIndex),
 		.epoch = frame.epoch,
 	};
 }
 
 void FlowStorageSystem::acknowledgeTextureBindings(
-	const FrameToken& frame,
-	std::span<const DescriptorWriteRecord> appliedBindings) {
+	const FrameToken& frame, std::span<const DescriptorWriteRecord> appliedBindings) {
+	std::scoped_lock lock(impl_->mutex);
+	acknowledgeTextureBindings(frame, appliedBindings,
+							   impl_->requireWindow(frame.window).activeBindingDestination);
+}
+
+void FlowStorageSystem::acknowledgeTextureBindings(
+	const FrameToken& frame, std::span<const DescriptorWriteRecord> appliedBindings,
+	RendererBindingHandle targetBundle) {
 	std::scoped_lock lock(impl_->mutex);
 	Impl::FrameState& state = impl_->requireFrame(frame, false);
 	const Impl::WindowState& window = impl_->requireWindow(frame.window);
-	size_t requiredSize = state.appliedBindingRevisions.size();
+	if (appliedBindings.empty())
+		return;
+	auto foundPlan = std::find_if(state.bindingPlans.begin(), state.bindingPlans.end(),
+								  [targetBundle](const auto& candidate) noexcept {
+									  return candidate.bundle == targetBundle;
+								  });
+	if (foundPlan == state.bindingPlans.end())
+		storageError(ErrorCode::StoragePublicationFailed,
+					 ErrorSite::ResourcePublishTextureBindings);
+	auto& plan = *foundPlan;
+	Impl::RendererBindingRecord* descriptorBundle = nullptr;
+	if (targetBundle) {
+		if (!impl_->usableRendererBinding(targetBundle) ||
+			impl_->rendererBindings[targetBundle.index].desc.window != frame.window)
+			storageError(ErrorCode::StoragePublicationFailed,
+						 ErrorSite::ResourcePublishTextureBindings);
+		descriptorBundle = &impl_->rendererBindings[targetBundle.index];
+	}
 	for (const DescriptorWriteRecord& applied : appliedBindings) {
-		if (applied.descriptorIndex >= window.nextDescriptorIndex) {
-			storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourcePublishTextureBindings);
+		if (applied.planId != plan.bindingPlanId ||
+			applied.domainIdentity != impl_->domainIdentity ||
+			applied.descriptorIndex >= window.nextDescriptorIndex ||
+			applied.descriptorIndex >= plan.appliedBindingRevisions.size()) {
+			storageError(ErrorCode::StoragePublicationFailed,
+						 ErrorSite::ResourcePublishTextureBindings);
 		}
 		const BindingHotRecord* current = nullptr;
 		if (applied.descriptorIndex == 0) {
 			if (applied.texture != impl_->fallbackTexture) {
-				storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourcePublishTextureBindings);
+				storageError(ErrorCode::StoragePublicationFailed,
+							 ErrorSite::ResourcePublishTextureBindings);
 			}
 			current = &impl_->fallbackBinding;
-		} else if (applied.texture && applied.texture.index < window.bindingsByTextureIndex.size()) {
-			const BindingHotRecord& candidate = window.bindingsByTextureIndex[applied.texture.index];
+		} else if (applied.texture &&
+				   applied.texture.index < window.bindingsByTextureIndex.size()) {
+			const BindingHotRecord& candidate =
+				window.bindingsByTextureIndex[applied.texture.index];
 			if (candidate.textureGeneration == applied.texture.generation &&
-				candidate.descriptorIndex == applied.descriptorIndex) current = &candidate;
+				candidate.descriptorIndex == applied.descriptorIndex)
+				current = &candidate;
 		}
-		if (applied.descriptorIndex >= state.preparedBindingBatches.size() ||
-			state.preparedBindingBatches[applied.descriptorIndex] != state.currentBindingBatch ||
+		if (applied.descriptorIndex >= plan.preparedBindingBatches.size() ||
+			plan.preparedBindingBatches[applied.descriptorIndex] != plan.currentBindingBatch ||
 			!current || current->bindingRevision != applied.bindingRevision ||
-			current->nativeImageView != applied.nativeImageView || current->nativeSampler != applied.nativeSampler) {
-			storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourcePublishTextureBindings);
+			current->state != applied.state || current->format != applied.format ||
+			current->nativeImageView != applied.nativeImageView ||
+			current->nativeSampler != applied.nativeSampler) {
+			storageError(ErrorCode::StoragePublicationFailed,
+						 ErrorSite::ResourcePublishTextureBindings);
 		}
-		requiredSize = std::max(requiredSize, static_cast<size_t>(applied.descriptorIndex) + 1u);
+		if (descriptorBundle) {
+			if (applied.descriptorIndex >= plan.preparedBindingDependencies.size())
+				storageError(ErrorCode::StoragePublicationFailed,
+							 ErrorSite::ResourcePublishTextureBindings);
+			const auto& pending = plan.preparedBindingDependencies[applied.descriptorIndex];
+			const size_t bindingOffset =
+				static_cast<size_t>(frame.frameSlot) * descriptorBundle->desc.bindingCapacity +
+				applied.descriptorIndex;
+			const auto& held = descriptorBundle->bindingDependencies[bindingOffset];
+			if (pending.imageView) {
+				if (plan.preparedBindingDestination != targetBundle ||
+					plan.bindingRetirementCapacity < 2 ||
+					!impl_->bindingDependenciesMatch(pending, applied))
+					storageError(ErrorCode::StoragePublicationFailed,
+								 ErrorSite::ResourcePublishTextureBindings);
+			} else if (plan.appliedBindingRevisions[applied.descriptorIndex] !=
+						   applied.bindingRevision ||
+					   !impl_->bindingDependenciesMatch(held, applied)) {
+				storageError(ErrorCode::StoragePublicationFailed,
+							 ErrorSite::ResourcePublishTextureBindings);
+			}
+		}
 	}
-	state.appliedBindingRevisions.resize(requiredSize, 0u);
 	for (const DescriptorWriteRecord& applied : appliedBindings) {
-		state.appliedBindingRevisions[applied.descriptorIndex] = applied.bindingRevision;
+		if (descriptorBundle) {
+			auto& pending = plan.preparedBindingDependencies[applied.descriptorIndex];
+			const size_t bindingOffset =
+				static_cast<size_t>(frame.frameSlot) * descriptorBundle->desc.bindingCapacity +
+				applied.descriptorIndex;
+			auto& held = descriptorBundle->bindingDependencies[bindingOffset];
+			if (pending.imageView) {
+				impl_->reservedRetirementCapacity -= 2;
+				plan.bindingRetirementCapacity -= 2;
+				const auto previous = std::exchange(held, std::exchange(pending, {}));
+				impl_->releaseImageViewReference(previous.imageView, 0);
+				impl_->releaseSamplerReference(previous.sampler, 0);
+			}
+		}
+		plan.appliedBindingRevisions[applied.descriptorIndex] = applied.bindingRevision;
 	}
 }
 
 void FlowStorageSystem::resetTextureBindings(WindowId id, uint32_t frameSlot) {
 	std::scoped_lock lock(impl_->mutex);
 	Impl::WindowState& window = impl_->requireWindow(id);
-	if (frameSlot >= window.frames.size()) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourcePublishTextureBindings);
-	Impl::FrameState& frame = *window.frames[frameSlot];
-	if (frame.active || frame.inFlightSerial != 0) {
-		storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourcePublishTextureBindings);
+	if (frameSlot >= window.desc.framesInFlight)
+		storageError(ErrorCode::StoragePublicationFailed,
+					 ErrorSite::ResourcePublishTextureBindings);
+	for (const auto scope : {FrameScope::WindowFrame, FrameScope::OffscreenJob}) {
+		const auto& frame = *window.frames[Impl::accountingSlot(window, frameSlot, scope)];
+		if (frame.active || frame.inFlightSerial != 0)
+			storageError(ErrorCode::StoragePublicationFailed,
+						 ErrorSite::ResourcePublishTextureBindings);
 	}
-	frame.appliedBindingRevisions.clear();
-	frame.preparedBindingBatches.clear();
+	for (const auto scope : {FrameScope::WindowFrame, FrameScope::OffscreenJob}) {
+		auto& frame = *window.frames[Impl::accountingSlot(window, frameSlot, scope)];
+		for (auto& plan : frame.bindingPlans) {
+			plan.appliedBindingRevisions.clear();
+			plan.preparedBindingBatches.clear();
+		}
+	}
 }
 
-ResolvedTextureBinding FlowStorageSystem::resolveTexture(const FrameToken& frame, TextureHandle texture) {
+ResolvedTextureBinding FlowStorageSystem::resolveTexture(const FrameToken& frame,
+														 TextureHandle texture) {
 	std::scoped_lock lock(impl_->mutex);
 	Impl::FrameState& state = impl_->requireFrame(frame, false);
 	Impl::WindowState& window = impl_->requireWindow(frame.window);
@@ -4063,6 +4807,8 @@ void FlowStorageSystem::trackUses(const FrameToken& frame, std::span<const Resou
 	std::scoped_lock lock(impl_->mutex);
 	Impl::FrameState& state = impl_->requireFrame(frame, false);
 	for (const ResourceUse& resource : resources) {
+		if (resource.kind == ResourceKind::RendererObject && !matchesNativeGroupDomain(resource))
+			storageError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceValidateHandle);
 		switch (resource.kind) {
 		case ResourceKind::GpuBuffer:
 			if (!impl_->bufferVisibleToFrame(BufferHandle::fromPacked(resource.packedHandle), frame))
@@ -4088,22 +4834,22 @@ void FlowStorageSystem::trackUses(const FrameToken& frame, std::span<const Resou
 			if (!impl_->textureVisibleToFrame(TextureHandle::fromPacked(resource.packedHandle), frame))
 				storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceValidateHandle);
 			break;
-		case ResourceKind::RendererLayout:
-			if (!impl_->usableRendererLayout(RendererLayoutHandle::fromPacked(resource.packedHandle)))
-				storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceValidateHandle);
-			break;
-		case ResourceKind::RendererPipelineBundle:
-			if (!impl_->usableRendererPipelineBundle(
-				RendererPipelineBundleHandle::fromPacked(resource.packedHandle)))
-				storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceValidateHandle);
-			break;
-		case ResourceKind::WindowDescriptorBundle: {
-			const WindowDescriptorBundleHandle handle =
-				WindowDescriptorBundleHandle::fromPacked(resource.packedHandle);
-			if (!impl_->usableWindowDescriptorBundle(handle) ||
-				impl_->windowDescriptorBundles[handle.index].desc.window != frame.window) {
+		case ResourceKind::RendererBinding: {
+			const RendererBindingHandle handle =
+				RendererBindingHandle::fromPacked(resource.packedHandle);
+			if (!impl_->usableRendererBinding(handle) ||
+				impl_->rendererBindings[handle.index].desc.window != frame.window) {
 				storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceValidateHandle);
 			}
+			break;
+		}
+		case ResourceKind::RendererObject: {
+			const auto handle = RendererObjectHandle::fromPacked(resource.packedHandle);
+			if (!impl_->validNativeGroup(handle) ||
+				impl_->nativeGroups[handle.index].state != ResourceState::Ready ||
+				(impl_->nativeGroups[handle.index].window != InvalidWindowId &&
+				 impl_->nativeGroups[handle.index].window != frame.window))
+				storageError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceValidateHandle);
 			break;
 		}
 		default:
@@ -4168,7 +4914,7 @@ WindowStorageSnapshot FlowStorageSystem::windowSnapshot(WindowId id) const {
 	const Impl::WindowState& window = impl_->requireWindow(id);
 	WindowStorageSnapshot result{};
 	result.window = id;
-	result.framesInFlight = static_cast<uint32_t>(window.frames.size());
+	result.framesInFlight = window.desc.framesInFlight;
 	result.bindingCapacity = window.desc.maxTextureBindings;
 	result.liveBindings = window.liveBindings;
 	result.retiredBindings = window.retiredBindings;
@@ -4189,6 +4935,7 @@ WindowStorageSnapshot FlowStorageSystem::windowSnapshot(WindowId id) const {
 UploadTicket FlowStorageSystem::enqueueUpload(const UploadRequest& request) {
 	std::scoped_lock lock(impl_->mutex);
 	impl_->requireInitialized();
+	impl_->requireSharedMutationPhase();
 	if (!impl_->validBlob(request.source) || impl_->blobs[request.source.index].state != ResourceState::Ready) {
 		storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceEnqueueUpload);
 	}
@@ -4202,7 +4949,9 @@ UploadTicket FlowStorageSystem::enqueueUpload(const UploadRequest& request) {
 	if (request.destination == UploadDestination::Buffer) {
 		if (!impl_->usableBuffer(request.destinationBuffer)) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceEnqueueUpload);
 		const Impl::BufferRecord& destination = impl_->buffers[request.destinationBuffer.index];
-		if (!hasFlag(destination.desc.usage, BufferUsage::TransferDestination) ||
+		if ((!hasFlag(destination.desc.usage, BufferUsage::TransferDestination) &&
+			 destination.desc.access != AccessMode::CpuWrite &&
+			 destination.desc.access != AccessMode::CpuAndGpuWrite) ||
 			request.destinationBufferOffset > destination.size ||
 			request.byteCount > destination.size - request.destinationBufferOffset) {
 			storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceEnqueueUpload);
@@ -4210,6 +4959,8 @@ UploadTicket FlowStorageSystem::enqueueUpload(const UploadRequest& request) {
 	} else if (request.destination == UploadDestination::Image) {
 		if (!impl_->usableImage(request.destinationImage)) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceEnqueueUpload);
 		const Impl::ImageRecord& destination = impl_->images[request.destinationImage.index];
+		if (destination.readbackPinCount)
+			storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceEnqueueUpload);
 		const ImageRegion& region = request.imageRegion;
 		if (!hasFlag(destination.desc.usage, ImageUsage::TransferDestination) || region.width == 0 ||
 			region.height == 0 || region.depth == 0 || region.layerCount == 0 ||
@@ -4238,6 +4989,11 @@ UploadTicket FlowStorageSystem::enqueueUpload(const UploadRequest& request) {
 	} else {
 		storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceEnqueueUpload);
 	}
+	impl_->visitUploadDestination(request, [](const auto& destination) {
+		if (destination.unacceptedTransferCount == UINT32_MAX ||
+			destination.pendingTransferCount == UINT32_MAX)
+			storageError(ErrorCode::StorageCapacityExceeded, ErrorSite::ResourceEnqueueUpload);
+	});
 	const UploadTicket ticket{impl_->nextUploadId++};
 	impl_->retainBlob(request.source);
 	try {
@@ -4266,6 +5022,14 @@ UploadTicket FlowStorageSystem::enqueueUpload(const UploadRequest& request) {
 		if (source.referenceCount > 0) --source.referenceCount;
 		throw;
 	}
+	impl_->visitUploadDestination(request, [](auto& destination) noexcept {
+		++destination.unacceptedTransferCount;
+		++destination.pendingTransferCount;
+		if (destination.state != ResourceState::Failed)
+			destination.state = ResourceState::Queued;
+	});
+	if (request.destination == UploadDestination::Image)
+		impl_->refreshTexturesForImage(request.destinationImage);
 #if FLOW_UI_DEV_MODE
 	impl_->telemetry.queuedUploadBytes += request.byteCount;
 #endif
@@ -4278,215 +5042,375 @@ ResourceState FlowStorageSystem::uploadState(UploadTicket ticket) const noexcept
 	return found == impl_->uploadStates.end() ? ResourceState::Invalid : found->second;
 }
 
-void FlowStorageSystem::flushUploads() {
+void FlowStorageSystem::setTransferExecutor(renderer::TransferExecutor executor) noexcept {
 	std::scoped_lock lock(impl_->mutex);
+	impl_->transferExecutor = executor;
+}
+
+void FlowStorageSystem::flushUploads() {
+	std::unique_lock lock(impl_->mutex);
 	impl_->requireInitialized();
 	impl_->requireSharedMutationPhase();
-	while (!impl_->uploads.empty()) {
-		Impl::UploadRecord upload = impl_->uploads.front();
-		impl_->uploads.pop_front();
-		impl_->uploadStates[upload.ticket.value] = ResourceState::Uploading;
-		const std::span<const std::byte> source = readBlob(upload.request.source);
-		const void* sourceData = source.data() + upload.request.sourceOffset;
-		VkBuffer stagingBuffer = VK_NULL_HANDLE;
-		VmaAllocation stagingAllocation = nullptr;
-		VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
-		try {
-			VkBufferCreateInfo bufferInfo{};
-			bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-			bufferInfo.size = upload.request.byteCount;
-			bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-			bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-			VmaAllocationCreateInfo allocationInfo{};
-			allocationInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
-			allocationInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
-			VmaAllocationInfo resultInfo{};
-			checkVk(vmaCreateBuffer(impl_->vk.allocator, &bufferInfo, &allocationInfo,
-				&stagingBuffer, &stagingAllocation, &resultInfo), ErrorSite::ResourceFlushUploads);
-			std::memcpy(resultInfo.pMappedData, sourceData, static_cast<size_t>(upload.request.byteCount));
-			checkVk(vmaFlushAllocation(impl_->vk.allocator, stagingAllocation, 0, upload.request.byteCount), ErrorSite::ResourceFlushUploads);
-
-			VkCommandBufferAllocateInfo commandAlloc{};
-			commandAlloc.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-			commandAlloc.commandPool = impl_->uploadCommandPool;
-			commandAlloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-			commandAlloc.commandBufferCount = 1;
-			checkVk(vkAllocateCommandBuffers(impl_->vk.device, &commandAlloc, &commandBuffer), ErrorSite::ResourceFlushUploads);
-			VkCommandBufferBeginInfo beginInfo{};
-			beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-			beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-			checkVk(vkBeginCommandBuffer(commandBuffer, &beginInfo), ErrorSite::ResourceFlushUploads);
-
-			if (upload.request.destination == UploadDestination::Buffer) {
-				Impl::BufferRecord& destination = impl_->buffers[upload.request.destinationBuffer.index];
-				if (upload.request.destinationBufferOffset + upload.request.byteCount > destination.size)
-					storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceEnqueueUpload);
-				VkBufferCopy copy{};
-				copy.srcOffset = 0;
-				copy.dstOffset = upload.request.destinationBufferOffset;
-				copy.size = upload.request.byteCount;
-				vkCmdCopyBuffer(commandBuffer, stagingBuffer, destination.buffer, 1, &copy);
-				destination.state = upload.request.finalState;
-			} else {
-				Impl::ImageRecord& destination = impl_->images[upload.request.destinationImage.index];
-				VkImageMemoryBarrier toTransfer{};
-				toTransfer.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-				toTransfer.oldLayout = destination.layout;
-				toTransfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-				toTransfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				toTransfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				toTransfer.image = destination.image;
-				toTransfer.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-				toTransfer.subresourceRange.baseMipLevel = upload.request.imageRegion.mipLevel;
-				toTransfer.subresourceRange.levelCount = 1;
-				toTransfer.subresourceRange.baseArrayLayer = upload.request.imageRegion.baseArrayLayer;
-				toTransfer.subresourceRange.layerCount = upload.request.imageRegion.layerCount;
-				toTransfer.srcAccessMask = 0;
-				toTransfer.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-				vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-					0, 0, nullptr, 0, nullptr, 1, &toTransfer);
-
-				VkBufferImageCopy copy{};
-				copy.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-				copy.imageSubresource.mipLevel = upload.request.imageRegion.mipLevel;
-				copy.imageSubresource.baseArrayLayer = upload.request.imageRegion.baseArrayLayer;
-				copy.imageSubresource.layerCount = upload.request.imageRegion.layerCount;
-				copy.imageOffset = VkOffset3D{
-					static_cast<int32_t>(upload.request.imageRegion.x),
-					static_cast<int32_t>(upload.request.imageRegion.y),
-					static_cast<int32_t>(upload.request.imageRegion.z)};
-				copy.imageExtent = VkExtent3D{upload.request.imageRegion.width, upload.request.imageRegion.height,
-					upload.request.imageRegion.depth};
-				vkCmdCopyBufferToImage(commandBuffer, stagingBuffer, destination.image,
-					VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-
-				VkImageMemoryBarrier toRead{};
-				toRead.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-				toRead.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-				toRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-				toRead.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				toRead.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				toRead.image = destination.image;
-				toRead.subresourceRange = toTransfer.subresourceRange;
-				toRead.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-				toRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-				vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-					0, 0, nullptr, 0, nullptr, 1, &toRead);
-				destination.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-				destination.state = upload.request.finalState;
-			}
-
-			checkVk(vkEndCommandBuffer(commandBuffer), ErrorSite::ResourceFlushUploads);
-			VkSubmitInfo submitInfo{};
-			submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-			submitInfo.commandBufferCount = 1;
-			submitInfo.pCommandBuffers = &commandBuffer;
-			checkVk(vkQueueSubmit(impl_->vk.graphicsQ, 1, &submitInfo, VK_NULL_HANDLE), ErrorSite::ResourceFlushUploads);
-			checkVk(vkQueueWaitIdle(impl_->vk.graphicsQ), ErrorSite::ResourceFlushUploads);
-			vkFreeCommandBuffers(impl_->vk.device, impl_->uploadCommandPool, 1, &commandBuffer);
-			commandBuffer = VK_NULL_HANDLE;
-			vmaDestroyBuffer(impl_->vk.allocator, stagingBuffer, stagingAllocation);
-			stagingBuffer = VK_NULL_HANDLE;
-			impl_->uploadStates[upload.ticket.value] = ResourceState::Ready;
+	if (impl_->uploads.empty())
+		return;
+	if (!impl_->transferExecutor || impl_->submissionAdmissionStopped || impl_->uploadFlushActive)
+		storageError(ErrorCode::StorageFrameProtocolViolation, ErrorSite::ResourceFlushUploads);
+	impl_->uploadFlushActive = true;
+	try {
+		while (!impl_->uploads.empty()) {
+			const Impl::UploadRecord upload = impl_->uploads.front();
+			impl_->uploads.pop_front();
+			impl_->uploadStates[upload.ticket.value] = ResourceState::Uploading;
+			bool quarantined = false;
+			bool acceptedDestination = false;
+			SubmissionToken token{};
+			Result<renderer::ActiveGraphicsTypes::TransferPayload> prepared{};
+			const auto reclaimPrepared = [&] {
+				lock.unlock();
+				if (prepared)
+					*prepared = renderer::ActiveGraphicsTypes::TransferPayload{};
+				lock.lock();
+				if (impl_->activeTransfer) {
+					const uint64_t bytes = impl_->activeTransfer->allocation.allocatedBytes;
+					impl_->gpuLiveBytes -= std::min(impl_->gpuLiveBytes, bytes);
 #if FLOW_UI_DEV_MODE
-			impl_->telemetry.queuedUploadBytes -= std::min(impl_->telemetry.queuedUploadBytes, upload.request.byteCount);
-			impl_->telemetry.completedUploadBytes += upload.request.byteCount;
+					if (bytes != 0) {
+						++impl_->telemetry.gpuDestroyCount;
+						impl_->telemetry.cumulativeGpuDestroyedBytes += bytes;
+					}
 #endif
-			if (upload.request.destination == UploadDestination::Buffer) {
-				releaseBuffer(upload.request.destinationBuffer, 0);
-			} else {
-				impl_->refreshTexturesForImage(upload.request.destinationImage);
-				releaseImage(upload.request.destinationImage, 0);
+					impl_->activeTransfer.reset();
+				}
+			};
+			try {
+				if (upload.request.byteCount > impl_->gpuSoftBudgetBytes ||
+					impl_->gpuLiveBytes + impl_->gpuRetiredBytes >
+						impl_->gpuSoftBudgetBytes - upload.request.byteCount)
+					storageError(ErrorCode::StorageBudgetExceeded, ErrorSite::ResourceFlushUploads);
+				const auto source = readBlob(upload.request.source)
+										.subspan(static_cast<size_t>(upload.request.sourceOffset),
+												 static_cast<size_t>(upload.request.byteCount));
+				prepared = impl_->resourceOps.prepareTransfer(
+					upload.request, source,
+					upload.request.destination == UploadDestination::Buffer
+						? &impl_->buffers[upload.request.destinationBuffer.index].native
+						: nullptr,
+					upload.request.destination == UploadDestination::Image
+						? &impl_->images[upload.request.destinationImage.index].native
+						: nullptr);
+				if (!prepared)
+					throw FlowUiException(prepared.error());
+				const auto allocation = impl_->resourceOps.allocationFacts(*prepared);
+				if (allocation.allocatedBytes > impl_->gpuSoftBudgetBytes ||
+					impl_->gpuLiveBytes + impl_->gpuRetiredBytes >
+						impl_->gpuSoftBudgetBytes - allocation.allocatedBytes)
+					storageError(ErrorCode::StorageBudgetExceeded, ErrorSite::ResourceFlushUploads);
+				impl_->gpuLiveBytes += allocation.allocatedBytes;
+				impl_->activeTransfer = Impl::TransferAllocationRecord{upload.ticket, allocation};
+				impl_->updateGpuPeak();
+#if FLOW_UI_DEV_MODE
+				if (allocation.allocatedBytes != 0) {
+					++impl_->telemetry.gpuCreateCount;
+					impl_->telemetry.cumulativeGpuCreatedBytes += allocation.allocatedBytes;
+				}
+#endif
+				// Reserve all durable acceptance/quarantine/release bookkeeping before execution.
+				impl_->submissions.reserve(impl_->submissions.size() + 1);
+				impl_->quarantinedUploads.reserve(impl_->quarantinedUploads.size() + 1);
+				impl_->reserveRetirements(2);
+				if (impl_->nextSubmissionSerial == 0 || impl_->nextSubmissionSerial == UINT64_MAX)
+					storageError(ErrorCode::IdentitySpaceExhausted,
+								 ErrorSite::StorageNoteSubmission);
+				token = SubmissionToken{.window = InvalidWindowId,
+										.serial = impl_->nextSubmissionSerial++,
+										.frameSlot = InvalidFrameSlot,
+										.domainIdentity = impl_->domainIdentity,
+										.domainEpoch = 1,
+										.completionLane = 0};
+				impl_->submissions.emplace_back(
+					Impl::SubmissionRecord{.token = token, .leaseId = upload.ticket.value});
+				const auto executor = impl_->transferExecutor;
+				lock.unlock();
+				const auto execution = executor.execute(executor.context, *prepared, token);
+				lock.lock();
+				auto* record = impl_->findSubmission(token);
+				if (execution.state == renderer::TransferExecutionState::Uncertain) {
+					record->state = Impl::SubmissionState::Quarantined;
+					impl_->submissionAdmissionStopped = true;
+					impl_->quarantinedUploads.emplace_back(Impl::QuarantinedUpload{
+						std::move(*prepared), upload, impl_->activeTransfer->allocation});
+					impl_->activeTransfer.reset();
+					quarantined = true;
+					throw FlowUiException(execution.error
+											  ? execution.error
+											  : makeError(ErrorCode::StoragePublicationFailed,
+														  ErrorSite::ResourceFlushUploads));
+				}
+				if (execution.state == renderer::TransferExecutionState::RejectedNoWork) {
+					record->state = Impl::SubmissionState::ResolvedNoWork;
+					impl_->advanceCompletionWatermark();
+					throw FlowUiException(execution.error
+											  ? execution.error
+											  : makeError(ErrorCode::StoragePublicationFailed,
+														  ErrorSite::ResourceFlushUploads));
+				}
+				record->state = Impl::SubmissionState::Accepted;
+				impl_->acceptUploadDestination(upload.request);
+				acceptedDestination = true;
+				impl_->blobs[upload.request.source.index].lastUse =
+					std::max(impl_->blobs[upload.request.source.index].lastUse, token.serial);
+				if (upload.request.destination == UploadDestination::Buffer) {
+					auto& destination = impl_->buffers[upload.request.destinationBuffer.index];
+					destination.lastUse = std::max(destination.lastUse, token.serial);
+					destination.state = upload.request.finalState;
+				} else {
+					auto& destination = impl_->images[upload.request.destinationImage.index];
+					destination.lastUse = std::max(destination.lastUse, token.serial);
+					impl_->resourceOps.completeTransfer(destination.native);
+					destination.state = upload.request.finalState;
+					impl_->refreshTexturesForImage(upload.request.destinationImage);
+				}
+				impl_->finishUploadDestination(upload.request, true, true);
+				record->state = Impl::SubmissionState::Completed;
+				impl_->advanceCompletionWatermark();
+				impl_->uploadStates[upload.ticket.value] = ResourceState::Ready;
+#if FLOW_UI_DEV_MODE
+				impl_->telemetry.currentSubmissionSerial = token.serial;
+				impl_->telemetry.completedSubmissionSerial = impl_->completedWatermark;
+				impl_->telemetry.queuedUploadBytes -=
+					std::min(impl_->telemetry.queuedUploadBytes, upload.request.byteCount);
+				impl_->telemetry.completedUploadBytes += upload.request.byteCount;
+#endif
+				reclaimPrepared();
+				if (upload.request.destination == UploadDestination::Buffer)
+					releaseBuffer(upload.request.destinationBuffer, token.serial);
+				else
+					releaseImage(upload.request.destinationImage, token.serial);
+				releaseBlob(upload.request.source, token.serial);
+				if (upload.request.releaseSourceWhenComplete)
+					releaseBlob(upload.request.source, token.serial);
+			} catch (...) {
+				if (quarantined)
+					throw;
+				impl_->finishUploadDestination(upload.request, acceptedDestination, false);
+				reclaimPrepared();
+				if (token) {
+					if (auto* record = impl_->findSubmission(token);
+						record && record->state == Impl::SubmissionState::Reserved) {
+						record->state = Impl::SubmissionState::ResolvedNoWork;
+						impl_->advanceCompletionWatermark();
+					}
+				}
+				impl_->uploadStates[upload.ticket.value] = ResourceState::Failed;
+#if FLOW_UI_DEV_MODE
+				impl_->telemetry.queuedUploadBytes -=
+					std::min(impl_->telemetry.queuedUploadBytes, upload.request.byteCount);
+#endif
+				if (upload.request.destination == UploadDestination::Buffer) {
+					impl_->buffers[upload.request.destinationBuffer.index].state =
+						ResourceState::Failed;
+					releaseBuffer(upload.request.destinationBuffer, 0);
+				} else {
+					impl_->images[upload.request.destinationImage.index].state =
+						ResourceState::Failed;
+					impl_->refreshTexturesForImage(upload.request.destinationImage);
+					releaseImage(upload.request.destinationImage, 0);
+				}
+				releaseBlob(upload.request.source, 0);
+				throw;
 			}
-			releaseBlob(upload.request.source, 0);
-			if (upload.request.releaseSourceWhenComplete) releaseBlob(upload.request.source, 0);
-		} catch (...) {
-			if (commandBuffer != VK_NULL_HANDLE)
-				vkFreeCommandBuffers(impl_->vk.device, impl_->uploadCommandPool, 1, &commandBuffer);
-			if (stagingBuffer != VK_NULL_HANDLE) vmaDestroyBuffer(impl_->vk.allocator, stagingBuffer, stagingAllocation);
-			impl_->uploadStates[upload.ticket.value] = ResourceState::Failed;
-			if (upload.request.destination == UploadDestination::Buffer && impl_->validBuffer(upload.request.destinationBuffer))
-				impl_->buffers[upload.request.destinationBuffer.index].state = ResourceState::Failed;
-			if (upload.request.destination == UploadDestination::Image && impl_->validImage(upload.request.destinationImage))
-				impl_->images[upload.request.destinationImage.index].state = ResourceState::Failed;
-			if (upload.request.destination == UploadDestination::Buffer) releaseBuffer(upload.request.destinationBuffer, 0);
-			else {
-				impl_->refreshTexturesForImage(upload.request.destinationImage);
-				releaseImage(upload.request.destinationImage, 0);
-			}
-			releaseBlob(upload.request.source, 0);
-			throw;
 		}
+	} catch (...) {
+		impl_->uploadFlushActive = false;
+		impl_->bufferCommitCondition.notify_all();
+		throw;
 	}
+	impl_->uploadFlushActive = false;
+	impl_->bufferCommitCondition.notify_all();
+}
+
+Result<SubmissionReservation>
+FlowStorageSystem::reserveSubmission(const FrameReadLease& lease) noexcept {
+	try {
+		std::scoped_lock lock(impl_->mutex);
+		Impl::FrameState& frame = impl_->requireLease(lease);
+		if (impl_->submissionAdmissionStopped || frame.inFlightSerial != 0 ||
+			frame.reservedSerial != 0 || impl_->nextSubmissionSerial == 0 ||
+			impl_->nextSubmissionSerial == std::numeric_limits<SubmissionSerial>::max()) {
+			return unexpectedError(
+				makeError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteSubmission));
+		}
+		// Every allocation precedes admission. No native work may have escaped yet.
+		if (impl_->submissions.size() == impl_->submissions.capacity()) {
+			const size_t currentCapacity = impl_->submissions.capacity();
+			const size_t nextCapacity = currentCapacity > impl_->submissions.max_size() / 2
+											? impl_->submissions.max_size()
+											: std::max<size_t>(8, currentCapacity * 2);
+			if (nextCapacity <= currentCapacity) {
+				return unexpectedError(makeError(ErrorCode::StorageCapacityExceeded,
+												 ErrorSite::StorageNoteSubmission));
+			}
+			impl_->submissions.reserve(nextCapacity);
+		}
+		impl_->reserveRetirements(frame.used.size());
+		const SubmissionToken token{
+			.window = lease.frame.window,
+			.serial = impl_->nextSubmissionSerial,
+			.frameSlot = lease.frame.frameSlot,
+			.domainIdentity = impl_->domainIdentity,
+			.domainEpoch = 1,
+			.completionLane = 0,
+			.scope = lease.frame.scope,
+		};
+		auto* admission = impl_->acquireAdmission(token, lease.leaseId, nullptr
+#if FLOW_UI_DEV_MODE
+												  ,
+												  frame.leaseValidation
+#endif
+		);
+		impl_->submissions.emplace_back(
+			Impl::SubmissionRecord{.token = token,
+								   .leaseId = lease.leaseId,
+								   .retirementCapacity = frame.used.size(),
+								   .admission = admission});
+		impl_->reservedRetirementCapacity += frame.used.size();
+		frame.reservedSerial = token.serial;
+		++impl_->nextSubmissionSerial;
+		return SubmissionReservation{token, lease.leaseId, admission};
+	} catch (...) {
+		return unexpectedError(
+			::FlowUi::detail::currentExceptionError(ErrorSite::StorageNoteSubmission));
+	}
+}
+
+Status FlowStorageSystem::commitSubmission(SubmissionReservation&& admission,
+										   SubmissionToken receipt) noexcept {
+	SubmissionReservation owned{std::move(admission)};
+	auto* cell = owned.admission_;
+	const auto token = owned.submission_;
+	const auto leaseId = owned.readLeaseId_;
+	owned.admission_ = nullptr;
+	if (token.domainIdentity != impl_->domainIdentity ||
+		!impl_->admissionRegistryOpen.load(std::memory_order_acquire))
+		return unexpectedError(
+			makeError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteSubmission));
+	return impl_->publishAdmission(cell, token, receipt, leaseId);
+}
+
+Status FlowStorageSystem::abortSubmission(SubmissionReservation&& admission) noexcept {
+	if (admission.submission_.domainIdentity != impl_->domainIdentity ||
+		!impl_->admissionRegistryOpen.load(std::memory_order_acquire))
+		return unexpectedError(
+			makeError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteSubmission));
+	SubmissionReservation reservation{std::move(admission)};
+	std::scoped_lock lock(impl_->mutex);
+	Impl::SubmissionRecord* record = impl_->findSubmission(reservation.submission());
+	if (!record || record->state != Impl::SubmissionState::Reserved || !reservation.admission_ ||
+		record->admission != reservation.admission_ ||
+		record->leaseId != reservation.readLeaseId()) {
+		return unexpectedError(
+			makeError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteSubmission));
+	}
+	const auto foundWindow = impl_->windows.find(record->token.window);
+	if (foundWindow == impl_->windows.end() ||
+		record->token.frameSlot >= foundWindow->second->desc.framesInFlight) {
+		return unexpectedError(
+			makeError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteSubmission));
+	}
+	Impl::FrameState& frame = *foundWindow->second->frames[Impl::accountingSlot(
+		*foundWindow->second, record->token.frameSlot, record->token.scope)];
+	if (frame.reservedSerial != record->token.serial || frame.leaseId != record->leaseId) {
+		return unexpectedError(
+			makeError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteSubmission));
+	}
+	frame.reservedSerial = 0;
+	impl_->reservedRetirementCapacity -= record->retirementCapacity;
+	record->retirementCapacity = 0;
+	record->state = Impl::SubmissionState::ResolvedNoWork;
+	impl_->advanceCompletionWatermark();
+	return {};
+}
+
+void FlowStorageSystem::quarantineSubmission(SubmissionReservation&& admission) noexcept {
+	SubmissionReservation owned{std::move(admission)};
+	auto* cell = owned.admission_;
+	const auto token = owned.submission_;
+	const auto leaseId = owned.readLeaseId_;
+	owned.admission_ = nullptr;
+	if (!cell || token.domainIdentity != impl_->domainIdentity ||
+		!impl_->admissionRegistryOpen.load(std::memory_order_acquire))
+		return;
+	if (!impl_->publishAdmission(cell, token, token, leaseId, nullptr,
+								 SubmissionAdmissionDisposition::Quarantined))
+		return;
 }
 
 SubmissionToken FlowStorageSystem::noteSubmission(const FrameReadLease& lease) {
-	std::scoped_lock lock(impl_->mutex);
-	Impl::FrameState& frame = impl_->requireLease(lease);
-	if (frame.inFlightSerial != 0) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteSubmission);
-	if (impl_->nextSubmissionSerial == 0 ||
-		impl_->nextSubmissionSerial == std::numeric_limits<SubmissionSerial>::max()) {
-		storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteSubmission);
-	}
-	impl_->reserveRetirements(frame.used.size());
-	const SubmissionSerial serial = impl_->nextSubmissionSerial++;
-	for (const UsedResource& used : frame.used) {
-		impl_->stampUse(used, serial);
-		impl_->releaseUsed(used, serial);
-	}
-	FLOWUI_MEMORY_DEMAND_RECORD(frame.capacity_demand,
-								FlowUi::detail::InitialCapacityTarget::frame_used_resources,
-								frame.used.size());
-	frame.used.clear();
-	frame.inFlightSerial = serial;
-	Impl::invalidateLease(frame);
-	Impl::invalidateArena(frame);
-	frame.active = false;
-	frame.sealed = false;
-#if FLOW_UI_DEV_MODE
-	impl_->telemetry.currentSubmissionSerial = serial;
-#endif
-	return SubmissionToken{lease.frame.window, serial, lease.frame.frameSlot};
+	auto result = reserveSubmission(lease);
+	if (!result)
+		throw FlowUiException(result.error());
+	const SubmissionToken token = result->submission();
+	const Status committed = commitSubmission(std::move(*result), token);
+	if (!committed)
+		throw FlowUiException(committed.error());
+	return token;
 }
 
-void FlowStorageSystem::noteCompleted(SubmissionToken submission) {
+void FlowStorageSystem::noteCompleted(CompletionProof proof) {
+	const auto submission = proof.submission();
+	if (submission.scope == FrameScope::IndependentJob) {
+		std::scoped_lock lock(impl_->mutex);
+		auto* record = impl_->findSubmission(submission);
+		if (!record || record->state != Impl::SubmissionState::Accepted)
+			storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteCompletion);
+		record->state = Impl::SubmissionState::Completed;
+		impl_->advanceCompletionWatermark();
+#if FLOW_UI_DEV_MODE
+		impl_->telemetry.completedSubmissionSerial = impl_->completedWatermark;
+#endif
+		return;
+	}
+	if (submission.scope == FrameScope::TransferJob) {
+		const auto completed = finishUpload(submission, true);
+		if (!completed)
+			throw FlowUiException(completed.error());
+		return;
+	}
 	std::scoped_lock lock(impl_->mutex);
-	if (!submission || submission.serial >= impl_->nextSubmissionSerial) {
+	Impl::SubmissionRecord* record = impl_->findSubmission(submission);
+	if (!record || record->state != Impl::SubmissionState::Accepted) {
 		storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteCompletion);
 	}
-	auto foundWindow = impl_->windows.find(submission.window);
-	if (foundWindow == impl_->windows.end() || submission.frameSlot >= foundWindow->second->frames.size()) {
+	const auto foundWindow = impl_->windows.find(submission.window);
+	if (foundWindow == impl_->windows.end() ||
+		submission.frameSlot >= foundWindow->second->desc.framesInFlight) {
 		storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteCompletion);
 	}
-	Impl::FrameState& frame = *foundWindow->second->frames[submission.frameSlot];
+	Impl::FrameState& frame = *foundWindow->second->frames[Impl::accountingSlot(
+		*foundWindow->second, submission.frameSlot, submission.scope)];
 	if (frame.inFlightSerial != submission.serial) {
 		storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteCompletion);
 	}
-	if (submission.serial == impl_->completedWatermark + 1u) {
-		frame.inFlightSerial = 0;
-		++impl_->completedWatermark;
-		FLOWUI_MEMORY_DEMAND_RECORD(
-			impl_->capacity_demand,
-			FlowUi::detail::InitialCapacityTarget::storage_completed_submissions,
-			impl_->completedOutOfOrder.size());
-		while (impl_->completedOutOfOrder.erase(impl_->completedWatermark + 1u) > 0) {
-			++impl_->completedWatermark;
-		}
-	} else {
-		impl_->completedOutOfOrder.insert(submission.serial);
-		frame.inFlightSerial = 0;
-	}
+	frame.inFlightSerial = 0;
+	record->state = Impl::SubmissionState::Completed;
+	FLOWUI_MEMORY_DEMAND_RECORD(
+		impl_->capacity_demand,
+		FlowUi::detail::InitialCapacityTarget::storage_completed_submissions,
+		impl_->submissions.size());
+	impl_->advanceCompletionWatermark();
 #if FLOW_UI_DEV_MODE
 	impl_->telemetry.completedSubmissionSerial = impl_->completedWatermark;
 #endif
-	for (auto it = impl_->windows.begin(); it != impl_->windows.end();) {
+	for (auto window = impl_->windows.begin(); window != impl_->windows.end();) {
 		bool anyOutstanding = false;
-		for (const auto& slot : it->second->frames) anyOutstanding = anyOutstanding || slot->inFlightSerial != 0;
-		if (it->second->closing && !anyOutstanding && it->second->retireAfter <= impl_->completedWatermark) {
-			it = impl_->windows.erase(it);
-		} else {
-			++it;
-		}
+		for (const auto& slot : window->second->frames)
+			anyOutstanding = anyOutstanding || slot->active || slot->inFlightSerial != 0 ||
+							 slot->reservedSerial != 0;
+		if (window->second->closing && !anyOutstanding &&
+			window->second->retireAfter <= impl_->completedWatermark)
+			window = impl_->windows.erase(window);
+		else
+			++window;
 	}
 #if FLOW_UI_DEV_MODE
 	impl_->telemetry.windowCount = static_cast<uint32_t>(impl_->windows.size());
@@ -4500,6 +5424,10 @@ SubmissionSerial FlowStorageSystem::completedSerial() const noexcept {
 
 void FlowStorageSystem::retire(const RetirementRequest& request) {
 	switch (request.kind) {
+	case RetirementKind::RendererObject:
+		releaseNativeGroupRegistration(RendererObjectHandle::fromPacked(request.packedHandle),
+									   request.retireAfter);
+		break;
 	case RetirementKind::Blob: releaseBlob(BlobHandle::fromPacked(request.packedHandle), request.retireAfter); break;
 	case RetirementKind::Buffer: releaseBuffer(BufferHandle::fromPacked(request.packedHandle), request.retireAfter); break;
 	case RetirementKind::Image: releaseImage(ImageHandle::fromPacked(request.packedHandle), request.retireAfter); break;
@@ -4518,72 +5446,99 @@ void FlowStorageSystem::retire(const RetirementRequest& request) {
 		impl_->releaseTextureReference(handle, request.retireAfter);
 		break;
 	}
-	case RetirementKind::RendererLayout:
-		releaseRendererLayout(RendererLayoutHandle::fromPacked(request.packedHandle), request.retireAfter);
-		break;
-	case RetirementKind::RendererPipelineBundle:
-		releaseRendererPipelineBundle(
-			RendererPipelineBundleHandle::fromPacked(request.packedHandle), request.retireAfter);
-		break;
-	case RetirementKind::WindowDescriptorBundle:
-		releaseWindowDescriptorBundle(
-			WindowDescriptorBundleHandle::fromPacked(request.packedHandle), request.retireAfter);
+	case RetirementKind::RendererBinding:
+		releaseRendererBinding(RendererBindingHandle::fromPacked(request.packedHandle),
+							   request.retireAfter);
 		break;
 	}
 }
 
 void FlowStorageSystem::collect() {
-	std::scoped_lock lock(impl_->mutex);
+	std::unique_lock lock(impl_->mutex);
 	impl_->requireSharedMutationPhase();
 	while (true) {
 		size_t readyCount = 0;
+		size_t nativeGroupCount = 0;
+		size_t nativeDependencyCount = 0;
 		size_t blobCount = 0;
 		size_t bufferCount = 0;
 		size_t imageCount = 0;
 		size_t imageViewCount = 0;
 		size_t samplerCount = 0;
 		size_t textureCount = 0;
-		size_t rendererLayoutCount = 0;
-		size_t rendererPipelineCount = 0;
-		size_t descriptorBundleCount = 0;
+		size_t bindingDestinationCount = 0;
+		size_t bindingDependencyCount = 0;
 		for (const Impl::RetirementRecord& retired : impl_->retirements) {
-			if (retired.request.retireAfter > impl_->completedWatermark) continue;
+			if (retired.request.retireAfter > impl_->completedWatermark)
+				continue;
 			++readyCount;
 			switch (retired.request.kind) {
-			case RetirementKind::Blob: ++blobCount; break;
-			case RetirementKind::Buffer: ++bufferCount; break;
-			case RetirementKind::Image: ++imageCount; break;
-			case RetirementKind::ImageView: ++imageViewCount; break;
-			case RetirementKind::Sampler: ++samplerCount; break;
-			case RetirementKind::Texture: ++textureCount; break;
-			case RetirementKind::RendererLayout: ++rendererLayoutCount; break;
-			case RetirementKind::RendererPipelineBundle: ++rendererPipelineCount; break;
-			case RetirementKind::WindowDescriptorBundle: ++descriptorBundleCount; break;
+			case RetirementKind::RendererObject: {
+				++nativeGroupCount;
+				const auto handle = RendererObjectHandle::fromPacked(retired.request.packedHandle);
+				if (impl_->validNativeGroup(handle))
+					nativeDependencyCount += impl_->nativeGroups[handle.index].dependencies.size();
+				break;
+			}
+			case RetirementKind::Blob:
+				++blobCount;
+				break;
+			case RetirementKind::Buffer:
+				++bufferCount;
+				break;
+			case RetirementKind::Image:
+				++imageCount;
+				break;
+			case RetirementKind::ImageView:
+				++imageViewCount;
+				break;
+			case RetirementKind::Sampler:
+				++samplerCount;
+				break;
+			case RetirementKind::Texture: {
+				++textureCount;
+				const auto handle = TextureHandle::fromPacked(retired.request.packedHandle);
+				if (impl_->validTexture(handle) &&
+					impl_->textureCold[handle.index].sourcePublication)
+					++nativeDependencyCount;
+				break;
+			}
+			case RetirementKind::RendererBinding: {
+				++bindingDestinationCount;
+				const auto handle = RendererBindingHandle::fromPacked(retired.request.packedHandle);
+				if (impl_->validRendererBinding(handle))
+					bindingDependencyCount = checkedSize(checkedAdd(
+						bindingDependencyCount,
+						impl_->rendererBindings[handle.index].bindingDependencies.size()));
+				break;
+			}
 			}
 		}
-		if (readyCount == 0) break;
+		if (readyCount == 0)
+			break;
 		auto reserveAdditional = [](auto& values, size_t count) {
 			if (count > values.max_size() - values.size()) {
 				storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageCollect);
 			}
 			values.reserve(values.size() + count);
 		};
+		reserveAdditional(impl_->freeNativeGroups, nativeGroupCount);
 		reserveAdditional(impl_->freeBlobs, blobCount);
 		reserveAdditional(impl_->freeBuffers, bufferCount);
 		reserveAdditional(impl_->freeImages, imageCount);
 		reserveAdditional(impl_->freeImageViews, imageViewCount);
 		reserveAdditional(impl_->freeSamplers, samplerCount);
 		reserveAdditional(impl_->freeTextures, textureCount);
-		reserveAdditional(impl_->freeRendererLayouts, rendererLayoutCount);
-		reserveAdditional(impl_->freeRendererPipelineBundles, rendererPipelineCount);
-		reserveAdditional(impl_->freeWindowDescriptorBundles, descriptorBundleCount);
+		reserveAdditional(impl_->freeRendererBindings, bindingDestinationCount);
 		for (auto& [_, window] : impl_->windows) {
 			reserveAdditional(window->freeDescriptorIndices, textureCount);
 		}
 		if (readyCount > std::numeric_limits<size_t>::max() / 2u) {
 			storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageCollect);
 		}
-		impl_->reserveRetirements(readyCount * 2u);
+		impl_->reserveRetirements(checkedSize(
+			checkedAdd(checkedAdd(readyCount * 2u, checkedMultiply(bindingDependencyCount, 2u)),
+					   nativeDependencyCount)));
 		std::vector<Impl::RetirementRecord> ready;
 		ready.reserve(readyCount);
 		auto pending = std::remove_if(
@@ -4596,7 +5551,37 @@ void FlowStorageSystem::collect() {
 									FlowUi::detail::InitialCapacityTarget::storage_retirements,
 									impl_->retirements.size());
 		impl_->retirements.erase(pending, impl_->retirements.end());
-		for (const Impl::RetirementRecord& retired : ready) impl_->destroyRetired(retired);
+		for (const Impl::RetirementRecord& retired : ready) {
+			if (retired.request.kind != RetirementKind::RendererObject) {
+				impl_->destroyRetired(retired, lock);
+				continue;
+			}
+			const auto handle = RendererObjectHandle::fromPacked(retired.request.packedHandle);
+			if (!impl_->validNativeGroup(handle))
+				continue;
+			auto group = std::move(impl_->nativeGroups[handle.index]);
+			impl_->nativeGroups[handle.index] =
+				Impl::NativeGroupRecord{.generation = nextGeneration(group.generation)};
+			impl_->freeNativeGroups.emplace_back(handle.index);
+			// The detached candidate still owns its native payload and dependency holds.
+			// Native teardown may call into storage; do not hold its broad metadata lock.
+			lock.unlock();
+			group.destroy(group.memory.data);
+			lock.lock();
+			impl_->gpuRetiredBytes -=
+				std::min(impl_->gpuRetiredBytes, group.nativeAllocation.allocatedBytes);
+#if FLOW_UI_DEV_MODE
+			if (group.nativeAllocation.allocatedBytes != 0) {
+				++impl_->telemetry.gpuDestroyCount;
+				impl_->telemetry.cumulativeGpuDestroyedBytes +=
+					group.nativeAllocation.allocatedBytes;
+			}
+#endif
+			for (const auto dependency : group.dependencies)
+				impl_->releaseUsed({dependency.kind, dependency.packedHandle},
+								   retired.request.retireAfter);
+			releasePersistent(group.memory);
+		}
 	}
 }
 
@@ -4629,7 +5614,9 @@ StorageStats FlowStorageSystem::stats() const {
 	StorageStats result = impl_->telemetry;
 	result.gpuLiveBytes = impl_->gpuLiveBytes;
 	result.gpuRetiredBytes = impl_->gpuRetiredBytes;
-	result.gpuAllocationCount = 0u;
+	result.gpuAllocationCount = impl_->pendingTransferJobs.size() +
+								impl_->quarantinedUploads.size() +
+								(impl_->activeTransfer ? 1u : 0u);
 	for (size_t index = 1u; index < impl_->buffers.size(); ++index) {
 		if (impl_->buffers[index].state != ResourceState::Invalid) ++result.gpuAllocationCount;
 	}
@@ -4758,19 +5745,27 @@ ResourceStats FlowStorageSystem::resourceStats(ResourceKind kind) const {
 		result.slots = static_cast<uint32_t>(impl_->textureHot.size() - 1u);
 		for (size_t i = 1; i < impl_->textureHot.size(); ++i) add(impl_->textureHot[i].state, 0);
 		break;
-	case ResourceKind::RendererLayout:
-		result.slots = static_cast<uint32_t>(impl_->rendererLayouts.size() - 1u);
-		for (size_t i = 1; i < impl_->rendererLayouts.size(); ++i) add(impl_->rendererLayouts[i].state, 0);
+	case ResourceKind::RendererTransfer:
+		result.slots = static_cast<uint32_t>(impl_->pendingTransferJobs.size() +
+											 impl_->quarantinedUploads.size() +
+											 (impl_->activeTransfer ? 1u : 0u));
+		for (const auto& job : impl_->pendingTransferJobs)
+			add(ResourceState::Uploading, job->allocation.allocatedBytes);
+		if (impl_->activeTransfer)
+			add(ResourceState::Uploading, impl_->activeTransfer->allocation.allocatedBytes);
+		for (const auto& transfer : impl_->quarantinedUploads)
+			add(ResourceState::Uploading, transfer.allocation.allocatedBytes);
 		break;
-	case ResourceKind::RendererPipelineBundle:
-		result.slots = static_cast<uint32_t>(impl_->rendererPipelineBundles.size() - 1u);
-		for (size_t i = 1; i < impl_->rendererPipelineBundles.size(); ++i)
-			add(impl_->rendererPipelineBundles[i].state, 0);
+	case ResourceKind::RendererObject:
+		result.slots = static_cast<uint32_t>(impl_->nativeGroups.size() - 1);
+		for (size_t index = 1; index < impl_->nativeGroups.size(); ++index)
+			add(impl_->nativeGroups[index].state,
+				impl_->nativeGroups[index].nativeAllocation.allocatedBytes);
 		break;
-	case ResourceKind::WindowDescriptorBundle:
-		result.slots = static_cast<uint32_t>(impl_->windowDescriptorBundles.size() - 1u);
-		for (size_t i = 1; i < impl_->windowDescriptorBundles.size(); ++i)
-			add(impl_->windowDescriptorBundles[i].state, 0);
+	case ResourceKind::RendererBinding:
+		result.slots = static_cast<uint32_t>(impl_->rendererBindings.size() - 1u);
+		for (size_t i = 1; i < impl_->rendererBindings.size(); ++i)
+			add(impl_->rendererBindings[i].state, 0);
 		break;
 	case ResourceKind::UiElementState:
 	case ResourceKind::UiElementResources:
@@ -4895,12 +5890,8 @@ void FlowStorageSystem::appendMemorySnapshot(
 	append_demand(FlowUi::detail::InitialCapacityTarget::storage_image_views, impl_->imageViews, 1);
 	append_demand(FlowUi::detail::InitialCapacityTarget::storage_samplers, impl_->samplers, 1);
 	append_demand(FlowUi::detail::InitialCapacityTarget::storage_textures, impl_->textureHot, 1);
-	FLOWUI_MEMORY_DEMAND_RECORD(
-		impl_->capacity_demand, FlowUi::detail::InitialCapacityTarget::storage_renderer_objects,
-		std::max(impl_->rendererPipelineBundles.size(), impl_->windowDescriptorBundles.size()) -
-			1u);
 	append_demand(FlowUi::detail::InitialCapacityTarget::storage_renderer_objects,
-				  impl_->rendererLayouts, 1);
+				  impl_->nativeGroups, 1);
 	append_demand(FlowUi::detail::InitialCapacityTarget::storage_manager_records,
 				  impl_->managerRecords, 1);
 	append_demand(FlowUi::detail::InitialCapacityTarget::storage_persistent_records,
@@ -4913,14 +5904,10 @@ void FlowStorageSystem::appendMemorySnapshot(
 				  impl_->textureByKey, 0);
 	append_demand(FlowUi::detail::InitialCapacityTarget::storage_sampler_lookup,
 				  impl_->samplerByKey, 0);
-	append_demand(FlowUi::detail::InitialCapacityTarget::storage_renderer_layout_lookup,
-				  impl_->rendererLayoutByKey, 0);
-	append_demand(FlowUi::detail::InitialCapacityTarget::storage_renderer_pipeline_lookup,
-				  impl_->rendererPipelineByKey, 0);
 	append_demand(FlowUi::detail::InitialCapacityTarget::storage_upload_states, impl_->uploadStates,
 				  0);
 	append_demand(FlowUi::detail::InitialCapacityTarget::storage_completed_submissions,
-				  impl_->completedOutOfOrder, 0);
+				  impl_->submissions, 0);
 	append_demand(FlowUi::detail::InitialCapacityTarget::storage_diagnostics,
 				  impl_->diagnosticMarks, 0);
 	append_demand(FlowUi::detail::InitialCapacityTarget::storage_retirements, impl_->retirements,
@@ -4977,12 +5964,9 @@ void FlowStorageSystem::appendMemorySnapshot(
 		.kind = StorageAllocatorKind::ResourceMetadata,
 		.memoryClass = MemoryClass::ResourceMetadata,});
 
-	auto appendArena = [&](
-		MemoryClass memoryClass,
-		WindowId window,
-		uint32_t frameSlot,
-		uint32_t workerIndex,
-		const LinearArena& arena) {
+	auto appendArena = [&](MemoryClass memoryClass, WindowId window, uint32_t frameSlot,
+						   uint32_t workerIndex, const LinearArena& arena,
+						   FrameScope scope = FrameScope::WindowFrame) {
 		destination.allocators.push_back(StorageAllocatorSnapshot{
 			.window = window,
 			.reservedBytes = arena.capacity(),
@@ -5005,7 +5989,9 @@ void FlowStorageSystem::appendMemorySnapshot(
 			.memoryClass = memoryClass,
 			.frameSlot = frameSlot,
 			.workerIndex = workerIndex,
-			.backingAllocationCount = arena.pageCount(),});
+			.backingAllocationCount = arena.pageCount(),
+			.frameScope = scope,
+		});
 	};
 
 	if (request.includeWindows) destination.windows.reserve(impl_->windows.size());
@@ -5013,22 +5999,33 @@ void FlowStorageSystem::appendMemorySnapshot(
 		if (request.includeWindows) destination.windows.push_back(windowSnapshot(windowId));
 		for (uint32_t slot = 0u; slot < window->frames.size(); ++slot) {
 			const Impl::FrameState& frame = *window->frames[slot];
-			appendArena(MemoryClass::FrameTransient, windowId, slot, InvalidIndex, frame.transient);
-			appendArena(MemoryClass::DecodeTransient, windowId, slot, InvalidIndex, frame.decode);
-			appendArena(MemoryClass::UploadStaging, windowId, slot, InvalidIndex, frame.upload);
+			appendArena(MemoryClass::FrameTransient, windowId, slot % window->desc.framesInFlight,
+						InvalidIndex, frame.transient,
+						slot < window->desc.framesInFlight ? FrameScope::WindowFrame
+														   : FrameScope::OffscreenJob);
+			appendArena(MemoryClass::DecodeTransient, windowId, slot % window->desc.framesInFlight,
+						InvalidIndex, frame.decode,
+						slot < window->desc.framesInFlight ? FrameScope::WindowFrame
+														   : FrameScope::OffscreenJob);
+			appendArena(MemoryClass::UploadStaging, windowId, slot % window->desc.framesInFlight,
+						InvalidIndex, frame.upload,
+						slot < window->desc.framesInFlight ? FrameScope::WindowFrame
+														   : FrameScope::OffscreenJob);
 			for (uint32_t worker = 0u; worker < frame.workers.size(); ++worker) {
-				appendArena(MemoryClass::WorkerTransient, windowId, slot, worker, *frame.workers[worker]);
+				appendArena(MemoryClass::WorkerTransient, windowId,
+							slot % window->desc.framesInFlight, worker, *frame.workers[worker],
+							slot < window->desc.framesInFlight ? FrameScope::WindowFrame
+															   : FrameScope::OffscreenJob);
 			}
 		}
 	}
 
 	if (request.detail == StorageMemoryDetail::IndividualResources) {
-		VkPhysicalDeviceMemoryProperties memoryProperties{};
-		vkGetPhysicalDeviceMemoryProperties(impl_->vk.phys, &memoryProperties);
+		const auto memoryProperties = impl_->resourceOps.memoryProperties();
 		const auto heapForType = [&](uint32_t memoryTypeIndex) {
 			return memoryTypeIndex < memoryProperties.memoryTypeCount
-				? memoryProperties.memoryTypes[memoryTypeIndex].heapIndex
-				: InvalidIndex;
+					   ? memoryProperties.heapIndices[memoryTypeIndex]
+					   : InvalidIndex;
 		};
 		const auto include = [&](uint64_t bytes) {
 			return bytes >= request.individualResourceThresholdBytes;
@@ -5044,6 +6041,44 @@ void FlowStorageSystem::appendMemorySnapshot(
 				.retireAfter = record.lastUse,
 				.kind = ResourceKind::CpuBlob,
 				.state = record.state,});
+		}
+		const auto appendTransfer = [&](UploadTicket ticket, const auto& allocation) {
+			if (!include(allocation.allocatedBytes))
+				return;
+			destination.individualResources.emplace_back(
+				ResourceMemoryRecord{.lifetimeId = ticket.value,
+									 .requestedBytes = allocation.allocatedBytes,
+									 .allocationBytes = allocation.allocatedBytes,
+									 .kind = ResourceKind::RendererTransfer,
+									 .memoryTypeIndex = allocation.memoryTypeIndex,
+									 .memoryHeapIndex = heapForType(allocation.memoryTypeIndex),
+									 .state = ResourceState::Uploading});
+		};
+		for (const auto& job : impl_->pendingTransferJobs)
+			appendTransfer(job->upload.ticket, job->allocation);
+		if (impl_->activeTransfer)
+			appendTransfer(impl_->activeTransfer->ticket, impl_->activeTransfer->allocation);
+		for (const auto& transfer : impl_->quarantinedUploads)
+			appendTransfer(transfer.upload.ticket, transfer.allocation);
+		for (uint32_t index = 1u; index < impl_->nativeGroups.size(); ++index) {
+			const auto& record = impl_->nativeGroups[index];
+			if (record.state == ResourceState::Invalid ||
+				(record.nativeAllocation.accuracy != NativeCostAccuracy::Unavailable &&
+				 !include(record.nativeAllocation.allocatedBytes)))
+				continue;
+			destination.individualResources.emplace_back(ResourceMemoryRecord{
+				.lifetimeId = RendererObjectHandle{index, record.generation}.packed(),
+				.debugName = record.memory.tag.debugName,
+				.window = record.window,
+				.requestedBytes = record.nativeAllocation.allocatedBytes,
+				.allocationBytes = record.nativeAllocation.allocatedBytes,
+				.retireAfter = record.lastUse,
+				.kind = ResourceKind::RendererObject,
+				.state = record.state,
+				.allocationBytesKnown =
+					record.nativeAllocation.accuracy != NativeCostAccuracy::Unavailable,
+				.allocationBytesEstimated =
+					record.nativeAllocation.accuracy == NativeCostAccuracy::Estimated});
 		}
 		for (uint32_t index = 1u; index < impl_->buffers.size(); ++index) {
 			const Impl::BufferRecord& record = impl_->buffers[index];
@@ -5153,6 +6188,9 @@ void FlowStorageSystem::appendMemorySnapshot(
 bool FlowStorageSystem::validateHandle(ResourceKind kind, uint32_t index, uint32_t generation) const noexcept {
 	std::scoped_lock lock(impl_->mutex);
 	switch (kind) {
+	case ResourceKind::RendererObject:
+		return impl_->validNativeGroup({index, generation}) &&
+			   impl_->nativeGroups[index].state == ResourceState::Ready;
 	case ResourceKind::CpuBlob: {
 		const BlobHandle handle{index, generation};
 		return impl_->validBlob(handle) && impl_->blobs[index].state != ResourceState::Retiring;
@@ -5162,9 +6200,8 @@ bool FlowStorageSystem::validateHandle(ResourceKind kind, uint32_t index, uint32
 	case ResourceKind::ImageView: return impl_->usableImageView({index, generation});
 	case ResourceKind::Sampler: return impl_->usableSampler({index, generation});
 	case ResourceKind::TextureView: return impl_->usableTexture({index, generation});
-	case ResourceKind::RendererLayout: return impl_->usableRendererLayout({index, generation});
-	case ResourceKind::RendererPipelineBundle: return impl_->usableRendererPipelineBundle({index, generation});
-	case ResourceKind::WindowDescriptorBundle: return impl_->usableWindowDescriptorBundle({index, generation});
+	case ResourceKind::RendererBinding:
+		return impl_->usableRendererBinding({index, generation});
 	case ResourceKind::UiElementState:
 	case ResourceKind::UiElementResources:
 		return impl_->usablePersistentRecord({index, generation}, kind);
@@ -5204,230 +6241,80 @@ void FlowStorageSystem::setBudget(uint64_t cpuBytes, uint64_t gpuBytes) {
 #endif
 }
 
-NativePublishResult<RendererLayoutHandle> FlowStorageSystem::publishRendererLayout(
-	const RendererLayoutKey& key,
-	const NativeRendererLayout& native,
-	StringId debugName) {
-	std::scoped_lock lock(impl_->mutex);
-#if !FLOW_UI_DEV_MODE
-	(void)debugName;
-#endif
-	impl_->requireInitialized();
-	impl_->requireSharedMutationPhase();
-	if (key.textureDescriptorCapacity == 0 || native.globalsSetLayout == 0 ||
-		native.texturesSetLayout == 0 || native.pipelineLayout == 0) {
-		storageError(ErrorCode::StoragePublicationFailed, ErrorSite::RendererPublishLayout);
-	}
-	if (const auto found = impl_->rendererLayoutByKey.find(key);
-		found != impl_->rendererLayoutByKey.end() && impl_->usableRendererLayout(found->second)) {
-		impl_->retainRendererLayout(found->second);
-		return NativePublishResult<RendererLayoutHandle>{found->second, false};
-	}
-	const uint32_t index = Impl::acquireIndex(impl_->rendererLayouts, impl_->freeRendererLayouts);
-	Impl::RendererLayoutRecord& record = impl_->rendererLayouts[index];
-	const uint32_t generation = record.generation == 0 ? 1u : record.generation;
-	record = Impl::RendererLayoutRecord{
-		.native = native,
-		.lastUse = 0,
-#if FLOW_UI_DEV_MODE
-		.debugName = debugName,
-#endif
-		.key = key,
-		.generation = generation,
-		.state = ResourceState::Ready,
-		.referenceCount = 1,
-	};
-	const RendererLayoutHandle handle{index, generation};
-	try {
-		if (!impl_->rendererLayoutByKey.emplace(key, handle).second) {
-			storageError(ErrorCode::StoragePublicationFailed, ErrorSite::RendererPublishLayout);
-		}
-	} catch (...) {
-		record = Impl::RendererLayoutRecord{.generation = generation};
-		impl_->freeRendererLayouts.push_back(index);
-		throw;
-	}
-	return NativePublishResult<RendererLayoutHandle>{handle, true};
-}
-
-RendererLayoutHandle FlowStorageSystem::acquireRendererLayout(const RendererLayoutKey& key) {
-	std::scoped_lock lock(impl_->mutex);
-	impl_->requireInitialized();
-	const auto found = impl_->rendererLayoutByKey.find(key);
-	if (found == impl_->rendererLayoutByKey.end() || !impl_->usableRendererLayout(found->second)) return {};
-	impl_->retainRendererLayout(found->second);
-	return found->second;
-}
-
-NativePublishResult<RendererPipelineBundleHandle> FlowStorageSystem::publishRendererPipelineBundle(
-	const RendererPipelineKey& key,
-	const NativeRendererPipelineBundle& native,
-	StringId debugName) {
-	std::scoped_lock lock(impl_->mutex);
-#if !FLOW_UI_DEV_MODE
-	(void)debugName;
-#endif
-	impl_->requireInitialized();
-	impl_->requireSharedMutationPhase();
-	if (!impl_->usableRendererLayout(key.layout) || key.sampleCount == 0) {
-		storageError(ErrorCode::StoragePublicationFailed, ErrorSite::RendererPublishPipeline);
-	}
-	const Impl::RendererLayoutRecord& layout = impl_->rendererLayouts[key.layout.index];
-	if (native.pipelineLayout == 0 || native.pipelineLayout != layout.native.pipelineLayout ||
-		std::any_of(native.pipelines.begin(), native.pipelines.end(), [](uint64_t handle) { return handle == 0; })) {
-		storageError(ErrorCode::StoragePublicationFailed, ErrorSite::RendererPublishPipeline);
-	}
-	if (const auto found = impl_->rendererPipelineByKey.find(key);
-		found != impl_->rendererPipelineByKey.end() && impl_->usableRendererPipelineBundle(found->second)) {
-		impl_->retainRendererPipelineBundle(found->second);
-		return NativePublishResult<RendererPipelineBundleHandle>{found->second, false};
-	}
-	impl_->retainRendererLayout(key.layout);
-	uint32_t index = 0;
-	try {
-		index = Impl::acquireIndex(impl_->rendererPipelineBundles, impl_->freeRendererPipelineBundles);
-		Impl::RendererPipelineBundleRecord& record = impl_->rendererPipelineBundles[index];
-		const uint32_t generation = record.generation == 0 ? 1u : record.generation;
-		record = Impl::RendererPipelineBundleRecord{
-			.key = key,
-			.native = native,
-			.lastUse = 0,
-#if FLOW_UI_DEV_MODE
-			.debugName = debugName,
-#endif
-			.generation = generation,
-			.state = ResourceState::Ready,
-			.referenceCount = 1,
-		};
-		const RendererPipelineBundleHandle handle{index, generation};
-		try {
-			if (!impl_->rendererPipelineByKey.emplace(key, handle).second) {
-				storageError(ErrorCode::StoragePublicationFailed, ErrorSite::RendererPublishPipeline);
-			}
-		} catch (...) {
-			record = Impl::RendererPipelineBundleRecord{.generation = generation};
-			impl_->freeRendererPipelineBundles.push_back(index);
-			throw;
-		}
-		return NativePublishResult<RendererPipelineBundleHandle>{handle, true};
-	} catch (...) {
-		impl_->releaseRendererLayoutReference(key.layout, 0);
-		throw;
-	}
-}
-
-RendererPipelineBundleHandle FlowStorageSystem::acquireRendererPipelineBundle(const RendererPipelineKey& key) {
-	std::scoped_lock lock(impl_->mutex);
-	impl_->requireInitialized();
-	const auto found = impl_->rendererPipelineByKey.find(key);
-	if (found == impl_->rendererPipelineByKey.end() ||
-		!impl_->usableRendererPipelineBundle(found->second)) return {};
-	impl_->retainRendererPipelineBundle(found->second);
-	return found->second;
-}
-
-WindowDescriptorBundleHandle FlowStorageSystem::adoptWindowDescriptorBundle(
-	const WindowDescriptorBundleDesc& desc,
-	const NativeWindowDescriptorBundle& native) {
+RendererBindingHandle FlowStorageSystem::createRendererBinding(const RendererBindingDesc& desc) {
 	std::scoped_lock lock(impl_->mutex);
 	impl_->requireInitialized();
 	impl_->requireSharedMutationPhase();
-	Impl::WindowState& window = impl_->requireWindow(desc.window);
-	if (!impl_->usableRendererLayout(desc.layout) || native.descriptorPool == 0 ||
-		desc.framesInFlight != window.frames.size() ||
-		native.globalsSets.size() != desc.framesInFlight || native.textureSets.size() != desc.framesInFlight ||
-		desc.descriptorCapacity == 0 || desc.descriptorCapacity != window.desc.maxTextureBindings ||
-		desc.descriptorCapacity < window.nextDescriptorIndex ||
-		desc.descriptorCapacity != impl_->rendererLayouts[desc.layout.index].key.textureDescriptorCapacity ||
-		std::any_of(native.globalsSets.begin(), native.globalsSets.end(), [](uint64_t handle) { return handle == 0; }) ||
-		std::any_of(native.textureSets.begin(), native.textureSets.end(), [](uint64_t handle) { return handle == 0; })) {
+	auto& window = impl_->requireWindow(desc.window);
+	const auto ownerHandle = RendererObjectHandle::fromPacked(desc.owner.packedHandle);
+	if (!matchesNativeGroupDomain(desc.owner) || !impl_->validNativeGroup(ownerHandle) ||
+		impl_->nativeGroups[ownerHandle.index].state != ResourceState::Ready ||
+		impl_->nativeGroups[ownerHandle.index].bindingDestinationRegistered ||
+		(desc.window != impl_->nativeGroups[ownerHandle.index].window &&
+		 impl_->nativeGroups[ownerHandle.index].window != InvalidWindowId) ||
+		desc.framesInFlight != window.desc.framesInFlight || desc.bindingCapacity == 0 ||
+		desc.bindingCapacity != window.desc.maxTextureBindings ||
+		desc.bindingCapacity < window.nextDescriptorIndex)
 		storageError(ErrorCode::StoragePublicationFailed, ErrorSite::RendererPublishDescriptors);
-	}
-	std::vector<uint64_t> globals(native.globalsSets.begin(), native.globalsSets.end());
-	std::vector<uint64_t> textures(native.textureSets.begin(), native.textureSets.end());
-	const WindowDescriptorBundleHandle previous = window.activeDescriptorBundle;
+	const size_t bindingCount =
+		checkedSize(checkedMultiply(desc.framesInFlight, desc.bindingCapacity));
+	std::vector<Impl::BindingDependencies> bindingDependencies(bindingCount);
+	// Native group teardown owns these holds once the logical binding endpoint retires.
+	// Pre-reserve their transfer before any native binding publication can occur.
+	auto& owner = impl_->nativeGroups[ownerHandle.index];
+	owner.dependencies.reserve(
+		checkedSize(checkedAdd(owner.dependencies.size(), checkedMultiply(bindingCount, 2))));
+	const RendererBindingHandle previous =
+		desc.activateForWindow ? window.activeBindingDestination : RendererBindingHandle{};
 	impl_->reserveRetirements(previous ? 1u : 0u);
-	impl_->retainRendererLayout(desc.layout);
+	impl_->retainNativeGroup(ownerHandle);
 	try {
 		const uint32_t index =
-			Impl::acquireIndex(impl_->windowDescriptorBundles, impl_->freeWindowDescriptorBundles);
-		Impl::WindowDescriptorBundleRecord& record = impl_->windowDescriptorBundles[index];
-		const uint32_t generation = record.generation == 0 ? 1u : record.generation;
-		record = Impl::WindowDescriptorBundleRecord{
-			.generation = generation,
-			.state = ResourceState::Ready,
-			.desc = desc,
-			.nativePool = native.descriptorPool,
-			.globalsSets = std::move(globals),
-			.textureSets = std::move(textures),
-			.referenceCount = 1,
-			.lastUse = 0,
-		};
-		const WindowDescriptorBundleHandle handle{index, generation};
-		window.activeDescriptorBundle = handle;
-		for (auto& frame : window.frames) {
-			frame->appliedBindingRevisions.clear();
-			frame->preparedBindingBatches.clear();
-			frame->currentBindingBatch = 0;
+			Impl::acquireIndex(impl_->rendererBindings, impl_->freeRendererBindings);
+		auto& record = impl_->rendererBindings[index];
+		const uint32_t generation = record.generation == 0 ? 1 : record.generation;
+		record = Impl::RendererBindingRecord{.generation = generation,
+											 .state = ResourceState::Ready,
+											 .desc = desc,
+											 .bindingDependencies = std::move(bindingDependencies),
+											 .referenceCount = 1};
+		owner.bindingDestinationRegistered = true;
+		const RendererBindingHandle handle{index, generation};
+		if (desc.activateForWindow) {
+			window.activeBindingDestination = handle;
+			for (auto& frame : window.frames) {
+				for (auto& plan : frame->bindingPlans) {
+					if (plan.bundle != previous)
+						continue;
+					impl_->releasePreparedBindingDependencies(plan);
+					plan.bundle = handle;
+					plan.appliedBindingRevisions.clear();
+					plan.preparedBindingBatches.clear();
+					plan.currentBindingBatch = 0;
+					plan.bindingPlanId = 0;
+				}
+			}
+			if (previous)
+				impl_->releaseRendererBindingReference(previous, 0);
 		}
-		if (previous) impl_->releaseWindowDescriptorBundleReference(previous, 0);
 		return handle;
 	} catch (...) {
-		impl_->releaseRendererLayoutReference(desc.layout, 0);
+		impl_->releaseNativeGroupReference(ownerHandle, 0);
 		throw;
 	}
 }
 
-NativeRendererLayout FlowStorageSystem::nativeRendererLayout(RendererLayoutHandle handle) const noexcept {
+void FlowStorageSystem::releaseRendererBinding(RendererBindingHandle handle,
+											   SubmissionSerial lastUse) {
 	std::scoped_lock lock(impl_->mutex);
-	return impl_->usableRendererLayout(handle) ? impl_->rendererLayouts[handle.index].native : NativeRendererLayout{};
-}
-
-NativeRendererPipelineBundle FlowStorageSystem::nativeRendererPipelineBundle(
-	RendererPipelineBundleHandle handle) const noexcept {
-	std::scoped_lock lock(impl_->mutex);
-	return impl_->usableRendererPipelineBundle(handle)
-		? impl_->rendererPipelineBundles[handle.index].native
-		: NativeRendererPipelineBundle{};
-}
-
-NativeWindowDescriptorView FlowStorageSystem::nativeWindowDescriptorBundle(
-	WindowDescriptorBundleHandle handle) const noexcept {
-	std::scoped_lock lock(impl_->mutex);
-	if (!impl_->usableWindowDescriptorBundle(handle)) return {};
-	const Impl::WindowDescriptorBundleRecord& record = impl_->windowDescriptorBundles[handle.index];
-	return NativeWindowDescriptorView{
-		.descriptorPool = record.nativePool,
-		.globalsSets = record.globalsSets,
-		.textureSets = record.textureSets,
-		.descriptorCapacity = record.desc.descriptorCapacity,
-	};
-}
-
-void FlowStorageSystem::releaseRendererLayout(RendererLayoutHandle handle, SubmissionSerial lastUse) {
-	std::scoped_lock lock(impl_->mutex);
-	impl_->releaseRendererLayoutReference(handle, lastUse);
-}
-
-void FlowStorageSystem::releaseRendererPipelineBundle(
-	RendererPipelineBundleHandle handle,
-	SubmissionSerial lastUse) {
-	std::scoped_lock lock(impl_->mutex);
-	impl_->releaseRendererPipelineBundleReference(handle, lastUse);
-}
-
-void FlowStorageSystem::releaseWindowDescriptorBundle(
-	WindowDescriptorBundleHandle handle,
-	SubmissionSerial lastUse) {
-	std::scoped_lock lock(impl_->mutex);
-	if (impl_->validWindowDescriptorBundle(handle)) {
-		const WindowId windowId = impl_->windowDescriptorBundles[handle.index].desc.window;
+	if (impl_->validRendererBinding(handle)) {
+		const WindowId windowId = impl_->rendererBindings[handle.index].desc.window;
 		if (auto window = impl_->windows.find(windowId);
-			window != impl_->windows.end() && window->second->activeDescriptorBundle == handle) {
-			window->second->activeDescriptorBundle = {};
+			window != impl_->windows.end() && window->second->activeBindingDestination == handle) {
+			window->second->activeBindingDestination = {};
 		}
 	}
-	impl_->releaseWindowDescriptorBundleReference(handle, lastUse);
+	impl_->releaseRendererBindingReference(handle, lastUse);
 }
 
 NativeBufferView FlowStorageSystem::nativeBuffer(BufferHandle handle) const noexcept {
@@ -5435,9 +6322,9 @@ NativeBufferView FlowStorageSystem::nativeBuffer(BufferHandle handle) const noex
 	if (!impl_->usableBuffer(handle)) return {};
 	const Impl::BufferRecord& record = impl_->buffers[handle.index];
 	return NativeBufferView{
-		.nativeBuffer = nativeHandle(record.buffer),
+		.nativeBuffer = impl_->resourceOps.bufferHandle(record.native),
 		.size = record.size,
-		.hostCoherent = (record.memoryProperties & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0,
+		.hostCoherent = impl_->resourceOps.allocationFacts(record.native).hostCoherent,
 	};
 }
 
@@ -5446,7 +6333,7 @@ NativeImageView FlowStorageSystem::nativeImage(ImageHandle handle) const noexcep
 	if (!impl_->usableImage(handle)) return {};
 	const Impl::ImageRecord& record = impl_->images[handle.index];
 	return NativeImageView{
-		.nativeImage = nativeHandle(record.image),
+		.nativeImage = impl_->resourceOps.imageHandle(record.native),
 		.nativeImageView = 0,
 		.format = record.desc.format,
 		.width = record.desc.width,
@@ -5460,7 +6347,7 @@ NativeImageViewInfo FlowStorageSystem::nativeImageView(ImageViewHandle handle) c
 	if (!impl_->usableImageView(handle)) return {};
 	const Impl::ImageViewRecord& record = impl_->imageViews[handle.index];
 	return NativeImageViewInfo{
-		.nativeImageView = nativeHandle(record.view),
+		.nativeImageView = impl_->resourceOps.nativeView(record.native),
 		.image = record.image,
 	};
 }
@@ -5469,8 +6356,667 @@ NativeSamplerInfo FlowStorageSystem::nativeSampler(SamplerHandle handle) const n
 	std::scoped_lock lock(impl_->mutex);
 	if (!impl_->usableSampler(handle)) return {};
 	return NativeSamplerInfo{
-		.nativeSampler = nativeHandle(impl_->samplers[handle.index].sampler),
+		.nativeSampler = impl_->resourceOps.nativeView(impl_->samplers[handle.index].native),
 	};
 }
 
+Result<RendererObjectHandle>
+FlowStorageSystem::adoptNativeGroupErased(const NativeObjectGroupDesc& desc) noexcept {
+	try {
+		std::scoped_lock lock(impl_->mutex);
+		impl_->requireInitialized();
+		impl_->requireSharedMutationPhase();
+		if (!desc.candidate || !desc.typeIdentity || !desc.construct || !desc.destroy ||
+			desc.bytes == 0 || !std::has_single_bit(desc.alignment) ||
+			desc.metadata.liveBytes > desc.metadata.capacityBytes ||
+			desc.graphicsDomainIdentity != graphicsDomainIdentity() ||
+			desc.deviceEpoch != graphicsDeviceEpoch() ||
+			(desc.nativeAllocation.accuracy == NativeCostAccuracy::Unavailable &&
+			 desc.nativeAllocation.allocatedBytes != 0) ||
+			static_cast<uint8_t>(desc.nativeAllocation.accuracy) >
+				static_cast<uint8_t>(NativeCostAccuracy::Known) ||
+			impl_->submissionAdmissionStopped)
+			return unexpectedError(
+				makeError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceValidateHandle));
+		if (desc.nativeAllocation.allocatedBytes > impl_->gpuSoftBudgetBytes ||
+			impl_->gpuLiveBytes + impl_->gpuRetiredBytes >
+				impl_->gpuSoftBudgetBytes - desc.nativeAllocation.allocatedBytes)
+			return unexpectedError(
+				makeError(ErrorCode::StorageBudgetExceeded, ErrorSite::ResourceValidateHandle));
+		if (desc.window != InvalidWindowId)
+			impl_->requireWindow(desc.window);
+		std::vector<ResourceUse> dependencies;
+		dependencies.reserve(desc.dependencies.size());
+		// Registration is cold-path work. Canonicalize declarations once, never per native draw.
+		for (const auto dependency : desc.dependencies) {
+			if (dependency.packedHandle == 0 || (dependency.kind == ResourceKind::RendererObject &&
+												 !matchesNativeGroupDomain(dependency)))
+				return unexpectedError(
+					makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceValidateHandle));
+			if (std::find_if(dependencies.begin(), dependencies.end(),
+							 [dependency](ResourceUse existing) noexcept {
+								 return existing.kind == dependency.kind &&
+										existing.packedHandle == dependency.packedHandle;
+							 }) != dependencies.end())
+				continue;
+			dependencies.emplace_back(dependency);
+		}
+		if (impl_->nativeGroups.size() >= UINT32_MAX || impl_->nextNativeGroupOrdinal == UINT64_MAX)
+			return unexpectedError(
+				makeError(ErrorCode::StorageCapacityExceeded, ErrorSite::ResourceValidateHandle));
+		impl_->nativeGroups.reserve(impl_->nativeGroups.size() + 1);
+		impl_->reserveRetirements(dependencies.size() + 1);
+		const auto memory = allocatePersistent(
+			desc.bytes, desc.alignment,
+			AllocationTag{MemoryClass::ResourceMetadata, ResourceKind::RendererObject, desc.window,
+						  InvalidFrameSlot, desc.debugName});
+		size_t retainedCount = 0;
+		try {
+			for (const auto dependency : dependencies) {
+				impl_->retainNativeDependency(dependency, desc.window);
+				++retainedCount;
+			}
+		} catch (...) {
+			for (size_t dependencyIndex = 0; dependencyIndex < retainedCount; ++dependencyIndex) {
+				const auto dependency = dependencies[dependencyIndex];
+				impl_->releaseUsed({dependency.kind, dependency.packedHandle}, 0);
+			}
+			releasePersistent(memory);
+			throw;
+		}
+		uint32_t index = 0;
+		uint32_t generation = 1;
+		if (!impl_->freeNativeGroups.empty()) {
+			index = impl_->freeNativeGroups.back();
+			impl_->freeNativeGroups.pop_back();
+			generation = impl_->nativeGroups[index].generation;
+		} else {
+			index = static_cast<uint32_t>(impl_->nativeGroups.size());
+			impl_->nativeGroups.emplace_back();
+		}
+		desc.construct(memory.data, desc.candidate);
+		impl_->nativeGroups[index] =
+			Impl::NativeGroupRecord{.memory = memory,
+									.dependencies = std::move(dependencies),
+									.nativeAllocation = desc.nativeAllocation,
+									.metadata = desc.metadata,
+									.typeIdentity = desc.typeIdentity,
+									.destroy = desc.destroy,
+									.window = desc.window,
+									.generation = generation,
+									.referenceCount = 1,
+									.state = ResourceState::Ready,
+									.adoptionOrdinal = impl_->nextNativeGroupOrdinal++,
+									.retirementReserved = true};
+		++impl_->reservedRetirementCapacity;
+		impl_->gpuLiveBytes += desc.nativeAllocation.allocatedBytes;
+		impl_->updateGpuPeak();
+#if FLOW_UI_DEV_MODE
+		if (desc.nativeAllocation.allocatedBytes != 0) {
+			++impl_->telemetry.gpuCreateCount;
+			impl_->telemetry.cumulativeGpuCreatedBytes += desc.nativeAllocation.allocatedBytes;
+		}
+#endif
+		return RendererObjectHandle{index, generation};
+	} catch (...) {
+		return unexpectedError(
+			::FlowUi::detail::currentExceptionError(ErrorSite::ResourceValidateHandle));
+	}
+}
+
+const void* FlowStorageSystem::nativeGroupErased(RendererObjectHandle handle,
+												 const void* typeIdentity) const noexcept {
+	std::scoped_lock lock(impl_->mutex);
+	if (!impl_->validNativeGroup(handle))
+		return nullptr;
+	const auto& group = impl_->nativeGroups[handle.index];
+	return group.typeIdentity == typeIdentity && group.state == ResourceState::Ready
+			   ? group.memory.data
+			   : nullptr;
+}
+
+Status FlowStorageSystem::retainNativeGroupRegistration(RendererObjectHandle handle,
+														const void* typeIdentity) noexcept {
+	try {
+		std::scoped_lock lock(impl_->mutex);
+		if (!impl_->validNativeGroup(handle) ||
+			impl_->nativeGroups[handle.index].typeIdentity != typeIdentity)
+			return unexpectedError(
+				makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceValidateHandle));
+		impl_->retainNativeGroup(handle);
+		return {};
+	} catch (...) {
+		return unexpectedError(
+			::FlowUi::detail::currentExceptionError(ErrorSite::ResourceValidateHandle));
+	}
+}
+
+void FlowStorageSystem::releaseNativeGroupRegistration(RendererObjectHandle handle,
+													   SubmissionSerial lastUse) {
+	std::scoped_lock lock(impl_->mutex);
+	impl_->releaseNativeGroupReference(handle, lastUse);
+}
+
+} // namespace FlowUi::detail::storage
+
+namespace FlowUi::detail::storage {
+FlowStorageSystem::PreparedUpload::~PreparedUpload() noexcept {
+	if (owner_) {
+		const auto aborted = owner_->abortUpload(std::move(*this));
+		if (!aborted)
+			::FlowUi::detail::reportErrorEvent(
+				{.error = aborted.error(), .kind = ErrorEventKind::Reported});
+	}
+}
+FlowStorageSystem::PreparedUpload::PreparedUpload(PreparedUpload&& other) noexcept
+	: owner_(std::exchange(other.owner_, nullptr)),
+	  payload_(std::exchange(other.payload_, nullptr)),
+	  submission_(std::exchange(other.submission_, {})),
+	  admission_(std::exchange(other.admission_, nullptr)) {}
+FlowStorageSystem::PreparedUpload&
+FlowStorageSystem::PreparedUpload::operator=(PreparedUpload&& other) noexcept {
+	if (this != &other) {
+		if (owner_) {
+			const auto aborted = owner_->abortUpload(std::move(*this));
+			if (!aborted)
+				::FlowUi::detail::reportErrorEvent(
+					{.error = aborted.error(), .kind = ErrorEventKind::Reported});
+		}
+		owner_ = std::exchange(other.owner_, nullptr);
+		payload_ = std::exchange(other.payload_, nullptr);
+		submission_ = std::exchange(other.submission_, {});
+		admission_ = std::exchange(other.admission_, nullptr);
+	}
+	return *this;
+}
+void FlowStorageSystem::stopSubmissionAdmission() noexcept {
+	impl_->admissionProtocolFailed.store(true, std::memory_order_release);
+	impl_->acceptancePending.store(true, std::memory_order_release);
+}
+uint64_t FlowStorageSystem::queuedUploadCount() const noexcept {
+	std::scoped_lock lock(impl_->mutex);
+	return impl_->uploads.size();
+}
+bool FlowStorageSystem::hasPendingUploads() const noexcept {
+	std::scoped_lock lock(impl_->mutex);
+	return !impl_->uploads.empty() || !impl_->pendingTransferJobs.empty();
+}
+Result<std::optional<FlowStorageSystem::PreparedUpload>>
+FlowStorageSystem::prepareUpload() noexcept {
+	std::unique_ptr<Impl::PendingTransferJob> candidate;
+	std::unique_lock lock(impl_->mutex);
+	Impl::UploadRecord upload{};
+	bool removedFromQueue = false;
+	bool retirementReserved = false;
+	try {
+		impl_->requireInitialized();
+		impl_->requireSharedMutationPhase();
+		if (impl_->uploads.empty())
+			return std::optional<PreparedUpload>{};
+		if (impl_->submissionAdmissionStopped || impl_->uploadFlushActive)
+			return unexpectedError(
+				makeError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceFlushUploads));
+		for (const auto& pending : impl_->pendingTransferJobs) {
+			const auto* reserved = impl_->findSubmission(pending->submission);
+			if (reserved && reserved->state == Impl::SubmissionState::Reserved)
+				return unexpectedError(makeError(ErrorCode::StoragePublicationFailed,
+												 ErrorSite::ResourceFlushUploads));
+		}
+		upload = impl_->uploads.front();
+		impl_->reserveRetirements(2);
+		retirementReserved = true;
+		impl_->pendingTransferJobs.reserve(impl_->pendingTransferJobs.size() + 1);
+		impl_->submissions.reserve(impl_->submissions.size() + 1);
+		if (impl_->nextSubmissionSerial == 0 || impl_->nextSubmissionSerial == UINT64_MAX)
+			storageError(ErrorCode::IdentitySpaceExhausted, ErrorSite::StorageNoteSubmission);
+		if (upload.request.byteCount > impl_->gpuSoftBudgetBytes ||
+			impl_->gpuLiveBytes + impl_->gpuRetiredBytes >
+				impl_->gpuSoftBudgetBytes - upload.request.byteCount)
+			storageError(ErrorCode::StorageBudgetExceeded, ErrorSite::ResourceFlushUploads);
+		candidate = std::make_unique<Impl::PendingTransferJob>();
+		candidate->upload = upload;
+		const auto bytes = readBlob(upload.request.source)
+							   .subspan(static_cast<size_t>(upload.request.sourceOffset),
+										static_cast<size_t>(upload.request.byteCount));
+		auto payload = impl_->resourceOps.prepareTransfer(
+			upload.request, bytes,
+			upload.request.destination == UploadDestination::Buffer
+				? &impl_->buffers[upload.request.destinationBuffer.index].native
+				: nullptr,
+			upload.request.destination == UploadDestination::Image
+				? &impl_->images[upload.request.destinationImage.index].native
+				: nullptr);
+		if (!payload)
+			throw FlowUiException(payload.error());
+		candidate->payload = std::move(*payload);
+		candidate->allocation = impl_->resourceOps.allocationFacts(candidate->payload);
+		if (candidate->allocation.allocatedBytes > impl_->gpuSoftBudgetBytes ||
+			impl_->gpuLiveBytes + impl_->gpuRetiredBytes >
+				impl_->gpuSoftBudgetBytes - candidate->allocation.allocatedBytes)
+			storageError(ErrorCode::StorageBudgetExceeded, ErrorSite::ResourceFlushUploads);
+		candidate->submission = {.window = InvalidWindowId,
+								 .serial = impl_->nextSubmissionSerial,
+								 .frameSlot = InvalidFrameSlot,
+								 .domainIdentity = impl_->domainIdentity,
+								 .domainEpoch = 1,
+								 .completionLane = 0,
+								 .scope = FrameScope::TransferJob};
+		auto* admission = impl_->acquireAdmission(candidate->submission, upload.ticket.value,
+												  &candidate->payload);
+		impl_->submissions.emplace_back(Impl::SubmissionRecord{.token = candidate->submission,
+															   .leaseId = upload.ticket.value,
+															   .retirementCapacity = 2,
+															   .admission = admission});
+		++impl_->nextSubmissionSerial;
+		impl_->reservedRetirementCapacity += 2;
+		impl_->gpuLiveBytes += candidate->allocation.allocatedBytes;
+		impl_->updateGpuPeak();
+#if FLOW_UI_DEV_MODE
+		if (candidate->allocation.allocatedBytes) {
+			++impl_->telemetry.gpuCreateCount;
+			impl_->telemetry.cumulativeGpuCreatedBytes += candidate->allocation.allocatedBytes;
+		}
+#endif
+		PreparedUpload prepared{};
+		prepared.owner_ = this;
+		prepared.payload_ = &candidate->payload;
+		prepared.submission_ = candidate->submission;
+		prepared.admission_ = admission;
+		impl_->pendingTransferJobs.emplace_back(std::move(candidate));
+		impl_->uploads.pop_front();
+		removedFromQueue = true;
+		impl_->uploadStates[upload.ticket.value] = ResourceState::Uploading;
+		return std::optional<PreparedUpload>{std::move(prepared)};
+	} catch (...) {
+		const auto error = ::FlowUi::detail::currentExceptionError(ErrorSite::ResourceFlushUploads);
+		if (upload.ticket && retirementReserved && !removedFromQueue) {
+			impl_->finishUploadDestination(upload.request, false, false);
+			if (!impl_->uploads.empty() &&
+				impl_->uploads.front().ticket.value == upload.ticket.value)
+				impl_->uploads.pop_front();
+			impl_->uploadStates[upload.ticket.value] = ResourceState::Failed;
+			if (upload.request.destination == UploadDestination::Buffer) {
+				impl_->buffers[upload.request.destinationBuffer.index].state =
+					ResourceState::Failed;
+				impl_->releaseBufferReference(upload.request.destinationBuffer, 0);
+			} else {
+				impl_->images[upload.request.destinationImage.index].state = ResourceState::Failed;
+				impl_->refreshTexturesForImage(upload.request.destinationImage);
+				impl_->releaseImageReference(upload.request.destinationImage, 0);
+			}
+			releaseBlob(upload.request.source, 0);
+			if (upload.request.releaseSourceWhenComplete)
+				releaseBlob(upload.request.source, 0);
+#if FLOW_UI_DEV_MODE
+			impl_->telemetry.queuedUploadBytes -=
+				std::min(impl_->telemetry.queuedUploadBytes, upload.request.byteCount);
+#endif
+		}
+		return unexpectedError(error);
+	}
+}
+Status FlowStorageSystem::commitUpload(PreparedUpload&& prepared,
+									   SubmissionToken receipt) noexcept {
+	PreparedUpload owned(std::move(prepared));
+	auto* cell = owned.admission_;
+	const auto token = owned.submission_;
+	const auto* payload = owned.payload_;
+	const bool ownedHere = owned.owner_ == this;
+	owned.disarm();
+	// A failed post-native commit consumes the owner without inventing a no-work abort.
+	if (!ownedHere || token.domainIdentity != impl_->domainIdentity ||
+		!impl_->admissionRegistryOpen.load(std::memory_order_acquire))
+		return unexpectedError(makeError(ErrorCode::StorageSubmissionProtocolViolation,
+										 ErrorSite::StorageNoteSubmission));
+	return impl_->publishAdmission(cell, token, receipt, cell ? cell->leaseId : 0, payload);
+}
+
+Status FlowStorageSystem::abortUpload(PreparedUpload&& prepared) noexcept {
+	if (prepared.owner_ &&
+		(prepared.owner_ != this || prepared.submission_.domainIdentity != impl_->domainIdentity))
+		return unexpectedError(makeError(ErrorCode::StorageSubmissionProtocolViolation,
+										 ErrorSite::StorageNoteSubmission));
+	PreparedUpload owned(std::move(prepared));
+	const auto token = owned.submission_;
+	auto* cell = owned.admission_;
+	const auto* owner = owned.owner_;
+	owned.disarm();
+	if (!owner)
+		return {};
+	if (owner != this)
+		return unexpectedError(makeError(ErrorCode::StorageSubmissionProtocolViolation,
+										 ErrorSite::StorageNoteSubmission));
+	{
+		std::scoped_lock lock(impl_->mutex);
+		const auto* record = impl_->findSubmission(token);
+		if (!cell || !record || record->admission != cell ||
+			record->state != Impl::SubmissionState::Reserved)
+			return unexpectedError(makeError(ErrorCode::StorageSubmissionProtocolViolation,
+											 ErrorSite::StorageNoteSubmission));
+	}
+	return finishUpload(token, false);
+}
+
+void FlowStorageSystem::quarantineUpload(PreparedUpload&& prepared) noexcept {
+	PreparedUpload owned(std::move(prepared));
+	auto* cell = owned.admission_;
+	const auto token = owned.submission_;
+	const auto* payload = owned.payload_;
+	const bool ownedHere = owned.owner_ == this;
+	owned.disarm();
+	if (!ownedHere || token.domainIdentity != impl_->domainIdentity ||
+		!impl_->admissionRegistryOpen.load(std::memory_order_acquire))
+		return;
+	if (!impl_->publishAdmission(cell, token, token, cell ? cell->leaseId : 0, payload,
+								 SubmissionAdmissionDisposition::Quarantined))
+		return;
+}
+
+Status FlowStorageSystem::finishUpload(SubmissionToken token, bool completed) noexcept {
+	std::unique_ptr<Impl::PendingTransferJob> detached;
+	std::unique_lock lock(impl_->mutex);
+	auto* record = impl_->findSubmission(token);
+	const auto found =
+		std::find_if(impl_->pendingTransferJobs.begin(), impl_->pendingTransferJobs.end(),
+					 [token](const auto& job) noexcept { return job->submission == token; });
+	if (!record || token.scope != FrameScope::TransferJob ||
+		found == impl_->pendingTransferJobs.end() ||
+		record->state !=
+			(completed ? Impl::SubmissionState::Accepted : Impl::SubmissionState::Reserved))
+		return unexpectedError(makeError(ErrorCode::StorageSubmissionProtocolViolation,
+										 ErrorSite::StorageNoteCompletion));
+	detached = std::move(*found);
+	impl_->pendingTransferJobs.erase(found);
+	const auto& upload = detached->upload;
+	impl_->reservedRetirementCapacity -= record->retirementCapacity;
+	record->retirementCapacity = 0;
+	record->state =
+		completed ? Impl::SubmissionState::Completed : Impl::SubmissionState::ResolvedNoWork;
+	impl_->uploadStates[upload.ticket.value] =
+		completed ? ResourceState::Ready : ResourceState::Failed;
+	impl_->finishUploadDestination(upload.request, completed, completed);
+	if (upload.request.destination == UploadDestination::Buffer) {
+		impl_->releaseBufferReference(upload.request.destinationBuffer, token.serial);
+	} else {
+		impl_->refreshTexturesForImage(upload.request.destinationImage);
+		impl_->releaseImageReference(upload.request.destinationImage, token.serial);
+	}
+	releaseBlob(upload.request.source, token.serial);
+	if (upload.request.releaseSourceWhenComplete)
+		releaseBlob(upload.request.source, token.serial);
+	impl_->gpuLiveBytes -= std::min(impl_->gpuLiveBytes, detached->allocation.allocatedBytes);
+#if FLOW_UI_DEV_MODE
+	impl_->telemetry.queuedUploadBytes -=
+		std::min(impl_->telemetry.queuedUploadBytes, upload.request.byteCount);
+	if (completed)
+		impl_->telemetry.completedUploadBytes += upload.request.byteCount;
+	if (detached->allocation.allocatedBytes) {
+		++impl_->telemetry.gpuDestroyCount;
+		impl_->telemetry.cumulativeGpuDestroyedBytes += detached->allocation.allocatedBytes;
+	}
+#endif
+	impl_->advanceCompletionWatermark();
+#if FLOW_UI_DEV_MODE
+	impl_->telemetry.completedSubmissionSerial = impl_->completedWatermark;
+#endif
+	lock.unlock();
+	detached.reset();
+	return {};
+}
+} // namespace FlowUi::detail::storage
+
+namespace FlowUi::detail::storage {
+Result<NativeTextureSource>
+FlowStorageSystem::nativeTextureSource(TextureHandle texture) const noexcept {
+	std::scoped_lock lock(impl_->mutex);
+	if (!impl_->usableTexture(texture))
+		return unexpectedError(
+			makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceResolveTexture));
+	const auto& cold = impl_->textureCold[texture.index];
+	if (!impl_->usableImageView(cold.desc.imageView))
+		return unexpectedError(
+			makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceResolveTexture));
+	const auto& view = impl_->imageViews[cold.desc.imageView.index];
+	if (!impl_->usableImage(view.image))
+		return unexpectedError(
+			makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceResolveTexture));
+	const auto& image = impl_->images[view.image.index];
+	return NativeTextureSource{.nativeAccess = impl_->resourceOps.nativeView(image.native),
+							   .imageDesc = image.desc,
+							   .viewDesc = view.desc,
+							   .image = view.image,
+							   .imageView = cold.desc.imageView,
+							   .sampler = cold.desc.sampler,
+							   .publicationRevision = impl_->textureHot[texture.index].revision,
+							   .pendingTransfers = image.pendingTransferCount,
+							   .unacceptedTransfers = image.unacceptedTransferCount,
+							   .state = image.state};
+}
+void FlowStorageSystem::commitImageAccess(
+	ImageHandle image, renderer::ActiveGraphicsTypes::ImageAccessState access) noexcept {
+	std::scoped_lock lock(impl_->mutex);
+	if (impl_->validImage(image))
+		impl_->resourceOps.commitImageAccess(impl_->images[image.index].native, access);
+}
+FlowStorageSystem::PreparedJob::~PreparedJob() noexcept {
+	if (owner_) {
+		const auto status = owner_->abortJob(std::move(*this));
+		if (!status)
+			::FlowUi::detail::reportErrorEvent(
+				{.error = status.error(), .kind = ErrorEventKind::Reported});
+	}
+}
+FlowStorageSystem::PreparedJob::PreparedJob(PreparedJob&& other) noexcept
+	: owner_(std::exchange(other.owner_, nullptr)),
+	  submission_(std::exchange(other.submission_, {})),
+	  admission_(std::exchange(other.admission_, nullptr)) {}
+FlowStorageSystem::PreparedJob&
+FlowStorageSystem::PreparedJob::operator=(PreparedJob&& other) noexcept {
+	if (this != &other) {
+		if (owner_) {
+			const auto status = owner_->abortJob(std::move(*this));
+			if (!status)
+				::FlowUi::detail::reportErrorEvent(
+					{.error = status.error(), .kind = ErrorEventKind::Reported});
+		}
+		owner_ = std::exchange(other.owner_, nullptr);
+		submission_ = std::exchange(other.submission_, {});
+		admission_ = std::exchange(other.admission_, nullptr);
+	}
+	return *this;
+}
+Result<FlowStorageSystem::PreparedJob>
+FlowStorageSystem::reserveJob(std::span<const ResourceUse> resources,
+							  WindowId resourceOwner) noexcept {
+	std::unique_ptr<Impl::IndependentJob> candidate;
+	std::unique_lock lock(impl_->mutex);
+	size_t retained = 0;
+	try {
+		impl_->requireInitialized();
+		impl_->requireSharedMutationPhase();
+		if (impl_->submissionAdmissionStopped || impl_->nextSubmissionSerial == 0 ||
+			impl_->nextSubmissionSerial == UINT64_MAX)
+			return unexpectedError(
+				makeError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteSubmission));
+		if (resourceOwner != InvalidWindowId)
+			impl_->requireWindow(resourceOwner);
+		candidate = std::make_unique<Impl::IndependentJob>();
+		candidate->uses.reserve(resources.size());
+		for (const auto resource : resources) {
+			if (!resource.packedHandle || (resource.kind == ResourceKind::RendererObject &&
+										   !matchesNativeGroupDomain(resource)))
+				return unexpectedError(
+					makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceValidateHandle));
+			if (std::any_of(candidate->uses.begin(), candidate->uses.end(),
+							[resource](const auto use) noexcept {
+								return use.kind == resource.kind &&
+									   use.packedHandle == resource.packedHandle;
+							}))
+				continue;
+			impl_->requireTransferAcceptance({resource.kind, resource.packedHandle}, true, true);
+			candidate->uses.emplace_back(UsedResource{resource.kind, resource.packedHandle});
+		}
+		impl_->independentJobs.reserve(impl_->independentJobs.size() + 1);
+		impl_->submissions.reserve(impl_->submissions.size() + 1);
+		impl_->reserveRetirements(candidate->uses.size());
+		for (const auto resource : resources) {
+			if (std::none_of(candidate->uses.begin(),
+							 candidate->uses.begin() + static_cast<std::ptrdiff_t>(retained),
+							 [resource](const auto use) noexcept {
+								 return use.kind == resource.kind &&
+										use.packedHandle == resource.packedHandle;
+							 })) {
+				impl_->retainNativeDependency(resource, resourceOwner);
+				++retained;
+			}
+		}
+		candidate->submission = {.window = InvalidWindowId,
+								 .serial = impl_->nextSubmissionSerial,
+								 .frameSlot = InvalidFrameSlot,
+								 .domainIdentity = impl_->domainIdentity,
+								 .domainEpoch = 1,
+								 .completionLane = 0,
+								 .scope = FrameScope::IndependentJob};
+		auto* admission =
+			impl_->acquireAdmission(candidate->submission, candidate->submission.serial);
+		impl_->submissions.emplace_back(
+			Impl::SubmissionRecord{.token = candidate->submission,
+								   .leaseId = candidate->submission.serial,
+								   .retirementCapacity = candidate->uses.size(),
+								   .admission = admission});
+		++impl_->nextSubmissionSerial;
+		impl_->reservedRetirementCapacity += candidate->uses.size();
+		PreparedJob prepared{};
+		prepared.owner_ = this;
+		prepared.submission_ = candidate->submission;
+		prepared.admission_ = admission;
+		impl_->independentJobs.emplace_back(std::move(candidate));
+		return prepared;
+	} catch (...) {
+		if (candidate)
+			for (size_t index = 0; index < retained; ++index)
+				impl_->releaseUsed(candidate->uses[index], 0);
+		return unexpectedError(
+			::FlowUi::detail::currentExceptionError(ErrorSite::StorageNoteSubmission));
+	}
+}
+Status FlowStorageSystem::commitJob(PreparedJob&& prepared, SubmissionToken receipt) noexcept {
+	PreparedJob owned(std::move(prepared));
+	auto* cell = owned.admission_;
+	const auto token = owned.submission_;
+	const bool ownedHere = owned.owner_ == this;
+	owned.disarm();
+	if (!ownedHere || token.domainIdentity != impl_->domainIdentity ||
+		!impl_->admissionRegistryOpen.load(std::memory_order_acquire))
+		return unexpectedError(
+			makeError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteSubmission));
+	return impl_->publishAdmission(cell, token, receipt, token.serial);
+}
+
+Status FlowStorageSystem::abortJob(PreparedJob&& prepared) noexcept {
+	if (prepared.owner_ &&
+		(prepared.owner_ != this || prepared.submission_.domainIdentity != impl_->domainIdentity))
+		return unexpectedError(
+			makeError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteSubmission));
+	PreparedJob owned(std::move(prepared));
+	std::scoped_lock lock(impl_->mutex);
+	if (!owned.owner_)
+		return {};
+	auto* record = impl_->findSubmission(owned.submission_);
+	const auto found = std::find_if(
+		impl_->independentJobs.begin(), impl_->independentJobs.end(),
+		[&owned](const auto& job) noexcept { return job->submission == owned.submission_; });
+	if (owned.owner_ != this || !record || record->state != Impl::SubmissionState::Reserved ||
+		!owned.admission_ || record->admission != owned.admission_ ||
+		found == impl_->independentJobs.end()) {
+		owned.disarm();
+		return unexpectedError(
+			makeError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteSubmission));
+	}
+	impl_->reservedRetirementCapacity -= record->retirementCapacity;
+	record->retirementCapacity = 0;
+	for (const auto use : (*found)->uses)
+		impl_->releaseUsed(use, 0);
+	impl_->independentJobs.erase(found);
+	record->state = Impl::SubmissionState::ResolvedNoWork;
+	impl_->advanceCompletionWatermark();
+	owned.disarm();
+	return {};
+}
+void FlowStorageSystem::quarantineJob(PreparedJob&& prepared) noexcept {
+	PreparedJob owned(std::move(prepared));
+	auto* cell = owned.admission_;
+	const auto token = owned.submission_;
+	const bool ownedHere = owned.owner_ == this;
+	owned.disarm();
+	if (!ownedHere || token.domainIdentity != impl_->domainIdentity ||
+		!impl_->admissionRegistryOpen.load(std::memory_order_acquire))
+		return;
+	if (!impl_->publishAdmission(cell, token, token, token.serial, nullptr,
+								 SubmissionAdmissionDisposition::Quarantined))
+		return;
+}
+} // namespace FlowUi::detail::storage
+
+namespace FlowUi::detail::storage {
+Result<TextureHandle> FlowStorageSystem::pinTextureForReadback(TextureHandle source,
+															   uint32_t* sourceRevision) noexcept {
+	std::scoped_lock lock(impl_->mutex);
+	try {
+		impl_->requireInitialized();
+		impl_->requireSharedMutationPhase();
+		if (!impl_->usableTexture(source))
+			return unexpectedError(
+				makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceResolveTexture));
+		const auto view = impl_->textureCold[source.index].desc.imageView;
+		if (!impl_->usableImageView(view))
+			return unexpectedError(
+				makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourceResolveTexture));
+		const auto image = impl_->imageViews[view.index].image;
+		if (!impl_->usableImage(image) ||
+			impl_->images[image.index].state == ResourceState::Failed ||
+			impl_->images[image.index].readbackPinCount == UINT32_MAX)
+			return unexpectedError(
+				makeError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceResolveTexture));
+		impl_->readbackPins.reserve(impl_->readbackPins.size() + 1);
+		impl_->reserveRetirements(1);
+		auto snapshot = snapshotTextureImpl(source, false);
+		if (!snapshot)
+			return unexpectedError(snapshot.error());
+		impl_->readbackPins.emplace_back(*snapshot);
+		++impl_->reservedRetirementCapacity;
+		++impl_->images[image.index].readbackPinCount;
+		if (sourceRevision)
+			*sourceRevision = impl_->textureHot[source.index].revision;
+		return *snapshot;
+	} catch (...) {
+		return unexpectedError(
+			::FlowUi::detail::currentExceptionError(ErrorSite::ResourceResolveTexture));
+	}
+}
+void FlowStorageSystem::releaseReadbackPin(TextureHandle snapshot) noexcept {
+	std::scoped_lock lock(impl_->mutex);
+	const auto found = std::find(impl_->readbackPins.begin(), impl_->readbackPins.end(), snapshot);
+	if (found == impl_->readbackPins.end())
+		return;
+	--impl_->reservedRetirementCapacity;
+	if (impl_->validTexture(snapshot)) {
+		const auto view = impl_->textureCold[snapshot.index].desc.imageView;
+		if (impl_->validImageView(view)) {
+			const auto image = impl_->imageViews[view.index].image;
+			if (impl_->validImage(image) && impl_->images[image.index].readbackPinCount)
+				--impl_->images[image.index].readbackPinCount;
+		}
+		impl_->releaseTextureReference(snapshot, 0);
+	}
+	impl_->readbackPins.erase(found);
+}
+bool FlowStorageSystem::imageSnapshotPinned(ImageHandle image) const noexcept {
+	std::scoped_lock lock(impl_->mutex);
+	return impl_->validImage(image) && impl_->images[image.index].snapshotPinCount != 0;
+}
+bool FlowStorageSystem::imageReadbackPinned(ImageHandle image) const noexcept {
+	std::scoped_lock lock(impl_->mutex);
+	return impl_->validImage(image) && impl_->images[image.index].readbackPinCount != 0;
+}
 } // namespace FlowUi::detail::storage

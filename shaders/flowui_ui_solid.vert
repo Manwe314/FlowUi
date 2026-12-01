@@ -37,7 +37,6 @@ layout(set = 0, binding = 0, std430) readonly buffer UiInstanceBuffer {
 } instanceBuffer;
 
 layout(location = 0) in vec2 inPos;
-layout(location = 1) in vec2 inUv;
 
 layout(location = 0) out vec2 vLocal;
 layout(location = 1) out vec2 vHalf;
@@ -46,7 +45,6 @@ layout(location = 3) out vec4 vRadius;
 layout(location = 4) out vec4 vBorder;
 layout(location = 5) flat out uint vSolidMode;
 
-layout(constant_id = 0) const uint kDecodeVertexColorFromSrgb = 0u;
 
 vec3 srgbToLinear(vec3 srgb) {
 	vec3 linearLow = srgb / 12.92;
@@ -61,9 +59,7 @@ vec4 unpackColor(uint packedRgba8) {
 	float b = float((packedRgba8 >> 16u) & 0xFFu) / 255.0;
 	float a = float((packedRgba8 >> 24u) & 0xFFu) / 255.0;
 	vec4 color = vec4(r, g, b, a);
-	if (kDecodeVertexColorFromSrgb != 0u) {
-		color.rgb = srgbToLinear(color.rgb);
-	}
+	color.rgb = srgbToLinear(color.rgb) * color.a;
 	return color;
 }
 

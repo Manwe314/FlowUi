@@ -6,11 +6,13 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
-#include <filesystem>
 #include <iostream>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
+#if !defined(_WIN32)
+#include <sys/un.h>
+#endif
 
 using namespace FlowUi;
 using namespace FlowUi::devSystems::agentic;
@@ -30,7 +32,10 @@ int main() {
 #ifdef _WIN32
 	endpoint.endpoint = "\\\\.\\pipe\\flowui-" + *identity;
 #else
-	endpoint.endpoint = (std::filesystem::temp_directory_path() / (*identity + ".sock")).string();
+	// Every client shares this process's working directory; compiler TMPDIR can exceed sun_path.
+	endpoint.endpoint = *identity + ".sock";
+	require(endpoint.endpoint.size() < sizeof(sockaddr_un{}.sun_path),
+			"unique local socket name exceeds AF_UNIX sun_path");
 #endif
 	endpoint.run_id = *identity;
 	endpoint.nonce = "owner-private-concurrent-transport-test";

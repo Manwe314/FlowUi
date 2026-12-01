@@ -6,18 +6,17 @@
 #include "FlowUi/Public/errorManagement/ErrorEvents.hpp"
 #include "FlowUi/Public/errorManagement/ErrorSites.hpp"
 #include "FlowUi/Public/errorManagement/Result.hpp"
-#ifndef GLFW_INCLUDE_VULKAN
-#define GLFW_INCLUDE_VULKAN
+#ifndef GLFW_INCLUDE_NONE
+#define GLFW_INCLUDE_NONE
 #endif
 #include <GLFW/glfw3.h>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <new>
 #include <string_view>
 #include <thread>
-#include <vector>
-#include <vulkan/vulkan.h>
 
 namespace FlowUi::detail::platform {
 /** Shared GLFW initialization reference owned by one platform coordinator. */
@@ -53,6 +52,7 @@ public:
 		}
 		++referenceCount_;
 		platformThread_ = callingThread;
+		++epoch_;
 		initialized_ = true;
 		return {};
 	}
@@ -95,22 +95,10 @@ public:
 	}
 	/** Observe runtime acquisition. */
 	[[nodiscard]] bool ready() const noexcept { return initialized_; }
-	/** Retrieve borrowed Vulkan extension names valid until runtime shutdown. */
-	[[nodiscard]] Result<std::vector<const char*>> requiredInstanceExtensions() const {
-		if (const auto status = validate(); !status)
-			return unexpectedError(status.error());
-		std::uint32_t count = 0;
-		const char** extensions = glfwGetRequiredInstanceExtensions(&count);
-		if (!extensions || count == 0)
-			return unexpectedError(makeError(ErrorCode::PlatformRequiredExtensionMissing,
-											 ErrorSite::WindowRequiredExtensions));
-		try {
-			return std::vector<const char*>(extensions, extensions + count);
-		} catch (const std::bad_alloc&) {
-			return unexpectedError(
-				makeError(ErrorCode::AllocationFailed, ErrorSite::WindowRequiredExtensions));
-		}
-	}
+	/** Stable identity of this coordinator's host domain. */
+	[[nodiscard]] std::uint64_t identity() const noexcept { return identity_; }
+	/** Epoch changes whenever this coordinator acquires a new runtime lifetime. */
+	[[nodiscard]] std::uint64_t epoch() const noexcept { return epoch_; }
 	/** Translate a GLFW error without discarding its native identity. */
 	[[nodiscard]] static Status nativeResult(ErrorSite site = ErrorSite::WindowOperation) noexcept {
 		const int nativeError = glfwGetError(nullptr);
@@ -122,6 +110,9 @@ public:
 
 private:
 	friend class GlfwWindow;
+	inline static std::atomic<std::uint64_t> nextIdentity_{1};
+	const std::uint64_t identity_ = nextIdentity_.fetch_add(1, std::memory_order_relaxed);
+	std::uint64_t epoch_ = 0;
 	inline static std::mutex sharedMutex_;
 	inline static std::thread::id sharedThread_{};
 	inline static std::size_t referenceCount_ = 0;

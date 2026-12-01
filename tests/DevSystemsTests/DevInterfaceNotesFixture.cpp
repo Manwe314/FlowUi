@@ -733,7 +733,7 @@ int main(int argument_count, char** arguments) {
 		config.window.title = "Developer Notes Application A";
 		config.window.width = 680;
 		config.window.height = 520;
-		config.vk.enableValidation = false;
+		config.renderer.enableValidation = false;
 		config.dev.enabled = true;
 		config.dev.excludeInternalDevElementsFromCapture = false;
 		config.dev.monitoring.timing.cpuLevel = CpuTimingLevel::Deep;

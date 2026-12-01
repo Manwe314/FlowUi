@@ -55,7 +55,7 @@ Defaults below are declaration defaults unless an effective app default is expli
 |---|---|---|
 | `resources` | `{}` | Resource search roots and discovery switches. |
 | `window` | `{}` | Main native window and input defaults. |
-| `vk` | `{}` | App Vulkan/device/presentation defaults. |
+| `renderer` | `{}` | Selected renderer readiness, scheduling, device and presentation preferences. |
 | `ui` | `{}` | Layout, text, font and editing defaults shared by windows. |
 | `iconManager` | `{}` | Shared icon atlas/cache configuration. |
 | `memoryCapacityProfile` | `{}` | Initial storage/container capacity hints and growth policy. |
@@ -107,18 +107,18 @@ Defaults below are declaration defaults unless an effective app default is expli
 | `lockKeyMods` | `false` | Request Caps/Num Lock modifier bits. |
 | `rawMouseMotion` | `false` | Request unaccelerated motion where supported. |
 
-### VulkanConfig
+### RendererConfig
 
-[Declaration](include/FlowUi/Public/configurationStructs/VulkanConfig.hpp).
+[Declaration](include/FlowUi/Public/configurationStructs/RendererConfig.hpp). `VulkanConfig` remains a source type alias; `AppConfig` uses the single `renderer` member. Native startup requirements use [Vulkan options](include/FlowUi/Public/interop/vulkan/Configuration.hpp).
 
 | Member | Default | Meaning |
 |---|---|---|
-| `presentMode` | `Fifo` | Requested FIFO, Mailbox, or Immediate swapchain mode. |
-| `framesInFlight` | `2` | Frame resource slots; effective minimum one. |
-| `enableValidation` | `true` | Request available validation layers. |
-| `enableDebugUtils` | `true` | Request available Vulkan debug-utils support. |
+| `initializationModel` | `Immediate` | The synchronous App factory rejects Deferred before native acquisition; direct service owners may progress deferred initialization. |
+| `presentMode` | `Fifo` | Semantic FIFO, Mailbox or Immediate presentation preference. |
+| `framesInFlight` | `2` | Frame resource slots; zero and values above `maximumRendererFramesInFlight` (8) reject. |
+| `enableValidation` | `true` | Request available provider validation. |
+| `enableDebugUtils` | `true` | Request available provider debug messages. |
 | `preferDiscreteGPU` | `true` | Favor discrete devices during GPU scoring. |
-| `srgbBackbuffer` | `true` | Prefer supported sRGB surface format. |
 
 Rendering uses sample count one; there is no MSAA setting to configure.
 
@@ -444,7 +444,10 @@ These change the compiled library or package and cannot be replaced with runtime
 | `FLOWUI_DEV_ERROR_LEVEL` | `2` | Maximum compiled error detail, 0–4. |
 | `AGENTIC_WORKFLOW` | `OFF` | Compile agentic services/tools; requires development mode. Generates `FLOW_UI_AGENTIC_WORKFLOW`. |
 | `FLOWUI_INCLUDE_ICON_MANAGER` | `ON` | Include SVG icon support. |
-| `FLOWUI_PUBLIC_VULKAN_INTEROP` | `ON` | Expose public Vulkan viewport interop APIs. |
+| `FLOWUI_VIEWPORT_INTEROP` | `ON` | Expose the selected native viewport extension; common manager/commands/observation remain available when off. |
+| `FLOWUI_PUBLIC_VULKAN_INTEROP` | alias | Compatibility CMake spelling; the canonical option takes precedence. |
+| `FLOWUI_RENDERER_MANIFEST_HEADER` / `FLOWUI_RENDERER_MANIFEST_TYPE` | empty / empty | Coherent whole-library renderer selection; empty selects Vulkan. |
+| `FLOWUI_RENDERER_SERVICE_HEADER`, `FLOWUI_RENDERER_RESOURCE_OPS_HEADER`, `FLOWUI_RENDERER_FORWARD_HEADER`, `FLOWUI_RENDERER_NATIVE_FORWARD_HEADER`, `FLOWUI_RENDERER_PLATFORM_BRIDGE_HEADER` | empty | Required complete role/header selection for a custom manifest. |
 | `FLOWUI_ENABLE_RUNTIME_FONT_BAKING` | `OFF` | Include runtime TTF-to-MSDF generation. |
 | `FLOWUI_BUILD_FONT_BAKER` | `ON` | Build offline font baker tool. |
 | `FLOWUI_PLATFORM_PROVIDER_HEADER` / `FLOWUI_PLATFORM_PROVIDER_TYPE` | empty / empty | Source-build custom complete provider selection; both must be set together, otherwise GLFW is selected. |
@@ -458,7 +461,7 @@ These change the compiled library or package and cannot be replaced with runtime
 | `FLOWUI_BUILD_TESTS` | top-level `ON`, dependency `OFF` | Build test targets. |
 | `FLOWUI_REQUIRE_VULKAN_TEST_DEVICE` | `OFF` | Fail rather than skip device-dependent storage tests when no suitable device exists. |
 
-Per-target resource-copy, baking, and agentic integration helper arguments live in [FlowUiResources.cmake](cmake/FlowUiResources.cmake), [FlowUiBaking.cmake](cmake/FlowUiBaking.cmake), and [FlowUiAgentic.cmake](cmake/FlowUiAgentic.cmake). They are build integration inputs rather than additional runtime configuration structs.
+Renderer package sources, targets, dependencies and installation follow the [provider architecture guide](RendererProviderArchitecture.md). Per-target resource-copy, baking, and agentic integration helper arguments live in [FlowUiResources.cmake](cmake/FlowUiResources.cmake), [FlowUiBaking.cmake](cmake/FlowUiBaking.cmake), and [FlowUiAgentic.cmake](cmake/FlowUiAgentic.cmake). They are build integration inputs rather than additional runtime configuration structs.
 
 ## Additional operation-level settings {#flowui_config_operations}
 
@@ -598,7 +601,7 @@ Developer-panel-only settings can remain internal. Examples are [`MemoryPlannerS
 
 ## Internal assembly types
 
-[StorageConfig and WindowStorageDesc](include/FlowUi/Private/storageSystem/StorageTypes.hpp) assemble resolved capacities, budgets, frame arenas, and descriptor limits. [AppWindowConfig](include/FlowUi/Private/AppRuntime.hpp) combines native, Vulkan, and UI settings for a window. These remain implementation types; configure the supported startup and operation values described above.
+[StorageConfig and WindowStorageDesc](include/FlowUi/Private/storageSystem/StorageTypes.hpp) assemble resolved capacities, budgets, frame arenas, and descriptor limits. [AppWindowConfig](include/FlowUi/Private/AppRuntime.hpp) combines selected platform, renderer and UI state for a window. These remain implementation types; configure the supported startup and operation values described above.
 
 ## Documentation and output locations
 

@@ -34,7 +34,8 @@ void operator delete[](void* allocation, std::size_t) noexcept { ::operator dele
 int main() {
 	try {
 		FlowUi::test::HeadlessVulkanFixture vulkan;
-		FlowUi::detail::storage::FlowStorageSystem storage(vulkan.context());
+		FlowUi::detail::storage::FlowStorageSystem storage(vulkan.resourceOps());
+		vulkan.configureStorage(storage);
 		storage.initialize(FlowUi::detail::storage::StorageConfig{});
 		constexpr std::array<std::string_view, 8> names{
 			"cleanup/a", "cleanup/b", "cleanup/c", "cleanup/d",

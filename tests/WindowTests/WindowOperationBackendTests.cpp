@@ -1,6 +1,7 @@
 #include "TestHarness.hpp"
 
 #include "FlowUi/Private/platformProviderService/providers/glfw/GlfwPlatformProviderService.hpp"
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanPlatformBridge/VulkanPlatformBridge.hpp"
 
 #include "FlowUi/Private/inputService/InputState.hpp"
 #include "FlowUi/Private/platformProviderService/WindowPlatformServices.hpp"
@@ -344,7 +345,19 @@ void testProviderOwnershipAndLifecycle() {
 	FLOWUI_CHECK(!firstService.initializeWindow(firstState, 11u, configuration, firstInput.sink()));
 	FLOWUI_CHECK(!secondService.refreshInput(firstState));
 	FLOWUI_CHECK(!secondService.minimizeWindow(firstState));
-	FLOWUI_CHECK(!firstService.createSurface(firstState, VK_NULL_HANDLE));
+	const auto firstTarget = firstService.presentationTarget(firstState);
+	FLOWUI_CHECK(firstService.validatePresentationTarget(firstTarget));
+	FLOWUI_CHECK(!secondService.validatePresentationTarget(firstTarget));
+	const auto firstSnapshot = firstService.hostTargetSnapshot(firstState);
+	FLOWUI_CHECK(firstSnapshot.identity == firstTarget.identity());
+	FLOWUI_CHECK(firstSnapshot.logicalExtent.width > 0.0f);
+	FLOWUI_CHECK(firstSnapshot.drawableExtent.drawable());
+	Status foreignThreadStatus;
+	std::thread foreignThread(
+		[&] { foreignThreadStatus = firstService.validatePresentationTarget(firstTarget); });
+	foreignThread.join();
+	FLOWUI_CHECK(!foreignThreadStatus &&
+				 foreignThreadStatus.error().code == ErrorCode::WrongThread);
 	auto* native = static_cast<GLFWwindow*>(firstService.nativeHandle(firstState));
 	void* callbackAddress = glfwGetWindowUserPointer(native);
 	states.reserve(1024u);
@@ -378,6 +391,7 @@ void testProviderOwnershipAndLifecycle() {
 	FLOWUI_CHECK(!glfwGetWindowUserPointer(native));
 	FLOWUI_CHECK(!glfwSetKeyCallback(native, nullptr));
 	firstService.shutdownWindow(firstState);
+	FLOWUI_CHECK(!firstService.validatePresentationTarget(firstTarget));
 	firstService.shutdownWindow(firstState);
 	FLOWUI_CHECK(!firstService.windowReady(firstState));
 	firstService.shutdownWindow(*states.at(12u));
@@ -385,6 +399,69 @@ void testProviderOwnershipAndLifecycle() {
 	firstService.shutdown();
 	firstService.shutdown();
 	FLOWUI_CHECK(!firstService.ready());
+}
+
+void testRendererPlatformBridge() {
+	using namespace FlowUi;
+	using namespace FlowUi::detail::platform;
+	using namespace FlowUi::detail::renderer;
+	GlfwPlatformProviderService service;
+	FLOWUI_CHECK(service.initialize({}));
+	InputSink sink;
+	FLOWUI_CHECK(sink.initialize());
+	GlfwWindowState state;
+	WindowConfig configuration;
+	configuration.width = 320;
+	configuration.height = 240;
+	FLOWUI_CHECK(service.initializeWindow(state, 31u, configuration, sink));
+	const auto target = service.presentationTarget(state);
+	VulkanPlatformBridge bridge;
+	const auto requirements = bridge.queryRequirements(service, target);
+	FLOWUI_CHECK(requirements && !requirements->instanceExtensions.empty());
+	VulkanBootstrapContext missingRoots;
+	FLOWUI_CHECK(!bridge.attach(service, target, missingRoots));
+	struct InstanceOwner {
+		VkInstance instance = VK_NULL_HANDLE;
+		~InstanceOwner() noexcept {
+			if (instance != VK_NULL_HANDLE)
+				vkDestroyInstance(instance, nullptr);
+		}
+	} instance;
+	VkInstanceCreateInfo createInfo{};
+	createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+	createInfo.enabledExtensionCount =
+		static_cast<std::uint32_t>(requirements->instanceExtensions.size());
+	createInfo.ppEnabledExtensionNames = requirements->instanceExtensions.data();
+	FLOWUI_CHECK(vkCreateInstance(&createInfo, nullptr, &instance.instance) == VK_SUCCESS);
+	VulkanBootstrapContext roots{instance.instance};
+	auto acquired = bridge.attach(service, target, roots);
+	FLOWUI_CHECK(acquired);
+	auto attachment = std::move(*acquired);
+	FLOWUI_CHECK(bridge.nativeView(*acquired).surface == VK_NULL_HANDLE);
+	const auto nativeView = bridge.nativeView(attachment);
+	FLOWUI_CHECK(nativeView.surface != VK_NULL_HANDLE && nativeView.identity == target.identity());
+	auto snapshot = service.hostTargetSnapshot(state);
+	const auto refreshed = bridge.refresh(service, target, attachment, snapshot);
+	FLOWUI_CHECK(refreshed && *refreshed == PlatformAttachmentUpdate::Unchanged);
+	snapshot.available = false;
+	snapshot.drawableExtent = {};
+	const auto unavailable = bridge.refresh(service, target, attachment, snapshot);
+	FLOWUI_CHECK(unavailable && *unavailable == PlatformAttachmentUpdate::Unavailable);
+	FLOWUI_CHECK(bridge.nativeView(attachment).surface == nativeView.surface);
+	snapshot.identity.generation += 1;
+	FLOWUI_CHECK(!bridge.refresh(service, target, attachment, snapshot));
+	bridge.release(attachment, {instance.instance});
+	FLOWUI_CHECK(bridge.nativeView(attachment).surface == VK_NULL_HANDLE);
+	bridge.release(attachment, {instance.instance});
+	service.shutdownWindow(state);
+	FLOWUI_CHECK(!service.validatePresentationTarget(target));
+	FLOWUI_CHECK(service.initializeWindow(state, 31u, configuration, sink));
+	const auto replacement = service.presentationTarget(state);
+	FLOWUI_CHECK(replacement.identity() != target.identity());
+	FLOWUI_CHECK(!bridge.queryRequirements(service, target));
+	FLOWUI_CHECK(service.validatePresentationTarget(replacement));
+	service.shutdownWindow(state);
+	service.shutdown();
 }
 
 void testTypedBindingAndClipboardServices() {
@@ -436,7 +513,8 @@ void testTypedBindingAndClipboardServices() {
 	FLOWUI_CHECK(!facade.hasClipboardAccess());
 	FLOWUI_CHECK(!facade.clipboardText());
 	FLOWUI_CHECK(!facade.setClipboardText("detached"));
-	FLOWUI_CHECK(::FlowUi::test::requireValue(service.clipboardText(state)) == "FlowUi λ\nsecond line");
+	FLOWUI_CHECK(::FlowUi::test::requireValue(service.clipboardText(state)) ==
+				 "FlowUi λ\nsecond line");
 	service.shutdownWindow(state);
 	FLOWUI_CHECK(!service.clipboardText(state));
 }
@@ -458,6 +536,8 @@ int main() {
 				   test_initial_fullscreen_restoration);
 		runner.run("provider ownership, stable callbacks and idempotent lifecycle",
 				   testProviderOwnershipAndLifecycle);
+		runner.run("typed renderer pair, surface ownership, refresh and stale targets",
+				   testRendererPlatformBridge);
 		runner.run("typed binding, clipboard outcomes and manager facade",
 				   testTypedBindingAndClipboardServices);
 		return runner.finish();

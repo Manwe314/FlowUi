@@ -2,7 +2,7 @@
 
 [Public declarations](include/FlowUi/Public/managers/ImageManager.hpp) · [TextureRef](include/FlowUi/Public/TextureRef.hpp)
 
-Images are App-shared sampled resources. Registration decodes supported stb_image formats to RGBA8 sRGB and prepares publication; image replacement is supported. A successful registration does not mean the GPU upload has already completed: FlowUi orders the upload before recorded sampling.
+Images are App-shared sampled resources. Registration decodes supported stb_image formats to straight RGBA8 sRGB, normalizes GPU pixels to sRGB-encoded premultiplied linear color, and prepares publication; image replacement is supported. A successful registration does not mean the GPU upload has already completed: FlowUi orders the upload before recorded sampling.
 
 ## Acquire the manager
 
@@ -287,7 +287,7 @@ const auto texture = *result;
 
 ## Checked development inspection examples
 
-These hooks require `FLOW_UI_DEV_MODE`; viewport hooks also require `FLOWUI_PUBLIC_VULKAN_INTEROP`. They are observation/tooling APIs. A visitor returns `true` to continue; a successful returned `false` is distinct from a failed `Result`. Callback arguments and their resource views are borrowed. The examples use the already acquired manager for the owning App/window.
+These hooks require `FLOW_UI_DEV_MODE`; common viewport observation is also available with native interop disabled. They are observation/tooling APIs. A visitor returns `true` to continue; a successful returned `false` is distinct from a failed `Result`. Callback arguments and their resource views are borrowed. The examples use the already acquired manager for the owning App/window.
 
 See: [Owning header](include/FlowUi/Public/managers/ImageManager.hpp).
 

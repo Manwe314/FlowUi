@@ -2,16 +2,17 @@
 #include "devSystems/devAgenticWorkflow/AgenticProvenance.hpp"
 #include "devSystems/devAgenticWorkflow/detail/AgenticProvenanceState.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
-#include "devSystems/devAgenticWorkflow/AgenticAdapters.hpp"
+#include "FlowUi/Private/renderer/RendererTypesSelection.hpp"
 #include "FlowUi/Public/App.hpp"
 #include "FlowUi/Public/Resources.hpp"
+#include "FlowUi/Public/managers/ThemeManager.hpp"
+#include "devSystems/devAgenticWorkflow/AgenticAdapters.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticManifest.hpp"
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #include "devSystems/devMonitoringAndReporting/errors/DevError.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemory.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTiming.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Public/managers/ThemeManager.hpp"
 
 #include <algorithm>
 #include <array>
@@ -210,7 +211,7 @@ void erase_keys(Json& value, std::span<const std::string_view> excluded) {
 				}
 				if (std::string_view(group) == "images")
 					records.array.emplace_back(
-						selected_fields(value, {"key", "width", "height", "source_vk_format",
+						selected_fields(value, {"key", "width", "height", "source_pixel_format",
 												"anonymous", "status"}));
 				else if (std::string_view(group) == "icons")
 					records.array.emplace_back(
@@ -305,7 +306,9 @@ Status detail::complete_provenance(AgenticCaptureSnapshot& snapshot, App& applic
 		Json hardware =
 			provenance.find("hardware") ? *provenance.find("hardware") : Json::make_object();
 		hardware.set("host", host_system());
-		hardware.set("render_backend", "Vulkan");
+		hardware.set(
+			"render_backend",
+			std::string(::FlowUi::detail::renderer::ActiveRendererManifest::providerIdentity));
 		const auto* host = hardware.find("host");
 		const bool hardware_known = hardware.find("device_id") && hardware.find("vendor_id") &&
 									hardware.find("driver_version") && host &&
@@ -353,7 +356,8 @@ Status detail::complete_provenance(AgenticCaptureSnapshot& snapshot, App& applic
 							 [&](const auto& value) { return value.id == window_id; });
 			if (info != registered.end()) {
 				window.set("frame_slots", Json::number(info->framesInFlight));
-				window.set("present_mode", Json::number(info->actual_present_mode));
+				window.set("present_mode",
+						   Json::number(static_cast<uint8_t>(info->actual_present_mode)));
 				window.set("layout_dpi", Json(static_cast<double>(info->layout_dpi)));
 				window.set("font_scale", Json(static_cast<double>(info->font_scale)));
 			} else

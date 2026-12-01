@@ -34,6 +34,52 @@ int main() {
 	assert(memory_history_time_label(newest_ns, newest_ns) == "Now");
 	assert(memory_history_time_label(newest_ns - 1'000'000, newest_ns, 3) == "-0.001s");
 	assert(memory_history_time_label(newest_ns - 1, newest_ns) != "Now");
+	{
+		MemoryLiveRead read;
+		read.storage.emplace();
+		using namespace ::FlowUi::detail::storage;
+		read.storage->flags.set_flag(StorageMemorySnapshot::Flag::includes_resource_kinds, true);
+		read.storage->flags.set_flag(StorageMemorySnapshot::Flag::includes_individual_resources,
+									 true);
+		read.storage->resources[size_t(ResourceKind::RendererObject)].live = 3;
+		read.storage->resources[size_t(ResourceKind::RendererTransfer)].live = 1;
+		read.storage->resources[size_t(ResourceKind::GpuImage)].liveBytes = 100;
+		read.storage->individualResources = {
+			ResourceMemoryRecord{.lifetimeId = 1,
+								 .kind = ResourceKind::RendererObject,
+								 .state = ResourceState::Ready,
+								 .allocationBytesKnown = false},
+			ResourceMemoryRecord{.lifetimeId = 2,
+								 .kind = ResourceKind::RendererObject,
+								 .state = ResourceState::Ready},
+			ResourceMemoryRecord{.lifetimeId = 3,
+								 .allocationBytes = 80,
+								 .kind = ResourceKind::RendererObject,
+								 .state = ResourceState::Ready,
+								 .allocationBytesEstimated = true},
+			ResourceMemoryRecord{.lifetimeId = 4,
+								 .allocationBytes = 32,
+								 .kind = ResourceKind::RendererTransfer,
+								 .state = ResourceState::Uploading}};
+		DevMemorySelection objects;
+		objects.selected_node = uint64_t(DevMemoryNodeId::RendererObjects);
+		DevMemoryWorkbenchState rows;
+		resolve_memory_tracks(rows, objects, read);
+		assert(rows.tracks.size() == 5);
+		assert(rows.tracks.front().value.backingAllocatedBytes == 112);
+		assert(rows.tracks.front().value.objectCount == 4 && rows.tracks.front().estimated);
+		assert(memory_track_reading(rows.tracks[1], false).find("not reported") !=
+			   std::string::npos);
+		assert(memory_track_reading(rows.tracks[2], false).find("not reported") ==
+			   std::string::npos);
+		assert(rows.tracks[3].estimated);
+		objects.selected_node = 0;
+		resolve_memory_tracks(rows, objects, read);
+		const auto graphics = std::ranges::find(
+			rows.tracks, uint64_t(DevMemoryNodeId::GpuResources), &MemoryWorkbenchTrack::identity);
+		assert(graphics != rows.tracks.end() && graphics->value.backingAllocatedBytes == 212);
+		assert(uint16_t(graphics->value.flags) & uint16_t(MemorySampleFlag::Incomplete));
+	}
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
 	DevMemory memory(DevMemoryConfig{.level = MemoryMonitoringLevel::SubsystemCapacity,
 									 .gpuMemory = false,

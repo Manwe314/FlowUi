@@ -1,4 +1,5 @@
 #include "FlowUi/Public/managers/ImageManager.hpp"
+#include "FlowUi/Private/resourceService/providerTypes/ColorTextureConversions.hpp"
 #include "FlowUi/Private/storageSystem/StorageBinding.hpp"
 #include "FlowUi/Public/Resources.hpp"
 
@@ -41,8 +42,6 @@ struct CandidateImage {
 	storage::ImageHandle image{};
 	storage::ImageViewHandle view{};
 	storage::SamplerHandle sampler{};
-	bool uploadQueued = false;
-	bool uploadFlushed = false;
 
 	CandidateImage() = default;
 	CandidateImage(const CandidateImage&) = delete;
@@ -53,10 +52,8 @@ struct CandidateImage {
 		if (view) storageSystem->releaseImageView(view);
 		if (sampler) storageSystem->releaseSampler(sampler);
 		if (image) storageSystem->releaseImage(image);
-		// A successful upload with releaseSourceWhenComplete consumes both the
-		// caller and upload references. Failed/unflushed candidates retain the
-		// caller reference and release it here.
-		if (pixels && (!uploadFlushed || !uploadQueued)) storageSystem->releaseBlob(pixels);
+		if (pixels)
+			storageSystem->releaseBlob(pixels);
 	}
 };
 
@@ -129,9 +126,11 @@ Result<bool> ImageManager::register_image_file(ResourceKey key, const std::files
 	candidate.storageSystem = &storage_->system();
 	try {
 		const storage::StringId debugName = storage_->system().intern(key.name);
-		candidate.pixels = storage_->system().createBlob(
-			std::span<const std::byte>(reinterpret_cast<const std::byte*>(decoded), byteCount),
-			debugName);
+		const auto decodedPixels =
+			std::span<std::byte>(reinterpret_cast<std::byte*>(decoded), byteCount);
+		if (!detail::premultiplySrgbRgba8(decodedPixels))
+			return unexpectedError(makeError(ErrorCode::ImageDecodeFailed, ErrorSite::ImageDecode));
+		candidate.pixels = storage_->system().createBlob(decodedPixels, debugName);
 		decodedOwner.reset();
 		decoded = nullptr;
 
@@ -139,7 +138,8 @@ Result<bool> ImageManager::register_image_file(ResourceKey key, const std::files
 			.width = static_cast<uint32_t>(width),
 			.height = static_cast<uint32_t>(height),
 			.format = storage::PixelFormat::Rgba8Srgb,
-			.usage = storage::ImageUsage::Sampled | storage::ImageUsage::TransferDestination,
+			.usage = storage::ImageUsage::Sampled | storage::ImageUsage::TransferDestination |
+					 storage::ImageUsage::TransferSource,
 			.memory = storage::MemoryPreference::DeviceLocal,
 			.sharing = storage::ResourceSharing::AppShared,
 			.access = storage::AccessMode::ReadOnly,
@@ -166,9 +166,9 @@ Result<bool> ImageManager::register_image_file(ResourceKey key, const std::files
 			.finalState = storage::ResourceState::Ready,
 			.releaseSourceWhenComplete = true,
 		});
-		candidate.uploadQueued = true;
-		storage_->system().flushUploads();
-		candidate.uploadFlushed = true;
+		// Enqueue adopts the creator blob reference; queued/accepted transfer ownership survives
+		// rollback.
+		candidate.pixels = {};
 
 		const TextureHandle texture =
 			storage_->system().publishTexture(normalized, storage::TextureViewDesc{
@@ -254,6 +254,7 @@ Result<TextureRef> ImageManager::getTexture(ResourceKey key) const noexcept try 
 	result.sourceDomain = ResourceDomain::Image;
 	result.sourceKey = storage_->system().string(normalized.name);
 	result.handle = storage_->system().findTexture(normalized);
+	result.storageDomainIdentity = storage_->system().storageDomainIdentity();
 	if (!result.handle) {
 		result.skipIfUnavailable = missingPolicy_ == MissingVisualPolicy::SkipVisual;
 		if (storage_->system().markDiagnosticOnce(normalized, MissingImageDiagnostic)) {

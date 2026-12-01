@@ -1,5 +1,10 @@
 #pragma once
 
+#include "FlowUi/Public/BuildConfig.hpp"
+#if !FLOWUI_RENDERER_VULKAN
+#error "FlowUi Vulkan font atlas access requires the selected Vulkan renderer"
+#else
+#include "FlowUi/Public/errorManagement/Result.hpp"
 #include <cstdint>
 #include <vulkan/vulkan.h>
 
@@ -10,10 +15,8 @@ namespace FlowUi::Font {
 /**
  * @brief Vulkan resources for the font atlas array.
  *
- * FlowUi::FontManager::getAtlasResource() returns this object through
- * `Result<std::reference_wrapper<const AtlasArrayResource>>`. Check the Result, then
- * bind const AtlasArrayResource& atlas = result->get() for convenient field access.
- * Include this header to read fields; FontManager.hpp only forward-declares the type.
+ * Use FlowUi::vulkan::fontAtlasResource(manager) to observe the native bundle.
+ * The common FontManager::getAtlasResource() returns neutral publication facts.
  * All handles are borrowed from the font manager; do not destroy them. Atlas
  * growth may replace binding resources, so re-read them when bindingRevision
  * changes and do not retain handles beyond the owning App lifetime.
@@ -40,3 +43,14 @@ struct AtlasArrayResource {
 };
 
 } // namespace FlowUi::Font
+
+namespace FlowUi {
+struct FontManager;
+}
+namespace FlowUi::vulkan {
+/** Observe borrowed native atlas handles by value; reacquire after binding publication changes. */
+[[nodiscard]] Result<Font::AtlasArrayResource>
+fontAtlasResource(const FontManager& manager) noexcept;
+} // namespace FlowUi::vulkan
+
+#endif // FLOWUI_RENDERER_VULKAN

@@ -57,12 +57,12 @@ Configures low-level window input behavior. These settings are forwarded to the 
 
 Describes the native window created for the app. It owns initial size, title, resize/fullscreen behavior, high-DPI preference, and input defaults.
 
-### **VulkanConfig**
+### **RendererConfig**
 
 
-#### `struct VulkanConfig`
+#### `struct RendererConfig`
 
-Configures Vulkan device, swapchain, validation, and frame scheduling defaults. These values are consumed during renderer initialization. Rendering uses a fixed sample count of one (x1); MSAA is not configurable.
+Configures selected-renderer readiness, presentation, validation and frame scheduling through `AppConfig::renderer`. The synchronous App factory accepts Immediate initialization; zero or unsupported frame-slot counts reject. `VulkanConfig` remains a source type alias. These values are consumed during renderer initialization. Rendering uses a fixed sample count of one (x1); MSAA is not configurable.
 
 ### **InputManagerConfig**
 

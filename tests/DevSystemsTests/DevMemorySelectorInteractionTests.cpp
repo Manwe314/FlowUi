@@ -41,7 +41,8 @@ int main() {
 	config.window.width = 600;
 	config.window.height = 1400;
 	config.dev.excludeInternalDevElementsFromCapture = false;
-	config.vk.enableValidation = true;
+	config.renderer.enableValidation = true;
+	config.renderer.presentMode = PresentMode::Immediate;
 	auto app = ::FlowUi::test::requireValue(makeApplication(config));
 	DevInterfaceState session;
 	auto& selection = session.memory_selection;

@@ -15,6 +15,15 @@ using FontId = uint16_t;
 /** Manager-assigned font-family identity; zero is the startup fallback family. */
 using FontFamilyId = uint32_t;
 
+/** Stable managed catalogue reference; catalogueIndex is independent of source-font glyph IDs. */
+struct ManagedGlyphReference {
+	uint64_t metricsRevision = 0;
+	uint32_t faceGeneration = 0;
+	uint32_t catalogueIndex = 0;
+	FontId face = 0;
+	[[nodiscard]] constexpr bool operator==(const ManagedGlyphReference&) const noexcept = default;
+};
+
 /** Requested face style used with weight for family resolution. */
 enum class FontStyle : uint8_t {
 	/** Upright/normal face. */
@@ -71,6 +80,15 @@ namespace FlowUi::Font {
 /** @addtogroup flowui_font_resources
  * @{
  */
+
+/** Immutable atlas publication facts; image ownership remains in selected storage. */
+struct AtlasPublication {
+	uint32_t width = 0;
+	uint32_t height = 0;
+	uint32_t layersUsed = 0;
+	uint32_t layersCapacity = 0;
+	uint32_t bindingRevision = 0;
+};
 
 /**
  * @brief Baked glyph metrics and atlas coordinates.
@@ -214,6 +232,10 @@ struct FontFaceData {
 	std::string metadata;
 	/** @brief Baked variants for this face. */
 	std::vector<FontVariantData> variants;
+	/** Revision of this immutable face's glyph metrics, independent of other registrations. */
+	uint64_t metricsRevision = 1;
+	/** Non-reused generation identifying this exact published face lifetime. */
+	uint32_t faceGeneration = 0;
 	/** @brief FlowUi font id. */
 	FontId id = 0;
 	/** @brief Atlas layer used by this font face. */
@@ -239,3 +261,13 @@ struct FontFaceData {
 /** @} */
 
 } // namespace FlowUi::Font
+
+namespace FlowUi {
+/** Owned glyph metrics for application positioning; atlas remapping is resolved when drawing. */
+struct ManagedGlyphMetrics {
+	Font::GlyphData metrics{};
+	ManagedGlyphReference reference{};
+	float fontSizePx = 0.0f;
+	float emSize = 0.0f;
+};
+} // namespace FlowUi

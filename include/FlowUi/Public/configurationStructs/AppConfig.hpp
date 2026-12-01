@@ -4,9 +4,9 @@
 #include "FlowUi/Public/configurationStructs/DevToolsConfig.hpp"
 #include "FlowUi/Public/configurationStructs/IconManagerConfig.hpp"
 #include "FlowUi/Public/configurationStructs/MemoryCapacityProfile.hpp"
+#include "FlowUi/Public/configurationStructs/RendererConfig.hpp"
 #include "FlowUi/Public/configurationStructs/ResourceConfig.hpp"
 #include "FlowUi/Public/configurationStructs/UiConfig.hpp"
-#include "FlowUi/Public/configurationStructs/VulkanConfig.hpp"
 #include "FlowUi/Public/configurationStructs/WindowConfig.hpp"
 #include "FlowUi/Public/errorManagement/ErrorPolicy.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
@@ -18,7 +18,7 @@ namespace FlowUi {
 /**
  * Startup configuration copied by makeApplication(). Change these values before app creation;
  * editing the caller's copy later does not reconfigure a running app. Secondary windows inherit
- * the app's Vulkan and UI defaults and supply their own native-window settings.
+ * the app's renderer and UI defaults and supply their own native-window settings.
  */
 struct AppConfig {
 	/** Packaged shader/font and application resource lookup policy. */
@@ -31,11 +31,11 @@ struct AppConfig {
 	WindowConfig window{};
 
 	/**
-	 * @brief Vulkan device, swapchain, and frame scheduling defaults.
+	 * @brief Graphics device, presentation, and frame scheduling defaults.
 	 *
-	 * @see FlowUi::VulkanConfig
+	 * @see FlowUi::RendererConfig
 	 */
-	VulkanConfig vk{};
+	RendererConfig renderer{};
 
 	/**
 	 * @brief Layout, text, and UI resource defaults.

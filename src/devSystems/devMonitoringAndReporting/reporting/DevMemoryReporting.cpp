@@ -872,7 +872,7 @@ void DevMemoryReporting::consume(AppTickId appTick) noexcept {
 									  ? uint16_t(MemoryValueField::PeakLogical)
 									  : 0))});
 			if (environment->gpu.available) {
-				MemoryValueSample gpu{.source = memory_sources::kVulkanHeaps.id,
+				MemoryValueSample gpu{.source = memory_sources::kGraphicsHeaps.id,
 									  .value_fields = uint16_t(MemoryValueField::LogicalLive) |
 													  uint16_t(MemoryValueField::Backing) |
 													  uint16_t(MemoryValueField::Objects) |

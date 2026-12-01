@@ -1,5 +1,6 @@
 #include "../TestHarness.hpp"
 #include "FlowUi/Public/Flow.hpp"
+#include "FlowUi/Public/managers/ElementManager.hpp"
 #include "devSystems/devInterface/Performance/Inspector/DevPerformanceInspector.hpp"
 #include "devSystems/devInterface/Performance/Workbench/DevContiguousTimelineStrip.hpp"
 #include "devSystems/devInterface/Performance/Workbench/DevDrillDownTimelineCard.hpp"
@@ -7,12 +8,14 @@
 #include "devSystems/devInterface/Performance/Workbench/DevTimelineLayout.hpp"
 #include "devSystems/devInterface/Performance/Workbench/DevTimelineViewport.hpp"
 #include "devSystems/devInterface/Performance/Workbench/DevWorkbenchHeader.hpp"
-#include "FlowUi/Public/managers/ElementManager.hpp"
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#if defined(FLOWUI_TEST_RECORDING_RENDERER)
+#include "recording/RecordingRendererService.hpp"
+#endif
 
 using namespace FlowUi;
 using namespace FlowUi::devSystems;
@@ -22,6 +25,9 @@ template <class Value>
 void require(const Value& value, const char* message) {
 	if (!value) {
 		std::cerr << message << '\n';
+		if constexpr (requires { value.error(); })
+			std::cerr << describeError(value.error().code).name << " at "
+					  << errorSiteName(value.error().site) << '\n';
 		std::exit(1);
 	}
 }
@@ -34,16 +40,17 @@ constexpr auto card_id = Global<kDevDrillDownTimelineCard>("timeline.test.card")
 													  Keyed("control", index).token);
 }
 [[nodiscard]] Clay_BoundingBox bounds(App& app, FlowElementID element) {
-	const auto clay_id = ::FlowUi::test::requireValue(app.ui()).get().toClayEID(element).id;
-	for (const auto& node : ::FlowUi::test::requireValue(app.ui()).get().devTreeSnapshot().clay.nodes)
-		if (node.clayId == clay_id)
-			return node.bounds;
-	return {};
+	const auto data =
+		Clay_GetElementData(::FlowUi::test::requireValue(app.ui()).get().toClayEID(element));
+	return data.found ? data.boundingBox : Clay_BoundingBox{};
 }
 void draw_frame(App& app, DevTimelineState& state, DevPerformanceSelection& selection,
 				FlowElementID control = {}, int pointer_event = 0, float pointer_x = -10,
 				float pointer_y = -10, bool middle = false, float wheel = 0, bool focused = true,
 				int key_code = 0) {
+#if defined(FLOWUI_TEST_RECORDING_RENDERER)
+	FlowUi::test::recording_resources::RendererService::activeService()->advanceCompletions();
+#endif
 	require(app.beginFrame(), "begin frame");
 	auto& manager = ::FlowUi::test::requireValue(app.ui()).get();
 	auto& interaction = const_cast<InteractionSnapshot&>(manager.getPreviousFramesInteraction());
@@ -99,7 +106,9 @@ int main() {
 	config.window.title = "Timeline integration verification";
 	config.window.width = 1200;
 	config.window.height = 800;
-	config.vk.enableValidation = true;
+	config.renderer.enableValidation = true;
+	config.renderer.presentMode = PresentMode::Immediate;
+	config.dev.excludeInternalDevElementsFromCapture = false;
 	auto app = ::FlowUi::test::requireValue(makeApplication(config));
 	DevTimelineState state;
 	DevPerformanceSelection selection;
@@ -152,13 +161,14 @@ int main() {
 	draw_frame(app, state, selection);
 	draw_frame(app, state, selection);
 	draw_frame(app, state, selection);
-	const auto cached_stats = ::FlowUi::test::requireValue(app.ui()).get().timeline_controller()->stats();
+	const auto cached_stats =
+		::FlowUi::test::requireValue(app.ui()).get().timeline_controller()->stats();
 	require(cached_stats.surfaces == 2 && cached_stats.layout_builds == 0 &&
 				cached_stats.base_builds == 0,
 			"Paused geometry and glyph batches are reused across frame slots");
 	std::cout << "Cached baseline: " << cached_stats.surfaces << " surfaces, "
-			  << cached_stats.instances << " instances, " << cached_stats.runs << " runs, "
-			  << cached_stats.uploaded_bytes << " upload bytes\n";
+			  << cached_stats.primitives << " primitives, " << cached_stats.commands
+			  << " commands, " << cached_stats.prepared_bytes << " prepared semantic bytes\n";
 	const auto header_bounds = bounds(app, FlowElementID{.value = header_id.value});
 	const auto macro_bounds = bounds(app, FlowElementID{.value = macro_id.value});
 	require(header_bounds.height == 176 && macro_bounds.y >= header_bounds.y + 176,
@@ -260,7 +270,7 @@ int main() {
 			"Minimap drag has no competing release activation");
 	// Clay geometry remains bounded when retained samples and frames increase tenfold.
 	const auto original_snapshot = state.snapshot;
-	size_t sparse_clay_count = 0;
+	size_t sparseLayoutCount = 0;
 	for (const size_t sample_count : {1000u, 10000u}) {
 		state.snapshot.blocks.clear();
 		state.snapshot.frames.clear();
@@ -286,11 +296,20 @@ int main() {
 		draw_frame(app, state, selection);
 		draw_frame(app, state, selection);
 		draw_frame(app, state, selection);
-		const auto count = ::FlowUi::test::requireValue(app.ui()).get().devTreeSnapshot().clay.nodes.size();
-		if (!sparse_clay_count)
-			sparse_clay_count = count;
-		require(count == sparse_clay_count, "Clay element count is independent of sample count");
-		std::cout << sample_count << " retained samples: " << count << " Clay nodes\n";
+#if FLOW_UI_DEV_CAPTURE_CLAY
+		const auto count =
+			::FlowUi::test::requireValue(app.ui()).get().devTreeSnapshot().clay.nodes.size();
+		constexpr std::string_view countedNodes = "Clay nodes";
+#else
+		const auto count =
+			::FlowUi::test::requireValue(app.ui()).get().devTreeSnapshot().flow.nodes.size();
+		constexpr std::string_view countedNodes = "Flow invocations";
+#endif
+		require(count != 0, "The enabled UI tree contains observed nodes");
+		if (!sparseLayoutCount)
+			sparseLayoutCount = count;
+		require(count == sparseLayoutCount, "UI tree size is independent of sample count");
+		std::cout << sample_count << " retained samples: " << count << ' ' << countedNodes << '\n';
 	}
 	state.snapshot = original_snapshot;
 	++state.snapshot_revision;
@@ -301,8 +320,12 @@ int main() {
 	interface_state.performance_selection = selection;
 	const auto draw_workbench = [&](float wheel = 0, FlowElementID control = {},
 									int pointer_event = 0, float pointer_y = -10) {
+#if defined(FLOWUI_TEST_RECORDING_RENDERER)
+		FlowUi::test::recording_resources::RendererService::activeService()->advanceCompletions();
+#endif
 		require(app.beginFrame(), "begin Workbench frame");
-		auto& input = const_cast<FrameInput&>(::FlowUi::test::requireValue(app.ui()).get().getCurrentFrameInput());
+		auto& input = const_cast<FrameInput&>(
+			::FlowUi::test::requireValue(app.ui()).get().getCurrentFrameInput());
 		input.mouseX = wheel || control ? 600 : -10;
 		input.mouseY = control ? pointer_y : -10;
 		if (control && pointer_y < 0) {
@@ -321,11 +344,12 @@ int main() {
 		input.windowFocused = true;
 		input.mouseDown = {};
 		input.mouseDown[0] = pointer_event == 1 || pointer_event == 3;
-		auto& interaction =
-			const_cast<InteractionSnapshot&>(::FlowUi::test::requireValue(app.ui()).get().getPreviousFramesInteraction());
+		auto& interaction = const_cast<InteractionSnapshot&>(
+			::FlowUi::test::requireValue(app.ui()).get().getPreviousFramesInteraction());
 		interaction = {};
 		if (control) {
-			const auto control_clay = ::FlowUi::test::requireValue(app.ui()).get().toClayEID(control).id;
+			const auto control_clay =
+				::FlowUi::test::requireValue(app.ui()).get().toClayEID(control).id;
 			interaction.hoveredElementIds.emplace_back(control_clay);
 			if (pointer_event == 1)
 				interaction.pressedElementIds.emplace_back(control_clay);
@@ -336,7 +360,8 @@ int main() {
 		workbench_row.backgroundColor = interface_theme::kDepth0Keel;
 		workbench_row.layout.sizing = {.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_GROW(0)};
 		CLAY(CLAY_ID("timeline-workbench-test"), workbench_row) {
-			::FlowUi::test::requireValue(app.ui()).get()
+			::FlowUi::test::requireValue(app.ui())
+				.get()
 				.createElement(kDevPerformanceWorkbench, workbench_id)
 				.setParameters({&app, &interface_state})
 				.draw();
@@ -345,7 +370,8 @@ int main() {
 			inspector_panel.layout.sizing = {.width = CLAY_SIZING_FIXED(280),
 											 .height = CLAY_SIZING_GROW(0)};
 			CLAY(CLAY_ID("timeline-inspector-test"), inspector_panel) {
-				::FlowUi::test::requireValue(app.ui()).get()
+				::FlowUi::test::requireValue(app.ui())
+					.get()
 					.createElement(kDevPerformanceInspector,
 								   Global<kDevPerformanceInspector>("timeline.test.inspector"))
 					.setParameters({&app, &interface_state})
@@ -385,7 +411,8 @@ int main() {
 	const auto pinned_after = bounds(app, pinned_id);
 	require(pinned_before.y == pinned_after.y && pinned_after.height == 176,
 			"Pinned header remains fixed while canvas reveals cards");
-	require(::FlowUi::test::requireValue(app.ui()).get().timeline_controller()->stats().surfaces == 3,
+	require(::FlowUi::test::requireValue(app.ui()).get().timeline_controller()->stats().surfaces ==
+				3,
 			"Navigation history renders exactly minimap, major and one minor viewport");
 	const auto major_id = ::FlowUi::detail::element_id::resolveLocal(
 		FlowElementID{.value = workbench_id.value}, DevContiguousTimelineStrip::definitionId,
@@ -399,21 +426,45 @@ int main() {
 		  control_id(GlobalFlowID{pinned_id.value}, 32)}) {
 		for (int hover_frame = 0; hover_frame < 4; ++hover_frame) {
 			draw_workbench(0, hovered_control);
-			require(::FlowUi::test::requireValue(app.ui()).get().timeline_controller()->stats().surfaces == 3,
+			require(::FlowUi::test::requireValue(app.ui())
+							.get()
+							.timeline_controller()
+							->stats()
+							.surfaces == 3,
 					"Hovering timeline controls keeps every timeline rendered");
 			for (const auto panel : {major_id, retained_minor_id}) {
 				const auto definition = panel == major_id ? DevContiguousTimelineStrip::definitionId
 														  : DevDrillDownTimelineCard::definitionId;
 				const auto plot = ::FlowUi::detail::element_id::resolveLocal(
 					panel, definition, LocalElementName{"plot-scroll"}.token);
-				const auto& nodes = ::FlowUi::test::requireValue(app.ui()).get().devTreeSnapshot().clay.nodes;
-				const auto found = std::ranges::find(nodes, ::FlowUi::test::requireValue(app.ui()).get().toClayEID(plot).id,
-													 &tooling::DevClayNode::clayId);
-				require(found != nodes.end() && found->clipClayId == ::FlowUi::test::requireValue(app.ui()).get().toClayEID(panel).id,
+#if FLOW_UI_DEV_CAPTURE_CLAY
+				const auto& nodes =
+					::FlowUi::test::requireValue(app.ui()).get().devTreeSnapshot().clay.nodes;
+				const auto found = std::ranges::find(
+					nodes, ::FlowUi::test::requireValue(app.ui()).get().toClayEID(plot).id,
+					&tooling::DevClayNode::clayId);
+				require(found != nodes.end() &&
+							found->clipClayId ==
+								::FlowUi::test::requireValue(app.ui()).get().toClayEID(panel).id,
 						"Hover tooltips preserve major and minor timeline clipping ancestry");
+#else
+				auto& ui = ::FlowUi::test::requireValue(app.ui()).get();
+				const auto plotData = Clay_GetElementData(ui.toClayEID(plot));
+				const auto plotClip = Clay_GetScrollContainerData(ui.toClayEID(plot));
+				const auto panelClip = Clay_GetScrollContainerData(ui.toClayEID(panel));
+				require(plotData.found && plotData.boundingBox.width > 0 &&
+							plotData.boundingBox.height > 0 && plotClip.found &&
+							plotClip.config.horizontal && plotClip.config.vertical &&
+							panelClip.found && panelClip.config.horizontal,
+						"Hover tooltips preserve live timeline clip containers");
+#endif
 			}
 			draw_workbench();
-			require(::FlowUi::test::requireValue(app.ui()).get().timeline_controller()->stats().surfaces == 3,
+			require(::FlowUi::test::requireValue(app.ui())
+							.get()
+							.timeline_controller()
+							->stats()
+							.surfaces == 3,
 					"Leaving timeline controls keeps every timeline rendered");
 		}
 	}
@@ -443,7 +494,8 @@ int main() {
 		LocalElementName{"minor"}.token);
 	const auto plot_id = ::FlowUi::detail::element_id::resolveLocal(
 		minor_id, DevDrillDownTimelineCard::definitionId, LocalElementName{"plot-scroll"}.token);
-	auto plot_scroll = Clay_GetScrollContainerData(::FlowUi::test::requireValue(app.ui()).get().toClayEID(plot_id));
+	auto plot_scroll = Clay_GetScrollContainerData(
+		::FlowUi::test::requireValue(app.ui()).get().toClayEID(plot_id));
 	require(plot_scroll.found &&
 				plot_scroll.contentDimensions.height > plot_scroll.scrollContainerDimensions.height,
 			"Deep minor hierarchy has an independent scroll container");

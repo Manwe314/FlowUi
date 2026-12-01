@@ -24,8 +24,5 @@ void main() {
 	float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
 	float alpha = clamp(screenPxRange * (signedDistance - 0.5) + 0.5, 0.0, 1.0);
 
-	outColor = vec4(vColor.rgb, vColor.a * alpha);
-	if (outColor.a <= 0.001) {
-		discard;
-	}
+	outColor = vec4(vColor.rgb * alpha, vColor.a * alpha);
 }

@@ -41,7 +41,9 @@ enum class DevCatalogueCommand : uint8_t {
 struct DevCatalogueViewportObservation {
 	TextureHandle texture{}, source_texture{};
 	uint64_t frame = 0, generation = 0, submission = 0;
-	uint32_t width = 0, height = 0, format = 0;
+	uint32_t width = 0, height = 0;
+	::FlowUi::detail::storage::PixelFormat format =
+		::FlowUi::detail::storage::PixelFormat::Undefined;
 	bool supported = false, pending = false, failed = false;
 };
 

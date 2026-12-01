@@ -45,7 +45,7 @@ _COMMON_ARGUMENTS = {
 }
 _CAPTURE_ARGUMENTS = {
     "profile": {"enum": ["performance_diagnose", "performance_verify", "diagnostics_reproduce", "visual_inspect", "memory_diagnose", "startup_diagnose"]},
-    "mode": {"enum": ["windowed", "cpu_scenario", "layout_scenario", "offscreen_vulkan"]},
+    "mode": {"enum": ["windowed", "cpu_scenario", "layout_scenario", "offscreen_renderer", "offscreen_vulkan"]},
     "window_ids": {"type": "array", "items": _DECIMAL, "maxItems": 32},
     "scenario_id": _STRING,
     "scenario": {"type": "object"},

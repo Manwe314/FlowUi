@@ -78,11 +78,13 @@ struct EvidenceFrameKey {
 
 /** @brief Execution backend used to reproduce an application-declared workload. */
 enum class ExecutionMode : std::uint8_t {
-	offline, /**< Read immutable evidence without an application or GPU. */
-	cpu_scenario, /**< Execute an application-declared CPU workload. */
-	layout_scenario, /**< Execute a layout workload. */
-	offscreen_vulkan, /**< Execute using offscreen Vulkan rendering. */
-	windowed /**< Execute ordinary native window frames. */
+	offline,			/**< Read immutable evidence without an application or GPU. */
+	cpu_scenario,		/**< Execute an application-declared CPU workload. */
+	layout_scenario,	/**< Execute a layout workload. */
+	offscreen_renderer, /**< Execute using the selected offscreen renderer. */
+	windowed,			/**< Execute ordinary native window frames. */
+	offscreen_vulkan =
+		offscreen_renderer /**< Legacy spelling accepted when reading existing requests. */
 };
 /**
  * @brief Named capture policy resolved to explicit section requirements before admission.

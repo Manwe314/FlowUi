@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 
 
 BOUNDARY_SOURCE = r'''
@@ -44,10 +45,11 @@ def main():
             raise AssertionError(f"Unexpected storage selection result: {name}\n{result.stdout[-6000:]}")
 
     for field, value in (("HEADER", "Invalid.hpp"), ("TYPE", "::Invalid")):
-        check(f"half-{field}", [arguments.cmake, "-S", str(arguments.source), "-B", str(evidence / f"half-{field}"),
-                               "-G", "Ninja", f"-DCMAKE_CXX_COMPILER={arguments.compiler}",
-                               f"-DFLOWUI_STORAGE_SYSTEM_{field}={value}"], False,
-              "FLOWUI_STORAGE_SYSTEM_HEADER and FLOWUI_STORAGE_SYSTEM_TYPE")
+        with tempfile.TemporaryDirectory(prefix=f"half-{field}-", dir=evidence) as build_directory:
+            check(f"half-{field}", [arguments.cmake, "-S", str(arguments.source), "-B", build_directory,
+                                   "-G", "Ninja", f"-DCMAKE_CXX_COMPILER={arguments.compiler}",
+                                   f"-DFLOWUI_STORAGE_SYSTEM_{field}={value}"], False,
+                  "FLOWUI_STORAGE_SYSTEM_HEADER and FLOWUI_STORAGE_SYSTEM_TYPE")
     translation = evidence / "Selection.cpp"
     translation.write_text('#include "FlowUi/Public/BuildConfig.hpp"\n')
     includes = [f"-I{arguments.build / 'include'}", f"-I{arguments.source / 'include'}",

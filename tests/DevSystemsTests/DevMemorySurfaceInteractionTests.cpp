@@ -21,7 +21,8 @@ int main() {
 	config.window.width = 1400;
 	config.window.height = 900;
 	config.dev.excludeInternalDevElementsFromCapture = false;
-	config.vk.enableValidation = true;
+	config.renderer.enableValidation = true;
+	config.renderer.presentMode = PresentMode::Immediate;
 	auto app = ::FlowUi::test::requireValue(makeApplication(config));
 	DevInterfaceState session;
 	session.memory_selection.selected_node = uint64_t(DevMemoryNodeId::PersistentPool);

@@ -55,6 +55,7 @@ enum class DevMemoryNodeId : uint64_t {
 	TreeCapture,
 	SharedCpuStorage,
 	SharedManagers,
+	RendererObjects,
 };
 /* One predefined row; scope policy describes navigation, not byte accounting. */
 struct DevMemoryNodeDescriptor {
@@ -105,6 +106,8 @@ inline constexpr auto memory_selector_nodes = std::to_array<DevMemoryNodeDescrip
 	{"GPU Resources", DevMemoryNodeId::GpuResources, DevMemoryNodeId::None, true},
 	{"GPU Buffers", DevMemoryNodeId::GpuBuffers, DevMemoryNodeId::GpuResources, true},
 	{"GPU Images", DevMemoryNodeId::GpuImages, DevMemoryNodeId::GpuResources, true},
+	{"Renderer objects and transfers", DevMemoryNodeId::RendererObjects,
+	 DevMemoryNodeId::GpuResources, true},
 	{"GPU Heaps", DevMemoryNodeId::GpuHeaps, DevMemoryNodeId::None, true},
 	{"Process Memory", DevMemoryNodeId::ProcessMemory, DevMemoryNodeId::None, true},
 	{"Development Overhead", DevMemoryNodeId::DevelopmentOverhead, DevMemoryNodeId::None, true},

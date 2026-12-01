@@ -1,7 +1,8 @@
 #define FLOWUI_INTERNAL_VIEWPORT_MANAGER 1
 #include "FlowUi/Public/App.hpp"
-#include "FlowUi/Private/AppRuntime.hpp"
 #include "FlowUi/Private/ApiBoundary.hpp"
+#include "FlowUi/Private/AppConstructionBridge.hpp"
+#include "FlowUi/Private/AppRuntime.hpp"
 
 namespace FlowUi {
 
@@ -53,6 +54,17 @@ Result<std::reference_wrapper<const devSystems::agentic::AgenticWorkflowService>
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppAccessWindow));
 }
 #endif
+
+Result<RendererDiagnosticsSnapshot> App::rendererDiagnostics() const noexcept try {
+	if (!impl_)
+		return unexpectedError(makeError(ErrorCode::AppUnavailable, ErrorSite::AppAccessWindow));
+	auto result = impl_->rendererDiagnostics;
+	result.lost = impl_->rendererService.runtimeSnapshot().state ==
+				  detail::renderer::RendererDomainState::Lost;
+	return result;
+} catch (...) {
+	return unexpectedError(detail::currentExceptionError(ErrorSite::AppAccessWindow));
+}
 
 WindowId App::mainWindowId() const noexcept {
 	return impl_ ? impl_->mainWindowId : MainWindowId;
@@ -472,19 +484,23 @@ Status App::advance_dev_capture() noexcept try {
 		capture.fail_capture(tick, impl_->devMonitoring.timingReporting().current_boundary_ns());
 	const auto progress = capture.status();
 	uint64_t pending = 0;
-	if (progress.phase == devSystems::PerformanceCapturePhase::Finalizing) {
-		for (auto& [window_id, window] : impl_->windows) {
-			for (auto& frame : window->frames.frames) {
-				auto& timing_slot = frame.gpuTiming;
-				if (!timing_slot.submitted || timing_slot.appTick < progress.first_app_tick ||
-					timing_slot.appTick >= progress.end_app_tick_exclusive)
-					continue;
-				if (vkGetFenceStatus(impl_->vk.device, frame.inFlight) == VK_SUCCESS)
-					impl_->devMonitoring.gpuTiming().resolveCompleted(impl_->vk, timing_slot);
-				else
-					++pending;
-			}
+	const bool collectTimings = progress.phase == devSystems::PerformanceCapturePhase::Finalizing;
+	bool completeReadbacks = false;
+#if FLOW_UI_AGENTIC_WORKFLOW
+	completeReadbacks = impl_->agentic_service != nullptr;
+#endif
+	if (collectTimings || completeReadbacks) {
+		for (auto& [windowId, window] : impl_->windows) {
+			auto observed = impl_->rendererService.progressObservations(
+				window->graphics, windowId, impl_->devMonitoring.gpuTiming(),
+				progress.first_app_tick, progress.end_app_tick_exclusive, collectTimings,
+				completeReadbacks);
+			if (!observed)
+				return unexpectedError(observed.error());
+			pending += *observed;
 		}
+	}
+	if (collectTimings) {
 		pending += impl_->devMonitoring.timing().pending_scope_count(
 			progress.first_app_tick, progress.end_app_tick_exclusive);
 		impl_->devMonitoring.timingReporting().consumeThrough(tick);
@@ -495,17 +511,11 @@ Status App::advance_dev_capture() noexcept try {
 						 impl_->devInterface.take_start_request(), pending);
 #if FLOW_UI_AGENTIC_WORKFLOW
 	if (impl_->agentic_service) {
-		for (auto& [window_id, window] : impl_->windows)
-			for (uint32_t frame_slot = 0; frame_slot < window->frames.frames.size(); ++frame_slot)
-				if (vkGetFenceStatus(impl_->vk.device,
-									 window->frames.frames[frame_slot].inFlight) == VK_SUCCESS)
-					devSystems::agentic::frame_capture::complete_slot(impl_->vk, window_id,
-																	  frame_slot);
 		impl_->dispatch_flags.set_flag(Impl::DispatchFlag::advancing_agentic, true);
+		const auto readbacks = impl_->rendererService.readbackSnapshot();
 		impl_->agentic_service->advance_safe_point(
 			{tick, impl_->devMonitoring.timingReporting().current_boundary_ns(),
-			 devSystems::agentic::frame_capture::pending_bytes(impl_->vk),
-			 devSystems::agentic::frame_capture::failure_count(impl_->vk)});
+			 readbacks.pendingBytes, readbacks.failureCount});
 		impl_->dispatch_flags.set_flag(Impl::DispatchFlag::advancing_agentic, false);
 	}
 #endif
@@ -546,7 +556,9 @@ Result<bool> App::shouldClose(WindowId id) const noexcept try {
 	impl_->requirePlatformThread();
 	const auto found = impl_->windows.find(id);
 	if (found != impl_->windows.end() && found->second &&
-		(found->second->phase == AppWindow::Phase::Stopped ||
+		(impl_->rendererService.runtimeSnapshot().state ==
+			 detail::renderer::RendererDomainState::Lost ||
+		 found->second->phase == AppWindow::Phase::Stopped ||
 		 found->second->phase == AppWindow::Phase::Closing))
 		return true;
 	const AppWindow& window = impl_->requireWindow(id);
@@ -803,8 +815,8 @@ Result<std::vector<DevWindowInfo>> App::devWindowSnapshot() const noexcept try {
 		result.push_back(DevWindowInfo{
 			.id = id,
 			.title = window->config.native.title,
-			.framesInFlight = window->config.vulkan.framesInFlight,
-			.actual_present_mode = static_cast<uint32_t>(window->swapchain.swapchain.present_mode),
+			.framesInFlight = window->config.renderer.framesInFlight,
+			.actual_present_mode = impl_->rendererService.presentationMode(window->graphics),
 			.layout_dpi = window->config.ui.dpi,
 			.font_scale = window->config.ui.fontScale,
 		});
@@ -822,7 +834,7 @@ Result<std::vector<DevViewportInfo>> App::devViewportSnapshot(WindowId id) const
 	const auto found = impl_->windows.find(id);
 	if (found == impl_->windows.end() || !found->second)
 		return unexpectedError(makeError(ErrorCode::InvalidWindowId, ErrorSite::AppAccessWindow, id));
-	found->second->viewPorts.visitDevViewports(
+	const auto visited = found->second->viewPorts.visitDevViewports(
 		&result, [](void* target, const ViewPortManager::DevViewportView& view) {
 			static_cast<std::vector<DevViewportInfo>*>(target)->emplace_back(
 				DevViewportInfo{.key = std::string(view.key),
@@ -844,6 +856,8 @@ Result<std::vector<DevViewportInfo>> App::devViewportSnapshot(WindowId id) const
 								.capture_failed = view.capture_failed});
 			return true;
 		});
+	if (!visited)
+		return unexpectedError(visited.error());
 	std::ranges::sort(result, {}, &DevViewportInfo::key);
 	return result;
 } catch (...) {
@@ -903,21 +917,11 @@ devSystems::DevUiReplaySource App::devUiReplaySource(WindowId id) noexcept {
 	if (found == impl_->windows.end() || !found->second)
 		return {};
 	AppWindow& window = *found->second;
-	const float configuredDpi = std::max(1.0f, window.config.ui.dpi);
-	float pointsToPixelsScale =
-		std::max(0.0f, window.config.ui.fontScale) * (configuredDpi / 72.0f);
-	if (pointsToPixelsScale <= 0.0f)
-		pointsToPixelsScale = configuredDpi / 72.0f;
 	return devSystems::DevUiReplaySource{
-		.renderer = &window.renderer,
-		.fontFrameView = &window.fontFrameView,
-		.commands = &window.devReplayPacket.commandArray,
-		.textureBindings = window.devReplayPacket.textureBindings,
+		.publication = window.devReplayPacket.publication,
 		.sourceRootBounds = window.devReplayPacket.sourceRootBounds,
 		.requestKey = window.devReplayPacket.requestKey,
 		.captureSerial = window.devReplayPacket.captureSerial,
-		.textureFrameSlot = window.devReplayPacket.textureFrameSlot,
-		.pointsToPixelsScale = pointsToPixelsScale,
 	};
 }
 
@@ -930,15 +934,13 @@ Status App::requestDevUiReplay(WindowId id, uint64_t requestKey,
 	if (found == impl_->windows.end() || !found->second)
 		return unexpectedError(makeError(ErrorCode::InvalidWindowId, ErrorSite::AppAccessWindow, id));
 	AppWindow& window = *found->second;
+	window.devReplayCandidate.clearCommands();
+	window.devReplayCandidatePending = false;
 	if (clayCommandIds.empty() || requestKey == 0u) {
 		window.devReplayRequest = {};
 		window.devReplayPacket.clearCommands();
 		window.devReplayPacket.requestKey = 0u;
 		return {};
-	}
-	if (requestKey != window.devReplayPacket.requestKey) {
-		window.devReplayPacket.clearCommands();
-		window.devReplayPacket.requestKey = 0u;
 	}
 	window.devReplayRequest.rootCommandId = clayCommandIds.front();
 	window.devReplayRequest.commandIds.assign(clayCommandIds.begin(), clayCommandIds.end());
@@ -974,7 +976,6 @@ Result<std::reference_wrapper<const IconManager>> App::icons() const noexcept tr
 }
 #endif
 
-#if FLOWUI_PUBLIC_VULKAN_INTEROP
 Result<std::reference_wrapper<ViewPortManager>> App::viewPorts() noexcept try {
 	if (!impl_) {
 		return unexpectedError(makeError(ErrorCode::AppUnavailable, ErrorSite::AppAccessViewports));
@@ -1008,7 +1009,6 @@ Result<std::reference_wrapper<const ViewPortManager>> App::viewPorts(WindowId id
 } catch (...) {
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppAccessViewports));
 }
-#endif
 
 Result<std::reference_wrapper<UiManager>> App::ui() noexcept try {
 	if (!impl_) {
@@ -1188,7 +1188,7 @@ Result<std::pair<int, int>> App::windowSize(WindowId id) const noexcept try {
 		return unexpectedError(makeError(ErrorCode::AppUnavailable, ErrorSite::AppAccessWindow));
 	impl_->requirePlatformThread();
 	const AppWindow& window = impl_->requireWindow(id);
-	const VkExtent2D extent = impl_->platformService.windowExtent(window.platformState);
+	const LogicalExtent2D extent = impl_->platformService.windowExtent(window.platformState);
 	return std::pair{static_cast<int>(extent.width), static_cast<int>(extent.height)};
 } catch (...) {
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppAccessWindow));
@@ -1207,13 +1207,19 @@ Result<std::pair<int, int>> App::framebufferSize(WindowId id) const noexcept try
 		return unexpectedError(makeError(ErrorCode::AppUnavailable, ErrorSite::AppAccessWindow));
 	impl_->requirePlatformThread();
 	const AppWindow& window = impl_->requireWindow(id);
-	const VkExtent2D extent = impl_->platformService.framebufferExtent(window.platformState);
+	const PixelExtent extent = impl_->platformService.framebufferExtent(window.platformState);
 	return std::pair{static_cast<int>(extent.width), static_cast<int>(extent.height)};
 } catch (...) {
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppAccessWindow));
 }
 
-Result<App> makeApplication(const AppConfig& cfg) noexcept try {
+Result<App> detail::makeApplicationImpl(const AppConfig& cfg) noexcept {
+	return detail::AppConstructionBridge::create(cfg, {});
+}
+
+Result<App> detail::AppConstructionBridge::create(
+	const AppConfig& cfg, const renderer::RendererInitializationConfig& initialization) noexcept
+	try {
 	App app;
 	AppConfig effective_config = cfg;
 	const bool use_baked = cfg.prefer_baked_capacities && baked::has_baked_memory_capacity();
@@ -1248,7 +1254,7 @@ Result<App> makeApplication(const AppConfig& cfg) noexcept try {
 		}
 	}
 #endif
-	app.impl_ = std::make_unique<App::Impl>(effective_config);
+	app.impl_ = std::make_unique<App::Impl>(effective_config, initialization);
 #if FLOW_UI_DEV_MODE
 	FLOWUI_DEV_TIMING_ZONE(app.impl_->timingRecorder(), devSystems::TimingCategory::Lifecycle,
 						   devSystems::TimingZoneRole::Work, "flowui.app.make");

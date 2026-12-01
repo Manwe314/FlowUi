@@ -24,12 +24,17 @@ def main() -> int:
     verification_root = agentic_root / "verification/live-cli"
     verification_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="run-", dir=verification_root) as directory:
-        store = Path(directory) / ".flowui/agentic/v1"
+        workspace = Path(directory).resolve()
+        store = workspace / ".flowui/agentic/v1"
+        runtime_environment = dict(os.environ)
+        if os.name != "nt":
+            # Keep AF_UNIX endpoints short; both real processes share this workspace.
+            runtime_environment["TMPDIR"] = "."
         log_path = agentic_root / "logs/live-cli" / Path(directory).name / "demo.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
         run_id = None
         with log_path.open("wb") as log:
-            process = subprocess.Popen([str(demo), "--agentic-store", str(store), "--agentic-input", "--agentic-actions"], stdout=log, stderr=subprocess.STDOUT)
+            process = subprocess.Popen([str(demo), "--agentic-store", str(store), "--agentic-input", "--agentic-actions"], cwd=workspace, env=runtime_environment, stdout=log, stderr=subprocess.STDOUT)
             try:
                 deadline = time.monotonic() + 20
                 while time.monotonic() < deadline:
@@ -44,7 +49,7 @@ def main() -> int:
 
                 def command(operation: str, values: dict | None = None) -> dict:
                     completed = subprocess.run([str(cli), *operation.split("."), "--store", str(store), "--instance", run_id,
-                        "--arguments-json", json.dumps(values or {}), "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10)
+                        "--arguments-json", json.dumps(values or {}), "--json"], cwd=workspace, env=runtime_environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10)
                     envelope = json.loads(completed.stdout)
                     if completed.returncode != 0:
                         try:
@@ -124,7 +129,7 @@ def main() -> int:
                     process.kill()
                     process.wait(timeout=5)
                 if os.name != "nt" and run_id:
-                    (Path(tempfile.gettempdir()) / f"flowui_{run_id}.sock").unlink(missing_ok=True)
+                    (workspace / f"flowui_{run_id}.sock").unlink(missing_ok=True)
     return 0
 
 

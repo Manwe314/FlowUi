@@ -37,7 +37,8 @@ void verify_startup_capture(bool open_early) {
 	startup_config.dev.monitoring.timing.gpuTimingEnabled = false;
 	startup_config.dev.monitoring.timingReporting.retainedAppTickCapacity = 4;
 	startup_config.dev.monitoring.timingReporting.minimumFramesInFlightMultiplier = 1;
-	startup_config.vk.enableValidation = true;
+	startup_config.renderer.enableValidation = true;
+	startup_config.renderer.presentMode = PresentMode::Immediate;
 	startup_config.window.title = "Startup timing capture verification";
 	auto startup_app = ::FlowUi::test::requireValue(makeApplication(startup_config));
 	auto& startup_capture = ::FlowUi::test::requireValue(startup_app.devMonitoring()).get().performance_capture();
@@ -90,7 +91,8 @@ int main(int argument_count, char** arguments) {
 	config.dev.monitoring.timing.cpuLevel = CpuTimingLevel::Deep;
 	config.dev.excludeInternalDevElementsFromCapture = false;
 	config.window.title = "Capture lifecycle integration";
-	config.vk.enableValidation = true;
+	config.renderer.enableValidation = true;
+	config.renderer.presentMode = PresentMode::Immediate;
 	auto app = ::FlowUi::test::requireValue(makeApplication(config));
 	app.request_dev_interface_toggle();
 	frame(app);
@@ -117,23 +119,36 @@ int main(int argument_count, char** arguments) {
 	app.request_dev_interface_toggle();
 	frame(app);
 	assert(::FlowUi::test::requireValue(app.ui(window)).get().devTreeSnapshot().frameNumber > frame_before_close);
-	::FlowUi::test::requireValue(app.devTooling()).get().inspect_interaction().toggle_surface(tooling::DevOverlayModeFlags::Typography);
-	const auto saved_overlay_flags = ::FlowUi::test::requireValue(app.devTooling()).get().inspect_interaction().mode_flags();
-	::FlowUi::test::requireValue(app.devTooling()).get().inspect_interaction().toggle_primary_pick();
-	assert(::FlowUi::test::requireValue(app.devTooling()).get().inspect_interaction().picking());
+	::FlowUi::test::requireValue(app.devTooling())
+		.get()
+		.inspect_interaction()
+		.toggle_surface(tooling::DevOverlayModeFlags::Typography);
+	const auto saved_overlay_flags =
+		::FlowUi::test::requireValue(app.devTooling()).get().inspect_interaction().mode_flags();
+	::FlowUi::test::requireValue(app.devTooling())
+		.get()
+		.inspect_interaction()
+		.toggle_primary_pick();
+	constexpr bool pickingSupported = FLOW_UI_DEV_CAPTURE_CLAY != 0;
+	assert(::FlowUi::test::requireValue(app.devTooling()).get().inspect_interaction().picking() ==
+		   pickingSupported);
 	PerformanceCaptureSettings settings;
 	settings.end_mode = PerformanceCaptureEndMode::Manual;
 	assert(app.request_dev_performance_capture(settings));
 	frame(app); // suspension tick
 	auto& capture = ::FlowUi::test::requireValue(app.devMonitoring()).get().performance_capture();
 	assert(capture.status().phase == PerformanceCapturePhase::Armed);
-	const auto suspension_frame = ::FlowUi::test::requireValue(app.ui(window)).get().devTreeSnapshot().frameNumber;
+	const auto suspension_frame =
+		::FlowUi::test::requireValue(app.ui(window)).get().devTreeSnapshot().frameNumber;
 	frame(app); // first clean tick
 	assert(capture.status().phase == PerformanceCapturePhase::Recording);
-	assert(capture.interface_work_suspended() && ::FlowUi::test::requireValue(app.devTooling()).get().inspect_interaction().picking());
+	assert(capture.interface_work_suspended());
+	assert(::FlowUi::test::requireValue(app.devTooling()).get().inspect_interaction().picking() ==
+		   pickingSupported);
 	for (int frame_index = 0; frame_index < 5; ++frame_index)
 		frame(app);
-	assert(::FlowUi::test::requireValue(app.ui(window)).get().devTreeSnapshot().frameNumber == suspension_frame);
+	assert(::FlowUi::test::requireValue(app.ui(window)).get().devTreeSnapshot().frameNumber ==
+		   suspension_frame);
 	app.request_dev_interface_toggle();
 	for (int frame_index = 0;
 		 frame_index < 100 && capture.status().phase != PerformanceCapturePhase::Sealed;

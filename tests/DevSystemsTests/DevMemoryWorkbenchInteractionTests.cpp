@@ -5,10 +5,13 @@
 #include "FSEL/ComboBox.hpp"
 #include "FSEL/RadioChoice.hpp"
 #include "FlowUi/Public/Flow.hpp"
+#include "FlowUi/Public/input/Key.hpp"
 #include "devSystems/devInterface/Memory/Workbench/DevMemoryWorkbench.hpp"
 #include "devSystems/devInterface/Memory/Workbench/DevMemoryWorkbenchControls.hpp"
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
-#include <GLFW/glfw3.h>
+#if defined(FLOWUI_TEST_RECORDING_RENDERER)
+#include "recording/RecordingRendererService.hpp"
+#endif
 #include <algorithm>
 #include <cassert>
 #include <iostream>
@@ -25,7 +28,8 @@ int main() {
 	config.window.width = 1100;
 	config.window.height = 800;
 	config.dev.excludeInternalDevElementsFromCapture = false;
-	config.vk.enableValidation = true;
+	config.renderer.enableValidation = true;
+	config.renderer.presentMode = PresentMode::Immediate;
 	auto app = ::FlowUi::test::requireValue(makeApplication(config));
 	DevInterfaceState session;
 	constexpr auto workbench_id = Global<kDevMemoryWorkbench>("memory.workbench.verification");
@@ -46,6 +50,9 @@ int main() {
 						  float scroll = 0, int mouse_button = 0, bool shift = false,
 						  int keyboard_key = -1) {
 		++drawn_frames;
+#if defined(FLOWUI_TEST_RECORDING_RENDERER)
+		FlowUi::test::recording_resources::RendererService::activeService()->advanceCompletions();
+#endif
 		assert(app.beginFrame());
 		auto& interaction =
 			const_cast<InteractionSnapshot&>(::FlowUi::test::requireValue(app.ui()).get().getPreviousFramesInteraction());
@@ -109,7 +116,12 @@ int main() {
 					.draw();
 			}
 		}
-		assert(app.endFrame());
+		const auto ended = app.endFrame();
+		if (!ended)
+			std::cerr << "Memory frame " << drawn_frames << ": "
+					  << describeError(ended.error().code).name << " at "
+					  << errorSiteName(ended.error().site) << '\n';
+		assert(ended);
 		const auto workbench_bounds =
 			Clay_GetElementData(::FlowUi::test::requireValue(app.ui()).get().toClayEID(FlowElementID{.value = workbench_id.value}))
 				.boundingBox;
@@ -297,18 +309,21 @@ int main() {
 	assert(!session.memory_workbench.history_settings_open);
 	std::cout << "History review frame=" << drawn_frames - 1 << " phase=two-lanes\n";
 	// Keyboard commands use the focused graph and preserve live collection.
-	draw(0, 0, 900, true, {}, .5f, .5f, 0, 0, false, GLFW_KEY_ESCAPE);
+	draw(0, 0, 900, true, {}, .5f, .5f, 0, 0, false, int(Key::Escape));
 	assert(session.memory_workbench.selected_ns == 0 && session.memory_workbench.range_end_ns == 0);
-	draw(0, 0, 900, true, {}, .5f, .5f, 0, 0, false, GLFW_KEY_HOME);
+	draw(0, 0, 900, true, {}, .5f, .5f, 0, 0, false, int(Key::Home));
 	draw();
 	assert(session.memory_workbench.view_begin_ns == session.memory_workbench.retained_begin_ns);
 	assert(session.memory_workbench.view_end_ns == session.memory_workbench.retained_end_ns);
 	const auto fitted_duration =
 		session.memory_workbench.view_end_ns - session.memory_workbench.view_begin_ns;
-	draw(0, 0, 900, true, {}, .5f, .5f, 0, 0, false, GLFW_KEY_EQUAL);
+	draw(0, 0, 900, true, {}, .5f, .5f, 0, 0, false, int(Key::Equal));
 	assert(session.memory_workbench.view_end_ns - session.memory_workbench.view_begin_ns <
 		   fitted_duration);
 	const auto hide = [&] {
+#if defined(FLOWUI_TEST_RECORDING_RENDERER)
+		FlowUi::test::recording_resources::RendererService::activeService()->advanceCompletions();
+#endif
 		assert(app.beginFrame());
 		assert(app.endFrame());
 		assert(app.drawFrame());
@@ -320,6 +335,6 @@ int main() {
 	assert(!session.memory_workbench.held_data);
 	draw(0, 0, 420);
 	draw(0, 0, 420);
-	std::cout << "Memory workbench catalogue, controls, independent held history and real Vulkan "
+	std::cout << "Memory workbench catalogue, controls, independent held history and rendered "
 				 "frames verified\n";
 }

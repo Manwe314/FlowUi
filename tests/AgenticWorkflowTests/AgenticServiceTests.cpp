@@ -1,4 +1,9 @@
 #include "FlowUi/Public/Flow.hpp"
+#if FLOWUI_VIEWPORT_INTEROP
+#include "FlowUi/Private/renderer/ViewportManagerAccess.hpp"
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/ViewportStorageController.hpp"
+#include "FlowUi/Public/interop/vulkan/Viewport.hpp"
+#endif
 #include "TestHarness.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticLocalTransport.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticManifest.hpp"
@@ -11,10 +16,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <optional>
 #include <thread>
 #if defined(__linux__)
 #include <cerrno>
@@ -25,12 +32,41 @@ namespace {
 using namespace FlowUi;
 using namespace FlowUi::devSystems::agentic;
 
+#if !defined(_WIN32)
+/** Keep runtime Unix endpoints short without changing the compiler's parent environment. */
+class ScopedRuntimeTemporaryDirectory {
+public:
+	ScopedRuntimeTemporaryDirectory() {
+		if (const auto* previous = std::getenv("TMPDIR")) {
+			previousValue_ = previous;
+			hadPreviousValue_ = true;
+		}
+		FLOWUI_CHECK(::setenv("TMPDIR", ".", 1) == 0);
+	}
+	~ScopedRuntimeTemporaryDirectory() noexcept {
+		const auto restored = hadPreviousValue_ ? ::setenv("TMPDIR", previousValue_.c_str(), 1)
+												: ::unsetenv("TMPDIR");
+		if (restored != 0) {
+			std::fputs("Failed to restore test TMPDIR\n", stderr);
+			std::abort();
+		}
+	}
+	ScopedRuntimeTemporaryDirectory(const ScopedRuntimeTemporaryDirectory&) = delete;
+	ScopedRuntimeTemporaryDirectory& operator=(const ScopedRuntimeTemporaryDirectory&) = delete;
+
+private:
+	std::string previousValue_{};
+	bool hadPreviousValue_ = false;
+};
+#endif
+
 struct TestDirectory {
 	std::filesystem::path root;
 	TestDirectory() {
 		const auto identity = make_identifier("flowui_agentic_service_test");
 		FLOWUI_CHECK(identity);
-		root = std::filesystem::temp_directory_path() / *identity;
+		root = std::filesystem::absolute(std::filesystem::temp_directory_path() / *identity)
+				   .lexically_normal();
 		FLOWUI_CHECK(std::filesystem::create_directory(root));
 	}
 	~TestDirectory() {
@@ -76,8 +112,8 @@ AppConfig configuration(const std::filesystem::path& store, bool enabled) {
 	config.window.title = "FlowUi Agentic Workflow verification";
 	config.window.width = 160;
 	config.window.height = 120;
-	config.vk.enableValidation = false;
-	config.vk.enableDebugUtils = false;
+	config.renderer.enableValidation = false;
+	config.renderer.enableDebugUtils = false;
 	config.errors.observer.mode = ErrorReportingMode::SinkOnly;
 	config.dev.enabled = true;
 	config.agentic_workflow.store_path = store;
@@ -96,14 +132,23 @@ void test_configuration_failure(const std::filesystem::path& store) {
 	const auto executableWrite = ::open("/proc/self/exe", O_WRONLY | O_CLOEXEC);
 	FLOWUI_CHECK(executableWrite == -1 && errno == ETXTBSY);
 	FlowUi::devSystems::agentic::detail::AgenticBinaryIdentity identity;
-	const auto binary = FlowUi::devSystems::agentic::detail::processBinaryIdentity(
-		identity, 128u * 1024u * 1024u);
+	const auto coldBudgetFailure =
+		FlowUi::devSystems::agentic::detail::processBinaryIdentity(identity, 0);
+	FLOWUI_CHECK(!coldBudgetFailure &&
+				 coldBudgetFailure.error().code == ErrorCode::AgenticBudgetExhausted);
+	FLOWUI_CHECK(identity.digest.empty() && identity.bytes == 0);
+	std::error_code executableSizeError;
+	const auto executableBytes = std::filesystem::file_size("/proc/self/exe", executableSizeError);
+	FLOWUI_CHECK(!executableSizeError && executableBytes > 0);
+	const auto binary =
+		FlowUi::devSystems::agentic::detail::processBinaryIdentity(identity, executableBytes);
 	FLOWUI_CHECK(binary && identity.bytes > 0 && identity.digest == *binary);
-	const auto budgetFailure = FlowUi::devSystems::agentic::detail::processBinaryIdentity(
-		identity, identity.bytes - 1);
+	const auto budgetFailure =
+		FlowUi::devSystems::agentic::detail::processBinaryIdentity(identity, identity.bytes - 1);
 	FLOWUI_CHECK(!budgetFailure && budgetFailure.error().code == ErrorCode::AgenticBudgetExhausted);
-	FLOWUI_CHECK(FlowUi::test::requireValue(
-		FlowUi::devSystems::agentic::detail::processBinaryIdentity(identity, identity.bytes)) == *binary);
+	FLOWUI_CHECK(
+		FlowUi::test::requireValue(FlowUi::devSystems::agentic::detail::processBinaryIdentity(
+			identity, identity.bytes)) == *binary);
 #endif
 	App application;
 	ThemeManager themes;
@@ -174,7 +219,20 @@ void test_dormancy(const std::filesystem::path& store) {
 }
 
 void test_capture_retention(const std::filesystem::path& store) {
-	auto application = ::FlowUi::test::requireValue(makeApplication(configuration(store, true)));
+	std::cerr << "Capture retention: initializing application\n";
+	auto config = configuration(store, true);
+	// Receipt retention is measured in application ticks, independently of display cadence.
+	// Background FIFO presentation may advance at only one frame per second on the test host.
+	config.renderer.presentMode = PresentMode::Immediate;
+	auto application = ::FlowUi::test::requireValue(makeApplication(config));
+	std::cerr << "Capture retention: application ready\n";
+	const auto windows = ::FlowUi::test::requireValue(application.devWindowSnapshot());
+	const auto mainWindow = std::find_if(windows.begin(), windows.end(), [&](const auto& window) {
+		return window.id == application.mainWindowId();
+	});
+	FLOWUI_CHECK(mainWindow != windows.end());
+	std::cerr << "Capture retention: negotiated presentation mode "
+			  << static_cast<unsigned>(mainWindow->actual_present_mode) << '\n';
 	auto& service = ::FlowUi::test::requireValue(application.agentic_workflow()).get();
 	AgenticCaptureRequest original;
 	original.limits = service.capabilities()->limits;
@@ -191,15 +249,27 @@ void test_capture_retention(const std::filesystem::path& store) {
 		auto request = original;
 		if (repetition != 0)
 			request.idempotency_key = "capture-retention-" + std::to_string(repetition);
+		const auto started = std::chrono::steady_clock::now();
+		std::cerr << "Capture retention: request " << repetition << '\n';
 		const auto admitted = service.request_capture(request);
 		FLOWUI_CHECK(admitted);
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		std::optional<JobPhase> previousPhase;
 		bool sealed = false;
 		while (std::chrono::steady_clock::now() < deadline) {
 			frame(application);
 			const auto status = service.query_job(*admitted);
 			FLOWUI_CHECK(status && status->phase != JobPhase::failed &&
 						 status->phase != JobPhase::canceled);
+			if (!previousPhase || *previousPhase != status->phase) {
+				std::cerr << "Capture retention: " << repetition << ' ' << name(status->phase)
+						  << " after "
+						  << std::chrono::duration_cast<std::chrono::milliseconds>(
+								 std::chrono::steady_clock::now() - started)
+								 .count()
+						  << "ms\n";
+				previousPhase = status->phase;
+			}
 			if (status->phase == JobPhase::sealed) {
 				sealed = true;
 				if (repetition == 0) {
@@ -422,13 +492,39 @@ void test_live_capture(const std::filesystem::path& store) {
 				 capabilities->run_id);
 
 #if FLOWUI_PUBLIC_VULKAN_INTEROP
-	const auto viewport_created = ::FlowUi::test::requireValue(application.viewPorts()).get().create(
-		"retained_agentic_viewport",
-		ViewPortCreateInfo{.clearColor = {0.1f, 0.4f, 0.7f, 1.0f}, .clearEveryFrame = false});
+	const auto viewport_created =
+		::FlowUi::test::requireValue(application.viewPorts())
+			.get()
+			.createNativeViewPort(
+				ResourceKey{.name = "retained_agentic_viewport"},
+				VulkanViewportCreateInfo{
+					.common = {.clearColor = {0.1f, 0.4f, 0.7f, 1.0f}, .clearEveryFrame = false}},
+				[](const ViewPortRenderContext&) noexcept -> Status { return {}; });
 	FLOWUI_CHECK(viewport_created && *viewport_created);
-	const auto frames_in_flight = ::FlowUi::test::requireValue(::FlowUi::test::requireValue(application.viewPorts()).get().getVulkanInterop()).get().framesInFlight;
+	const auto frames_in_flight =
+		::FlowUi::test::requireValue(
+			::FlowUi::test::requireValue(application.viewPorts()).get().getVulkanInterop())
+			.get()
+			.framesInFlight;
 	for (std::uint32_t warmup_frame = 0; warmup_frame <= frames_in_flight; ++warmup_frame)
 		frame(application);
+	auto& viewportManager = FlowUi::test::requireValue(application.viewPorts()).get();
+	const auto& viewportInterop =
+		FlowUi::test::requireValue(viewportManager.getVulkanInterop()).get();
+	FLOWUI_CHECK(vkDeviceWaitIdle(viewportInterop.device) == VK_SUCCESS);
+	auto* viewportRegistry =
+		::FlowUi::detail::renderer::ViewportManagerAccess::registry(viewportManager);
+	FLOWUI_CHECK(viewportRegistry);
+	auto& retainedViewport = viewportRegistry->records.at("retained_agentic_viewport");
+	FLOWUI_CHECK(retainedViewport.state.native && retainedViewport.state.nativeProducer);
+	FLOWUI_CHECK(!retainedViewport.active.images.empty());
+	for (const auto& retainedImage : retainedViewport.active.images)
+		FLOWUI_CHECK(retainedImage.initialized);
+	// A registered callback produces on every referenced frame, even without clearing.
+	// Detach this empty fixture callback after completed warmup; its initialized native
+	// slots now retain content and must report the earlier producer's exact stamp.
+	retainedViewport.state.nativeProducer->setReleaseReason(NativeViewportReleaseReason::Removed);
+	retainedViewport.state.nativeProducer.reset();
 	auto viewport_request = request;
 	viewport_request.scenario_id.clear();
 	viewport_request.idempotency_key = "prior-viewport-service-pass";
@@ -459,6 +555,11 @@ void test_live_capture(const std::filesystem::path& store) {
 	FLOWUI_CHECK(viewport_image && viewport_image->find("source")->string_or() == "viewport");
 	const auto* producer = viewport_image->find("producer_frame");
 	FLOWUI_CHECK(producer && producer->kind == Json::Kind::object);
+	std::cout << "Retained viewport producer frame=" << producer->find("window_frame")->uint64_or()
+			  << " consumer frame=" << viewport_image->find("window_frame")->uint64_or()
+			  << " producer submission=" << producer->find("submission_serial")->uint64_or()
+			  << " consumer submission="
+			  << viewport_image->find("submission")->find("serial")->uint64_or() << '\n';
 	FLOWUI_CHECK(producer->find("window_frame")->uint64_or() <
 				 viewport_image->find("window_frame")->uint64_or());
 	FLOWUI_CHECK(producer->find("submission_serial")->uint64_or() <
@@ -699,6 +800,9 @@ int main(int argument_count, char** arguments) {
 		std::cout << "SKIP: native-window Agentic Workflow test requires a GUI display\n";
 		return 77;
 	}
+#endif
+#if !defined(_WIN32)
+	ScopedRuntimeTemporaryDirectory runtimeTemporaryDirectory;
 #endif
 	FlowUi::test::Runner runner;
 	TestDirectory directory;

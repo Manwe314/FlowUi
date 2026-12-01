@@ -244,8 +244,9 @@ void verify_service(const std::filesystem::path& store) {
 	configuration.window.title = "FlowUi verification suite service contracts";
 	configuration.window.width = 160;
 	configuration.window.height = 120;
-	configuration.vk.enableValidation = false;
-	configuration.vk.enableDebugUtils = false;
+	configuration.renderer.enableValidation = false;
+	configuration.renderer.presentMode = PresentMode::Immediate;
+	configuration.renderer.enableDebugUtils = false;
 	configuration.errors.observer.mode = ErrorReportingMode::SinkOnly;
 	configuration.dev.enabled = true;
 	configuration.agentic_workflow.enabled = true;

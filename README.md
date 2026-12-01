@@ -3,7 +3,7 @@
 FlowUi is a C++23 Vulkan-first UI runtime built around:
 
 - [Clay](https://github.com/nicbarker/clay) for layout and command generation
-- A custom Vulkan renderer
+- Build-selected rendering with a default Vulkan provider
 - A typed element system for reusable UI components
 
 The core API lives under [include/FlowUi/Public](include/FlowUi/Public/), with IDs and handles grouped in [identificationTypes](include/FlowUi/Public/identificationTypes/). Private declarations and template support live under [include/FlowUi/Private](include/FlowUi/Private/). Core source files are grouped under [src/FlowUi/Public](src/FlowUi/Public/) and [src/FlowUi/Private](src/FlowUi/Private/); FSEL and developer systems retain their own roots. See the [repository layout](docs/internals/architecture.md) for the current navigation map. Include `<FlowUi.hpp>` for the application surface or `<FlowUi/Public/Flow.hpp>` for complete authoring support.
@@ -12,7 +12,7 @@ The core API lives under [include/FlowUi/Public](include/FlowUi/Public/), with I
 
 ### What is FlowUi?
 
-FlowUi is a runtime library for cross-platform desktop applications. At its core, FlowUi acts as a C++ wrapper around [Clay](https://github.com/nicbarker/clay), paired with a built-in custom [Vulkan](https://www.vulkan.org/) renderer.
+FlowUi is a runtime library for cross-platform desktop applications. At its core, FlowUi acts as a C++ wrapper around [Clay](https://github.com/nicbarker/clay), paired with a renderer selected for the whole library; [Vulkan](https://www.vulkan.org/) is the included default provider.
 
 FlowUi also offers more than that minimal layer. With multiple managers, a custom element system, and developer tooling built around those systems, FlowUi aims to make low-level desktop application development faster to start and easier to iterate on.
 
@@ -96,9 +96,11 @@ Start from a tagged release of FlowUi rather than an arbitrary commit:
 | `FLOWUI_INSTALL` | `ON` | Enable install rules and CMake package export files. |
 | `FLOWUI_BUILD_FONT_BAKER` | `ON` | Build and optionally install the offline `flowui_font_baker` tool. |
 | `FLOWUI_ENABLE_RUNTIME_FONT_BAKING` | `OFF` | Link the runtime TTF-to-MSDF atlas generation dependencies and define `FLOWUI_RUNTIME_FONT_BAKING=1`. |
-| `FLOWUI_PUBLIC_VULKAN_INTEROP` | `ON` | Expose viewport Vulkan interop APIs in public headers. |
+| `FLOWUI_VIEWPORT_INTEROP` | `ON` | Expose the selected native viewport extension; common viewports remain available when disabled. |
 | `FLOWUI_INCLUDE_ICON_MANAGER` | `ON` | Build IconManager support and link PlutoSVG. |
 | `FLOW_UI_DEV_MODE` | `OFF` | Compile the modern `devSystems` schema, capture, overrides, catalogue, monitoring, and dedicated developer interface. |
 | `FLOWUI_GLFW_PROVIDER` | `auto` | Select the GLFW provider: `auto`, `system`, or `vendored`. |
 
-`FLOWUI_GLFW_PROVIDER=auto` uses the vendored GLFW submodule when it is present, otherwise it falls back to a system `glfw3` package.
+`FLOWUI_PUBLIC_VULKAN_INTEROP` remains a CMake compatibility alias; `FLOWUI_VIEWPORT_INTEROP` takes precedence when both are supplied. The generated package configuration is fixed for consumers. See [Renderer providers and semantic graphics](RendererProviderArchitecture.md) for whole-library provider selection.
+
+When the selected platform uses GLFW, `FLOWUI_GLFW_PROVIDER=auto` uses the vendored submodule when present, otherwise the system `glfw3` package.

@@ -99,7 +99,8 @@ int main() {
 	config.dev.excludeInternalDevElementsFromCapture = false;
 	config.dev.monitoring.errors.level = DevErrorCaptureLevel::Causal;
 	config.dev.monitoring.errorReporting.retainedOccurrenceCapacity = 1024;
-	config.vk.enableValidation = true;
+	config.renderer.enableValidation = true;
+	config.renderer.presentMode = PresentMode::Immediate;
 	auto app = ::FlowUi::test::requireValue(makeApplication(config));
 	DevInterfaceState session;
 	session.activeTab = static_cast<uint64_t>(DevInterfaceTab::Diagnostics);

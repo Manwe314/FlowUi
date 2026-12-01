@@ -2,11 +2,17 @@
 # Runtime-only headers remain library inputs and are not part of the installed surface.
 
 set(FLOWUI_PUBLIC_HEADERS
+    FlowUi/Public/RendererDiagnostics.hpp
+    FlowUi/Public/interop/vulkan/ViewportFwd.hpp
+    FlowUi/Public/interop/NativeViewportFwd.hpp
+    FlowUi/Public/ViewportTypes.hpp
     FlowUi/Public/App.hpp
     FlowUi/Public/AppElementWindows.hpp
     FlowUi/Public/Color.hpp
     FlowUi/Public/Flow.hpp
     FlowUi/Public/FlowUiTheme.hpp
+    FlowUi/Public/GraphicsTypes.hpp
+    FlowUi/Public/RendererBuildInfo.hpp
     FlowUi/Public/Resources.hpp
     FlowUi/Public/TextureRef.hpp
     FlowUi/Public/defaults/FontDefaults.hpp
@@ -23,6 +29,7 @@ set(FLOWUI_PUBLIC_HEADERS
     FlowUi/Public/configurationStructs/ShortcutManagerConfig.hpp
     FlowUi/Public/configurationStructs/StorageConfig.hpp
     FlowUi/Public/configurationStructs/UiConfig.hpp
+    FlowUi/Public/configurationStructs/RendererConfig.hpp
     FlowUi/Public/configurationStructs/VulkanConfig.hpp
     FlowUi/Public/configurationStructs/WindowConfig.hpp
     FlowUi/Public/elementAuthoring/ElementBuilder.hpp
@@ -48,6 +55,7 @@ set(FLOWUI_PUBLIC_HEADERS
     FlowUi/Public/identificationTypes/MemoryCapacityTargets.hpp
     FlowUi/Public/identificationTypes/ResourceKey.hpp
     FlowUi/Public/identificationTypes/TextureHandle.hpp
+    FlowUi/Public/identificationTypes/ViewportId.hpp
     FlowUi/Public/identificationTypes/WindowId.hpp
     FlowUi/Public/input/Key.hpp
     FlowUi/Public/input/InputEvents.hpp
@@ -57,6 +65,7 @@ set(FLOWUI_PUBLIC_HEADERS
     FlowUi/Public/input/InputTranslatorPack.hpp
     FlowUi/Public/input/InputTranslation.hpp
     FlowUi/Public/interop/vulkan/FontAtlas.hpp
+    FlowUi/Public/interop/NativeViewportResources.hpp
     FlowUi/Public/interop/vulkan/Viewport.hpp
     FlowUi/Public/managerStructs/ActionTypes.hpp
     FlowUi/Public/managerStructs/DevSnapshotTypes.hpp
@@ -81,7 +90,72 @@ set(FLOWUI_PUBLIC_HEADERS
     FlowUi/Public/managers/ViewPortManager.hpp
 )
 
+if(NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
+    list(APPEND FLOWUI_PUBLIC_HEADERS FlowUi/Public/interop/vulkan/Configuration.hpp FlowUi/Public/interop/vulkan/ExternalImage.hpp)
+endif()
+
 set(FLOWUI_PRIVATE_SUPPORT_HEADERS
+    FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanRendererReadback.hpp
+    FlowUi/Private/renderer/RendererReadbackConcept.hpp
+    FlowUi/Private/renderer/RendererWorkReports.hpp
+    FlowUi/Private/renderer/RendererReadbackTypes.hpp
+    FlowUi/Private/renderer/RendererContractTypes.hpp
+    FlowUi/Private/renderer/RendererConfigurationValidation.hpp
+    FlowUi/Private/AppConstructionBridge.hpp
+    FlowUi/Private/renderer/RendererInitializationConfig.hpp
+    FlowUi/Private/renderer/providers/vulkan/VulkanOptions.hpp
+    FlowUi/Private/resourceService/FontCatalogController.hpp
+    FlowUi/Private/renderer/CommonViewportCompiler.hpp
+    FlowUi/Private/renderer/NativeResourceAccessFactory.hpp
+    FlowUi/Private/renderer/RenderPacket.hpp
+    FlowUi/Private/renderer/RendererCompletionProof.hpp
+    FlowUi/Private/renderer/RendererDiagnosticConcept.hpp
+    FlowUi/Private/renderer/RendererManifestConcept.hpp
+    FlowUi/Private/renderer/RendererConcept.hpp
+    FlowUi/Private/renderer/RendererNativeFwd.hpp
+    FlowUi/Private/renderer/RendererNativeGroupTypes.hpp
+    FlowUi/Private/renderer/RendererPlatformBridgeConcept.hpp
+    FlowUi/Private/renderer/RendererPlatformBridgeSelection.hpp
+    FlowUi/Private/renderer/RendererResourceAllocationConcept.hpp
+    FlowUi/Private/renderer/RendererResourceOpsSelection.hpp
+    FlowUi/Private/renderer/RendererRuntimeTypes.hpp
+    FlowUi/Private/renderer/RendererServiceRuntimeConcept.hpp
+    FlowUi/Private/renderer/RendererServiceSelection.hpp
+    FlowUi/Private/renderer/RendererServiceWorkConcept.hpp
+    FlowUi/Private/renderer/RendererStorageBridgeConcept.hpp
+    FlowUi/Private/renderer/RendererStorageTypes.hpp
+    FlowUi/Private/renderer/RendererTransferTypes.hpp
+    FlowUi/Private/renderer/RendererTypesSelection.hpp
+    FlowUi/Private/renderer/RendererViewportConcept.hpp
+    FlowUi/Private/renderer/RendererViewportSelection.hpp
+    FlowUi/Private/renderer/RendererViewportTypesSelection.hpp
+    FlowUi/Private/renderer/RetainedRenderPacket.hpp
+    FlowUi/Private/renderer/UiRenderCompiler.hpp
+    FlowUi/Private/renderer/ViewportManagerAccess.hpp
+    FlowUi/Private/renderer/ViewportRegistry.hpp
+    FlowUi/Private/renderer/providers/vulkan/VulkanRendererFwd.hpp
+    FlowUi/Private/renderer/providers/vulkan/VulkanRendererTypes.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanPlatformBridge/VulkanPlatformBridge.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanService/UiRenderTypes.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_Context.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_Frames.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_Swapchain.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_UiRenderer.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanAgenticFrameCapture.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanGpuMemoryProbe.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanGpuTiming.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanRendererService.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanUiFrameTypes.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/StorageFormatConversions.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/Vma.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/VulkanGraphicsTypes.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/VulkanRendererResourceCache.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/VulkanResourceOps.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/ViewportStorageController.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/VulkanNativeViewportApi.hpp
+    FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/VulkanViewportTypes.hpp
+
+
     FlowUi/Private/ApiBoundary.hpp
     FlowUi/Private/ColorParsing.hpp
     FlowUi/Private/ErrorReporting.hpp
@@ -102,7 +176,6 @@ set(FLOWUI_PRIVATE_SUPPORT_HEADERS
     FlowUi/Private/elementSystem/ElementTraits.hpp
     FlowUi/Private/elementSystem/FlowUiElementBridge.hpp
     FlowUi/Private/layoutService/ClayDevTreeBridge.hpp
-    FlowUi/Private/renderer/UiRenderTypes.hpp
     FlowUi/Private/resourceService/ThemeStorageController.hpp
     FlowUi/Private/storageSystem/AlignedRecord.hpp
     FlowUi/Private/storageSystem/FlowStorageSystem.hpp
@@ -114,7 +187,6 @@ set(FLOWUI_PRIVATE_SUPPORT_HEADERS
     FlowUi/Private/storageSystem/StorageCalculations.hpp
     FlowUi/Private/storageSystem/StorageBinding.hpp
     FlowUi/Private/storageSystem/StorageRecordAccess.hpp
-    FlowUi/Private/storageSystem/vulkan/StorageFormatConversions.hpp
     FlowUi/Private/storageSystem/PersistentRecord.hpp
     FlowUi/Private/storageSystem/StorageTypes.hpp
     FlowUi/Private/storageSystem/capacity/InitialMemoryCapacity.hpp
@@ -127,6 +199,7 @@ set(FLOWUI_PRIVATE_SUPPORT_HEADERS
     FlowUi/Private/textLayoutService/TextLayoutProviderSelection.hpp
     FlowUi/Private/textLayoutService/TextLayoutValidation.hpp
     FlowUi/Private/textLayoutService/providers/basic/BasicTextLayoutProvider.hpp
+    FlowUi/Private/resourceService/providerTypes/ColorTextureConversions.hpp
     FlowUi/Private/resourceService/providerTypes/Rgba8Image.hpp
     FlowUi/Private/resourceService/fontMSDFProvider/FontProviderTypes.hpp
     FlowUi/Private/resourceService/fontMSDFProvider/FontMSDFProvider.hpp
@@ -157,7 +230,6 @@ set(FLOWUI_PRIVATE_SUPPORT_HEADERS
     FlowUi/Private/platformProviderService/providers/glfw/GlfwWindow.hpp
     FlowUi/Private/platformProviderService/providers/glfw/GlfwWindowInput.hpp
     FlowUi/Private/platformProviderService/providers/glfw/GlfwEventBinding.hpp
-    FlowUi/Private/platformProviderService/providers/glfw/GlfwVulkanSurface.hpp
 )
 
 set(FLOWUI_RUNTIME_ONLY_HEADERS
@@ -177,18 +249,11 @@ set(FLOWUI_RUNTIME_ONLY_HEADERS
     FlowUi/Private/layoutService/FlowScopeStack.hpp
     FlowUi/Private/layoutService/PopupManagerState.hpp
     FlowUi/Private/layoutService/UiManagerState.hpp
-    FlowUi/Private/renderer/ViewportStorageController.hpp
-    FlowUi/Private/renderer/Vk_UiRenderer.hpp
-    FlowUi/Private/renderer/vulkan/Vk_Context.hpp
-    FlowUi/Private/renderer/vulkan/Vk_Frames.hpp
-    FlowUi/Private/renderer/vulkan/Vk_Swapchain.hpp
     FlowUi/Private/resourceService/ExecutableDirectory.hpp
-    FlowUi/Private/resourceService/FontCatalogController.hpp
     FlowUi/Private/resourceService/IconCacheController.hpp
     FlowUi/Private/resourceService/ResourceDiscovery.hpp
     FlowUi/Private/storageSystem/ManagerStateAccess.hpp
     FlowUi/Private/storageSystem/ResourceKeyNormalization.hpp
-    FlowUi/Private/storageSystem/vulkan/Vma.hpp
     FlowUi/Private/textLayoutService/TextAnalysis.hpp
     FlowUi/Private/textLayoutService/TextLineBreaker.hpp
     FlowUi/Private/textLayoutService/TextStorage.hpp

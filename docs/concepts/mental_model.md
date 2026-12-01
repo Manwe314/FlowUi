@@ -2,7 +2,7 @@
 
 ## Introduction
 
-FlowUi is a C++23 desktop UI runtime that combines [Clay](https://github.com/nicbarker/clay), a Vulkan renderer, a typed reusable element system, and a set of app-oriented managers for fonts, images, icons, input fields, shortcuts, popups, viewports, and developer tooling. Clay is the layout foundation: a performant, low-level, immediate-mode UI layout library. These docs will explain how FlowUi uses Clay, but they are not a full Clay tutorial; Clay's own documentation and videos from its creator are the right place to learn Clay itself. What matters most for FlowUi is that Clay makes layout explicit and frame-local: the UI is described again each frame, which is often easier to reason about than a long-lived retained widget tree, while still giving FlowUi a fast low-level layout engine to build on instead of inventing one.
+FlowUi is a C++23 desktop UI runtime that combines [Clay](https://github.com/nicbarker/clay), a build-selected renderer (Vulkan by default), a typed reusable element system, and a set of app-oriented managers for fonts, images, icons, input fields, shortcuts, popups, viewports, and developer tooling. Clay is the layout foundation: a performant, low-level, immediate-mode UI layout library. These docs will explain how FlowUi uses Clay, but they are not a full Clay tutorial; Clay's own documentation and videos from its creator are the right place to learn Clay itself. What matters most for FlowUi is that Clay makes layout explicit and frame-local: the UI is described again each frame, which is often easier to reason about than a long-lived retained widget tree, while still giving FlowUi a fast low-level layout engine to build on instead of inventing one.
 
 ## TL;DR
 
@@ -17,6 +17,8 @@ A FlowUi application starts with one `FlowUi::App`. That object owns the native 
 The frame loop is the smallest useful unit of FlowUi work:
 
 ```cpp
+#include <array>
+
 FlowUi::AppConfig config{};
 config.window.title = "Studio";
 config.dev.enabled = true;
@@ -33,9 +35,14 @@ FlowUi::FontFamilyId bodyFamily = FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app.
 (void)FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app.viewPorts()).get().create("preview", {.clearColor = {0.02f, 0.02f, 0.03f, 1.0f}}));
 
 if (FlowUi::ViewPort* preview = FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app.viewPorts()).get().getViewPort("preview"))) {
-    FlowUi::ValueOrThrow(preview->setRenderCallback([](const FlowUi::ViewPortRenderContext& context) {
-        recordPreviewCommands(context);
-    }));
+    FlowUi::ValueOrThrow(preview->setPrepareCallback(
+        [](FlowUi::CommonViewportContext& context) noexcept -> FlowUi::Status {
+            const std::array<FlowUi::ViewportCommand, 1> commands{
+                FlowUi::ViewportRectangle{
+                    .bounds = {20, 20, 160, 80},
+                    .colorRgba8 = 0xff806040u}};
+            return context.draw(commands);
+        }));
 }
 
 const auto saveShortcut = FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app.ui()).get().shortcuts().registerShortcut(
@@ -139,7 +146,7 @@ FlowUi provides those pieces as app-owned managers so users can start writing ap
 
 `PopupManager` solves reusable floating behavior without imposing one widget vocabulary. Custom elements request parent, element, pointer, position, or viewport placement; the manager handles first-frame measurement, overflow correction, popup layers, and outside-press or Escape dismissal. The element remains responsible for its surface, children, and application-owned open state.
 
-`ViewPortManager` solves custom rendering inside UI. It owns named offscreen render targets, exposes them as `TextureRef` values, sizes them from the UI rectangles that display them, and invokes render callbacks with Vulkan context data and managed command buffers. This gives apps a path for 3D previews, graphs, editors, or custom Vulkan content while still composing the result through Clay layout.
+`ViewPortManager` solves custom rendering inside UI. Its shared registry owns named producers, demand/dependency planning, common preparation commands and generation-checked `TextureRef` outputs. Common callbacks work with every selected renderer; the explicit native extension adds provider-specific recording scopes for applications that need them. This supports previews, graphs and editor canvases composed through Clay layout, including explicit production while windows cannot present.
 
 The managers are separated because each subsystem has different lifetime and frame rules. Fonts are long-lived atlas data. Images are app assets. Icons are lazily rasterized variants. Input fields are persistent text state. Shortcuts are dispatch tables. Popups retain short placement and dismissal sessions across frames. Viewports are offscreen frame resources. Keeping those concerns separate makes the runtime easier to understand and gives advanced users clear places to integrate custom behavior.
 

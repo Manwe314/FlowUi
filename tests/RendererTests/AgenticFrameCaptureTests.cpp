@@ -1,7 +1,8 @@
+#include "FlowUi/Private/renderer/RendererCompletionProof.hpp"
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanAgenticFrameCapture.hpp"
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/Vma.hpp"
 #include "HeadlessVulkanFixture.hpp"
 #include "TestHarness.hpp"
-#include "devSystems/devAgenticWorkflow/frameCapture/AgenticFrameCapture.hpp"
-#include "FlowUi/Private/storageSystem/vulkan/Vma.hpp"
 
 #include <algorithm>
 #include <array>
@@ -13,7 +14,7 @@
 #include <vector>
 
 namespace {
-
+namespace storage = FlowUi::detail::storage;
 namespace capture = FlowUi::devSystems::agentic::frame_capture;
 using FlowUi::devSystems::agentic::AgenticCompletedImage;
 
@@ -56,9 +57,11 @@ struct RenderTarget {
 	}
 };
 
-void render(VulkanContext& context, VkFormat format, VkExtent2D extent, uint64_t window,
-			uint32_t slot, uint64_t window_frame, uint64_t submission_serial,
-			CompletedImages& completed, const std::array<float, 4>& color, bool submit = true) {
+void render(VulkanContext& context, storage::FlowStorageSystem& resources, VkFormat format,
+			VkExtent2D extent, uint64_t window, uint32_t slot, uint64_t window_frame,
+			uint64_t submission_serial, CompletedImages& completed,
+			const std::array<float, 4>& color, bool submit = true,
+			bool acknowledgeSubmission = true) {
 	capture::AgenticFrameCaptureRequest request;
 	request.stamp.run_id = "run_exact_identity";
 	request.stamp.capture_id = "capture_exact_identity";
@@ -71,6 +74,8 @@ void render(VulkanContext& context, VkFormat format, VkExtent2D extent, uint64_t
 	request.completed_image = &accept_image;
 	request.owner = &completed;
 	FLOWUI_CHECK(capture::begin_frame(context, window, slot, request));
+	const auto frame =
+		resources.beginFrame(uint32_t(window), {.frameSlot = slot, .frameNumber = window_frame});
 	RenderTarget target{context};
 	VkImageCreateInfo image_info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
 	image_info.imageType = VK_IMAGE_TYPE_2D;
@@ -131,6 +136,18 @@ void render(VulkanContext& context, VkFormat format, VkExtent2D extent, uint64_t
 	VkCommandBuffer command_buffer{};
 	FLOWUI_CHECK(vkAllocateCommandBuffers(context.device, &allocate, &command_buffer) ==
 				 VK_SUCCESS);
+	VkFenceCreateInfo fence_info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+	FLOWUI_CHECK(vkCreateFence(context.device, &fence_info, nullptr, &target.fence) == VK_SUCCESS);
+	FLOWUI_CHECK(capture::prepareSource(context, resources, frame, extent, format, "viewport",
+										"quoted\"key\nline"));
+	const auto lease = resources.sealFrame(frame);
+	// Preparation cannot allocate/register against the immutable accounting capability.
+	const auto sealedPreparation = capture::prepareSource(context, resources, frame, extent, format,
+														  "viewport", "another source");
+	FLOWUI_CHECK(!sealedPreparation &&
+				 sealedPreparation.error().code == FlowUi::ErrorCode::StorageMutationSealed);
+	auto reservation = FlowUi::test::requireValue(resources.reserveSubmission(lease));
+	const auto receipt = reservation.submission();
 	VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
 	FLOWUI_CHECK(vkBeginCommandBuffer(command_buffer, &begin) == VK_SUCCESS);
 	VkClearValue clear{};
@@ -150,22 +167,54 @@ void render(VulkanContext& context, VkFormat format, VkExtent2D extent, uint64_t
 		.available = true,
 		.current_submission = true,
 	};
+	const auto preparedMetadata = capture::metadataMemoryFacts(context);
+	const auto preparedBytes = capture::pending_bytes(context);
+	VmaTotalStatistics preparedAllocations{};
+	vmaCalculateStatistics(context.allocator, &preparedAllocations);
 	FLOWUI_CHECK(capture::record(context, command_buffer, target.image, extent, format,
 								 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, window, slot, "viewport",
 								 "quoted\"key\nline", VK_COLOR_SPACE_MAX_ENUM_KHR, producer));
+	// Native command validation may allocate its own bookkeeping. The provider must
+	// preserve its exact prepared CPU capacity and VMA allocation set after sealing.
+	VmaTotalStatistics recordedAllocations{};
+	vmaCalculateStatistics(context.allocator, &recordedAllocations);
+	const auto recordedMetadata = capture::metadataMemoryFacts(context);
+	FLOWUI_CHECK(recordedMetadata.liveBytes == preparedMetadata.liveBytes);
+	FLOWUI_CHECK(recordedMetadata.capacityBytes == preparedMetadata.capacityBytes);
+	FLOWUI_CHECK(capture::pending_bytes(context) == preparedBytes);
+	FLOWUI_CHECK(recordedAllocations.total.statistics.allocationCount ==
+				 preparedAllocations.total.statistics.allocationCount);
+	FLOWUI_CHECK(recordedAllocations.total.statistics.allocationBytes ==
+				 preparedAllocations.total.statistics.allocationBytes);
 	FLOWUI_CHECK(vkEndCommandBuffer(command_buffer) == VK_SUCCESS);
 	if (submit) {
-		VkFenceCreateInfo fence_info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-		FLOWUI_CHECK(vkCreateFence(context.device, &fence_info, nullptr, &target.fence) ==
-					 VK_SUCCESS);
 		VkSubmitInfo submission{VK_STRUCTURE_TYPE_SUBMIT_INFO};
 		submission.commandBufferCount = 1u;
 		submission.pCommandBuffers = &command_buffer;
+		capture::quarantine_frame(context, window, slot);
 		FLOWUI_CHECK(vkQueueSubmit(context.graphicsQ, 1u, &submission, target.fence) == VK_SUCCESS);
-		capture::mark_submitted(context, window, slot, submission_serial, 3u, 9u);
+		FLOWUI_CHECK(resources.commitSubmission(std::move(reservation), receipt));
+		if (acknowledgeSubmission) {
+			capture::mark_submitted(context, window, slot, submission_serial, 3u, 9u);
+		} else {
+			// Simulate a missing acceptance receipt after native work escaped. The ordinary
+			// frame exit path must retain the native destination and reject slot reuse.
+			const auto pendingBytes = capture::pending_bytes(context);
+			capture::cancel_frame(context, window, slot);
+			capture::cancel_frame(context, window, slot);
+			FLOWUI_CHECK(capture::pending_bytes(context) == pendingBytes);
+			const auto reused = capture::begin_frame(context, window, slot, request);
+			FLOWUI_CHECK(!reused && reused.error().code == FlowUi::ErrorCode::AgenticBusy);
+		}
 		FLOWUI_CHECK(vkWaitForFences(context.device, 1u, &target.fence, VK_TRUE, UINT64_MAX) ==
 					 VK_SUCCESS);
+		resources.noteCompleted(
+			FlowUi::detail::renderer::CompletionProofAuthority::observe(receipt));
+	} else {
+		FLOWUI_CHECK(resources.abortSubmission(std::move(reservation)));
+		resources.cancelFrame(frame);
 	}
+	resources.collect();
 	// The image can be destroyed now: capture owns a separate, completed readback buffer.
 }
 
@@ -190,30 +239,30 @@ void verify_image(const AgenticCompletedImage& image, uint32_t width, uint32_t h
 		FLOWUI_CHECK(image.rgb[offset] == expected[offset % 3u]);
 }
 
-void test_capture(VulkanContext& context) {
+void test_capture(VulkanContext& context, storage::FlowStorageSystem& resources) {
 	FLOWUI_CHECK(!capture::requested(context));
 	FLOWUI_CHECK(capture::configure_resources(context, true));
 	FLOWUI_CHECK(capture::requested(context));
 	CompletedImages completed;
 	completed.images.reserve(8u);
-	render(context, VK_FORMAT_R8G8B8A8_UNORM, {4u, 3u}, 11u, 0u, 18u, 40u, completed,
+	render(context, resources, VK_FORMAT_R8G8B8A8_UNORM, {4u, 3u}, 11u, 0u, 18u, 40u, completed,
 		   {1.0f, 0.0f, 0.0f, 1.0f});
 	FLOWUI_CHECK(completed.images.empty());
 	FLOWUI_CHECK(capture::pending_bytes(context) == 4u * 3u * 4u);
-	render(context, VK_FORMAT_B8G8R8A8_UNORM, {2u, 5u}, 11u, 1u, 20u, 42u, completed,
+	render(context, resources, VK_FORMAT_B8G8R8A8_UNORM, {2u, 5u}, 11u, 1u, 20u, 42u, completed,
 		   {0.0f, 1.0f, 0.0f, 1.0f});
 	capture::complete_slot(context, 11u, 0u);
 	FLOWUI_CHECK(completed.images.size() == 1u);
 	verify_image(completed.images[0], 4u, 3u, {255u, 0u, 0u}, 18u, 40u);
 	// A canceled frame and submission gap must never be inferred from the reusable slot.
-	render(context, VK_FORMAT_R8G8B8A8_UNORM, {1u, 1u}, 11u, 0u, 21u, 43u, completed,
+	render(context, resources, VK_FORMAT_R8G8B8A8_UNORM, {1u, 1u}, 11u, 0u, 21u, 43u, completed,
 		   {1.0f, 0.0f, 0.0f, 1.0f}, false);
 	capture::cancel_frame(context, 11u, 0u);
 	capture::complete_slot(context, 11u, 0u);
 	FLOWUI_CHECK(completed.images.size() == 1u);
-	render(context, VK_FORMAT_R16G16B16A16_SFLOAT, {7u, 2u}, 11u, 0u, 25u, 48u, completed,
-		   {0.0f, 0.5f, 2.0f, 1.0f});
-	render(context, VK_FORMAT_R8G8B8A8_UNORM, {3u, 1u}, 22u, 0u, 1u, 49u, completed,
+	render(context, resources, VK_FORMAT_R16G16B16A16_SFLOAT, {7u, 2u}, 11u, 0u, 25u, 48u,
+		   completed, {0.0f, 0.5f, 2.0f, 1.0f});
+	render(context, resources, VK_FORMAT_R8G8B8A8_UNORM, {3u, 1u}, 22u, 0u, 1u, 49u, completed,
 		   {0.0f, 0.0f, 1.0f, 1.0f});
 	capture::release_window(context, 11u);
 	FLOWUI_CHECK(completed.images.size() == 3u);
@@ -229,11 +278,59 @@ void test_capture(VulkanContext& context) {
 	capture::release_device(context);
 	FLOWUI_CHECK(!capture::requested(context));
 	FLOWUI_CHECK(capture::configure_resources(context, true));
-	render(context, VK_FORMAT_R8G8B8A8_UNORM, {1u, 1u}, 22u, 0u, 9u, 50u, completed,
+	render(context, resources, VK_FORMAT_R8G8B8A8_UNORM, {1u, 1u}, 22u, 0u, 9u, 50u, completed,
 		   {0.0f, 0.0f, 1.0f, 1.0f});
 	FLOWUI_CHECK(capture::pending_bytes(context) != 0u);
 	capture::discard_device(context);
 	FLOWUI_CHECK(completed.images.size() == 4u);
+	FLOWUI_CHECK(!capture::requested(context) && capture::pending_bytes(context) == 0u);
+}
+
+void testQuarantinedCapture(VulkanContext& context, storage::FlowStorageSystem& resources) {
+	FLOWUI_CHECK(capture::configure_resources(context, true));
+	CompletedImages completed;
+	completed.images.reserve(1);
+	capture::AgenticFrameCaptureRequest emptyRequest;
+	emptyRequest.stamp.run_id = "run_empty_quarantine";
+	emptyRequest.stamp.capture_id = "capture_empty_quarantine";
+	emptyRequest.stamp.window_id = 32;
+	emptyRequest.stamp.frame_slot = 1;
+	emptyRequest.completed_image = &accept_image;
+	emptyRequest.owner = &completed;
+	FLOWUI_CHECK(capture::begin_frame(context, 32, 1, emptyRequest));
+	capture::quarantine_frame(context, 32, 1);
+	capture::cancel_frame(context, 32, 1);
+	const auto blockedEmptySlot = capture::begin_frame(context, 32, 1, emptyRequest);
+	FLOWUI_CHECK(!blockedEmptySlot &&
+				 blockedEmptySlot.error().code == FlowUi::ErrorCode::AgenticBusy);
+	capture::complete_slot(context, 32, 1);
+	FLOWUI_CHECK(capture::begin_frame(context, 32, 1, emptyRequest));
+	capture::cancel_frame(context, 32, 1);
+	render(context, resources, VK_FORMAT_R8G8B8A8_UNORM, {4u, 2u}, 31u, 0u, 1u, 70u, completed,
+		   {1.0f, 0.0f, 0.0f, 1.0f}, true, false);
+	FLOWUI_CHECK(capture::pending_bytes(context) == 4u * 2u * 4u);
+	FLOWUI_CHECK(completed.images.empty());
+	// render has proven native fence completion, but no accepted receipt exists.
+	capture::complete_slot(context, 31u, 0u);
+	FLOWUI_CHECK(capture::pending_bytes(context) == 0u);
+	FLOWUI_CHECK(completed.images.empty());
+	render(context, resources, VK_FORMAT_R8G8B8A8_UNORM, {2u, 1u}, 31u, 0u, 2u, 71u, completed,
+		   {0.0f, 1.0f, 0.0f, 1.0f});
+	capture::cancel_frame(context, 31u, 0u);
+	FLOWUI_CHECK(capture::pending_bytes(context) == 2u * 1u * 4u);
+	capture::complete_slot(context, 31u, 0u);
+	FLOWUI_CHECK(completed.images.size() == 1u);
+	verify_image(completed.images[0], 2u, 1u, {0u, 255u, 0u}, 2u, 71u);
+	FLOWUI_CHECK(capture::pending_bytes(context) == 0u);
+
+	render(context, resources, VK_FORMAT_R8G8B8A8_UNORM, {1u, 1u}, 31u, 0u, 3u, 72u, completed,
+		   {0.0f, 0.0f, 1.0f, 1.0f}, true, false);
+	capture::release_window(context, 31u);
+	FLOWUI_CHECK(completed.images.size() == 1u && capture::pending_bytes(context) == 0u);
+	render(context, resources, VK_FORMAT_R8G8B8A8_UNORM, {1u, 1u}, 31u, 0u, 4u, 73u, completed,
+		   {0.0f, 0.0f, 1.0f, 1.0f}, true, false);
+	capture::release_device(context);
+	FLOWUI_CHECK(completed.images.size() == 1u);
 	FLOWUI_CHECK(!capture::requested(context) && capture::pending_bytes(context) == 0u);
 }
 
@@ -242,13 +339,30 @@ void test_capture(VulkanContext& context) {
 int main() {
 	try {
 		FlowUi::test::HeadlessVulkanFixture vulkan;
+		storage::FlowStorageSystem resources(vulkan.resourceOps());
+		resources.initialize({.initialPersistentCpuBytes = 4096});
+		for (const uint32_t window : {11u, 22u, 31u, 32u})
+			resources.registerWindow(window, {.framesInFlight = 2,
+											  .initialTextureBindings = 1,
+											  .maxTextureBindings = 8,
+											  .transientBytesPerFrame = 4096,
+											  .transientBytesPerWorker = 128});
 		FlowUi::test::Runner runner;
 		runner.run("agent-neutral capture, frame ownership, resize, cancellation and cleanup",
-				   [&] { test_capture(vulkan.context()); });
+				   [&] { test_capture(vulkan.context(), resources); });
+		runner.run("uncertain submission retains capture until drain without accepted provenance",
+				   [&] { testQuarantinedCapture(vulkan.context(), resources); });
 		capture::release_device(vulkan.context());
+		resources.collect();
+		resources.shutdown();
 		return runner.finish();
 	} catch (const FlowUi::test::VulkanUnavailable& error) {
+#if defined(FLOWUI_TEST_REQUIRE_VULKAN_DEVICE) && FLOWUI_TEST_REQUIRE_VULKAN_DEVICE
+		std::cerr << "Required Vulkan device unavailable: " << error.what() << '\n';
+		return 1;
+#else
 		std::cout << "SKIP: " << error.what() << '\n';
 		return 77;
+#endif
 	}
 }

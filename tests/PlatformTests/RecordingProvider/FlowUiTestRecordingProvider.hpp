@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FlowUi/Private/platformProviderService/providers/glfw/GlfwPlatformProviderService.hpp"
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanPlatformBridge/VulkanPlatformBridge.hpp"
 
 #include <cstdint>
 
@@ -32,6 +33,7 @@ public:
 	using PlatformWindowInput = DefaultProvider::PlatformWindowInput;
 	using EventBinding = DefaultProvider::EventBinding;
 	using WindowState = DefaultProvider::WindowState;
+	using PresentationTarget = DefaultProvider::PresentationTarget;
 	static constexpr auto contractRevision = DefaultProvider::contractRevision;
 	inline static PlatformCallCounts calls{};
 	inline static bool failAfterNativeInitialization = false;
@@ -67,14 +69,29 @@ public:
 		++calls.inputRefreshes;
 		return service_.refreshInput(state);
 	}
-	[[nodiscard]] Result<VkSurfaceKHR> createSurface(WindowState& state, VkInstance instance) {
+	[[nodiscard]] Result<GLFWwindow*>
+	nativePresentationWindow(const PresentationTarget& target) const noexcept {
 		++calls.surfaceCreations;
 		if (failSurfaceCreation) {
 			failSurfaceCreation = false;
 			return unexpectedError(makeError(ErrorCode::PlatformSurfaceCreationFailed,
 											 ErrorSite::WindowSurfaceCreate));
 		}
-		return service_.createSurface(state, instance);
+		return service_.nativePresentationWindow(target);
+	}
+	[[nodiscard]] PresentationTarget presentationTarget(const WindowState& state) const noexcept {
+		return service_.presentationTarget(state);
+	}
+	[[nodiscard]] detail::platform::HostTargetSnapshot
+	hostTargetSnapshot(const WindowState& state) const noexcept {
+		return service_.hostTargetSnapshot(state);
+	}
+	[[nodiscard]] Status
+	validatePresentationTarget(const PresentationTarget& target) const noexcept {
+		return service_.validatePresentationTarget(target);
+	}
+	[[nodiscard]] Status validatePresentationRuntime() const noexcept {
+		return service_.validatePresentationRuntime();
 	}
 	[[nodiscard]] Status setClipboardText(WindowState& state, std::string_view text) {
 		++calls.clipboardWrites;
@@ -109,9 +126,6 @@ public:
 	[[nodiscard]] Status validateWindowOwner(const WindowState& state) const noexcept {
 		return service_.validateWindowOwner(state);
 	}
-	[[nodiscard]] Result<std::vector<const char*>> requiredInstanceExtensions() const {
-		return service_.requiredInstanceExtensions();
-	}
 	void setShouldClose(WindowState& state, bool closed) noexcept {
 		service_.setShouldClose(state, closed);
 	}
@@ -131,10 +145,10 @@ public:
 	windowOperationCapabilities(const WindowState& state) const noexcept {
 		return service_.windowOperationCapabilities(state);
 	}
-	[[nodiscard]] VkExtent2D windowExtent(const WindowState& state) const noexcept {
+	[[nodiscard]] LogicalExtent2D windowExtent(const WindowState& state) const noexcept {
 		return service_.windowExtent(state);
 	}
-	[[nodiscard]] VkExtent2D framebufferExtent(const WindowState& state) const noexcept {
+	[[nodiscard]] PixelExtent framebufferExtent(const WindowState& state) const noexcept {
 		return service_.framebufferExtent(state);
 	}
 	[[nodiscard]] void* nativeHandle(const WindowState& state) const noexcept {
@@ -179,3 +193,16 @@ private:
 };
 
 } // namespace FlowUi::test
+
+namespace FlowUi::detail::renderer {
+/** Explicit maintained adapter for the instrumented GLFW coordinator. */
+template <>
+struct PresentationBridgeFor<VulkanRendererManifest, FlowUi::test::RecordingPlatformProvider> {
+	using Type =
+		VulkanPlatformBridge<VulkanRendererManifest, FlowUi::test::RecordingPlatformProvider>;
+};
+static_assert(RendererPlatformBridgeConcept<
+			  PresentationBridgeFor<VulkanRendererManifest,
+									FlowUi::test::RecordingPlatformProvider>::Type,
+			  VulkanRendererManifest, FlowUi::test::RecordingPlatformProvider>);
+} // namespace FlowUi::detail::renderer

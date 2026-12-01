@@ -20,7 +20,7 @@
     "alpha",
     "origin",
     "frame_slot",
-    "source_vk_format",
+    "source_pixel_format",
     "source_color_space",
     "viewport_key",
     "source_ppm_artifact_id",
@@ -163,10 +163,10 @@
       "minimum": 0,
       "maximum": 4294967295
     },
-    "source_vk_format": {
+    "source_pixel_format": {
       "type": "integer",
       "minimum": 0,
-      "maximum": 4294967295
+      "maximum": 7
     },
     "source_color_space": {
       "type": "string",

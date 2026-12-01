@@ -33,8 +33,10 @@ target_sources(flowui PRIVATE
     ${PROJECT_SOURCE_DIR}/src/devSystems/devAgenticWorkflow/AgenticAdapters.cpp
     ${PROJECT_SOURCE_DIR}/src/devSystems/devAgenticWorkflow/AgenticInteractionRuntime.cpp
     ${PROJECT_SOURCE_DIR}/src/devSystems/devAgenticWorkflow/AgenticInteractionTargets.cpp
-    ${PROJECT_SOURCE_DIR}/src/devSystems/devAgenticWorkflow/AgenticAction.cpp
-    ${PROJECT_SOURCE_DIR}/src/devSystems/devAgenticWorkflow/frameCapture/AgenticFrameCapture.cpp)
+    ${PROJECT_SOURCE_DIR}/src/devSystems/devAgenticWorkflow/AgenticAction.cpp)
+if(NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
+    target_sources(flowui PRIVATE ${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanAgenticFrameCapture.cpp)
+endif()
 target_link_libraries(flowui PRIVATE flowui_agentic_format)
 execute_process(COMMAND git rev-parse HEAD WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
     OUTPUT_VARIABLE FLOWUI_AGENTIC_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)

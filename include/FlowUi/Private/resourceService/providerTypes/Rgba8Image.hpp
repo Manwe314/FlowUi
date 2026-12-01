@@ -7,7 +7,8 @@
 
 namespace FlowUi::detail {
 
-/** Owned top-down, tightly packed RGBA8 rows. Icons use straight alpha;
+/** Owned top-down, tightly packed RGBA8 rows. Icon provider output uses straight sRGB alpha
+ * and managers normalize color uploads before sampling;
  * font atlases contain linear distance samples and preserve the MTSDF alpha channel. */
 struct Rgba8Image {
 	std::vector<std::byte> pixels{};

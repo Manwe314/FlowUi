@@ -17,8 +17,8 @@ int main(int argument_count, char** arguments) {
 	configuration.window.title = "Installed FlowUi agentic consumer";
 	configuration.window.width = 160;
 	configuration.window.height = 120;
-	configuration.vk.enableValidation = false;
-	configuration.vk.enableDebugUtils = false;
+	configuration.renderer.enableValidation = false;
+	configuration.renderer.enableDebugUtils = false;
 	configuration.resources.roots.emplace_back(FLOWUI_CONSUMER_RESOURCES);
 	configuration.resources.use_build_directory = false;
 	configuration.agentic_workflow.enabled = true;

@@ -1,0 +1,29 @@
+{
+  "sourceEdits": false,
+  "referenceCommit": "43cf97ca8073a611e3c4b14f7c9b7728a4b34620",
+  "cmakeFocusedBuild": {
+    "exitCode": 1,
+    "limitation": "Repository filesystem reported no space during static archive update; existing compiled objects were archived and linked in /tmp using generated target libraries and link flags.",
+    "archiveRestoredFromSuccessfulTemporaryLink": true
+  },
+  "resourceAllocationCTest": {
+    "exitCode": 0,
+    "passed": 1
+  },
+  "optimizedResourceInsertionProbe": {
+    "exitCode": 0,
+    "compiler": "g++-12 -O3 -DNDEBUG -std=c++23",
+    "scope": "Actual CheckedPacketBuilder::appendResource; repeated identical valid handles; preallocated backing; median of nine repetitions; isolated insertion, not a full frame or paired baseline comparison."
+  },
+  "recordingWithMainTestsConfiguration": {
+    "exitCode": 1,
+    "reason": "Unconditional Vulkan::Vulkan targets in tests/CMakeLists.txt"
+  },
+  "focusedCurrentObjectCTest": {
+    "exitCode": 0,
+    "tests": 4,
+    "failures": 0,
+    "skipped": 0,
+    "evidence": "focused-tests-final.xml"
+  }
+}

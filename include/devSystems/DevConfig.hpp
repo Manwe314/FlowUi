@@ -119,15 +119,15 @@ struct DevMemoryConfig {
 	uint32_t producerEventCapacity = 8192u;
 	/**
 	 * @brief GPU samples between detailed allocator queries; zero disables periodic detail.
-	 * detailedVmaStatistics still requests detail on every sample.
+	 * detailedGpuStatistics still requests detail on every sample.
 	 */
 	uint32_t detailedGpuStatsEverySamples = 0u;
 	/** @brief Whether to sample GPU memory when supported. */
 	bool gpuMemory = true;
 	/** @brief Whether to sample process memory when supported. */
 	bool processMemory = true;
-	/** @brief Collect detailed Vulkan allocator statistics on every GPU sample. */
-	bool detailedVmaStatistics = false;
+	/** @brief Collect detailed selected allocator statistics on every GPU sample. */
+	bool detailedGpuStatistics = false;
 };
 
 /**

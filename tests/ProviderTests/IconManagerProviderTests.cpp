@@ -1,3 +1,4 @@
+#include "FlowUi/Private/renderer/RendererCompletionProof.hpp"
 #include "FlowUi/Private/resourceService/IconManagerAccess.hpp"
 #include "HeadlessVulkanFixture.hpp"
 #include "IconGpuSampler.hpp"
@@ -21,7 +22,8 @@ struct ManagerFixture {
 	FlowUi::IconManager manager;
 
 	explicit ManagerFixture(FlowUi::test::HeadlessVulkanFixture& context)
-		: storageSystem(context.context()) {
+		: storageSystem(context.resourceOps()) {
+		context.configureStorage(storageSystem);
 		storage::StorageConfig config{};
 		config.initialPersistentCpuBytes = 4096;
 		config.cpuSoftBudgetBytes = 32u << 20u;
@@ -71,12 +73,14 @@ void testRegistrationCacheAndRemoval(FlowUi::test::HeadlessVulkanFixture& contex
 	const auto source = controller.documentsByKey.at("translucent").source;
 	FLOWUI_CHECK(fixture.storageSystem.readBlob(source).size() == landscapeSource.size());
 	const auto first = Access::variant(fixture.manager, "translucent", 24, 24);
+	fixture.storageSystem.flushUploads();
 	FLOWUI_CHECK(first.sourceWidth == 24 && first.sourceHeight == 12);
 	FLOWUI_CHECK(first.contentRect.w == 24 && first.contentRect.h == 12);
 	FLOWUI_CHECK(first.paddedRect.w == 26 && first.paddedRect.h == 14);
 	FLOWUI_CHECK(first.uv0x > 0 && first.uv0y > 0);
 	FLOWUI_CHECK(Access::variant(fixture.manager, "translucent", 20, 20).texture == first.texture);
 	const auto exact = Access::variant(fixture.manager, "translucent", 20, 20, true);
+	fixture.storageSystem.flushUploads();
 	FLOWUI_CHECK(exact.texture != first.texture);
 	FLOWUI_CHECK(controller.variantsByKeyAndSize.size() == 2);
 	FLOWUI_CHECK(FlowUi::test::requireValue(fixture.manager.remove("translucent")));
@@ -114,15 +118,14 @@ void testUploadedPixelsAndBlending(FlowUi::test::HeadlessVulkanFixture& context)
 		FlowUi::test::requireValue(fixture.manager.registerSvg("pixels", landscapeSource)));
 	const auto cpu = Access::raster(fixture.manager, "pixels", 24, 24);
 	const auto variant = Access::variant(fixture.manager, "pixels", 24, 24);
+	fixture.storageSystem.flushUploads();
 	const auto& controller = Access::controller(fixture.manager);
 	const auto nativeView =
 		fixture.storageSystem.nativeImageView(controller.atlasPages[variant.pageIndex].view);
 	const auto nativeSampler = fixture.storageSystem.nativeSampler(controller.atlasSampler);
 	FlowUi::test::IconGpuSampler readback{context.context()};
-	const auto imageView =
-		reinterpret_cast<VkImageView>(static_cast<uintptr_t>(nativeView.nativeImageView));
-	const auto sampler =
-		reinterpret_cast<VkSampler>(static_cast<uintptr_t>(nativeSampler.nativeSampler));
+	const auto imageView = nativeView.nativeImageView;
+	const auto sampler = nativeSampler.nativeSampler;
 	const auto actual =
 		readback.sample(imageView, sampler, variant.contentRect.x + variant.sourceWidth / 2,
 						variant.contentRect.y + variant.sourceHeight / 2);
@@ -140,7 +143,7 @@ void testUploadedPixelsAndBlending(FlowUi::test::HeadlessVulkanFixture& context)
 
 		// Device sRGB decoding may use a finite-precision approximation.
 		constexpr float sampleTolerance = 1.0f / 255.0f;
-		FLOWUI_CHECK(std::abs(actual[channelIndex] - linear) < sampleTolerance);
+		FLOWUI_CHECK(std::abs(actual[channelIndex] - linear * alpha) < sampleTolerance);
 		FLOWUI_CHECK(std::abs(actual[channelIndex + 4] - (linear * alpha + 1.0f - alpha)) <
 					 sampleTolerance);
 	}
@@ -148,12 +151,18 @@ void testUploadedPixelsAndBlending(FlowUi::test::HeadlessVulkanFixture& context)
 		readback.sample(imageView, sampler, variant.paddedRect.x, variant.paddedRect.y);
 	FLOWUI_CHECK(padding[0] == 0 && padding[1] == 0 && padding[2] == 0 && padding[3] == 0);
 	FLOWUI_CHECK(padding[4] == 1 && padding[5] == 1 && padding[6] == 1 && padding[7] == 1);
+	const auto edge =
+		readback.sample(imageView, sampler, variant.contentRect.x + variant.sourceWidth - 1,
+						variant.contentRect.y + variant.sourceHeight / 2);
+	for (size_t channelIndex = 0; channelIndex < 4; ++channelIndex)
+		FLOWUI_CHECK(std::abs(edge[channelIndex + 8] - edge[channelIndex] * 0.5f) < 1.0f / 255.0f);
 }
 
 void testSubmittedRegionRetirement(FlowUi::test::HeadlessVulkanFixture& context) {
 	ManagerFixture fixture{context};
 	FLOWUI_CHECK(FlowUi::test::requireValue(fixture.manager.registerSvg("held", landscapeSource)));
 	const auto variant = Access::variant(fixture.manager, "held", 24, 24);
+	fixture.storageSystem.flushUploads();
 	const auto& controller = Access::controller(fixture.manager);
 	const uint64_t occupiedArea = controller.atlasPages.front().usedArea;
 	const auto fallback = fixture.storageSystem.createAnonymousTexture(
@@ -176,10 +185,8 @@ void testSubmittedRegionRetirement(FlowUi::test::HeadlessVulkanFixture& context)
 	const auto view = fixture.storageSystem.nativeImageView(controller.atlasPages.front().view);
 	const auto nativeSampler = fixture.storageSystem.nativeSampler(controller.atlasSampler);
 	FlowUi::test::IconGpuSampler readback{context.context()};
-	const auto sampled = readback.sample(
-		reinterpret_cast<VkImageView>(static_cast<uintptr_t>(view.nativeImageView)),
-		reinterpret_cast<VkSampler>(static_cast<uintptr_t>(nativeSampler.nativeSampler)),
-		variant.contentRect.x, variant.contentRect.y);
+	const auto sampled = readback.sample(view.nativeImageView, nativeSampler.nativeSampler,
+										 variant.contentRect.x, variant.contentRect.y);
 	FLOWUI_CHECK(sampled[3] > 0);
 	const auto submission = fixture.storageSystem.noteSubmission(lease);
 	FLOWUI_CHECK(FlowUi::test::requireValue(fixture.manager.remove("held")));
@@ -188,13 +195,63 @@ void testSubmittedRegionRetirement(FlowUi::test::HeadlessVulkanFixture& context)
 	FLOWUI_CHECK(!controller.retiredRegions.empty());
 	FLOWUI_CHECK(controller.atlasPages.front().usedArea == occupiedArea);
 	FLOWUI_CHECK(!fixture.storageSystem.textureRetirementComplete(variant.texture));
-	fixture.storageSystem.noteCompleted(submission);
+	fixture.storageSystem.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(submission));
 	fixture.storageSystem.collect();
 	Access::beginTick(fixture.manager);
 	FLOWUI_CHECK(controller.retiredRegions.empty());
 	FLOWUI_CHECK(controller.atlasPages.front().usedArea == 0);
 	fixture.storageSystem.unregisterWindow(window, submission.serial);
 	fixture.storageSystem.releaseAnonymousTexture(fallback);
+}
+
+void testFrozenRegionRetirement(FlowUi::test::HeadlessVulkanFixture& context) {
+	ManagerFixture fixture{context};
+	FLOWUI_CHECK(
+		FlowUi::test::requireValue(fixture.manager.registerSvg("frozen", landscapeSource)));
+	const auto original = Access::variant(fixture.manager, "frozen", 24, 24);
+	fixture.storageSystem.flushUploads();
+	const auto frozen =
+		FlowUi::test::requireValue(fixture.storageSystem.snapshotTexture(original.texture));
+	const auto& controller = Access::controller(fixture.manager);
+	const auto oldView = fixture.storageSystem.nativeImageView(controller.atlasPages.front().view);
+	const auto sampler = fixture.storageSystem.nativeSampler(controller.atlasSampler);
+	FlowUi::test::IconGpuSampler readback{context.context()};
+	const auto sampleOriginal = [&] {
+		return readback.sample(oldView.nativeImageView, sampler.nativeSampler,
+							   original.contentRect.x + original.sourceWidth / 2,
+							   original.contentRect.y + original.sourceHeight / 2);
+	};
+	const auto originalPixels = sampleOriginal();
+	FLOWUI_CHECK(FlowUi::test::requireValue(fixture.manager.remove("frozen")));
+	for (uint32_t pass = 0; pass < 4; ++pass) {
+		fixture.storageSystem.collect();
+		Access::beginTick(fixture.manager);
+	}
+	FLOWUI_CHECK(!fixture.storageSystem.textureRetirementComplete(original.texture));
+	FLOWUI_CHECK(controller.retiredRegions.size() == 1);
+	constexpr std::string_view replacementSource =
+		R"(<svg xmlns="http://www.w3.org/2000/svg" width="12" height="6"><rect width="12" height="6" fill="#0080ff"/></svg>)";
+	FLOWUI_CHECK(
+		FlowUi::test::requireValue(fixture.manager.registerSvg("frozen", replacementSource)));
+	const auto replacement = Access::variant(fixture.manager, "frozen", 24, 24);
+	fixture.storageSystem.flushUploads();
+	FLOWUI_CHECK(replacement.texture != original.texture);
+	FLOWUI_CHECK(replacement.pageIndex != original.pageIndex ||
+				 replacement.paddedRect.x != original.paddedRect.x ||
+				 replacement.paddedRect.y != original.paddedRect.y);
+	FLOWUI_CHECK(sampleOriginal() == originalPixels);
+	FLOWUI_CHECK(fixture.storageSystem.textureMetadata(frozen).state ==
+				 storage::ResourceState::Ready);
+	fixture.storageSystem.releaseAnonymousTexture(frozen);
+	for (uint32_t pass = 0; pass < 8; ++pass) {
+		fixture.storageSystem.collect();
+		Access::beginTick(fixture.manager);
+	}
+	FLOWUI_CHECK(fixture.storageSystem.textureRetirementComplete(original.texture));
+	FLOWUI_CHECK(controller.retiredRegions.empty());
+	FLOWUI_CHECK(controller.atlasPages.front().usedArea ==
+				 static_cast<uint64_t>(replacement.paddedRect.w) * replacement.paddedRect.h);
 }
 
 void testRenderCommandValidation(FlowUi::test::HeadlessVulkanFixture& context) {
@@ -251,12 +308,14 @@ int main() {
 				   [&] { testRegistrationCacheAndRemoval(context); });
 		runner.run("icon source and upload failures roll back before retry",
 				   [&] { testSourceAndUploadRollback(context); });
-		runner.run("actual uploaded GPU icon pixels, sRGB sampling and straight-alpha blending",
+		runner.run("actual uploaded GPU icon pixels, linear-premultiplied sampling and source-over blending",
 				   [&] { testUploadedPixelsAndBlending(context); });
 		runner.run("real icon render-command path and dimension validation",
 				   [&] { testRenderCommandValidation(context); });
 		runner.run("submitted icon regions remain held until completion",
 				   [&] { testSubmittedRegionRetirement(context); });
+		runner.run("frozen icon publications retain exact atlas pixels through source replacement",
+				   [&] { testFrozenRegionRetirement(context); });
 		registerProviderOutputChecks<icon::ActiveIconRasterProvider>(runner, context);
 		return runner.finish();
 	} catch (const FlowUi::test::VulkanUnavailable& error) {

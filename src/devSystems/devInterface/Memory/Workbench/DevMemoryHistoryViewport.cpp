@@ -1,14 +1,13 @@
-#include "FlowUi/Public/Color.hpp"
 #include "devSystems/devInterface/Memory/Workbench/DevMemoryHistoryViewport.hpp"
+#include "FlowUi/Public/Color.hpp"
 #include "FlowUi/Public/input/Key.hpp"
-#if FLOW_UI_DEV_MODE && FLOWUI_PUBLIC_VULKAN_INTEROP
-#include "FlowUi/Private/renderer/Vk_UiRenderer.hpp"
-#include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
-#include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
+#if FLOW_UI_DEV_MODE
 #include "FlowUi/Private/resourceService/FontCatalogController.hpp"
 #include "FlowUi/Private/textLayoutService/TextLayoutService.hpp"
-#include "FlowUi/Private/storageSystem/vulkan/Vma.hpp"
 #include "FlowUi/Public/managers/ViewPortManager.hpp"
+#include "devSystems/devInterface/CommonViewportDrawList.hpp"
+#include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
+#include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -20,10 +19,7 @@ constexpr float gutter = 68, navigator_height = 18;
 	return horizontal >= bounds.x && vertical >= bounds.y && horizontal < bounds.x + bounds.width &&
 		   vertical < bounds.y + bounds.height;
 }
-[[nodiscard]] uint32_t packed(Clay_Color color) noexcept {
-	return uint32_t(color.r) | uint32_t(color.g) << 8 | uint32_t(color.b) << 16 |
-		   uint32_t(color.a) << 24;
-}
+
 [[nodiscard]] std::string reading(uint64_t value, bool counts, bool decimal) {
 	return counts ? std::to_string(value) : memory_bytes(value, decimal);
 }
@@ -53,16 +49,16 @@ constexpr float gutter = 68, navigator_height = 18;
 		   reading(after >= before ? after - before : before - after, counts, decimal);
 }
 [[nodiscard]] std::string_view active_label(const MemoryHistoryLane& lane) noexcept {
-	return lane.metric											? "Sub-Allocations"
-		   : lane.key.source == memory_sources::kProcess.id		? "Resident"
-		   : lane.key.source == memory_sources::kVulkanHeaps.id ? "Allocations"
-																: "Active";
+	return lane.metric											  ? "Sub-Allocations"
+		   : lane.key.source == memory_sources::kProcess.id		  ? "Resident"
+		   : lane.key.source == memory_sources::kGraphicsHeaps.id ? "Allocations"
+																  : "Active";
 }
 [[nodiscard]] std::string_view backing_label(const MemoryHistoryLane& lane) noexcept {
-	return lane.metric											? "Pages"
-		   : lane.key.source == memory_sources::kProcess.id		? "Virtual"
-		   : lane.key.source == memory_sources::kVulkanHeaps.id ? "Blocks"
-																: "Backing";
+	return lane.metric											  ? "Pages"
+		   : lane.key.source == memory_sources::kProcess.id		  ? "Virtual"
+		   : lane.key.source == memory_sources::kGraphicsHeaps.id ? "Blocks"
+																  : "Backing";
 }
 [[nodiscard]] std::string_view operation_label(MemoryOperation operation) noexcept {
 	constexpr std::array<std::string_view, 14> names{
@@ -97,119 +93,15 @@ struct Label {
 	Clay_Color color{};
 	bool right = false;
 };
-struct UploadSlot {
-	VkBuffer buffer = VK_NULL_HANDLE;
-	VmaAllocation allocation = nullptr;
-	void* mapped = nullptr;
-	VkDeviceSize capacity = 0;
-	uint64_t generation = 0;
-	VkDescriptorSet descriptors = VK_NULL_HANDLE;
-};
-struct SurfaceUpload {
-	std::vector<UploadSlot> slots{};
-	VkDevice device = VK_NULL_HANDLE;
-	VmaAllocator allocator = nullptr;
-	VkDescriptorPool pool = VK_NULL_HANDLE;
-	~SurfaceUpload() {
-		for (const auto& slot : slots)
-			if (slot.buffer)
-				vmaDestroyBuffer(allocator, slot.buffer, slot.allocation);
-		if (pool)
-			vkDestroyDescriptorPool(device, pool, nullptr);
-	}
-	[[nodiscard]] Status initialize(const ViewPortVulkanInterop& interop,
-									VkDescriptorSetLayout layout) {
-		if (pool)
-			return {};
-		device = interop.device;
-		allocator = interop.allocator;
-		slots.resize(std::max(1u, interop.framesInFlight));
-		VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, uint32_t(slots.size())};
-		VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-		info.maxSets = uint32_t(slots.size());
-		info.poolSizeCount = 1;
-		info.pPoolSizes = &size;
-		if (vkCreateDescriptorPool(device, &info, nullptr, &pool) != VK_SUCCESS)
-			return unexpectedError(
-				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
-		std::vector<VkDescriptorSetLayout> layouts(slots.size(), layout);
-		std::vector<VkDescriptorSet> sets(slots.size());
-		VkDescriptorSetAllocateInfo allocation{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-		allocation.descriptorPool = pool;
-		allocation.descriptorSetCount = uint32_t(sets.size());
-		allocation.pSetLayouts = layouts.data();
-		if (vkAllocateDescriptorSets(device, &allocation, sets.data()) != VK_SUCCESS) {
-			vkDestroyDescriptorPool(device, pool, nullptr);
-			pool = VK_NULL_HANDLE;
-			return unexpectedError(
-				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
-		}
-		for (size_t index = 0; index < slots.size(); ++index)
-			slots[index].descriptors = sets[index];
-		return {};
-	}
-	[[nodiscard]] Status upload(uint32_t index, std::span<const UiInstance> instances,
-								uint64_t generation) {
-		if (index >= slots.size() || instances.empty())
-			return unexpectedError(
-				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
-		auto& slot = slots[index];
-		const VkDeviceSize bytes = instances.size_bytes();
-		if (slot.generation == generation && slot.buffer)
-			return {};
-		if (bytes > slot.capacity) {
-			VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-			info.size = std::max(bytes, slot.capacity + slot.capacity / 2 + 4096);
-			info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-			VmaAllocationCreateInfo allocation{};
-			allocation.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
-			allocation.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
-							   VMA_ALLOCATION_CREATE_MAPPED_BIT;
-			VkBuffer replacement{};
-			VmaAllocation replacement_allocation{};
-			VmaAllocationInfo mapped{};
-			if (vmaCreateBuffer(allocator, &info, &allocation, &replacement,
-								&replacement_allocation, &mapped) != VK_SUCCESS)
-				return unexpectedError(
-					makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
-			// The hosting runtime has waited this slot's fence before recording any callback.
-			if (slot.buffer)
-				vmaDestroyBuffer(allocator, slot.buffer, slot.allocation);
-			slot.buffer = replacement;
-			slot.allocation = replacement_allocation;
-			slot.mapped = mapped.pMappedData;
-			slot.capacity = info.size;
-			VkDescriptorBufferInfo binding{slot.buffer, 0, slot.capacity};
-			VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-			write.dstSet = slot.descriptors;
-			write.dstBinding = 0;
-			write.descriptorCount = 1;
-			write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-			write.pBufferInfo = &binding;
-			vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
-		}
-		if (!slot.mapped)
-			return unexpectedError(
-				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
-		std::memcpy(slot.mapped, instances.data(), size_t(bytes));
-		if (vmaFlushAllocation(allocator, slot.allocation, 0, bytes) != VK_SUCCESS)
-			return unexpectedError(
-				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
-		slot.generation = generation;
-		return {};
-	}
-};
+
 } // namespace
 struct DevMemoryHistoryController::Impl {
 	std::vector<Rectangle> pending{};
 	std::vector<Label> labels{};
-	std::vector<UiInstance> instances{};
-	std::vector<UiRun> runs{};
+	CommonViewportDrawList geometry{};
 	std::vector<MemoryHistoryLane> presented_lanes{};
-	std::unique_ptr<SurfaceUpload> upload = std::make_unique<SurfaceUpload>();
 	::FlowUi::detail::text::TextLayoutService text{};
 	ViewPortManager* viewports = nullptr;
-	VulkanUiRenderer* renderer = nullptr;
 	DevMemoryWorkbenchState* state = nullptr;
 	DevMemoryReporting* reporting = nullptr;
 	const ::FlowUi::detail::manager_storage::FontFrameView* fonts = nullptr;
@@ -219,10 +111,9 @@ struct DevMemoryHistoryController::Impl {
 	uint64_t presented_begin = 0, presented_end = 0, presented_retained_begin = 0,
 			 presented_retained_end = 0;
 	uint64_t presented_settings = 0, presented_scope = 0, presented_window = 0;
-	uint64_t press_ns = 0, press_begin = 0, press_end = 0, generation = 0, hover_ns = 0,
-			 last_click_ns = 0, navigator_offset_ns = 0;
+	uint64_t press_ns = 0, press_begin = 0, press_end = 0, hover_ns = 0, last_click_ns = 0,
+			 navigator_offset_ns = 0;
 	float font_scale = 1, press_x = 0, last_click_x = 0;
-	uint32_t texture_slot = 0;
 	size_t hover_lane = 0;
 	int drag_button = -1;
 	bool navigator_drag = false;
@@ -234,31 +125,33 @@ struct DevMemoryHistoryController::Impl {
 			state->following = false;
 		}
 	}
-	void record(const ViewPortRenderContext& context) {
-		if (!seen || !context.vulkan || !renderer || !fonts || !context.commandBuffer ||
-			bounds.width <= gutter || bounds.height <= navigator_height ||
-			context.colorFormat != renderer->devReplayTargetFormat())
-			return;
-		instances.clear();
-		runs.clear();
-		const float scale_x = context.extent.width / bounds.width,
-					scale_y = context.extent.height / bounds.height;
-		const RectF scissor{0, 0, float(context.extent.width), float(context.extent.height)};
-		instances.reserve(pending.size() + labels.size() * 24);
+	[[nodiscard]] Status record(CommonViewportContext& context) {
+		recorded = false;
+		const auto extent = context.metrics().pixelExtent;
+		if (!seen || !fonts || !extent.width || !extent.height || bounds.width <= gutter ||
+			bounds.height <= navigator_height)
+			return unexpectedError(
+				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
+		const auto* face = ::FlowUi::detail::text::resolveFontFace(fonts, 0);
+		if (!face)
+			return unexpectedError(
+				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
+		geometry.clear();
+		geometry.reserve(pending.size() + labels.size() * 3, labels.size() * 24);
+		const float scale_x = extent.width / bounds.width, scale_y = extent.height / bounds.height;
 		for (const auto& rectangle : pending) {
-			UiInstance instance{};
-			instance.x = std::round(rectangle.bounds.x * scale_x);
-			instance.y = std::round(rectangle.bounds.y * scale_y);
-			instance.w =
-				std::max(1.0f, std::round((rectangle.bounds.x + rectangle.bounds.width) * scale_x) -
-								   instance.x);
-			instance.h = std::max(
-				1.0f,
-				std::round((rectangle.bounds.y + rectangle.bounds.height) * scale_y) - instance.y);
-			instance.colorRGBA = packed(rectangle.color);
-			instances.emplace_back(instance);
+			const float left = std::round(rectangle.bounds.x * scale_x),
+						top = std::round(rectangle.bounds.y * scale_y);
+			geometry.rectangle(
+				{left, top,
+				 std::max(1.0f,
+						  std::round((rectangle.bounds.x + rectangle.bounds.width) * scale_x) -
+							  left),
+				 std::max(1.0f,
+						  std::round((rectangle.bounds.y + rectangle.bounds.height) * scale_y) -
+							  top)},
+				rectangle.color);
 		}
-		runs.emplace_back(UiRun{UiType::Solid, scissor, 0, uint32_t(instances.size())});
 		for (const auto& label : labels) {
 			const auto& layout = text.layout({.text = label.value,
 											  .fontView = fonts,
@@ -266,7 +159,8 @@ struct DevMemoryHistoryController::Impl {
 											  .fontSize = 10,
 											  .includeGlyphGeometry = true});
 			if (!layout.success)
-				continue;
+				return unexpectedError(
+					makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
 			float text_width = 0;
 			for (const auto& glyph : layout.glyphs)
 				text_width = std::max(text_width, glyph.x + glyph.width);
@@ -274,54 +168,33 @@ struct DevMemoryHistoryController::Impl {
 				label.right ? std::max(0.0f, label.bounds.width - text_width - 4) : 2;
 			const float top =
 				label.bounds.y + std::max(0.0f, (label.bounds.height - layout.lineHeight) / 2);
-			const auto first = uint32_t(instances.size());
-			for (const auto& glyph : layout.glyphs) {
-				UiInstance instance{};
-				instance.type = uint32_t(UiType::Msdf);
-				instance.x = (label.bounds.x + offset + glyph.x) * scale_x;
-				instance.y = (top + glyph.y) * scale_y;
-				instance.w = glyph.width * scale_x;
-				instance.h = glyph.height * scale_y;
-				instance.colorRGBA = packed(label.color);
-				instance.uv0x = glyph.u0;
-				instance.uv0y = glyph.v0;
-				instance.uv1x = glyph.u1;
-				instance.uv1y = glyph.v1;
-				instance.atlasLayer = layout.atlasLayer;
-				instance.r0 = layout.distanceRangePx;
-				instances.emplace_back(instance);
-			}
-			if (instances.size() > first)
-				runs.emplace_back(
-					UiRun{UiType::Msdf,
-						  {label.bounds.x * scale_x, label.bounds.y * scale_y,
-						   label.bounds.width * scale_x, label.bounds.height * scale_y},
-						  first,
-						  uint32_t(instances.size()) - first});
+			geometry.pushClip({label.bounds.x * scale_x, label.bounds.y * scale_y,
+							   label.bounds.width * scale_x, label.bounds.height * scale_y});
+			const size_t first = geometry.glyphCount();
+			for (const auto& glyph : layout.glyphs)
+				geometry.glyph(
+					{face->metricsRevision, face->faceGeneration, glyph.glyphIndex, face->id},
+					{(label.bounds.x + offset + glyph.x) * scale_x, (top + glyph.y) * scale_y,
+					 glyph.width * scale_x, glyph.height * scale_y});
+			geometry.glyphRun(first, label.color);
+			geometry.popClip();
 		}
-		if (!upload->initialize(*context.vulkan, renderer->devReplayGlobalsLayout()) ||
-			!upload->upload(context.frameIndex, instances, ++generation)) {
+		auto drawn = geometry.draw(context);
+		replay_failed = !drawn;
+		if (!drawn) {
 			if (state)
-				state->viewport_error = "History upload failed";
-			return;
+				state->viewport_error = "History preparation failed";
+			return drawn;
 		}
-		renderer->recordExternalReplay(context.commandBuffer, context.extent,
-									   upload->slots[context.frameIndex].descriptors, texture_slot,
-									   runs);
-		replay_failed = false;
 		recorded = true;
+		return {};
 	}
 };
 DevMemoryHistoryController::DevMemoryHistoryController() : impl_(std::make_unique<Impl>()) {}
 DevMemoryHistoryController::~DevMemoryHistoryController() = default;
-void DevMemoryHistoryController::begin_frame(ViewPortManager& viewports, VulkanUiRenderer& renderer,
-											 uint64_t completed_serial) {
+void DevMemoryHistoryController::begin_frame(ViewPortManager& viewports) {
 	auto& controller = *impl_;
 	controller.viewports = &viewports;
-	controller.renderer = &renderer;
-	// Upload buffers are reused only after the hosting frame-slot fence; there are no retired
-	// surfaces.
-	controller.generation = std::max(controller.generation, completed_serial);
 	if (!controller.seen) {
 		if (controller.state) {
 			controller.state->following = controller.state->analysis.dataset == 0;
@@ -604,19 +477,24 @@ void DevMemoryHistoryController::draw(UiManager& manager, Clay_ElementId image,
 	if (!controller.created) {
 		const auto result = controller.viewports->create(
 			controller.key,
-			ViewPortCreateInfo{.colorFormat = controller.renderer->devReplayTargetFormat(),
-							   .clearColor = {0, 0, 0, 1}});
+			ViewPortCreateInfo{
+				.clearColor = {0, 0, 0, 1},
+				// Three 2048-column lanes, retained event marks, overview and labels.
+				.preparationLimits = {.maximumPrimitives = 131072}});
 		controller.created = result.has_value();
 		if (controller.created)
-			FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(controller.viewports->getViewPort(controller.key))
-				->setRenderCallback([this](const auto& context) noexcept {
-					try {
-						impl_->record(context);
-					} catch (...) {
-						impl_->replay_failed = true;
-						impl_->recorded = false;
-					}
-				}));
+			FlowUi::ValueOrThrow(
+				FlowUi::ValueOrThrow(controller.viewports->getViewPort(controller.key))
+					->setPrepareCallback([this](CommonViewportContext& context) noexcept -> Status {
+						try {
+							return impl_->record(context);
+						} catch (...) {
+							impl_->replay_failed = true;
+							impl_->recorded = false;
+							return unexpectedError(makeError(ErrorCode::ViewportRecordingFailed,
+															 ErrorSite::ViewportRecord));
+						}
+					}));
 	}
 	if (!controller.created) {
 		state.viewport_error = "History viewport creation failed";
@@ -630,12 +508,10 @@ void DevMemoryHistoryController::draw(UiManager& manager, Clay_ElementId image,
 	CLAY(image, declaration) {}
 }
 void DevMemoryHistoryController::prepare(
-	const ::FlowUi::detail::manager_storage::FontFrameView& fonts, float font_scale,
-	uint32_t texture_slot) {
+	const ::FlowUi::detail::manager_storage::FontFrameView& fonts, float font_scale) {
 	auto& controller = *impl_;
 	controller.fonts = &fonts;
 	controller.font_scale = font_scale;
-	controller.texture_slot = texture_slot;
 	if (!controller.seen || !controller.state)
 		return;
 	controller.bounds = Clay_GetElementData(controller.image).boundingBox;
@@ -850,11 +726,10 @@ void DevMemoryHistoryController::prepare(
 		rectangle(right, nav_top + 1, 1, 17, interface_theme::kAccentSeaGlass);
 	}
 }
-void DevMemoryHistoryController::submitted(uint64_t serial) {
+void DevMemoryHistoryController::submitted() {
 	auto& controller = *impl_;
 	if (!controller.recorded || !controller.state)
 		return;
-	controller.generation = std::max(controller.generation, serial);
 	controller.presented_bounds = controller.bounds;
 	controller.presented_lanes = controller.state->lanes;
 	controller.presented_scope = controller.state->scope;
@@ -867,16 +742,17 @@ void DevMemoryHistoryController::submitted(uint64_t serial) {
 }
 void DevMemoryHistoryController::destroy_drained() {
 	if (impl_->created && impl_->viewports)
-		FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(impl_->viewports->getViewPort(impl_->key))->clearRenderCallback());
-	impl_->upload.reset();
+		FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(impl_->viewports->getViewPort(impl_->key))
+								 ->clearPrepareCallback());
+	impl_->geometry.clear();
 	impl_->state = nullptr;
 	impl_->reporting = nullptr;
 	impl_->created = false;
 }
 uint64_t DevMemoryHistoryController::capacity_bytes() const noexcept {
-	uint64_t result =
-		impl_->pending.capacity() * sizeof(Rectangle) + impl_->labels.capacity() * sizeof(Label) +
-		impl_->instances.capacity() * sizeof(UiInstance) + impl_->runs.capacity() * sizeof(UiRun);
+	uint64_t result = impl_->pending.capacity() * sizeof(Rectangle) +
+					  impl_->labels.capacity() * sizeof(Label) + impl_->geometry.capacityBytes() +
+					  impl_->text.cache_backing_bytes();
 	const auto lanes_capacity = [](const auto& lanes) {
 		uint64_t bytes = lanes.capacity() * sizeof(MemoryHistoryLane);
 		for (const auto& lane : lanes)

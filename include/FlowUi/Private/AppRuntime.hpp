@@ -31,14 +31,13 @@
 #if FLOWUI_INCLUDE_ICON_MANAGER
 #include "FlowUi/Public/managers/IconManager.hpp"
 #endif
-#include "FlowUi/Private/renderer/Vk_UiRenderer.hpp"
 #include "FlowUi/Public/managers/UiManager.hpp"
 #include "FlowUi/Public/managers/ViewPortManager.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/AgenticBuildInfo.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticService.hpp"
-#include "devSystems/devAgenticWorkflow/frameCapture/AgenticFrameCapture.hpp"
+#include "devSystems/devAgenticWorkflow/frameCapture/AgenticFrameCaptureTypes.hpp"
 #endif
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devInterface/Permanents/Backend/DevInterface.hpp"
@@ -58,12 +57,15 @@
 #include "FlowUi/Private/inputService/InputService.hpp"
 #include "FlowUi/Private/platformProviderService/PlatformProviderService.hpp"
 #include "FlowUi/Private/platformProviderService/WindowPlatformServices.hpp"
-#include "FlowUi/Private/renderer/Vk_UiRenderer.hpp"
-#include "FlowUi/Private/renderer/vulkan/Vk_Context.hpp"
-#include "FlowUi/Private/renderer/vulkan/Vk_Frames.hpp"
-#include "FlowUi/Private/renderer/vulkan/Vk_Swapchain.hpp"
+#include "FlowUi/Private/renderer/RendererInitializationConfig.hpp"
+#include "FlowUi/Private/renderer/RendererPlatformBridgeSelection.hpp"
+#include "FlowUi/Private/renderer/RendererServiceSelection.hpp"
+#include "FlowUi/Private/renderer/RendererWorkReports.hpp"
+#include "FlowUi/Private/renderer/RetainedRenderPacket.hpp"
+#include "FlowUi/Private/renderer/UiRenderCompiler.hpp"
 #include "FlowUi/Private/resourceService/FontCatalogController.hpp"
 #include "FlowUi/Private/storageSystem/StorageBinding.hpp"
+#include "FlowUi/Private/textLayoutService/TextLayoutService.hpp"
 
 #include <algorithm>
 #include <array>
@@ -125,7 +127,7 @@ inline constexpr uint32_t kUiTextureDescriptorCapacity = 256u;
 
 struct AppWindowConfig {
 	WindowConfig native{};
-	VulkanConfig vulkan{};
+	RendererConfig renderer{};
 	UiConfig ui{};
 	uint32_t uiTextureDescriptorCapacity = kUiTextureDescriptorCapacity;
 };
@@ -141,22 +143,23 @@ struct DevUiReplayRequest {
 	uint32_t rootCommandId = 0u;
 };
 
+struct DevReplayStorageContext;
+
 struct DevUiReplayPacket {
 	std::vector<Clay_RenderCommand> commands{};
 	std::vector<std::string> textByCommand{};
 	std::vector<TextureRef> textureByCommand{};
-	std::vector<storage::BindingHotRecord> textureBindings{};
+	std::shared_ptr<const detail::render::RetainedRenderPacket> publication{};
 	Clay_RenderCommandArray commandArray{};
 	Clay_BoundingBox sourceRootBounds{};
 	uint64_t requestKey = 0u;
 	uint64_t captureSerial = 0u;
-	uint32_t textureFrameSlot = 0u;
 
 	void clearCommands() noexcept {
 		commands.clear();
 		textByCommand.clear();
 		textureByCommand.clear();
-		textureBindings.clear();
+		publication.reset();
 		commandArray = {};
 	}
 
@@ -191,7 +194,7 @@ struct AppWindow {
 #if FLOW_UI_DEV_MODE
 	bool dev_suspended = false;
 #endif
-#if FLOW_UI_DEV_MODE && FLOWUI_PUBLIC_VULKAN_INTEROP
+#if FLOW_UI_DEV_MODE
 	std::unique_ptr<devSystems::interface_elements::DevTimelineController> timeline_controller;
 	std::unique_ptr<devSystems::interface_elements::DevMemoryHistoryController>
 		memory_history_controller;
@@ -203,7 +206,8 @@ struct AppWindow {
 	enum class Phase : uint8_t { Initializing, Idle, Building, Prepared, Stopped, Closing };
 	enum class CloseStage : uint8_t { Begin, GraphicsDrained, WindowResourcesReleased };
 
-	VulkanUiRenderer renderer;
+	detail::renderer::ActiveRendererService::WindowState graphics;
+	detail::text::TextLayoutService uiTextLayoutService;
 	detail::input::InputState inputState;
 	detail::platform::ActivePlatformProviderService::WindowState platformState;
 	detail::platform::WindowPlatformServices platformServices;
@@ -215,9 +219,10 @@ struct AppWindow {
 
 	UiManager ui;
 	AppWindowConfig config{};
-	SwapchainGeneration swapchain;
 #if FLOW_UI_DEV_MODE
 	DevUiReplayPacket devReplayPacket{};
+	DevUiReplayPacket devReplayCandidate{};
+	bool devReplayCandidatePending = false;
 #endif
 	detail::manager_storage::FontFrameView fontFrameView{};
 	storage::FrameReadLease storageReadLease{};
@@ -227,9 +232,7 @@ struct AppWindow {
 #endif
 	storage::FrameToken storageFrame{};
 	ViewPortManager viewPorts;
-	PreparedUiFrame preparedUi{};
-	FrameVk frames;
-	std::vector<SwapchainGeneration> retiredSwapchains;
+	detail::renderer::ActiveRendererService::PreparedFrame preparedUi{};
 #if FLOW_UI_DEV_MODE
 	devSystems::ManualTimingZone frameTotalTiming{};
 	devSystems::ManualTimingZone userBuildTiming{};
@@ -250,16 +253,17 @@ struct AppWindow {
 
 	WindowId id = InvalidWindowId;
 	storage::ActiveStorageSystem* storageSystem = nullptr;
+	detail::renderer::ActiveRendererService* rendererService = nullptr;
 
-	VkSurfaceKHR surface = VK_NULL_HANDLE;
 	uint64_t frameNumber = 0;
+	uint64_t offscreenJobNumber = 0;
 	storage::SubmissionSerial lastSubmissionSerial = 0;
 #if FLOW_UI_DEV_MODE
 	devSystems::AppTickId timingAppTick = 0u;
 #endif
 
 	std::chrono::steady_clock::time_point previousBeginFrameTimestamp{};
-	VkExtent2D observedFramebufferExtent{};
+	PixelExtent observedFramebufferExtent{};
 	float uiToFramebufferScaleX = 1.0f;
 	float uiToFramebufferScaleY = 1.0f;
 	Phase phase = Phase::Initializing;
@@ -304,6 +308,7 @@ struct App::Impl {
 #if FLOW_UI_DEV_MODE
 	devSystems::DevMonitoringAndReporting devMonitoring;
 	devSystems::DevTooling devTooling;
+	std::shared_ptr<DevReplayStorageContext> replayStorageContext;
 	devSystems::DevInterface devInterface{};
 #if FLOW_UI_AGENTIC_WORKFLOW
 	std::unique_ptr<devSystems::agentic::AgenticWorkflowService> agentic_service;
@@ -316,11 +321,12 @@ struct App::Impl {
 	devSystems::AppTickId appTick = 0u;
 #endif
 	AppConfig config{};
-	VulkanContext vk;
+	RendererDiagnosticsSnapshot rendererDiagnostics{};
+	detail::renderer::ActiveRendererService rendererService;
+	detail::renderer::ActiveRendererPlatformBridge platformBridge;
 	std::unique_ptr<storage::ActiveStorageSystem> storageSystem;
 	storage::StorageBinding storageBinding;
 	storage::StorageConfig storageConfig{};
-	SharedUiByteResources sharedUiByteResources;
 
 	FontManager fonts;
 	ImageManager imageManager;
@@ -370,7 +376,8 @@ struct App::Impl {
 	detail::EnumFlags<LifecycleFlag> lifecycle_flags{};
 	std::thread::id platformThread = std::this_thread::get_id();
 
-	explicit Impl(const AppConfig& initialConfig);
+	explicit Impl(const AppConfig& initialConfig,
+				  const detail::renderer::RendererInitializationConfig& initialization);
 
 	~Impl();
 
@@ -423,8 +430,6 @@ struct App::Impl {
 	void requireQuiescent() const;
 	void requireGraphicsRunning() const;
 	void stopWindowRendering(AppWindow& window) noexcept;
-	void checkGraphicsResult(VkResult result, ErrorSite site, WindowId window,
-		ErrorCode code = ErrorCode::VulkanNativeCallFailed, bool sharedFailure = false);
 
 	void requirePlatformThread() const;
 
@@ -448,6 +453,10 @@ struct App::Impl {
 	WindowId createWindow(const WindowConfig& nativeConfig);
 
 	void pollEventsAndAdvanceSharedManagers();
+	void progressRendererWork();
+	void collectRendererReports();
+	[[nodiscard]] static bool
+	acceptRendererEvent(void* state, const detail::renderer::RuntimeEvent& event) noexcept;
 
 	void pollEvents();
 
@@ -459,7 +468,6 @@ struct App::Impl {
 #endif
 		) noexcept;
 
-	void completeSubmission(FrameVk::Frame& frame);
 
 	void completeAllSubmissionsAfterIdle();
 

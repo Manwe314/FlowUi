@@ -227,8 +227,10 @@ void run(bool handoffOnly = false, bool retainNativeInput = false) {
 	configuration.window.title = "FlowUi interaction replay verification";
 	configuration.window.width = 200;
 	configuration.window.height = 120;
-	configuration.vk.enableValidation = false;
-	configuration.vk.enableDebugUtils = false;
+	configuration.renderer.enableValidation = false;
+	configuration.renderer.enableDebugUtils = false;
+	// Input recipe deadlines measure controller behavior rather than compositor FIFO cadence.
+	configuration.renderer.presentMode = PresentMode::Immediate;
 	configuration.dev.enabled = true;
 	configuration.errors.observer.mode = ErrorReportingMode::SinkOnly;
 	configuration.agentic_workflow.enabled = true;
@@ -285,8 +287,21 @@ void run(bool handoffOnly = false, bool retainNativeInput = false) {
 	foreign_scope.run_id = "run_other_process";
 	FLOWUI_CHECK(!service.start_interaction(to_json(foreign_scope, true), "raw-click-key-text"));
 	FLOWUI_CHECK(service.query_interaction(job)->phase == AgenticInteractionPhase::completed);
-	FLOWUI_CHECK(::FlowUi::test::requireValue(application.devTooling()).get().inspect_interaction().picking());
-	::FlowUi::test::requireValue(application.devTooling()).get().inspect_interaction().cancel_pick();
+#if FLOW_UI_DEV_CAPTURE_CLAY
+	FLOWUI_CHECK(::FlowUi::test::requireValue(application.devTooling())
+					 .get()
+					 .inspect_interaction()
+					 .picking());
+#else
+	FLOWUI_CHECK(!::FlowUi::test::requireValue(application.devTooling())
+					  .get()
+					  .inspect_interaction()
+					  .picking());
+#endif
+	::FlowUi::test::requireValue(application.devTooling())
+		.get()
+		.inspect_interaction()
+		.cancel_pick();
 	application.request_dev_interface_toggle();
 	fixture.frame(application);
 	FLOWUI_CHECK(fixture.presses >= 1 && fixture.releases >= 1 && fixture.held >= 1);
@@ -311,8 +326,61 @@ void run(bool handoffOnly = false, bool retainNativeInput = false) {
 	click.step_id = "raw-clay-click";
 	click.operation = AgenticInteractionOperation::click;
 	click.target = AgenticInteractionTarget{};
+#if FLOW_UI_DEV_CAPTURE_CLAY
 	click.target->kind = AgenticTargetKind::clay_name;
 	click.target->clay_name = "interaction_raw_target";
+#else
+	// Raw-tree selectors and picking are unavailable, while custom regions retain real
+	// application interaction evidence independently of optional snapshot capture.
+	const auto interactionRuntime = service.interaction_runtime();
+	FLOWUI_CHECK(interactionRuntime);
+	AgenticInteractionTarget unavailableRawTarget{};
+	unavailableRawTarget.kind = AgenticTargetKind::clay_name;
+	unavailableRawTarget.clay_name = "interaction_raw_target";
+	const auto unavailableRaw =
+		(*interactionRuntime)
+			->targets()
+			.resolve(application, application.mainWindowId(), unavailableRawTarget);
+	FLOWUI_CHECK(!unavailableRaw &&
+				 unavailableRaw.error().code == agentic_error(AgenticError::unavailable).code);
+	const auto& completedUi = ::FlowUi::test::requireValue(application.ui()).get();
+	const auto liveTarget = Clay_GetElementData(CLAY_ID("interaction_raw_target"));
+	FLOWUI_CHECK(liveTarget.found && liveTarget.boundingBox.width > 0 &&
+				 liveTarget.boundingBox.height > 0);
+	AgenticCustomInteractionTarget customTarget{};
+	customTarget.target_id = "interaction_raw_target";
+	customTarget.label = "interaction_raw_target";
+	customTarget.bounds = {liveTarget.boundingBox.x, liveTarget.boundingBox.y,
+						   liveTarget.boundingBox.width, liveTarget.boundingBox.height};
+	customTarget.window_id = application.mainWindowId();
+	customTarget.revision = 1;
+	customTarget.app_tick = completedUi.dev_completed_app_tick();
+	customTarget.window_frame = completedUi.dev_completed_window_frame();
+	customTarget.observe = [&application, traceEndFrame = customTarget.window_frame + 16](
+							   const AgenticResolvedInteractionTarget& target)
+		-> Result<AgenticCustomInteractionObservation> {
+		const auto ui = application.ui(static_cast<WindowId>(target.selector.window_id));
+		if (!ui)
+			return unexpectedError(ui.error());
+		const auto& interaction = ui->get().dev_completed_interaction();
+		const auto rawTarget = CLAY_ID("interaction_raw_target");
+		if (traceRuntime() && ui->get().dev_completed_window_frame() <= traceEndFrame)
+			std::cerr << "custom target frame=" << ui->get().dev_completed_window_frame()
+					  << " point=" << target.window_point.x << ',' << target.window_point.y
+					  << " hovered=" << interaction.isHovered(rawTarget)
+					  << " pressed=" << interaction.isPressed(rawTarget)
+					  << " held=" << interaction.isHeld(rawTarget)
+					  << " released=" << interaction.isReleased(rawTarget) << '\n';
+		return AgenticCustomInteractionObservation{.hovered = interaction.isHovered(rawTarget),
+												   .pressed = interaction.isPressed(rawTarget),
+												   .held = interaction.isHeld(rawTarget),
+												   .released = interaction.isReleased(rawTarget)};
+	};
+	FLOWUI_CHECK((*interactionRuntime)->targets().register_target(std::move(customTarget)));
+	click.target->kind = AgenticTargetKind::custom_region;
+	click.target->custom_id = "interaction_raw_target";
+	click.target->custom_revision = 1;
+#endif
 	click.recipe.hold_frames = 2;
 	click.expect = AgenticInteractionExpectation::target_hovered |
 				   AgenticInteractionExpectation::target_pressed |
@@ -321,6 +389,8 @@ void run(bool handoffOnly = false, bool retainNativeInput = false) {
 	common.steps.emplace_back(click);
 	const auto common_job = start(service, common, "mechanical-click");
 	const auto common_result = finish(application, fixture, common_job);
+	if (!common_result.find("execution_succeeded")->bool_or())
+		std::cerr << "Mechanical interaction failed: " << write_json(common_result) << '\n';
 	FLOWUI_CHECK(common_result.find("execution_succeeded")->bool_or());
 	FLOWUI_CHECK(common_result.find("assertion_verdict")->string_or() == "passed");
 	auto separate_controls = common;

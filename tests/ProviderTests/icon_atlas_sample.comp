@@ -4,10 +4,13 @@ layout(set = 0, binding = 0) uniform sampler2D atlas;
 layout(std430, set = 0, binding = 1) buffer Samples {
     vec4 rgba;
     vec4 overWhite;
+    vec4 filteredRight;
 } outputSamples;
 layout(push_constant) uniform Coordinates { uvec2 pixel; } coordinates;
 void main() {
     vec4 color = texelFetch(atlas, ivec2(coordinates.pixel), 0);
     outputSamples.rgba = color;
-    outputSamples.overWhite = vec4(color.rgb * color.a + vec3(1.0) * (1.0 - color.a), 1.0);
+    outputSamples.overWhite = vec4(color.rgb + vec3(1.0) * (1.0 - color.a), 1.0);
+    vec2 samplePosition = (vec2(coordinates.pixel) + vec2(1.0, 0.5)) / vec2(textureSize(atlas, 0));
+    outputSamples.filteredRight = textureLod(atlas, samplePosition, 0.0);
 }

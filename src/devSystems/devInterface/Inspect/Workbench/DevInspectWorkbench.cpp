@@ -29,11 +29,8 @@
 #include "devSystems/devTooling/DevTooling.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
 #include "FlowUi/Public/managers/UiManager.hpp"
-#if FLOWUI_PUBLIC_VULKAN_INTEROP
-#include "FlowUi/Private/renderer/Vk_UiRenderer.hpp"
 #include "devSystems/devInterface/Inspect/Workbench/DevPreviewViewPortRendering.hpp"
 #include "FlowUi/Public/managers/ViewPortManager.hpp"
-#endif
 
 namespace FlowUi::devSystems::interface_elements {
 namespace {
@@ -1431,9 +1428,7 @@ void drawIssueCard(
 } // namespace
 
 DevPreview::Resources::Resources(App& app) {
-#if FLOWUI_PUBLIC_VULKAN_INTEROP
 	viewportRenderer = std::make_shared<DevPreviewViewPortRenderer>();
-#endif
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	IconManager& icons = FlowUi::ValueOrThrow(app.icons()).get();
 	interface_icons::registerDevInterfaceIcons(icons);
@@ -2035,51 +2030,30 @@ void DevPreviewCanvas::buildElement(BuildContext& context) {
 			state->pendingAutoFit = false;
 		}
 
-#if FLOWUI_PUBLIC_VULKAN_INTEROP
 		TextureRef texture{};
 		if (context.params.inspect.app && context.params.viewportRenderer) {
-			const WindowId selectedWindow = context.params.inspect.interfaceState
-				? context.params.inspect.interfaceState->selectedWindowId
-				: InvalidWindowId;
-			const DevUiReplaySource initialReplay = selectedWindow != InvalidWindowId
-				? context.params.inspect.app->devUiReplaySource(selectedWindow)
-				: DevUiReplaySource{};
-			const VkFormat desiredFormat = initialReplay.renderer
-				? initialReplay.renderer->devReplayTargetFormat()
-				: VK_FORMAT_R8G8B8A8_UNORM;
 			ViewPortManager& viewPorts = FlowUi::ValueOrThrow(context.params.inspect.app->viewPorts(
 				context.uiManager.windowId())).get();
-			if (FlowUi::ValueOrThrow(viewPorts.contains(kPreviewViewportKey)) &&
-				state->viewportColorFormat != static_cast<uint32_t>(desiredFormat)) {
-				(void)viewPorts.remove(kPreviewViewportKey);
-			}
-			if (!FlowUi::ValueOrThrow(viewPorts.contains(kPreviewViewportKey))) {
-				(void)viewPorts.create(kPreviewViewportKey, ViewPortCreateInfo{
-					.colorFormat = desiredFormat,
-					.clearColor = {0.0f, 0.0f, 0.0f, 1.0f},
-					.clearEveryFrame = true,
-				});
+			if (FlowUi::ValueOrThrow(ensureDevPreviewViewport(viewPorts, kPreviewViewportKey))) {
 				if (ViewPort* viewport = FlowUi::ValueOrThrow(viewPorts.getViewPort(kPreviewViewportKey))) {
-					FlowUi::ValueOrThrow(viewport->setRenderCallback(
-						context.params.viewportRenderer,
-						[inspect = context.params.inspect, state](
-							const ViewPortRenderContext& renderContext,
-							DevPreviewViewPortRenderer& renderer) {
+					FlowUi::ValueOrThrow(viewport->setPrepareCallback(
+						[renderer = context.params.viewportRenderer,
+						 inspect = context.params.inspect,
+						 state](CommonViewportContext& renderContext) noexcept -> Status {
 							const WindowId sourceWindow = inspect.interfaceState
 								? inspect.interfaceState->selectedWindowId
 								: InvalidWindowId;
 							const DevUiReplaySource replay = inspect.app && sourceWindow != InvalidWindowId
 								? inspect.app->devUiReplaySource(sourceWindow)
 								: DevUiReplaySource{};
-							renderer.record(renderContext, *state, replay);
+							return renderer->prepare(renderContext, *state, replay);
 						}));
-					state->viewportColorFormat = static_cast<uint32_t>(desiredFormat);
 				}
 			}
 			texture = FlowUi::ValueOrThrow(viewPorts.getTexture(kPreviewViewportKey));
 			if (const ViewPort* viewport = FlowUi::ValueOrThrow(viewPorts.getViewPort(kPreviewViewportKey));
 				viewport && viewport->hasValidSize()) {
-				const VkExtent2D activeSize = viewport->getSize();
+				const PixelExtent activeSize = viewport->getSize();
 				state->canvasWidth = static_cast<float>(activeSize.width);
 				state->canvasHeight = static_cast<float>(activeSize.height);
 			}
@@ -2098,24 +2072,6 @@ void DevPreviewCanvas::buildElement(BuildContext& context) {
 		}
 #endif
 		drawRulerTool(context, *state, overlayIds);
-#else
-		Clay_ElementDeclaration fallback{};
-		fallback.layout.sizing = {
-			.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_GROW(0)};
-		fallback.layout.padding = Clay_Padding{18, 18, 18, 18};
-		fallback.layout.layoutDirection = CLAY_TOP_TO_BOTTOM;
-		fallback.layout.childGap = 5;
-		fallback.layout.childAlignment = {
-			.x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER};
-		CLAY(FlowUi::ValueOrThrow(context.clayID("interop-unavailable")), fallback) {
-			CLAY_TEXT(context.uiManager.toClayString(
-				"Unavailable: compile Vulkan interop"),
-				CLAY_TEXT_CONFIG(textConfig(interface_theme::kStatusAmber, 11)));
-			CLAY_TEXT(context.uiManager.toClayString(
-				"Enable -DFLOWUI_PUBLIC_VULKAN_INTEROP=ON"),
-				CLAY_TEXT_CONFIG(textConfig(interface_theme::kTextMuted, 8)));
-		}
-#endif
 	}
 }
 
@@ -2258,9 +2214,7 @@ void DevPreview::buildElement(BuildContext& context) {
 			.setParameters(DevPreviewCanvasParameters{
 				.inspect = context.params,
 				.preview = &state,
-#if FLOWUI_PUBLIC_VULKAN_INTEROP
 				.viewportRenderer = context.resources().viewportRenderer,
-#endif
 			})
 			.setDevInternalCapture(true).draw();
 	}

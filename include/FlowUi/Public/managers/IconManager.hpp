@@ -26,6 +26,10 @@
 
 namespace FlowUi {
 
+namespace detail::renderer {
+struct ViewportResourceResolver;
+}
+
 namespace devSystems { class MemorySampleSink; class DevMemoryRecorder; }
 
 #if FLOWUI_INCLUDE_ICON_MANAGER
@@ -435,6 +439,7 @@ struct IconManager {
 
 private:
 	friend class App;
+	friend struct detail::renderer::ViewportResourceResolver;
 	friend struct detail::icon::IconManagerAccess;
 
 	void init(detail::storage::StorageBinding& storage, const IconManagerConfig& config,

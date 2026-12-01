@@ -95,10 +95,19 @@ public:
 	/**
 	 * @brief Load an encoded image and publish its sampled texture.
 	 *
-	 * The UTF-8 file path is consumed synchronously. Supported stb_image formats are decoded as RGBA8 sRGB. The replacement is prepared before publication; replaced generations retire after their recorded GPU uses. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. String keys use that default domain and scope.
+	 * The UTF-8 file path is consumed synchronously. Supported stb_image formats are decoded as
+	 * RGBA8 sRGB, then normalized before upload so texture samples are linear-premultiplied.
+	 * Opaque source bytes are preserved. The replacement is prepared before publication; replaced
+	 * generations retire after their recorded GPU uses. ResourceKey overloads infer the manager's
+	 * resource domain when unspecified and require app-shared scope; incompatible explicit
+	 * domains/scopes are errors. String keys use that default domain and scope. Registration queues
+	 * the graphics upload. Rendering follows the configured pending-image policy until its exact
+	 * completion; successful registration does not wait for the graphics device.
 	 *
-	 * @return Success contains true for a new key or false when an existing image was replaced; false is a completed replacement, not an error.
-	 * Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
+	 * @return Success contains true for a new key or false when an existing image was replaced;
+	 * false is a completed replacement, not an error. Recoverable initialization, validation,
+	 * allocation, and storage failures are returned as FlowUiError; no exception escapes this
+	 * noexcept operation.
 	 *
 	 * @code{.cpp}
 	 * const FlowUi::ResourceKey key{.name = "brand/logo"};
@@ -154,10 +163,15 @@ public:
 	/**
 	 * @brief Load an encoded image and publish its sampled texture.
 	 *
-	 * The UTF-8 file path is consumed synchronously. Supported stb_image formats are decoded as RGBA8 sRGB. The replacement is prepared before publication; replaced generations retire after their recorded GPU uses.
+	 * The UTF-8 file path is consumed synchronously. Supported stb_image formats are decoded as
+	 * RGBA8 sRGB and normalized before upload so samples are linear-premultiplied. Opaque source
+	 * bytes are preserved. The replacement is prepared before publication; replaced generations
+	 * retire after their recorded GPU uses.
 	 *
-	 * @return Success contains true for a new key or false when an existing image was replaced; false is a completed replacement, not an error.
-	 * Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
+	 * @return Success contains true for a new key or false when an existing image was replaced;
+	 * false is a completed replacement, not an error. Recoverable initialization, validation,
+	 * allocation, and storage failures are returned as FlowUiError; no exception escapes this
+	 * noexcept operation.
 	 *
 	 * @code{.cpp}
 	 * auto result = manager.registerImage("brand/logo", "assets/logo.png");

@@ -96,7 +96,7 @@ int main() {
 	configuration.window.title = "Compiled assignment isolation regression";
 	configuration.window.width = 640;
 	configuration.window.height = 480;
-	configuration.vk.enableValidation = false;
+	configuration.renderer.enableValidation = false;
 	configuration.dev.excludeInternalDevElementsFromCapture = false;
 	auto app = ::FlowUi::test::requireValue(makeApplication(configuration));
 	auto& schemas = ::FlowUi::test::requireValue(app.devTooling()).get().schemas();

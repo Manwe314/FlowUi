@@ -102,6 +102,8 @@ enum class ErrorSite : std::uint16_t {
 	RendererDestroyWindowResources =
 		0x040a, /**< Renderer Destroy Window Resources operation; subject kind Window. */
 	RendererShutdown = 0x040b, /**< Renderer Shutdown operation; subject kind None. */
+	RendererProgress =
+		0x040c, /**< Bounded renderer report/progress admission; subject kind None. */
 
 	StorageInitialize = 0x0501,		/**< Storage Initialize operation; subject kind None. */
 	StorageRegisterWindow = 0x0502, /**< Storage Register Window operation; subject kind Window. */
@@ -455,6 +457,7 @@ struct ErrorSiteDescriptor {
 		FLOWUI_ERROR_SITE_CASE(RendererDraw, Frame);
 		FLOWUI_ERROR_SITE_CASE(RendererDestroyWindowResources, Window);
 		FLOWUI_ERROR_SITE_CASE(RendererShutdown, None);
+		FLOWUI_ERROR_SITE_CASE(RendererProgress, None);
 
 		FLOWUI_ERROR_SITE_CASE(StorageInitialize, None);
 		FLOWUI_ERROR_SITE_CASE(StorageRegisterWindow, Window);

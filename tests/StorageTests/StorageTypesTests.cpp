@@ -9,12 +9,13 @@
 #include <type_traits>
 #include <utility>
 
+#include "FlowUi/Private/renderer/RendererStorageTypes.hpp"
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/StorageFormatConversions.hpp"
 #include "FlowUi/Private/storageSystem/AlignedRecord.hpp"
 #include "FlowUi/Private/storageSystem/PersistentRecord.hpp"
 #include "FlowUi/Private/storageSystem/StorageCalculations.hpp"
 #include "FlowUi/Private/storageSystem/StorageContractMetadata.hpp"
 #include "FlowUi/Private/storageSystem/StorageTypes.hpp"
-#include "FlowUi/Private/storageSystem/vulkan/StorageFormatConversions.hpp"
 
 namespace {
 
@@ -63,10 +64,7 @@ static_assert(estimateImageBytes(ImageDesc{.format = PixelFormat::Undefined}) ==
 static_assert(estimateImageBytes(ImageDesc{.width = 0}) == 0);
 static_assert(ResourceKeyHash{}(ResourceKey{ResourceDomain::Image, 0, 0}) ==
 			  static_cast<size_t>(0x9e3779b97f4a7c15ull));
-static_assert(RendererLayoutKeyHash{}(RendererLayoutKey{}) == 0);
-static_assert(RendererLayoutKeyHash{}(RendererLayoutKey{.textureDescriptorCapacity = 16}) == 16);
-static_assert(RendererPipelineKeyHash{}(RendererPipelineKey{.sampleCount = 1}) !=
-			  RendererPipelineKeyHash{}(RendererPipelineKey{.sampleCount = 2}));
+static_assert(ResourceKind::RendererObject != ResourceKind::RendererBinding);
 static_assert(BufferHandle::fromPacked(0x12345678abcdef01ull).packed() == 0x12345678abcdef01ull);
 static_assert(useOf(BufferHandle{3, 4}).packedHandle == BufferHandle{3, 4}.packed());
 static_assert(!PersistentRecordView{} && !ConstPersistentRecordView{} && !ManagerFrameView{});
@@ -79,18 +77,27 @@ static_assert(UploadTicket{.value = 1} && SubmissionToken{.serial = 1});
 static_assert(supportsStorageCapabilities(flowStorageSupportedCapabilities,
 										  StorageCapability::None));
 static_assert(supportsStorageCapabilities(flowStorageSupportedCapabilities,
-										  StorageCapability::RuntimeGrowth |
-											  StorageCapability::VulkanInterop));
+										  StorageCapability::RuntimeGrowth));
+static_assert(supportsStorageCapabilities(flowStorageSupportedCapabilities,
+										  StorageCapability::NativeGraphicsInterop) ==
+			  FlowUi::detail::renderer::ActiveRendererManifest::nativeViewportAvailable);
 static_assert(!supportsStorageCapabilities(storageCapabilityMask(StorageCapability::RuntimeGrowth),
 										   StorageCapability::RuntimeGrowth |
-											   StorageCapability::VulkanInterop));
-static_assert(storageContractRevision == 1u);
-static_assert(currentStorageInterfaceVersion == 8u);
+											   StorageCapability::NativeGraphicsInterop));
+static_assert(storageContractRevision == 2u);
+static_assert(currentStorageInterfaceVersion == 9u);
+static_assert((flowStorageSupportedCapabilities & requiredStorageCapabilities) ==
+			  requiredStorageCapabilities);
+static_assert(!supportsStorageCapabilities(flowStorageSupportedCapabilities,
+										   StorageCapability::SynchronousUploads));
 #if FLOW_UI_DEV_MODE
-static_assert(flowStorageSupportedCapabilities == 0x3bfffull);
+static_assert(supportsStorageCapabilities(flowStorageSupportedCapabilities,
+										  StorageCapability::DevelopmentTelemetry));
 #else
-static_assert(flowStorageSupportedCapabilities == 0x39fffull);
+static_assert(!supportsStorageCapabilities(flowStorageSupportedCapabilities,
+										   StorageCapability::DevelopmentTelemetry));
 #endif
+
 static_assert(FlowUi::detail::validateInitialCapacityDefinitions());
 static_assert(FlowUi::detail::InitialMemoryCapacities{}.get(
 				  FlowUi::detail::InitialCapacityTarget::storage_windows) == 2);

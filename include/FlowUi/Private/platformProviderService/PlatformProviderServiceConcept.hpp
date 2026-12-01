@@ -8,11 +8,9 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
-#include <vector>
-#include <vulkan/vulkan.h>
 
 namespace FlowUi::detail::platform {
-/** Complete callable coordinator; aliases alone cannot satisfy the phase-1 Vulkan contract. */
+/** Complete graphics-neutral host coordinator with a typed live presentation target. */
 template <class Service>
 concept PlatformProviderServiceConcept =
 	PlatformRuntimeConcept<typename Service::PlatformRuntime> &&
@@ -28,7 +26,9 @@ concept PlatformProviderServiceConcept =
 			 const typename Service::WindowState& observedState,
 			 const PlatformConfig& platformConfig, const WindowConfig& windowConfig,
 			 const WindowInputConfig& inputConfig, WindowId target, InputSink& sink,
-			 VkInstance instance, std::string_view text, CursorType cursor, bool flag) {
+			 const typename Service::PresentationTarget& presentationTarget, std::string_view text,
+			 CursorType cursor, bool flag) {
+		requires std::same_as<decltype(Service::contractRevision), const std::uint32_t>;
 		requires Service::contractRevision == platformContractRevision;
 		{ service.initialize(platformConfig) } -> std::same_as<Status>;
 		{ service.pollEvents() } -> std::same_as<Status>;
@@ -40,8 +40,13 @@ concept PlatformProviderServiceConcept =
 		{ service.refreshInput(state) } -> std::same_as<Status>;
 		{ service.quiesceWindow(state) } noexcept -> std::same_as<void>;
 		{ service.shutdownWindow(state) } noexcept -> std::same_as<void>;
-		{ observed.requiredInstanceExtensions() } -> std::same_as<Result<std::vector<const char*>>>;
-		{ service.createSurface(state, instance) } -> std::same_as<Result<VkSurfaceKHR>>;
+		{
+			observed.presentationTarget(observedState)
+		} noexcept -> std::same_as<typename Service::PresentationTarget>;
+		{ observed.hostTargetSnapshot(observedState) } noexcept -> std::same_as<HostTargetSnapshot>;
+		{
+			observed.validatePresentationTarget(presentationTarget)
+		} noexcept -> std::same_as<Status>;
 		{ observed.shouldClose(observedState) } noexcept -> std::same_as<bool>;
 		{ service.setShouldClose(state, flag) } noexcept -> std::same_as<void>;
 		{
@@ -51,10 +56,9 @@ concept PlatformProviderServiceConcept =
 		{ service.minimizeWindow(state) } noexcept -> std::same_as<Status>;
 		{ service.toggleWindowMaximized(state) } noexcept -> std::same_as<Status>;
 		{ service.toggleWindowFullscreen(state) } noexcept -> std::same_as<Status>;
-		{ observed.windowExtent(observedState) } noexcept -> std::same_as<VkExtent2D>;
-		{ observed.framebufferExtent(observedState) } noexcept -> std::same_as<VkExtent2D>;
+		{ observed.windowExtent(observedState) } noexcept -> std::same_as<LogicalExtent2D>;
+		{ observed.framebufferExtent(observedState) } noexcept -> std::same_as<PixelExtent>;
 		{ service.setTitle(state, text) } -> std::same_as<Status>;
-		{ observed.nativeHandle(observedState) } noexcept -> std::same_as<void*>;
 		{ service.setInputConfig(state, inputConfig) } -> std::same_as<Status>;
 		{ observed.inputConfig(observedState) } noexcept -> std::same_as<WindowInputConfig>;
 		{ observed.supportsRawMouseMotion(observedState) } noexcept -> std::same_as<bool>;

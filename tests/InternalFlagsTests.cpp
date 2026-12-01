@@ -3,8 +3,8 @@
 #include "FlowUi/Private/inputService/InputFieldManagerState.hpp"
 #include "FlowUi/Private/layoutService/ClayDevTreeBridge.hpp"
 #include "FlowUi/Private/layoutService/PopupManagerState.hpp"
-#include "FlowUi/Private/renderer/ViewportStorageController.hpp"
-#include "FlowUi/Private/renderer/vulkan/Vk_Context.hpp"
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_Context.hpp"
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/ViewportStorageController.hpp"
 #include "FlowUi/Private/utility/EnumFlags.hpp"
 
 #include <array>

@@ -100,6 +100,44 @@ std::span<const DevImageCatalogEntry> DevCatalogues::queryImages() noexcept {
 	return cachedImages_;
 }
 
+std::span<const DevNativeGroupCatalogEntry> DevCatalogues::queryNativeGroups() noexcept {
+	try {
+		cachedNativeGroups_.clear();
+		if (!storage_) {
+			failedQueries_ &= ~(1u << 7);
+			return cachedNativeGroups_;
+		}
+		storage::StorageMemorySnapshot snapshot{};
+		storage_->system().appendMemorySnapshot(
+			{.detail = storage::StorageMemoryDetail::IndividualResources,
+			 .includeResourceKinds = false,
+			 .includeWindows = false},
+			snapshot);
+		cachedNativeGroups_.reserve(snapshot.individualResources.size());
+		for (const auto& resource : snapshot.individualResources) {
+			if (resource.kind != storage::ResourceKind::RendererObject)
+				continue;
+			cachedNativeGroups_.emplace_back(DevNativeGroupCatalogEntry{
+				.debugName = storage_->system().string(resource.debugName),
+				.lifetimeId = resource.lifetimeId,
+				.allocationBytes = resource.allocationBytes,
+				.retireAfter = resource.retireAfter,
+				.window = resource.window,
+				.status = resourceStatus(resource.state),
+				.costAccuracy = !resource.allocationBytesKnown ? DevNativeCostAccuracy::Unavailable
+								: resource.allocationBytesEstimated
+									? DevNativeCostAccuracy::Estimated
+									: DevNativeCostAccuracy::Measured});
+		}
+		cachedRevisions_.storageRevision = snapshot.mutationSequence;
+		failedQueries_ &= ~(1u << 7);
+	} catch (...) {
+		cachedNativeGroups_.clear();
+		failedQueries_ |= 1u << 7;
+	}
+	return cachedNativeGroups_;
+}
+
 std::span<const DevIconCatalogEntry> DevCatalogues::queryIcons() noexcept {
 	const std::uint64_t revision = iconManager_ ? iconManager_->devRevision() : 0;
 	if (iconRevision_ != revision) {
@@ -186,7 +224,7 @@ void DevCatalogues::rebuildImageCache() {
 		const storage::TextureMetadata& metadata = devMetadata.texture;
 		entry.width = metadata.sourceWidth > 0 ? static_cast<std::uint32_t>(metadata.sourceWidth) : 0;
 		entry.height = metadata.sourceHeight > 0 ? static_cast<std::uint32_t>(metadata.sourceHeight) : 0;
-		entry.formatVulkan = devMetadata.formatVulkan;
+		entry.format = devMetadata.format;
 		entry.gpuMemoryBytes = devMetadata.gpuMemoryBytes;
 		entry.status = devMetadata.published
 			? resourceStatus(metadata.state) : DevResourceStatus::Retiring;
@@ -466,6 +504,7 @@ DevCatalogLease DevCatalogues::acquireInspectionLease(std::span<const TextureHan
 
 void DevCatalogues::invalidateAllCaches() noexcept {
 	cachedElementTree_ = nullptr;
+	cachedNativeGroups_.clear();
 	imageRevision_ = iconRevision_ = atlasRevision_ = actionRevision_ = themeRevision_ = UINT64_MAX;
 	cachedRevisions_ = DevCatalogueRevisions{
 		.storageRevision = UINT64_MAX,
@@ -477,8 +516,8 @@ void DevCatalogues::invalidateAllCaches() noexcept {
 
 std::size_t DevCatalogues::memoryFootprintBytes() const noexcept {
 	return vectorBytes(cachedImages_) + vectorBytes(cachedIcons_) + vectorBytes(cachedAtlases_) +
-		vectorBytes(cachedFonts_) + vectorBytes(cachedActions_) + vectorBytes(cachedThemes_) +
-		vectorBytes(cachedElements_);
+		   vectorBytes(cachedFonts_) + vectorBytes(cachedActions_) + vectorBytes(cachedThemes_) +
+		   vectorBytes(cachedElements_) + vectorBytes(cachedNativeGroups_);
 }
 
 } // namespace FlowUi::devSystems::tooling

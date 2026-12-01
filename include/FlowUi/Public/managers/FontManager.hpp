@@ -20,12 +20,10 @@
 
 namespace FlowUi {
 class App;
-namespace Font {
-struct AtlasArrayResource;
-}
 namespace detail::font {
 struct FontCpuAsset;
 struct FontManagerAccess;
+struct FontAtlasAccess;
 } // namespace detail::font
 namespace detail::storage {
 class StorageBinding;
@@ -379,27 +377,19 @@ struct FontManager {
 	 */
 	[[nodiscard]] const FlowUi::Font::FontFaceData* getFontById(FontId fontId) const noexcept;
 
-	/**
-	 * @brief Borrow the current Vulkan font atlas resource.
-	 *
-	 * Unwrap with result->get() after checking the Result. The manager owns the atlas and Vulkan handles; never destroy them. The resource reference lasts until manager destruction/reinitialization, while bindingRevision changes when descriptor bindings need refreshing.
-	 *
-	 * @return Success contains `std::reference_wrapper<const Font::AtlasArrayResource>`; a detached manager returns ObjectNotInitialized.
-	 * Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
-	 *
-	 * @code{.cpp}
-	 * auto result = manager.getAtlasResource();
-	 * if (!result) {
-	 *     throw FlowUi::FlowUiException(result.error());
-	 * }
-	 * const FlowUi::Font::AtlasArrayResource& borrowed = result->get();
-	 * @endcode
-	 */
-	[[nodiscard]] Result<std::reference_wrapper<const FlowUi::Font::AtlasArrayResource>> getAtlasResource() const noexcept;
+	/** Observe immutable atlas dimensions, layer capacity and binding publication revision. */
+	[[nodiscard]] Result<Font::AtlasPublication> getAtlasResource() const noexcept;
+	/** Copy one managed catalogue glyph's placement metrics; does not shape or position text. */
+	[[nodiscard]] Result<ManagedGlyphMetrics> managedGlyph(FontId fontId,
+														   uint32_t catalogueIndex) const noexcept;
+	/** Export owned metrics for the selected face's default glyph catalogue. */
+	[[nodiscard]] Result<std::vector<ManagedGlyphMetrics>>
+	glyphCatalogue(FontId fontId) const noexcept;
 
 private:
 	friend class App;
 	friend struct detail::font::FontManagerAccess;
+	friend struct detail::font::FontAtlasAccess;
 
 	void init(detail::storage::StorageBinding& storage, uint32_t atlasSize);
 	void destroy() noexcept;

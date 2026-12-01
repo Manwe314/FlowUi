@@ -801,7 +801,8 @@ int main(int argumentCount, char** arguments) {
 	config.window.width = 1400;
 	config.window.height = 900;
 	config.dev.excludeInternalDevElementsFromCapture = false;
-	config.vk.enableValidation = true;
+	config.renderer.enableValidation = true;
+	config.renderer.presentMode = PresentMode::Immediate;
 	auto app = ::FlowUi::test::requireValue(makeApplication(config));
 	if (argumentCount == 2 && std::string_view(arguments[1]) == "--runtime-acknowledgement-only") {
 		verify_runtime_transaction_acknowledgement(app);

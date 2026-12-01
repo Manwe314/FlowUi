@@ -167,7 +167,7 @@ void testScopeLifecycle() {
 	config.window.title = "FlowUi element scope lifecycle";
 	config.window.width = 320;
 	config.window.height = 240;
-	config.vk.enableValidation = false;
+	config.renderer.enableValidation = false;
 	FlowUi::App app = ::FlowUi::test::requireValue(FlowUi::makeApplication(config));
 	FlowUi::UiManager& ui = ::FlowUi::test::requireValue(app.ui()).get();
 

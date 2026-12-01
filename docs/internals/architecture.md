@@ -1,6 +1,8 @@
 # Architecture
 
-FlowUi 0.10.0 is organized into distinct layer boundaries:
+FlowUi selects one coherent renderer package for the whole library. The default platform/rendering pair is GLFW/Vulkan. The [renderer provider guide](RendererProviderArchitecture.md) describes the selected contracts, ownership and package configuration.
+
+The runtime is organized into these layers:
 
 ```text
 +-------------------------------------------------------------------+
@@ -16,8 +18,8 @@ FlowUi 0.10.0 is organized into distinct layer boundaries:
 |                   Storage System (FlowStorageSystem)              |
 | Generational Handles | Manager Records | Multi-Window Arenas      |
 +-------------------------------------------------------------------+
-|                     Vulkan Render Backend                         |
-|   Vk_Context | Vk_Frames | Vk_Swapchain | Vk_UiRenderer           |
+|                 Selected Renderer Service                         |
+| Runtime | Work | Viewports | ResourceOps | Diagnostics | Readback |
 +-------------------------------------------------------------------+
 ```
 
@@ -44,7 +46,12 @@ include/
 │       ├── elementSystem/
 │       ├── inputService/
 │       ├── layoutService/
-│       ├── renderer/vulkan/
+│       ├── renderer/                  # Shared semantics, contracts, compilers and planner
+│       │   └── providers/vulkan/      # All Vulkan implementation code
+│       │       ├── vulkanService/
+│       │       ├── vulkanStorageBridge/
+│       │       ├── vulkanPlatformBridge/
+│       │       └── vulkanViewPort/
 │       ├── resourceService/
 │       ├── storageSystem/
 │       ├── textLayoutService/
@@ -61,17 +68,17 @@ src/
 
 [Public headers](../../include/FlowUi/Public/) define the supported application API. [Private headers](../../include/FlowUi/Private/) hold runtime state, controllers, backends, and template support; the subset required by public templates is installed with the library. `Private` identifies implementation ownership, including headers that consumers need to compile supported APIs.
 
-[Public sources](../../src/FlowUi/Public/) implement the application and manager facades. [Private sources](../../src/FlowUi/Private/) implement the runtime and services in their owning domains. Source directories exist where out-of-line implementations are needed; header-only concepts, values, and templates do not require matching `.cpp` files. FSEL stays under [include/FSEL](../../include/FSEL/), while developer headers and sources stay under [include/devSystems](../../include/devSystems/) and [src/devSystems](../../src/devSystems/).
+[Public sources](../../src/FlowUi/Public/) implement the application and manager facades. [Private sources](../../src/FlowUi/Private/) implement the runtime and services in their owning domains. Source directories exist where out-of-line implementations are needed; header-only concepts, values, and templates do not require matching `.cpp` files. FSEL stays under [include/FSEL](../../include/FSEL/), while shared developer headers and sources stay under [include/devSystems](include/devSystems/) and [src/devSystems](src/devSystems/). Native developer rendering, timing, capture and allocation probes belong to the selected renderer provider. The same shared/provider layout applies to both headers and `.cpp` implementations.
 
 ## Subsystems
 
 1. **Application Lifecycle & Window Backend**
-   - Managed by `FlowUi::App` and GLFW native window wrapper `AppWindow`.
+   - Managed by `FlowUi::App`, the selected `PlatformProviderService`, renderer service and their explicit platform/rendering bridge. `AppWindow` coordinates their window-local state.
    - Supports multi-window creation (`createWindow`), frame iteration (`beginFrame`, `endFrame`, `drawFrame`), and global event polling (`pollEvents()`).
 
-2. **Storage System (`IStorageSystem` / `FlowStorageSystem`)**
-   - Centralized memory subsystem managing persistent CPU/GPU memory pools, frame-scoped transient arenas, generational handles (`TextureHandle`, `BufferHandle`, `BlobHandle`), descriptor set revisions, and manager record storage (`ResourceKind::UiTheme`, `ResourceKind::UiFont`, `ResourceKind::UiImage`, `ResourceKind::UiIcon`).
-   - Supports deferred retirement linked to GPU submission serials (`SubmissionSerial`).
+2. **Storage System (`StorageSystemConcept` / `FlowStorageSystem`)**
+   - Centralized memory subsystem managing persistent CPU/GPU memory pools, frame-scoped transient arenas, generational handles (`TextureHandle`, `BufferHandle`, `BlobHandle`), semantic binding revisions, and manager record storage (`ResourceKind::UiTheme`, `ResourceKind::UiFont`, `ResourceKind::UiImage`, `ResourceKind::UiIcon`).
+   - Uses the selected associated graphics types/resource operations. Exact accepted submission receipts and completion proofs govern retirement; a maximum observed serial is not a completion watermark.
 
 3. **Manager Layer**
    - **`ThemeManager`**: Manages registrable C++ theme structs, multi-variant mappings, active variant dispatch, and atomic frame-boundary staged mutations.
@@ -80,7 +87,10 @@ src/
    - **`ImageManager` / `IconManager`**: Asset texture loading, SVG rasterization, and `TextureRef` lookup.
    - **`ShortcutManager` / `InputFieldManager`**: Input chord matching and text field state tracking.
    - **`PopupManager`**: Floating placement, measurement, stacking, overflow correction, and dismissal.
-   - **`ViewPortManager`**: Offscreen render target management and custom Vulkan rendering callbacks.
+   - **`ViewPortManager`**: Shared producer registry, demand/dependency planning, common commands, camera/input mapping and explicit hidden production, plus the selected native extension when enabled.
 
-4. **Vulkan Renderer (`Vk_UiRenderer`)**
-   - Multi-window batching engine converting Clay output commands into Vulkan draw calls using pipeline variants for solid, textured, and MSDF font elements.
+4. **Selected Renderer**
+   - Shared `UiRenderCompiler`/`CommonViewportCompiler` produce checked revision-3 packets with mixed-kind clip intervals and explicit color/atlas declarations. The provider receives neutral finalized layers and independent target context, prepares exact resource bindings, derives native runs, and records them.
+   - One service owns device roots, acquisition/presentation, frame/job/transfer/readback submission, completion authority and attributed reporting.
+   - The Vulkan provider owns native contexts, bindings, shader packing, pipelines, viewport passes and diagnostics under `renderer/providers/vulkan`. Generic platform/storage code uses semantic contracts and associated types.
+   - A recording provider executes the actual shared planner and default storage with noninteger handles and retained command traces; it does not claim pixels.

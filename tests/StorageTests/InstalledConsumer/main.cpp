@@ -22,7 +22,7 @@ int main(int argumentCount, char**) {
 		FlowUi::AppConfig configuration;
 		configuration.window.width = 320;
 		configuration.window.height = 240;
-		configuration.vk.enableValidation = true;
+		configuration.renderer.enableValidation = true;
 		configuration.resources.use_build_directory = false;
 		auto created = FlowUi::makeApplication(configuration);
 		if (!created)

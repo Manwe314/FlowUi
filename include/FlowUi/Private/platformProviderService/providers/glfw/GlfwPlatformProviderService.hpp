@@ -1,6 +1,18 @@
 #pragma once
 #include "FlowUi/Private/platformProviderService/providers/glfw/GlfwEventBinding.hpp"
 namespace FlowUi::detail::platform {
+class GlfwWindowState;
+/** Borrowed GLFW target: its window state must remain alive until attachment release. */
+class GlfwPresentationTarget {
+public:
+	[[nodiscard]] PresentationTargetIdentity identity() const noexcept { return identity_; }
+
+private:
+	friend class GlfwPlatformProviderService;
+	const GlfwWindowState* state_ = nullptr;
+	PresentationTargetIdentity identity_{};
+};
+
 /** Stable native state; reverse destruction detaches callbacks before input/window release. */
 class GlfwWindowState {
 public:
@@ -10,6 +22,8 @@ public:
 
 private:
 	friend class GlfwPlatformProviderService;
+	std::uint64_t generation_ = 0;
+	WindowId id_ = InvalidWindowId;
 	GlfwWindow window_;
 	GlfwWindowInput input_;
 	GlfwEventBinding binding_;
@@ -22,6 +36,7 @@ public:
 	using PlatformWindowInput = GlfwWindowInput;
 	using EventBinding = GlfwEventBinding;
 	using WindowState = GlfwWindowState;
+	using PresentationTarget = GlfwPresentationTarget;
 	static constexpr std::uint32_t contractRevision = platformContractRevision;
 	GlfwPlatformProviderService() noexcept = default;
 	GlfwPlatformProviderService(const GlfwPlatformProviderService&) = delete;
@@ -73,6 +88,8 @@ public:
 			shutdownWindow(state);
 			return status;
 		}
+		state.id_ = target;
+		++state.generation_;
 		return {};
 	}
 	/** Refresh this window's normalized input without a second native pump. */
@@ -102,16 +119,52 @@ public:
 		quiesceWindow(state);
 		state.input_.shutdown();
 		state.window_.shutdown();
+		++state.generation_;
+		state.id_ = InvalidWindowId;
 	}
-	/** Borrow the renderer's required extension names until instance creation. */
-	[[nodiscard]] Result<std::vector<const char*>> requiredInstanceExtensions() const {
-		return runtime_.requiredInstanceExtensions();
+	/** Validate the runtime and owner thread before negotiating a graphics attachment. */
+	[[nodiscard]] Status validatePresentationRuntime() const noexcept {
+		return runtime_.validate();
 	}
-	/** Create the renderer's native Vulkan surface. */
-	[[nodiscard]] Result<VkSurfaceKHR> createSurface(WindowState& state, VkInstance instance) {
-		if (const auto status = validateWindowOwner(state); !status)
+	/** Borrow the current typed target; the native host remains owned by WindowState. */
+	[[nodiscard]] PresentationTarget presentationTarget(const WindowState& state) const noexcept {
+		PresentationTarget target;
+		if (!validateWindowOwner(state))
+			return target;
+		target.state_ = &state;
+		target.identity_ = {runtime_.identity(), runtime_.epoch(), state.generation_, state.id_};
+		return target;
+	}
+	/** Reject foreign runtime, replaced target and wrong thread before native access. */
+	[[nodiscard]] Status
+	validatePresentationTarget(const PresentationTarget& target) const noexcept {
+		if (const auto status = runtime_.validate(); !status)
+			return status;
+		if (!target.state_ || target.identity_.runtime != runtime_.identity() ||
+			target.identity_.runtimeEpoch != runtime_.epoch())
+			return unexpectedError(
+				makeError(ErrorCode::RendererGenerationStale, ErrorSite::WindowSurfaceCreate));
+		const auto& state = *target.state_;
+		if (state.id_ != target.identity_.window ||
+			state.generation_ != target.identity_.generation)
+			return unexpectedError(
+				makeError(ErrorCode::RendererGenerationStale, ErrorSite::WindowSurfaceCreate));
+		return validateWindowOwner(state);
+	}
+	/** Borrow the typed GLFW integration handle after validating the complete target. */
+	[[nodiscard]] Result<GLFWwindow*>
+	nativePresentationWindow(const PresentationTarget& target) const noexcept {
+		if (const auto status = validatePresentationTarget(target); !status)
 			return unexpectedError(status.error());
-		return state.window_.createSurface(instance);
+		return target.state_->window_.native();
+	}
+	/** Observe host dimensions and DPI recommendation independently. */
+	[[nodiscard]] HostTargetSnapshot hostTargetSnapshot(const WindowState& state) const noexcept {
+		if (!validateWindowOwner(state))
+			return {};
+		const auto extent = state.window_.framebufferExtent();
+		return {presentationTarget(state).identity(), state.window_.windowExtent(), extent,
+				state.window_.contentScale(), extent.drawable()};
 	}
 	/** Forward requestWindowClose through validated concrete native state. */
 	[[nodiscard]] Status requestWindowClose(WindowState& state) noexcept {
@@ -187,13 +240,13 @@ public:
 		return state.window_.windowOperationCapabilities();
 	}
 	/** Observe windowExtent for this coordinator's native window. */
-	[[nodiscard]] VkExtent2D windowExtent(const WindowState& state) const noexcept {
+	[[nodiscard]] LogicalExtent2D windowExtent(const WindowState& state) const noexcept {
 		if (!validateWindowOwner(state))
 			return {};
 		return state.window_.windowExtent();
 	}
 	/** Observe framebufferExtent for this coordinator's native window. */
-	[[nodiscard]] VkExtent2D framebufferExtent(const WindowState& state) const noexcept {
+	[[nodiscard]] PixelExtent framebufferExtent(const WindowState& state) const noexcept {
 		if (!validateWindowOwner(state))
 			return {};
 		return state.window_.framebufferExtent();

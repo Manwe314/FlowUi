@@ -33,6 +33,7 @@
         "offline",
         "cpu_scenario",
         "layout_scenario",
+        "offscreen_renderer",
         "offscreen_vulkan",
         "windowed"
       ]

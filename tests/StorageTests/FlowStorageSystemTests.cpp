@@ -1,3 +1,4 @@
+#include "FlowUi/Private/renderer/RendererCompletionProof.hpp"
 #include "HeadlessVulkanFixture.hpp"
 #include "TestHarness.hpp"
 
@@ -6,10 +7,13 @@
 #include <barrier>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#include <new>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -19,9 +23,90 @@
 #include <utility>
 #include <vector>
 
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_UiRenderer.hpp"
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/Vma.hpp"
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/VulkanRendererResourceCache.hpp"
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/VulkanResourceOps.hpp"
 #include "FlowUi/Private/storageSystem/FlowStorageSystem.hpp"
 #include "FlowUi/Private/storageSystem/PersistentRecord.hpp"
-#include "FlowUi/Private/renderer/Vk_UiRenderer.hpp"
+
+namespace bindingAllocationProbe {
+
+thread_local bool enabled = false;
+thread_local bool failAllocations = false;
+thread_local size_t allocationCount = 0;
+
+void observeAllocation() {
+	if (!enabled)
+		return;
+	++allocationCount;
+	if (failAllocations)
+		throw std::bad_alloc{};
+}
+
+class Scope final {
+public:
+	explicit Scope(bool shouldFail = false) noexcept {
+		allocationCount = 0;
+		failAllocations = shouldFail;
+		enabled = true;
+	}
+	~Scope() noexcept {
+		enabled = false;
+		failAllocations = false;
+	}
+	Scope(const Scope&) = delete;
+	Scope& operator=(const Scope&) = delete;
+	[[nodiscard]] size_t count() const noexcept { return allocationCount; }
+};
+
+} // namespace bindingAllocationProbe
+
+// Replace C++ allocation entry points for this executable only. Driver malloc
+// traffic is outside this probe; no test allocation assertion runs while enabled.
+void* operator new(size_t bytes) {
+	bindingAllocationProbe::observeAllocation();
+	if (void* memory = std::malloc(bytes == 0 ? 1 : bytes))
+		return memory;
+	throw std::bad_alloc{};
+}
+
+void* operator new[](size_t bytes) {
+	return ::operator new(bytes);
+}
+
+void operator delete(void* memory) noexcept {
+	std::free(memory);
+}
+
+void operator delete[](void* memory) noexcept {
+	std::free(memory);
+}
+
+void* operator new(size_t bytes, std::align_val_t alignment) {
+	bindingAllocationProbe::observeAllocation();
+	const size_t alignmentBytes = static_cast<size_t>(alignment);
+	const size_t requestedBytes = bytes == 0 ? alignmentBytes : bytes;
+	const size_t remainder = requestedBytes % alignmentBytes;
+	const size_t padding = remainder == 0 ? 0 : alignmentBytes - remainder;
+	if (requestedBytes > std::numeric_limits<size_t>::max() - padding)
+		throw std::bad_alloc{};
+	if (void* memory = std::aligned_alloc(alignmentBytes, requestedBytes + padding))
+		return memory;
+	throw std::bad_alloc{};
+}
+
+void* operator new[](size_t bytes, std::align_val_t alignment) {
+	return ::operator new(bytes, alignment);
+}
+
+void operator delete(void* memory, std::align_val_t) noexcept {
+	std::free(memory);
+}
+
+void operator delete[](void* memory, std::align_val_t) noexcept {
+	std::free(memory);
+}
 
 namespace {
 
@@ -48,16 +133,9 @@ using FlowUi::detail::storage::ManagerRecordHandle;
 using FlowUi::detail::storage::MemoryClass;
 using FlowUi::detail::storage::MemoryPreference;
 using FlowUi::detail::storage::NativeImageViewInfo;
-using FlowUi::detail::storage::NativeRendererLayout;
-using FlowUi::detail::storage::NativeRendererPipelineBundle;
-using FlowUi::detail::storage::NativeWindowDescriptorBundle;
 using FlowUi::detail::storage::PersistentRecordCreateInfo;
 using FlowUi::detail::storage::PersistentRecordHandle;
 using FlowUi::detail::storage::PixelFormat;
-using FlowUi::detail::storage::RendererLayoutHandle;
-using FlowUi::detail::storage::RendererLayoutKey;
-using FlowUi::detail::storage::RendererPipelineBundleHandle;
-using FlowUi::detail::storage::RendererPipelineKey;
 using FlowUi::detail::storage::ResourceDomain;
 using FlowUi::detail::storage::ResourceKey;
 using FlowUi::detail::storage::ResourceKind;
@@ -71,9 +149,34 @@ using FlowUi::detail::storage::StorageConfig;
 using FlowUi::detail::storage::TextureHandle;
 using FlowUi::detail::storage::TextureViewDesc;
 using FlowUi::detail::storage::typedPersistentRecord;
-using FlowUi::detail::storage::WindowDescriptorBundleDesc;
-using FlowUi::detail::storage::WindowDescriptorBundleHandle;
 using FlowUi::detail::storage::WindowStorageDesc;
+
+namespace native = FlowUi::detail::renderer;
+using RendererLayoutHandle =
+	FlowUi::detail::storage::NativeObjectGroupHandle<native::VulkanLayoutGroup>;
+using RendererPipelineBundleHandle =
+	FlowUi::detail::storage::NativeObjectGroupHandle<native::VulkanPipelineGroup>;
+using RendererLayoutKey = native::VulkanLayoutKey;
+using RendererPipelineKey = native::VulkanPipelineKey;
+using WindowDescriptorBundleHandle = FlowUi::detail::storage::RendererBindingHandle;
+struct NativeRendererLayout {
+	VkDescriptorSetLayout globalsSetLayout{}, texturesSetLayout{};
+	VkPipelineLayout pipelineLayout{};
+};
+struct NativeRendererPipelineBundle {
+	VkPipelineLayout pipelineLayout{};
+	std::array<VkPipeline, 3> pipelines{};
+};
+struct NativeWindowDescriptorBundle {
+	VkDescriptorPool descriptorPool{};
+	std::vector<VkDescriptorSet> globalsSets{}, textureSets{};
+	uint32_t descriptorCapacity = 0;
+};
+struct WindowDescriptorBundleDesc {
+	FlowUi::WindowId window = FlowUi::InvalidWindowId;
+	RendererLayoutHandle layout{};
+	uint32_t framesInFlight = 0, descriptorCapacity = 0;
+};
 
 struct ManagerRecordTestState {
 	int value = 0;
@@ -146,12 +249,8 @@ struct ThrowingPersistentPayload {
 };
 
 template <typename Handle>
-uint64_t nativeBits(Handle handle) noexcept {
-	if constexpr (std::is_pointer_v<Handle>) {
-		return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(handle));
-	} else {
-		return static_cast<uint64_t>(handle);
-	}
+[[nodiscard]] Handle nativeBits(Handle handle) noexcept {
+	return handle;
 }
 
 void requireVk(VkResult result, std::string_view operation) {
@@ -218,6 +317,13 @@ public:
 			.texturesSetLayout = nativeBits(texturesSetLayout_),
 			.pipelineLayout = nativeBits(pipelineLayout_),
 		};
+	}
+
+	[[nodiscard]] native::VulkanLayoutGroup
+	takeGroup(native::VulkanResourceOps& operations) noexcept {
+		owns_ = false;
+		return {context_->device,  operations.domainIdentity(), operations.deviceEpoch(),
+				globalsSetLayout_, texturesSetLayout_,			pipelineLayout_};
 	}
 
 	[[nodiscard]] VkDescriptorSetLayout globalsSetLayout() const noexcept { return globalsSetLayout_; }
@@ -307,9 +413,18 @@ public:
 		};
 	}
 
-	[[nodiscard]] uint64_t poolBits() const noexcept { return nativeBits(pool_); }
-	[[nodiscard]] std::vector<uint64_t>& globalsSets() noexcept { return globalsSets_; }
-	[[nodiscard]] std::vector<uint64_t>& textureSets() noexcept { return textureSets_; }
+	[[nodiscard]] native::VulkanBindingGroup takeGroup(native::VulkanResourceOps& operations) {
+		// Copy test observers before transferring the sole pool ownership.
+		auto globals = globalsSets_;
+		auto textures = textureSets_;
+		owns_ = false;
+		return {context_->device,	operations.domainIdentity(), operations.deviceEpoch(), pool_,
+				std::move(globals), std::move(textures)};
+	}
+
+	[[nodiscard]] VkDescriptorPool poolBits() const noexcept { return nativeBits(pool_); }
+	[[nodiscard]] std::vector<VkDescriptorSet>& globalsSets() noexcept { return globalsSets_; }
+	[[nodiscard]] std::vector<VkDescriptorSet>& textureSets() noexcept { return textureSets_; }
 	void releaseToStorage() noexcept { owns_ = false; }
 
 private:
@@ -321,8 +436,8 @@ private:
 
 	VulkanContext* context_ = nullptr;
 	VkDescriptorPool pool_ = VK_NULL_HANDLE;
-	std::vector<uint64_t> globalsSets_;
-	std::vector<uint64_t> textureSets_;
+	std::vector<VkDescriptorSet> globalsSets_;
+	std::vector<VkDescriptorSet> textureSets_;
 	bool owns_ = true;
 };
 
@@ -399,6 +514,13 @@ public:
 		};
 	}
 
+	[[nodiscard]] native::VulkanPipelineGroup
+	takeGroup(native::VulkanResourceOps& operations) noexcept {
+		owns_ = false;
+		return {context_->device, operations.domainIdentity(), operations.deviceEpoch(), layout_,
+				pipelines_};
+	}
+
 	[[nodiscard]] bool distinct() const noexcept {
 		return pipelines_[0] != VK_NULL_HANDLE && pipelines_[1] != VK_NULL_HANDLE &&
 			pipelines_[2] != VK_NULL_HANDLE && pipelines_[0] != pipelines_[1] &&
@@ -470,15 +592,135 @@ bool hasCapability(const FlowStorageSystem& storage, StorageCapability capabilit
 	return (storage.capabilities() & static_cast<uint64_t>(capability)) != 0;
 }
 
+void testVulkanResourceOperations(FlowUi::test::HeadlessVulkanFixture& vulkan) {
+	using FlowUi::detail::renderer::VulkanBufferPayload;
+	using FlowUi::detail::renderer::VulkanImagePayload;
+	using FlowUi::detail::renderer::VulkanImageViewPayload;
+	using FlowUi::detail::renderer::VulkanResourceOps;
+	using FlowUi::detail::renderer::VulkanSamplerPayload;
+	static_assert(!std::is_copy_constructible_v<VulkanBufferPayload>);
+	static_assert(!std::is_copy_constructible_v<VulkanImagePayload>);
+	static_assert(!std::is_copy_constructible_v<VulkanImageViewPayload>);
+	static_assert(!std::is_copy_constructible_v<VulkanSamplerPayload>);
+	static_assert(std::is_nothrow_move_constructible_v<VulkanBufferPayload>);
+	static_assert(std::is_nothrow_move_assignable_v<VulkanImagePayload>);
+	VulkanResourceOps resourceOps(vulkan.context());
+	const auto allocationCount = [&vulkan]() {
+		VmaTotalStatistics statistics{};
+		vmaCalculateStatistics(vulkan.context().allocator, &statistics);
+		return statistics.total.statistics.allocationCount;
+	};
+	const auto initialAllocationCount = allocationCount();
+	VulkanContext absentContext;
+	VulkanResourceOps foreignOps(absentContext);
+	FLOWUI_CHECK(!foreignOps.createBuffer(BufferDesc{.size = 64, .usage = BufferUsage::Vertex}));
+	FLOWUI_CHECK(!resourceOps.createBuffer(BufferDesc{}));
+	const BufferDesc bufferDesc{.size = 64,
+								.usage = BufferUsage::Vertex,
+								.memory = MemoryPreference::HostVisible,
+								.access = AccessMode::CpuWrite,
+								.persistentlyMapped = true};
+	auto buffer = resourceOps.createBuffer(bufferDesc);
+	FLOWUI_CHECK(buffer.has_value());
+	FLOWUI_CHECK(allocationCount() == initialAllocationCount + 1);
+	const auto bufferView = resourceOps.nativeView(*buffer);
+	FLOWUI_CHECK(bufferView.buffer != VK_NULL_HANDLE);
+	FLOWUI_CHECK(bufferView.size == bufferDesc.size);
+	FLOWUI_CHECK(resourceOps.allocationFacts(*buffer).allocatedBytes >= bufferDesc.size);
+	FLOWUI_CHECK(resourceOps.mappedBytes(*buffer).size() == bufferDesc.size);
+	const std::array<std::byte, 4> sourceBytes{std::byte{1}, std::byte{2}, std::byte{3},
+											   std::byte{4}};
+	FLOWUI_CHECK(resourceOps.commitWrite(*buffer, 7, sourceBytes).has_value());
+	FLOWUI_CHECK(std::equal(sourceBytes.begin(), sourceBytes.end(),
+							resourceOps.mappedBytes(*buffer).begin() + 7));
+	FLOWUI_CHECK(!resourceOps.commitWrite(*buffer, 63, sourceBytes));
+	FLOWUI_CHECK(!resourceOps.flushWrite(*buffer, UINT64_MAX, 1));
+	FLOWUI_CHECK(!foreignOps.flushWrite(bufferView, 0, 1));
+	auto replacedBuffer = resourceOps.createBuffer(bufferDesc);
+	FLOWUI_CHECK(replacedBuffer.has_value());
+	FLOWUI_CHECK(allocationCount() == initialAllocationCount + 2);
+	VulkanBufferPayload movedBuffer(std::move(*replacedBuffer));
+	movedBuffer = std::move(*buffer);
+	FLOWUI_CHECK(allocationCount() == initialAllocationCount + 1);
+	FLOWUI_CHECK(resourceOps.nativeView(*buffer).buffer == VK_NULL_HANDLE);
+	FLOWUI_CHECK(resourceOps.nativeView(movedBuffer).buffer == bufferView.buffer);
+	FLOWUI_CHECK(resourceOps.flushWrite(bufferView, 7, sourceBytes.size()).has_value());
+	resourceOps.destroy(movedBuffer);
+	resourceOps.destroy(movedBuffer);
+	FLOWUI_CHECK(resourceOps.nativeView(movedBuffer).buffer == VK_NULL_HANDLE);
+	FLOWUI_CHECK(allocationCount() == initialAllocationCount);
+	{
+		auto scopedCandidate = resourceOps.createBuffer(bufferDesc);
+		FLOWUI_CHECK(scopedCandidate.has_value());
+		FLOWUI_CHECK(allocationCount() == initialAllocationCount + 1);
+	}
+	FLOWUI_CHECK(allocationCount() == initialAllocationCount);
+
+	FLOWUI_CHECK(
+		!resourceOps.createImage(ImageDesc{.width = 1, .height = 1, .mipLevels = UINT32_MAX}));
+	FLOWUI_CHECK(!resourceOps.createImage(
+		ImageDesc{.width = UINT32_MAX, .height = UINT32_MAX, .layers = UINT32_MAX}));
+	const ImageDesc imageDesc{
+		.width = 8, .height = 8, .usage = ImageUsage::Sampled | ImageUsage::ColorAttachment};
+	auto image = resourceOps.createImage(imageDesc);
+	FLOWUI_CHECK(image.has_value());
+	FLOWUI_CHECK(resourceOps.nativeView(*image).image != VK_NULL_HANDLE);
+	FLOWUI_CHECK(foreignOps.nativeView(*image).image == VK_NULL_HANDLE);
+	FLOWUI_CHECK(resourceOps.allocationFacts(*image).allocatedBytes >= 8 * 8 * 4);
+	FLOWUI_CHECK(
+		!resourceOps.createImageView(*image, imageDesc, ImageViewDesc{.mipLevelCount = 2}));
+	auto imageView = resourceOps.createImageView(*image, imageDesc, ImageViewDesc{});
+	FLOWUI_CHECK(imageView.has_value());
+	const VkImageView nativeImageView = resourceOps.nativeView(*imageView);
+	VulkanImageViewPayload movedView(std::move(*imageView));
+	FLOWUI_CHECK(resourceOps.nativeView(*imageView) == VK_NULL_HANDLE);
+	FLOWUI_CHECK(resourceOps.nativeView(movedView) == nativeImageView);
+	resourceOps.destroy(movedView);
+	resourceOps.destroy(*image);
+	FLOWUI_CHECK(resourceOps.nativeView(*image).image == VK_NULL_HANDLE);
+	FLOWUI_CHECK(allocationCount() == initialAllocationCount);
+
+	FLOWUI_CHECK(
+		!resourceOps.createSampler(SamplerDesc{.minLod = std::numeric_limits<float>::quiet_NaN()}));
+	auto sampler = resourceOps.createSampler(SamplerDesc{});
+	FLOWUI_CHECK(sampler.has_value());
+	const VkSampler nativeSampler = resourceOps.nativeView(*sampler);
+	VulkanSamplerPayload movedSampler(std::move(*sampler));
+	FLOWUI_CHECK(resourceOps.nativeView(*sampler) == VK_NULL_HANDLE);
+	FLOWUI_CHECK(resourceOps.nativeView(movedSampler) == nativeSampler);
+	resourceOps.destroy(movedSampler);
+
+	// Exercise the actual storage policy with borrowed operations, including table relocation.
+	FlowStorageSystem storage(resourceOps);
+	StorageConfig storageConfig;
+	storageConfig.expectedBuffers = 1;
+	storage.initialize(storageConfig);
+	std::vector<BufferHandle> handles;
+	handles.reserve(24);
+	for (std::uint32_t bufferIndex = 0; bufferIndex < 24; ++bufferIndex)
+		handles.emplace_back(storage.createBuffer(bufferDesc));
+	for (const BufferHandle handle : handles) {
+		FLOWUI_CHECK(storage.nativeBuffer(handle).nativeBuffer != 0);
+		storage.releaseBuffer(handle);
+	}
+	storage.collect();
+	for (const BufferHandle handle : handles)
+		FLOWUI_CHECK(
+			!storage.validateHandle(ResourceKind::GpuBuffer, handle.index, handle.generation));
+	FLOWUI_CHECK(allocationCount() == initialAllocationCount);
+}
+
 void testInitialization(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	StorageConfig invalid = testConfig();
 	invalid.growthFactor = 1.0f;
 	{
-		FlowStorageSystem storage(vulkan.context());
+		FlowStorageSystem storage(vulkan.resourceOps());
+		vulkan.configureStorage(storage);
 		FLOWUI_CHECK_THROWS(storage.initialize(invalid));
 	}
 
-	FlowStorageSystem storage(vulkan.context());
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	const StorageConfig config = testConfig();
 	storage.initialize(config);
 	FLOWUI_CHECK(storage.interfaceVersion() == currentStorageInterfaceVersion);
@@ -497,8 +739,93 @@ void testInitialization(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FLOWUI_CHECK_THROWS(storage.initialize(config));
 }
 
+/** Native test setup only: production storage knows no descriptor/layout/pipeline schemas. */
+class NativeTestResources {
+public:
+	NativeTestResources(FlowStorageSystem& storage, native::VulkanResourceOps& operations)
+		: storage_(storage), operations_(operations) {}
+	[[nodiscard]] auto publishLayout(const RendererLayoutKey& key, OwnedRendererLayout& candidate,
+									 uint32_t name = 0) {
+		auto owned = candidate.takeGroup(operations_);
+		auto result = cache_.publishLayout(storage_, key, std::move(owned), name);
+		FLOWUI_CHECK(result.ownershipTransferred ? !owned.valid() : owned.valid());
+		return result;
+	}
+	[[nodiscard]] auto acquireLayout(const RendererLayoutKey& key) {
+		return cache_.acquireLayout(storage_, key);
+	}
+	[[nodiscard]] NativeRendererLayout layout(RendererLayoutHandle handle) const noexcept {
+		const auto* group = storage_.nativeGroup(handle);
+		return group ? NativeRendererLayout{group->globalsSetLayout, group->texturesSetLayout,
+											group->pipelineLayout}
+					 : NativeRendererLayout{};
+	}
+	[[nodiscard]] auto publishPipelines(const RendererPipelineKey& key,
+										OwnedPipelineBundle& candidate, uint32_t name = 0) {
+		auto owned = candidate.takeGroup(operations_);
+		auto result = cache_.publishPipelines(storage_, key, std::move(owned), name);
+		FLOWUI_CHECK(result.ownershipTransferred ? !owned.valid() : owned.valid());
+		return result;
+	}
+	[[nodiscard]] auto acquirePipelines(const RendererPipelineKey& key) {
+		return cache_.acquirePipelines(storage_, key);
+	}
+	[[nodiscard]] NativeRendererPipelineBundle
+	pipelines(RendererPipelineBundleHandle handle) const noexcept {
+		const auto* group = storage_.nativeGroup(handle);
+		return group ? NativeRendererPipelineBundle{group->pipelineLayout, group->pipelines}
+					 : NativeRendererPipelineBundle{};
+	}
+	[[nodiscard]] WindowDescriptorBundleHandle adoptBindings(const WindowDescriptorBundleDesc& desc,
+															 OwnedDescriptorPool& candidate) {
+		auto owned = candidate.takeGroup(operations_);
+		const std::array dependencies{FlowUi::detail::storage::useOf(desc.layout)};
+		const auto group = FlowUi::test::requireValue(
+			storage_.adoptNativeGroup(std::move(owned), dependencies, desc.window));
+		try {
+			const auto handle =
+				storage_.createRendererBinding({.window = desc.window,
+												.owner = FlowUi::detail::storage::useOf(group),
+												.framesInFlight = desc.framesInFlight,
+												.bindingCapacity = desc.descriptorCapacity});
+			entries_.emplace_back(BindingEntry{handle, group, desc.descriptorCapacity});
+			storage_.releaseNativeGroup(group);
+			return handle;
+		} catch (...) {
+			storage_.releaseNativeGroup(group);
+			throw;
+		}
+	}
+	[[nodiscard]] NativeWindowDescriptorBundle bindings(WindowDescriptorBundleHandle handle) const {
+		if (!storage_.validateHandle(ResourceKind::RendererBinding, handle.index,
+									 handle.generation))
+			return {};
+		const auto found =
+			std::find_if(entries_.begin(), entries_.end(),
+						 [handle](const auto& entry) { return entry.handle == handle; });
+		if (found == entries_.end())
+			return {};
+		const auto* group = storage_.nativeGroup(found->owner);
+		return group ? NativeWindowDescriptorBundle{group->descriptorPool, group->globalsSets,
+													group->textureSets, found->capacity}
+					 : NativeWindowDescriptorBundle{};
+	}
+
+private:
+	struct BindingEntry {
+		WindowDescriptorBundleHandle handle;
+		FlowUi::detail::storage::NativeObjectGroupHandle<native::VulkanBindingGroup> owner;
+		uint32_t capacity;
+	};
+	std::vector<BindingEntry> entries_;
+	native::VulkanRendererResourceCache cache_;
+	FlowStorageSystem& storage_;
+	native::VulkanResourceOps& operations_;
+};
+
 void testPersistentStringsAndBlobs(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowStorageSystem storage(vulkan.context());
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize(testConfig());
 	FLOWUI_CHECK(hasCapability(storage, StorageCapability::ManagerRecords));
 	FLOWUI_CHECK(hasCapability(storage, StorageCapability::ManagerFrameSnapshots));
@@ -507,7 +834,7 @@ void testPersistentStringsAndBlobs(FlowUi::test::HeadlessVulkanFixture& vulkan) 
 	storage.setBudget(128u, 64u * 1024u * 1024u);
 	const AllocationTag tag{
 		.memoryClass = MemoryClass::WindowPersistent,
-		.resourceKind = ResourceKind::RendererLayout,
+		.resourceKind = ResourceKind::RendererObject,
 		.window = 7u,
 		.frameSlot = FlowUi::detail::storage::InvalidFrameSlot,
 		.debugName = 0,
@@ -569,7 +896,8 @@ void testPersistentStringsAndBlobs(FlowUi::test::HeadlessVulkanFixture& vulkan) 
 }
 
 void testFrameArenasAndCompletion(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowStorageSystem storage(vulkan.context());
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize(testConfig());
 	storage.registerWindow(11u, windowDesc(2, 2));
 
@@ -611,9 +939,11 @@ void testFrameArenasAndCompletion(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FLOWUI_CHECK(!lease.valid());
 #endif
 	FLOWUI_CHECK_THROWS(storage.beginFrame(11u, FrameStorageDesc{.frameSlot = 0, .frameNumber = 2}));
-	storage.noteCompleted(submission);
+	storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(submission));
 	FLOWUI_CHECK(storage.completedSerial() == submission.serial);
-	FLOWUI_CHECK_THROWS(storage.noteCompleted(submission));
+	FLOWUI_CHECK_THROWS(storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(submission)));
 
 	const auto reused = storage.beginFrame(11u, FrameStorageDesc{.frameSlot = 0, .frameNumber = 3});
 	FLOWUI_CHECK(reused.epoch != frame.epoch);
@@ -623,7 +953,8 @@ void testFrameArenasAndCompletion(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 }
 
 void testMultiWindowProgress(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowStorageSystem storage(vulkan.context());
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize(testConfig());
 	storage.registerWindow(21u, windowDesc(1, 1));
 	storage.registerWindow(22u, windowDesc(1, 1));
@@ -645,9 +976,11 @@ void testMultiWindowProgress(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 #endif
 	FLOWUI_CHECK_THROWS(storage.beginFrame(22u, FrameStorageDesc{.frameSlot = 0, .frameNumber = 91}));
 
-	storage.noteCompleted(submissionB);
+	storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(submissionB));
 	FLOWUI_CHECK(storage.completedSerial() < submissionB.serial);
-	storage.noteCompleted(submissionA);
+	storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(submissionA));
 	FLOWUI_CHECK(storage.completedSerial() == submissionB.serial);
 
 	const auto nextB = storage.beginFrame(22u, FrameStorageDesc{.frameSlot = 0, .frameNumber = 92});
@@ -657,7 +990,8 @@ void testMultiWindowProgress(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 }
 
 void testMappedWriteModes(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowStorageSystem storage(vulkan.context());
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	StorageConfig config = testConfig();
 	config.defaultBufferWriteMode = BufferWriteMode::HostScratchThenCopy;
 	storage.initialize(config);
@@ -724,14 +1058,16 @@ void testMappedWriteModes(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	storage.releaseBuffer(buffer, submission.serial);
 	FLOWUI_CHECK(!storage.validateHandle(ResourceKind::GpuBuffer, buffer.index, buffer.generation));
 	FLOWUI_CHECK(storage.nativeBuffer(buffer).nativeBuffer == 0);
-	storage.noteCompleted(submission);
+	storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(submission));
 	storage.collect();
 	FLOWUI_CHECK(!storage.validateHandle(ResourceKind::GpuBuffer, buffer.index, buffer.generation));
 	storage.unregisterWindow(31u, submission.serial);
 }
 
 void testNativeImageViewAndSamplerQueries(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowStorageSystem storage(vulkan.context());
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize(testConfig());
 
 	ImageDesc imageDesc{};
@@ -761,10 +1097,12 @@ void testNativeImageViewAndSamplerQueries(FlowUi::test::HeadlessVulkanFixture& v
 }
 
 void testSharedUiByteResourceLifecycle(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowStorageSystem storage(vulkan.context());
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize(testConfig());
 	SharedUiByteResources resources{};
 	initSharedUiByteResources(storage, resources);
+	storage.flushUploads();
 
 	FLOWUI_CHECK(resources.quadBuffer);
 	FLOWUI_CHECK(resources.placeholderFontImage);
@@ -780,7 +1118,7 @@ void testSharedUiByteResourceLifecycle(FlowUi::test::HeadlessVulkanFixture& vulk
 	const auto missing_texture = storage.nativeImage(resources.placeholderUiImage);
 	FLOWUI_CHECK(missing_texture.width == 2);
 	FLOWUI_CHECK(missing_texture.height == 2);
-	FLOWUI_CHECK(missing_texture.format == PixelFormat::Rgba8Unorm);
+	FLOWUI_CHECK(missing_texture.format == PixelFormat::Rgba8Srgb);
 	const auto font_placeholder = storage.nativeImage(resources.placeholderFontImage);
 	FLOWUI_CHECK(font_placeholder.width == 1);
 	FLOWUI_CHECK(font_placeholder.height == 1);
@@ -822,7 +1160,8 @@ BufferDesc trackedBufferDesc(FlowUi::detail::storage::WindowId window) {
 }
 
 void testFrameHeldResourceLifetimes(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowStorageSystem storage(vulkan.context());
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize(testConfig());
 	storage.registerWindow(51u, windowDesc(1, 1));
 
@@ -864,8 +1203,10 @@ void testFrameHeldResourceLifetimes(FlowUi::test::HeadlessVulkanFixture& vulkan)
 	storage.releaseBuffer(whileInFlight, 0);
 	storage.collect();
 
-	storage.noteCompleted(submission);
-	FLOWUI_CHECK_THROWS(storage.noteCompleted(submission));
+	storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(submission));
+	FLOWUI_CHECK_THROWS(storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(submission)));
 	storage.collect();
 	const BufferHandle recycledAfterSubmission = storage.createBuffer(desc);
 	FLOWUI_CHECK(recycledAfterSubmission.index == submitted.index);
@@ -876,7 +1217,8 @@ void testFrameHeldResourceLifetimes(FlowUi::test::HeadlessVulkanFixture& vulkan)
 }
 
 void testConcurrentNonOverlappingWrites(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowStorageSystem storage(vulkan.context());
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize(testConfig());
 	storage.registerWindow(52u, windowDesc(2, 1));
 	const BufferHandle buffer = storage.createBuffer(trackedBufferDesc(52u));
@@ -919,15 +1261,18 @@ void testConcurrentNonOverlappingWrites(FlowUi::test::HeadlessVulkanFixture& vul
 	const auto submission0 = storage.noteSubmission(storage.sealFrame(frames[0]));
 	const auto submission1 = storage.noteSubmission(storage.sealFrame(frames[1]));
 	storage.releaseBuffer(buffer, submission1.serial);
-	storage.noteCompleted(submission1);
-	storage.noteCompleted(submission0);
+	storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(submission1));
+	storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(submission0));
 	storage.collect();
 	FLOWUI_CHECK(!storage.validateHandle(ResourceKind::GpuBuffer, buffer.index, buffer.generation));
 	storage.unregisterWindow(52u, submission1.serial);
 }
 
 void testTextureBindingProtocol(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowStorageSystem storage(vulkan.context());
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize(testConfig());
 
 	ImageDesc imageDesc{};
@@ -1018,8 +1363,10 @@ void testTextureBindingProtocol(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	const TextureHandle allocatedWhileInFlight = publish("test texture while fallback in flight");
 	FLOWUI_CHECK(allocatedWhileInFlight.index != oldFallback.index);
 
-	storage.noteCompleted(submission);
-	FLOWUI_CHECK_THROWS(storage.noteCompleted(submission));
+	storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(submission));
+	FLOWUI_CHECK_THROWS(storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(submission)));
 	storage.collect();
 	const TextureHandle recycledFallbackSlot = publish("test texture after fallback completion");
 	FLOWUI_CHECK(recycledFallbackSlot.index == oldFallback.index);
@@ -1046,7 +1393,8 @@ void testTextureBindingProtocol(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 }
 
 void test_viewport_binding_replacement_across_frames(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowStorageSystem storage(vulkan.context());
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize(testConfig());
 	const SamplerHandle sampler = storage.acquireSampler(SamplerDesc{});
 	auto create_texture = [&](uint32_t extent) {
@@ -1064,7 +1412,7 @@ void test_viewport_binding_replacement_across_frames(FlowUi::test::HeadlessVulka
 			.sourceWidth = static_cast<int32_t>(extent),
 			.sourceHeight = static_cast<int32_t>(extent),
 		});
-		const uint64_t native_view = storage.nativeImageView(image_view).nativeImageView;
+		const VkImageView native_view = storage.nativeImageView(image_view).nativeImageView;
 		storage.releaseImageView(image_view);
 		storage.releaseImage(image);
 		return std::pair{texture, native_view};
@@ -1074,7 +1422,7 @@ void test_viewport_binding_replacement_across_frames(FlowUi::test::HeadlessVulka
 	constexpr std::array<FlowUi::WindowId, 2> windows{71u, 72u};
 	for (const auto window : windows)
 		storage.registerWindow(window, windowDesc(2u, 1u));
-	std::array<std::pair<TextureHandle, uint64_t>, 2> targets{};
+	std::array<std::pair<TextureHandle, VkImageView>, 2> targets{};
 	uint64_t frame_number = 0u;
 	for (uint32_t generation = 0u; generation < 4u; ++generation) {
 		// Resize like a viewport: publish replacement targets, then retire the old ones.
@@ -1117,7 +1465,8 @@ void test_viewport_binding_replacement_across_frames(FlowUi::test::HeadlessVulka
 					}
 					storage.acknowledgeTextureBindings(frame, prepared.dirtyBindings);
 					const auto submission = storage.noteSubmission(storage.sealFrame(frame));
-					storage.noteCompleted(submission);
+					storage.noteCompleted(
+						::FlowUi::detail::renderer::CompletionProofAuthority::observe(submission));
 				}
 			}
 		}
@@ -1130,8 +1479,210 @@ void test_viewport_binding_replacement_across_frames(FlowUi::test::HeadlessVulka
 		storage.unregisterWindow(window, storage.completedSerial());
 }
 
- void testWindowAndFrameLocality(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowStorageSystem storage(vulkan.context());
+void testCachedDescriptorDependencyLifetimes(FlowUi::test::HeadlessVulkanFixture& vulkan) {
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
+	storage.initialize(testConfig());
+	NativeTestResources resources(storage, vulkan.resourceOps());
+	constexpr FlowUi::WindowId window = 73;
+	constexpr uint32_t descriptorCapacity = 4;
+	auto windowDescription = windowDesc(2, 1);
+	windowDescription.initialTextureBindings = 1;
+	windowDescription.maxTextureBindings = descriptorCapacity;
+	storage.registerWindow(window, windowDescription);
+	OwnedRendererLayout nativeLayout(vulkan.context(), descriptorCapacity);
+	const auto layout = resources.publishLayout(
+		RendererLayoutKey{.textureDescriptorCapacity = descriptorCapacity}, nativeLayout);
+	FLOWUI_CHECK(layout.ownershipTransferred);
+	nativeLayout.releaseToStorage();
+	const WindowDescriptorBundleDesc bundleDescription{.window = window,
+													   .layout = layout.handle,
+													   .framesInFlight = 2,
+													   .descriptorCapacity = descriptorCapacity};
+	OwnedDescriptorPool nativePool(vulkan.context(), nativeLayout.globalsSetLayout(),
+								   nativeLayout.texturesSetLayout(), 2, descriptorCapacity);
+	const auto bundle = resources.adoptBindings(bundleDescription, nativePool);
+	nativePool.releaseToStorage();
+	struct TextureResources {
+		TextureHandle texture{};
+		ImageHandle image{};
+		ImageViewHandle view{};
+		SamplerHandle sampler{};
+	};
+	const auto createTexture = [&](const SamplerDesc& sampling) {
+		TextureResources result;
+		result.image =
+			storage.createImage(ImageDesc{.width = 4, .height = 4, .usage = ImageUsage::Sampled});
+		result.view = storage.createImageView(result.image, {});
+		result.sampler = storage.acquireSampler(sampling);
+		result.texture = storage.createAnonymousTexture(
+			TextureViewDesc{.imageView = result.view, .sampler = result.sampler});
+		storage.releaseImageView(result.view);
+		storage.releaseImage(result.image);
+		storage.releaseSampler(result.sampler);
+		return result;
+	};
+	const auto fallback = createTexture({});
+	storage.setFallbackTexture(fallback.texture);
+	const auto previous =
+		createTexture(SamplerDesc{.minFilter = FlowUi::detail::storage::FilterMode::Nearest,
+								  .addressU = FlowUi::detail::storage::AddressMode::Repeat});
+	bool exerciseRetirementContention = true;
+	const auto applyBindings = [&](const auto& frame, TextureHandle texture, bool complete = true) {
+		const std::array requested{texture};
+		const auto prepared = storage.prepareTextureBindings(frame, requested);
+		FlowUi::detail::storage::SubmissionReservation unrelatedReservation;
+		FlowUi::detail::storage::SubmissionToken unrelatedReceipt;
+		constexpr FlowUi::WindowId unrelatedWindow = 74;
+		if (exerciseRetirementContention) {
+			exerciseRetirementContention = false;
+			storage.registerWindow(unrelatedWindow, windowDesc(1, 1));
+			const auto unrelatedFrame = storage.beginFrame(unrelatedWindow, {.frameNumber = 1});
+			std::array<BufferHandle, 192> unrelatedBuffers{};
+			for (auto& buffer : unrelatedBuffers)
+				buffer =
+					storage.createBuffer(BufferDesc{.size = 64, .usage = BufferUsage::Storage});
+			storage.trackUse(unrelatedFrame, unrelatedBuffers.front());
+			for (const auto buffer : unrelatedBuffers)
+				storage.releaseBuffer(buffer);
+			unrelatedReservation = FlowUi::test::requireValue(
+				storage.reserveSubmission(storage.sealFrame(unrelatedFrame)));
+			unrelatedReceipt = unrelatedReservation.submission();
+		}
+		const auto native = resources.bindings(bundle);
+		std::array<VkDescriptorImageInfo, descriptorCapacity> infos{};
+		std::array<VkWriteDescriptorSet, descriptorCapacity> writes{};
+		FLOWUI_CHECK(prepared.dirtyBindings.size() <= descriptorCapacity);
+		for (std::size_t writeIndex = 0; writeIndex < prepared.dirtyBindings.size(); ++writeIndex) {
+			const auto& applied = prepared.dirtyBindings[writeIndex];
+			infos[writeIndex] = {.sampler = applied.nativeSampler,
+								 .imageView = applied.nativeImageView,
+								 .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+			writes[writeIndex] = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+								  .dstSet = native.textureSets[frame.frameSlot],
+								  .dstBinding = 0,
+								  .dstArrayElement = applied.descriptorIndex,
+								  .descriptorCount = 1,
+								  .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+								  .pImageInfo = &infos[writeIndex]};
+		}
+		const size_t appliedCount = complete ? prepared.dirtyBindings.size()
+											 : std::min<size_t>(prepared.dirtyBindings.size(), 1);
+		vkUpdateDescriptorSets(vulkan.context().device, static_cast<uint32_t>(appliedCount),
+							   writes.data(), 0, nullptr);
+		size_t acknowledgementAllocations = 0;
+		FlowUi::Status unrelatedCommit;
+		{
+			bindingAllocationProbe::Scope rejectAllocation{true};
+			const auto applied = prepared.dirtyBindings.first(appliedCount);
+			const auto first = applied.first(std::min<size_t>(appliedCount, 1));
+			storage.acknowledgeTextureBindings(frame, first);
+			storage.acknowledgeTextureBindings(frame, first);
+			storage.acknowledgeTextureBindings(frame, applied.subspan(first.size()));
+			storage.acknowledgeTextureBindings(frame, applied);
+			if (unrelatedReservation)
+				unrelatedCommit =
+					storage.commitSubmission(std::move(unrelatedReservation), unrelatedReceipt);
+			acknowledgementAllocations = rejectAllocation.count();
+		}
+		FLOWUI_CHECK(acknowledgementAllocations == 0 && unrelatedCommit);
+		if (unrelatedReceipt) {
+			storage.noteCompleted(
+				::FlowUi::detail::renderer::CompletionProofAuthority::observe(unrelatedReceipt));
+			storage.unregisterWindow(unrelatedWindow, unrelatedReceipt.serial);
+		}
+	};
+	std::array<FlowUi::detail::storage::SubmissionToken, 2> submitted{};
+	for (uint32_t frameSlot = 0; frameSlot < 2; ++frameSlot) {
+		const auto frame = storage.beginFrame(window, {.frameSlot = frameSlot, .frameNumber = 1});
+		applyBindings(frame, previous.texture);
+		submitted[frameSlot] = storage.noteSubmission(storage.sealFrame(frame));
+	}
+	storage.releaseAnonymousTexture(previous.texture);
+	storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(submitted[0]));
+	storage.collect();
+	FLOWUI_CHECK(!storage.textureRetirementComplete(previous.texture));
+	storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(submitted[1]));
+	storage.collect();
+	FLOWUI_CHECK(storage.textureRetirementComplete(previous.texture));
+	FLOWUI_CHECK(storage.validateHandle(ResourceKind::ImageView, previous.view.index,
+										previous.view.generation));
+	FLOWUI_CHECK(storage.validateHandle(ResourceKind::Sampler, previous.sampler.index,
+										previous.sampler.generation));
+	// A partially applied batch retains only the entries actually written to native sets.
+	storage.resetTextureBindings(window, 0);
+	const auto abandoned = createTexture(
+		SamplerDesc{.addressU = FlowUi::detail::storage::AddressMode::MirroredRepeat});
+	const auto partialFrame = storage.beginFrame(window, {.frameSlot = 0, .frameNumber = 2});
+	applyBindings(partialFrame, abandoned.texture, false);
+	storage.releaseAnonymousTexture(abandoned.texture);
+	storage.cancelFrame(partialFrame);
+	storage.collect();
+	FLOWUI_CHECK(!storage.validateHandle(ResourceKind::ImageView, abandoned.view.index,
+										 abandoned.view.generation));
+	FLOWUI_CHECK(!storage.validateHandle(ResourceKind::GpuImage, abandoned.image.index,
+										 abandoned.image.generation));
+	FLOWUI_CHECK(storage.validateHandle(ResourceKind::ImageView, previous.view.index,
+										previous.view.generation));
+	// Reclaiming the logical texture must not require retiring the native descriptor pool.
+	const auto replacement =
+		createTexture(SamplerDesc{.addressU = FlowUi::detail::storage::AddressMode::ClampToBorder});
+	FLOWUI_CHECK(replacement.texture.index == previous.texture.index);
+	FLOWUI_CHECK(replacement.texture.generation != previous.texture.generation);
+	const auto firstReplacementFrame =
+		storage.beginFrame(window, {.frameSlot = 0, .frameNumber = 2});
+	applyBindings(firstReplacementFrame, replacement.texture);
+	storage.cancelFrame(firstReplacementFrame);
+	storage.collect();
+	FLOWUI_CHECK(storage.validateHandle(ResourceKind::ImageView, previous.view.index,
+										previous.view.generation));
+	// Resetting acknowledgement has not physically overwritten slot one's cached native entry.
+	storage.resetTextureBindings(window, 1);
+	storage.collect();
+	FLOWUI_CHECK(storage.validateHandle(ResourceKind::ImageView, previous.view.index,
+										previous.view.generation));
+	const auto secondReplacementFrame =
+		storage.beginFrame(window, {.frameSlot = 1, .frameNumber = 2});
+	applyBindings(secondReplacementFrame, replacement.texture);
+	const auto replacementSubmission =
+		storage.noteSubmission(storage.sealFrame(secondReplacementFrame));
+	storage.collect();
+	FLOWUI_CHECK(!storage.validateHandle(ResourceKind::ImageView, previous.view.index,
+										 previous.view.generation));
+	FLOWUI_CHECK(!storage.validateHandle(ResourceKind::GpuImage, previous.image.index,
+										 previous.image.generation));
+	FLOWUI_CHECK(!storage.validateHandle(ResourceKind::Sampler, previous.sampler.index,
+										 previous.sampler.generation));
+	// A replaced native pool retains its own applied versions while accepted users remain.
+	OwnedDescriptorPool nextNativePool(vulkan.context(), nativeLayout.globalsSetLayout(),
+									   nativeLayout.texturesSetLayout(), 2, descriptorCapacity);
+	const auto nextBundle = resources.adoptBindings(bundleDescription, nextNativePool);
+	nextNativePool.releaseToStorage();
+	storage.releaseAnonymousTexture(replacement.texture);
+	storage.collect();
+	FLOWUI_CHECK(storage.validateHandle(ResourceKind::ImageView, replacement.view.index,
+										replacement.view.generation));
+	storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(replacementSubmission));
+	storage.collect();
+	FLOWUI_CHECK(
+		!storage.validateHandle(ResourceKind::RendererBinding, bundle.index, bundle.generation));
+	FLOWUI_CHECK(!storage.validateHandle(ResourceKind::ImageView, replacement.view.index,
+										 replacement.view.generation));
+	FLOWUI_CHECK(!storage.validateHandle(ResourceKind::GpuImage, replacement.image.index,
+										 replacement.image.generation));
+	storage.releaseRendererBinding(nextBundle);
+	storage.unregisterWindow(window, replacementSubmission.serial);
+	storage.releaseNativeGroup(layout.handle);
+	storage.releaseAnonymousTexture(fallback.texture);
+	storage.collect();
+}
+
+void testWindowAndFrameLocality(FlowUi::test::HeadlessVulkanFixture& vulkan) {
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize(testConfig());
 	storage.registerWindow(81u, windowDesc(2, 1));
 	storage.registerWindow(82u, windowDesc(2, 1));
@@ -1227,8 +1778,10 @@ void test_viewport_binding_replacement_across_frames(FlowUi::test::HeadlessVulka
 }
 
 void testRendererResourceOwnership(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowStorageSystem storage(vulkan.context());
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize(testConfig());
+	NativeTestResources resources(storage, vulkan.resourceOps());
 	WindowStorageDesc rendererWindow = windowDesc(2, 1);
 	rendererWindow.maxTextureBindings = 8;
 	storage.registerWindow(71u, rendererWindow);
@@ -1242,33 +1795,32 @@ void testRendererResourceOwnership(FlowUi::test::HeadlessVulkanFixture& vulkan) 
 		.descriptorFeatureFlags = 0,
 	};
 	OwnedRendererLayout firstNative(vulkan.context(), descriptorCapacity);
-	const auto firstPublication = storage.publishRendererLayout(layoutKey, firstNative.native(), 0);
+	const auto firstPublication = resources.publishLayout(layoutKey, firstNative, 0);
 	FLOWUI_CHECK(firstPublication.handle);
 	FLOWUI_CHECK(firstPublication.ownershipTransferred);
 	firstNative.releaseToStorage();
 
 	OwnedRendererLayout duplicateNative(vulkan.context(), descriptorCapacity);
-	const auto duplicatePublication = storage.publishRendererLayout(layoutKey, duplicateNative.native(), 0);
+	const auto duplicatePublication = resources.publishLayout(layoutKey, duplicateNative, 0);
 	FLOWUI_CHECK(duplicatePublication.handle == firstPublication.handle);
 	FLOWUI_CHECK(!duplicatePublication.ownershipTransferred);
-	const RendererLayoutHandle acquired = storage.acquireRendererLayout(layoutKey);
+	const RendererLayoutHandle acquired = resources.acquireLayout(layoutKey);
 	FLOWUI_CHECK(acquired == firstPublication.handle);
-	const NativeRendererLayout storedLayout = storage.nativeRendererLayout(firstPublication.handle);
+	const NativeRendererLayout storedLayout = resources.layout(firstPublication.handle);
 	FLOWUI_CHECK(storedLayout.globalsSetLayout == firstNative.native().globalsSetLayout);
 	FLOWUI_CHECK(storedLayout.texturesSetLayout == firstNative.native().texturesSetLayout);
 	FLOWUI_CHECK(storedLayout.pipelineLayout == firstNative.native().pipelineLayout);
 
 	const RendererPipelineKey pipelineKey{
 		.layout = firstPublication.handle,
-		.nativeColorFormat = static_cast<uint32_t>(VK_FORMAT_R8G8B8A8_UNORM),
+		.nativeColorFormat = VK_FORMAT_R8G8B8A8_UNORM,
 		.sampleCount = 1,
 		.pipelineStateRevision = 5,
-		.shaderSetFingerprint = 0x5a17u,
 	};
 	OwnedPipelineBundle firstPipelines(vulkan.context(), firstNative.pipelineLayout());
 	FLOWUI_CHECK(firstPipelines.distinct());
 	const auto firstPipelinePublication =
-		storage.publishRendererPipelineBundle(pipelineKey, firstPipelines.native(), 0);
+		resources.publishPipelines(pipelineKey, firstPipelines, 0);
 	FLOWUI_CHECK(firstPipelinePublication.handle);
 	FLOWUI_CHECK(firstPipelinePublication.ownershipTransferred);
 	firstPipelines.releaseToStorage();
@@ -1276,35 +1828,33 @@ void testRendererResourceOwnership(FlowUi::test::HeadlessVulkanFixture& vulkan) 
 	OwnedPipelineBundle duplicatePipelines(vulkan.context(), firstNative.pipelineLayout());
 	FLOWUI_CHECK(duplicatePipelines.distinct());
 	const auto duplicatePipelinePublication =
-		storage.publishRendererPipelineBundle(pipelineKey, duplicatePipelines.native(), 0);
+		resources.publishPipelines(pipelineKey, duplicatePipelines, 0);
 	FLOWUI_CHECK(duplicatePipelinePublication.handle == firstPipelinePublication.handle);
 	FLOWUI_CHECK(!duplicatePipelinePublication.ownershipTransferred);
-	const RendererPipelineBundleHandle acquiredPipelines =
-		storage.acquireRendererPipelineBundle(pipelineKey);
+	const RendererPipelineBundleHandle acquiredPipelines = resources.acquirePipelines(pipelineKey);
 	FLOWUI_CHECK(acquiredPipelines == firstPipelinePublication.handle);
 	const NativeRendererPipelineBundle storedPipelines =
-		storage.nativeRendererPipelineBundle(firstPipelinePublication.handle);
+		resources.pipelines(firstPipelinePublication.handle);
 	FLOWUI_CHECK(storedPipelines.pipelineLayout == firstPipelines.native().pipelineLayout);
 	FLOWUI_CHECK(storedPipelines.pipelines == firstPipelines.native().pipelines);
 
 	OwnedDescriptorPool descriptorPool(
 		vulkan.context(), firstNative.globalsSetLayout(), firstNative.texturesSetLayout(), 2, descriptorCapacity);
-	const uint64_t originalGlobalsSet = descriptorPool.globalsSets().front();
-	const uint64_t originalTextureSet = descriptorPool.textureSets().front();
+	const VkDescriptorSet originalGlobalsSet = descriptorPool.globalsSets().front();
+	const VkDescriptorSet originalTextureSet = descriptorPool.textureSets().front();
 	const WindowDescriptorBundleDesc bundleDesc{
 		.window = 71u,
 		.layout = firstPublication.handle,
 		.framesInFlight = 2,
 		.descriptorCapacity = descriptorCapacity,
 	};
-	const WindowDescriptorBundleHandle bundle =
-		storage.adoptWindowDescriptorBundle(bundleDesc, descriptorPool.native());
+	const WindowDescriptorBundleHandle bundle = resources.adoptBindings(bundleDesc, descriptorPool);
 	FLOWUI_CHECK(bundle);
-	const uint64_t descriptorPoolBits = descriptorPool.poolBits();
+	const VkDescriptorPool descriptorPoolBits = descriptorPool.poolBits();
 	descriptorPool.releaseToStorage();
 	descriptorPool.globalsSets().front() = 0;
 	descriptorPool.textureSets().front() = 0;
-	const auto storedBundle = storage.nativeWindowDescriptorBundle(bundle);
+	const auto storedBundle = resources.bindings(bundle);
 	FLOWUI_CHECK(storedBundle.descriptorPool == descriptorPoolBits);
 	FLOWUI_CHECK(storedBundle.globalsSets.size() == 2);
 	FLOWUI_CHECK(storedBundle.textureSets.size() == 2);
@@ -1316,68 +1866,69 @@ void testRendererResourceOwnership(FlowUi::test::HeadlessVulkanFixture& vulkan) 
 		vulkan.context(), firstNative.globalsSetLayout(), firstNative.texturesSetLayout(), 2, descriptorCapacity);
 	WindowDescriptorBundleDesc rejectedDesc = bundleDesc;
 	rejectedDesc.descriptorCapacity = descriptorCapacity - 1u;
-	FLOWUI_CHECK_THROWS(storage.adoptWindowDescriptorBundle(rejectedDesc, rejectedPool.native()));
+	FLOWUI_CHECK_THROWS(resources.adoptBindings(rejectedDesc, rejectedPool));
 
 	const auto wrongWindowFrame = storage.beginFrame(
 		72u, FrameStorageDesc{.frameSlot = 0, .frameNumber = 1});
 	const std::array wrongWindowUse{
-		ResourceUse{ResourceKind::WindowDescriptorBundle, bundle.packed()},
+		ResourceUse{ResourceKind::RendererBinding, bundle.packed()},
 	};
 	FLOWUI_CHECK_THROWS(storage.trackUses(wrongWindowFrame, wrongWindowUse));
 	storage.cancelFrame(wrongWindowFrame);
 
 	const auto frame = storage.beginFrame(71u, FrameStorageDesc{.frameSlot = 0, .frameNumber = 1});
 	const std::array duplicateUses{
-		ResourceUse{ResourceKind::RendererLayout, firstPublication.handle.packed()},
-		ResourceUse{ResourceKind::RendererLayout, firstPublication.handle.packed()},
-		ResourceUse{ResourceKind::RendererPipelineBundle, firstPipelinePublication.handle.packed()},
-		ResourceUse{ResourceKind::RendererPipelineBundle, firstPipelinePublication.handle.packed()},
-		ResourceUse{ResourceKind::WindowDescriptorBundle, bundle.packed()},
-		ResourceUse{ResourceKind::WindowDescriptorBundle, bundle.packed()},
+		FlowUi::detail::storage::useOf(firstPublication.handle),
+		FlowUi::detail::storage::useOf(firstPublication.handle),
+		FlowUi::detail::storage::useOf(firstPipelinePublication.handle),
+		FlowUi::detail::storage::useOf(firstPipelinePublication.handle),
+		ResourceUse{ResourceKind::RendererBinding, bundle.packed()},
+		ResourceUse{ResourceKind::RendererBinding, bundle.packed()},
 	};
 	storage.trackUses(frame, duplicateUses);
-	storage.releaseWindowDescriptorBundle(bundle, 0);
-	storage.releaseRendererPipelineBundle(firstPipelinePublication.handle, 0);
-	storage.releaseRendererPipelineBundle(duplicatePipelinePublication.handle, 0);
-	storage.releaseRendererPipelineBundle(acquiredPipelines, 0);
-	storage.releaseRendererLayout(firstPublication.handle, 0);
-	storage.releaseRendererLayout(duplicatePublication.handle, 0);
-	storage.releaseRendererLayout(acquired, 0);
-	FLOWUI_CHECK(storage.nativeWindowDescriptorBundle(bundle).descriptorPool != 0);
-	FLOWUI_CHECK(storage.nativeRendererPipelineBundle(
-		firstPipelinePublication.handle).pipelines[0] != 0);
-	FLOWUI_CHECK(storage.nativeRendererLayout(firstPublication.handle).pipelineLayout != 0);
+	storage.releaseRendererBinding(bundle, 0);
+	storage.releaseNativeGroup(firstPipelinePublication.handle, 0);
+	storage.releaseNativeGroup(duplicatePipelinePublication.handle, 0);
+	storage.releaseNativeGroup(acquiredPipelines, 0);
+	storage.releaseNativeGroup(firstPublication.handle, 0);
+	storage.releaseNativeGroup(duplicatePublication.handle, 0);
+	storage.releaseNativeGroup(acquired, 0);
+	FLOWUI_CHECK(resources.bindings(bundle).descriptorPool != 0);
+	FLOWUI_CHECK(resources.pipelines(firstPipelinePublication.handle).pipelines[0] != 0);
+	FLOWUI_CHECK(resources.layout(firstPublication.handle).pipelineLayout != 0);
 
 	const auto submission = storage.noteSubmission(storage.sealFrame(frame));
-	FLOWUI_CHECK(storage.nativeWindowDescriptorBundle(bundle).descriptorPool == 0);
-	FLOWUI_CHECK(storage.nativeRendererPipelineBundle(
-		firstPipelinePublication.handle).pipelines[0] == 0);
-	FLOWUI_CHECK(storage.nativeRendererLayout(firstPublication.handle).pipelineLayout != 0);
+	FLOWUI_CHECK(resources.bindings(bundle).descriptorPool == 0);
+	FLOWUI_CHECK(resources.pipelines(firstPipelinePublication.handle).pipelines[0] == 0);
+	FLOWUI_CHECK(resources.layout(firstPublication.handle).pipelineLayout != 0);
 	storage.collect();
-	FLOWUI_CHECK(storage.nativeRendererLayout(firstPublication.handle).pipelineLayout != 0);
-	storage.noteCompleted(submission);
-	FLOWUI_CHECK_THROWS(storage.noteCompleted(submission));
+	FLOWUI_CHECK(resources.layout(firstPublication.handle).pipelineLayout != 0);
+	storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(submission));
+	FLOWUI_CHECK_THROWS(storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(submission)));
 	storage.collect();
-	FLOWUI_CHECK(storage.nativeWindowDescriptorBundle(bundle).descriptorPool == 0);
-	FLOWUI_CHECK(storage.nativeRendererPipelineBundle(
-		firstPipelinePublication.handle).pipelines[0] == 0);
-	FLOWUI_CHECK(storage.nativeRendererLayout(firstPublication.handle).pipelineLayout == 0);
-	FLOWUI_CHECK(!storage.validateHandle(
-		ResourceKind::WindowDescriptorBundle, bundle.index, bundle.generation));
-	FLOWUI_CHECK(!storage.validateHandle(
-		ResourceKind::RendererLayout, firstPublication.handle.index, firstPublication.handle.generation));
-	FLOWUI_CHECK(!storage.validateHandle(
-		ResourceKind::RendererPipelineBundle,
-		firstPipelinePublication.handle.index,
-		firstPipelinePublication.handle.generation));
+	FLOWUI_CHECK(resources.bindings(bundle).descriptorPool == 0);
+	FLOWUI_CHECK(resources.pipelines(firstPipelinePublication.handle).pipelines[0] == 0);
+	FLOWUI_CHECK(resources.layout(firstPublication.handle).pipelineLayout == 0);
+	FLOWUI_CHECK(
+		!storage.validateHandle(ResourceKind::RendererBinding, bundle.index, bundle.generation));
+	FLOWUI_CHECK(!storage.validateHandle(ResourceKind::RendererObject,
+										 firstPublication.handle.registration.index,
+										 firstPublication.handle.registration.generation));
+	FLOWUI_CHECK(!storage.validateHandle(ResourceKind::RendererObject,
+										 firstPipelinePublication.handle.registration.index,
+										 firstPipelinePublication.handle.registration.generation));
 
 	storage.unregisterWindow(71u, submission.serial);
 	storage.unregisterWindow(72u, 0);
 }
 
 void testDescriptorBundleReplacement(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowStorageSystem storage(vulkan.context());
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize(testConfig());
+	NativeTestResources resources(storage, vulkan.resourceOps());
 
 	ImageDesc imageDesc{};
 	imageDesc.format = PixelFormat::Rgba8Unorm;
@@ -1414,7 +1965,7 @@ void testDescriptorBundleReplacement(FlowUi::test::HeadlessVulkanFixture& vulkan
 		.descriptorFeatureFlags = 0,
 	};
 	OwnedRendererLayout nativeLayout(vulkan.context(), descriptorCapacity);
-	const auto layoutPublication = storage.publishRendererLayout(layoutKey, nativeLayout.native(), 0);
+	const auto layoutPublication = resources.publishLayout(layoutKey, nativeLayout, 0);
 	FLOWUI_CHECK(layoutPublication.ownershipTransferred);
 	nativeLayout.releaseToStorage();
 	const WindowDescriptorBundleDesc descriptorDesc{
@@ -1427,7 +1978,7 @@ void testDescriptorBundleReplacement(FlowUi::test::HeadlessVulkanFixture& vulkan
 	OwnedDescriptorPool firstPool(
 		vulkan.context(), nativeLayout.globalsSetLayout(), nativeLayout.texturesSetLayout(), 1, descriptorCapacity);
 	const WindowDescriptorBundleHandle firstBundle =
-		storage.adoptWindowDescriptorBundle(descriptorDesc, firstPool.native());
+		resources.adoptBindings(descriptorDesc, firstPool);
 	firstPool.releaseToStorage();
 
 	const auto firstFrame = storage.beginFrame(91u, FrameStorageDesc{.frameSlot = 0, .frameNumber = 1});
@@ -1439,7 +1990,7 @@ void testDescriptorBundleReplacement(FlowUi::test::HeadlessVulkanFixture& vulkan
 	storage.acknowledgeTextureBindings(firstFrame, firstApplied);
 	FLOWUI_CHECK(storage.prepareTextureBindings(firstFrame, textures).dirtyBindings.empty());
 	const std::array firstUse{
-		ResourceUse{ResourceKind::WindowDescriptorBundle, firstBundle.packed()},
+		ResourceUse{ResourceKind::RendererBinding, firstBundle.packed()},
 	};
 	storage.trackUses(firstFrame, firstUse);
 	const auto firstSubmission = storage.noteSubmission(storage.sealFrame(firstFrame));
@@ -1447,17 +1998,18 @@ void testDescriptorBundleReplacement(FlowUi::test::HeadlessVulkanFixture& vulkan
 	OwnedDescriptorPool replacementPool(
 		vulkan.context(), nativeLayout.globalsSetLayout(), nativeLayout.texturesSetLayout(), 1, descriptorCapacity);
 	const WindowDescriptorBundleHandle replacementBundle =
-		storage.adoptWindowDescriptorBundle(descriptorDesc, replacementPool.native());
+		resources.adoptBindings(descriptorDesc, replacementPool);
 	replacementPool.releaseToStorage();
 	FLOWUI_CHECK(replacementBundle != firstBundle);
-	FLOWUI_CHECK(storage.nativeWindowDescriptorBundle(firstBundle).descriptorPool == 0);
-	FLOWUI_CHECK(storage.nativeWindowDescriptorBundle(replacementBundle).descriptorPool != 0);
-	FLOWUI_CHECK(!storage.validateHandle(
-		ResourceKind::WindowDescriptorBundle, firstBundle.index, firstBundle.generation));
+	FLOWUI_CHECK(resources.bindings(firstBundle).descriptorPool == 0);
+	FLOWUI_CHECK(resources.bindings(replacementBundle).descriptorPool != 0);
+	FLOWUI_CHECK(!storage.validateHandle(ResourceKind::RendererBinding, firstBundle.index,
+										 firstBundle.generation));
 	storage.collect();
-	FLOWUI_CHECK(storage.nativeWindowDescriptorBundle(replacementBundle).descriptorPool != 0);
+	FLOWUI_CHECK(resources.bindings(replacementBundle).descriptorPool != 0);
 
-	storage.noteCompleted(firstSubmission);
+	storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(firstSubmission));
 	storage.collect();
 	const auto replacementFrame = storage.beginFrame(
 		91u, FrameStorageDesc{.frameSlot = 0, .frameNumber = 2});
@@ -1467,23 +2019,74 @@ void testDescriptorBundleReplacement(FlowUi::test::HeadlessVulkanFixture& vulkan
 		replacementWrites.dirtyBindings.begin(), replacementWrites.dirtyBindings.end());
 	storage.acknowledgeTextureBindings(replacementFrame, replacementApplied);
 	const std::array replacementUse{
-		ResourceUse{ResourceKind::WindowDescriptorBundle, replacementBundle.packed()},
+		ResourceUse{ResourceKind::RendererBinding, replacementBundle.packed()},
 	};
 	storage.trackUses(replacementFrame, replacementUse);
-	storage.releaseWindowDescriptorBundle(replacementBundle, 0);
-	storage.releaseRendererLayout(layoutPublication.handle, 0);
+	storage.releaseRendererBinding(replacementBundle, 0);
+	storage.releaseNativeGroup(layoutPublication.handle, 0);
 	const auto replacementSubmission =
 		storage.noteSubmission(storage.sealFrame(replacementFrame));
-	FLOWUI_CHECK(storage.nativeWindowDescriptorBundle(replacementBundle).descriptorPool == 0);
-	FLOWUI_CHECK(storage.nativeRendererLayout(layoutPublication.handle).pipelineLayout != 0);
-	storage.noteCompleted(replacementSubmission);
+	FLOWUI_CHECK(resources.bindings(replacementBundle).descriptorPool == 0);
+	FLOWUI_CHECK(resources.layout(layoutPublication.handle).pipelineLayout != 0);
+	storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(replacementSubmission));
 	storage.collect();
-	FLOWUI_CHECK(storage.nativeRendererLayout(layoutPublication.handle).pipelineLayout == 0);
+	FLOWUI_CHECK(resources.layout(layoutPublication.handle).pipelineLayout == 0);
 	storage.unregisterWindow(91u, replacementSubmission.serial);
 }
 
+void testAcceptedUploadCommitDoesNotAllocate(FlowUi::test::HeadlessVulkanFixture& vulkan) {
+	FlowStorageSystem storage(vulkan.resourceOps());
+	storage.initialize(testConfig());
+	std::array<std::byte, 64> bytes{};
+	const auto source = storage.createBlob(bytes, 0);
+	const auto destination = storage.createBuffer(
+		{.size = bytes.size(), .usage = BufferUsage::Storage | BufferUsage::TransferDestination});
+	const auto ticket =
+		storage.enqueueUpload({.byteCount = bytes.size(),
+							   .source = source,
+							   .destinationBuffer = destination,
+							   .destination = FlowUi::detail::storage::UploadDestination::Buffer,
+							   .releaseSourceWhenComplete = true});
+	auto result = FlowUi::test::requireValue(storage.prepareUpload());
+	FLOWUI_CHECK(result.has_value());
+	auto prepared = std::move(*result);
+	const auto receipt = prepared.submission();
+	FLOWUI_CHECK(receipt.scope == FlowUi::detail::storage::FrameScope::TransferJob);
+	struct FenceOwner {
+		VkDevice device;
+		VkFence fence = VK_NULL_HANDLE;
+		~FenceOwner() {
+			if (fence)
+				vkDestroyFence(device, fence, nullptr);
+		}
+	} fence{vulkan.context().device};
+	VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+	FLOWUI_CHECK(vkCreateFence(fence.device, &fenceInfo, nullptr, &fence.fence) == VK_SUCCESS);
+	const VkCommandBuffer commands = prepared.payload()->commandBuffer();
+	VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+	submit.commandBufferCount = 1;
+	submit.pCommandBuffers = &commands;
+	FLOWUI_CHECK(vkQueueSubmit(vulkan.context().graphicsQ, 1, &submit, fence.fence) == VK_SUCCESS);
+	FlowUi::Status committed;
+	size_t allocations = 0;
+	{
+		bindingAllocationProbe::Scope rejectAllocation{true};
+		committed = storage.commitUpload(std::move(prepared), receipt);
+		allocations = rejectAllocation.count();
+	}
+	FLOWUI_CHECK(committed && allocations == 0 && !prepared);
+	FLOWUI_CHECK(storage.uploadState(ticket) == ResourceState::Uploading);
+	FLOWUI_CHECK(vkWaitForFences(fence.device, 1, &fence.fence, VK_TRUE, UINT64_MAX) == VK_SUCCESS);
+	storage.noteCompleted(::FlowUi::detail::renderer::CompletionProofAuthority::observe(receipt));
+	FLOWUI_CHECK(storage.uploadState(ticket) == ResourceState::Ready);
+	storage.releaseBuffer(destination);
+	storage.collect();
+}
+
 void testManagerRecordsAndFailureRollback(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowStorageSystem storage(vulkan.context());
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize(testConfig());
 	storage.registerWindow(301u, windowDesc(1, 1));
 	int destroyed = 0;
@@ -1534,7 +2137,8 @@ void testManagerRecordsAndFailureRollback(FlowUi::test::HeadlessVulkanFixture& v
 
 void testPersistentAlignedRecordsAndFailureRollback(
 	FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowStorageSystem storage(vulkan.context());
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize(testConfig());
 	storage.registerWindow(401u, windowDesc(1, 1));
 	PersistentRecordTestHeader::resetCounts();
@@ -1676,7 +2280,8 @@ void testPersistentAlignedRecordsAndFailureRollback(
 }
 
 void testAnonymousTextureExactRetirement(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowStorageSystem storage(vulkan.context());
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize(testConfig());
 	ImageDesc imageDesc{};
 	imageDesc.usage = ImageUsage::Sampled;
@@ -1705,7 +2310,8 @@ void testAnonymousTextureExactRetirement(FlowUi::test::HeadlessVulkanFixture& vu
 	storage.releaseAnonymousTexture(anonymous);
 	storage.collect();
 	FLOWUI_CHECK(!storage.textureRetirementComplete(anonymous));
-	storage.noteCompleted(submission);
+	storage.noteCompleted(
+		::FlowUi::detail::renderer::CompletionProofAuthority::observe(submission));
 	storage.collect();
 	FLOWUI_CHECK(storage.textureRetirementComplete(anonymous));
 	storage.unregisterWindow(302u, submission.serial);
@@ -1715,7 +2321,8 @@ void testAnonymousTextureExactRetirement(FlowUi::test::HeadlessVulkanFixture& vu
 }
 
 void testTelemetryConfiguration(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	FlowStorageSystem storage(vulkan.context());
+	FlowStorageSystem storage(vulkan.resourceOps());
+	vulkan.configureStorage(storage);
 	storage.initialize(testConfig());
 	storage.registerWindow(41u, windowDesc(1, 1));
 	const auto block = storage.allocatePersistent(32, alignof(std::max_align_t), MemoryClass::Persistent, 0);
@@ -1795,9 +2402,13 @@ int main() {
 			<< (vulkan.hasNonCoherentHostVisibleMemory() ? "available" : "not available") << '\n';
 
 		FlowUi::test::Runner runner;
+		runner.run("typed Vulkan resource operations and move-only ownership",
+				   [&] { testVulkanResourceOperations(vulkan); });
 		runner.run("initialization and capabilities", [&] { testInitialization(vulkan); });
 		runner.run("persistent pools, strings, and blobs", [&] { testPersistentStringsAndBlobs(vulkan); });
 		runner.run("frame arenas, leases, and completion gating", [&] { testFrameArenasAndCompletion(vulkan); });
+		runner.run("accepted async upload commit performs zero allocations",
+				   [&] { testAcceptedUploadCommitDoesNotAllocate(vulkan); });
 		runner.run("independent multi-window progress", [&] { testMultiWindowProgress(vulkan); });
 		runner.run("direct and host-scratch buffer writes", [&] { testMappedWriteModes(vulkan); });
 		runner.run("cold native image-view and sampler queries", [&] {
@@ -1813,11 +2424,15 @@ int main() {
 			testConcurrentNonOverlappingWrites(vulkan);
 		});
 		runner.run("fallback and descriptor binding protocol", [&] { testTextureBindingProtocol(vulkan); });
-		runner.run("viewport descriptor replacement across reused frame slots", [&] {
-			test_viewport_binding_replacement_across_frames(vulkan);
-		});
-		runner.run("window and frame-slot resource locality", [&] { testWindowAndFrameLocality(vulkan); });
-		runner.run("typed renderer resource ownership", [&] { testRendererResourceOwnership(vulkan); });
+		runner.run("viewport descriptor replacement across reused frame slots",
+				   [&] { test_viewport_binding_replacement_across_frames(vulkan); });
+		runner.run("native descriptor cache pins exact applied children until replacement or pool "
+				   "retirement",
+				   [&] { testCachedDescriptorDependencyLifetimes(vulkan); });
+		runner.run("window and frame-slot resource locality",
+				   [&] { testWindowAndFrameLocality(vulkan); });
+		runner.run("typed renderer resource ownership",
+				   [&] { testRendererResourceOwnership(vulkan); });
 		runner.run("descriptor bundle replacement", [&] { testDescriptorBundleReplacement(vulkan); });
 		runner.run("manager records, revisions, destruction, and failure rollback", [&] {
 			testManagerRecordsAndFailureRollback(vulkan);

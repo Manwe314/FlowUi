@@ -30,18 +30,20 @@ App::endFrame()
     captures interaction state
     produces Clay render commands
     lets input fields, icons, and viewports prepare frame data
+    compiles checked semantic packets and ordered overlay layers
+    lets the selected renderer resolve resources and encode native runs
+    seals the complete storage read lease
 
 App::drawFrame()
     handles swapchain resize if needed
     acquires a swapchain image
     records viewport passes
-    builds renderer instances/runs from Clay commands
     records and submits Vulkan commands
     presents the image
     advances to the next frame resource
 ```
 
-That separation affects how user code should be written. `beginFrame()` is the point where input and transient frame memory become valid. UI should be built only between `beginFrame()` and `endFrame()`. `endFrame()` is the point where layout is finalized and render commands become available to the runtime. `drawFrame()` is the point where FlowUi consumes those commands and submits GPU work.
+That separation affects how user code should be written. `beginFrame()` is the point where input and transient frame memory become valid. UI should be built only between `beginFrame()` and `endFrame()`. `endFrame()` is the point where layout is finalized and render commands become available to the runtime. `endFrame()` also compiles and prepares finalized semantic layers. `drawFrame()` records the prepared native work and submits it.
 
 ## TL;DR
 
@@ -49,7 +51,7 @@ FlowUi rebuilds UI every frame, but it does not rebuild the whole runtime every 
 
 `framesInFlight` is the main configuration value that changes the shape of this process. A higher value gives FlowUi more independent frame resources to rotate through, while the public loop remains the same.
 
-Interaction is intentionally snapshot-based. Clay only knows final element bounds after layout finishes, so FlowUi captures current interaction at `endFrame()` and uses the previous completed snapshot while building the next frame. That means root element callbacks such as hover and press are delayed by one frame; in practice this is small, and with `VulkanConfig::presentMode = PresentMode::Immediate` it is usually even less noticeable.
+Interaction is intentionally snapshot-based. Clay only knows final element bounds after layout finishes, so FlowUi captures current interaction at `endFrame()` and uses the previous completed snapshot while building the next frame. That means root element callbacks such as hover and press are delayed by one frame; in practice this is small, and with `RendererConfig::presentMode = PresentMode::Immediate` it is usually even less noticeable.
 
 ## Frame Configuration and Frame Slots
 
@@ -208,7 +210,7 @@ After layout, `UiManager` captures interaction state from Clay. It reads pointer
 
 This is a deliberate tradeoff in FlowUi's immediate-mode model. During UI construction, Clay has not yet produced final bounds for the nodes currently being emitted, so FlowUi cannot know which of those new nodes are hovered or pressed until `Clay_EndLayout()` runs. The current snapshot captured at `endFrame()` therefore becomes useful on the following frame. Public element callbacks use that previous snapshot internally, which gives interaction-driven visuals and state changes a one-frame lag.
 
-For most UI, that lag is minor because the next frame is normally only one refresh interval away. If the app is configured with `VulkanConfig::presentMode = PresentMode::Immediate`, presentation does not wait for vertical sync in the same way as FIFO-style presentation, so the perceived delay can be even less noticeable. The cost of the tradeoff is one-frame delayed callbacks; the benefit is that interaction tests are based on Clay's final, correct element bounds instead of guessed bounds from partially built UI.
+For most UI, that lag is minor because the next frame is normally only one refresh interval away. If the app is configured with `RendererConfig::presentMode = PresentMode::Immediate`, presentation does not wait for vertical sync in the same way as FIFO-style presentation, so the perceived delay can be even less noticeable. The cost of the tradeoff is one-frame delayed callbacks; the benefit is that interaction tests are based on Clay's final, correct element bounds instead of guessed bounds from partially built UI.
 
 Input fields also finish their frame during `endFrame()`. `InputFieldManager::endFrame()` receives the Clay render commands, checks which fields were requested this frame, clears focus for fields that disappeared, reads Clay element bounds for text/content nodes, computes caret and selection geometry, and produces render overrides for selection rectangles, carets, and selected text color. Those overrides are later passed to the renderer alongside the Clay commands.
 

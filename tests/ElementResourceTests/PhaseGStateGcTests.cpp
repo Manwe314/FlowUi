@@ -86,7 +86,8 @@ static_assert(
 class StateStore {
 public:
 	explicit StateStore(FlowUi::test::HeadlessVulkanFixture& vulkan)
-		: storage_(vulkan.context()), controller_(storage_) {
+		: storage_(vulkan.resourceOps()), controller_(storage_) {
+		vulkan.configureStorage(storage_);
 		FlowUi::detail::storage::StorageConfig config{};
 		config.initialPersistentCpuBytes = 4096;
 		config.expectedPersistentRecords = 32;

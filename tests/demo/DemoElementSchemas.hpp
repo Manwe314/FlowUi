@@ -2,12 +2,12 @@
 
 #include "FlowUi/Public/BuildConfig.hpp"
 
-// Demo-local reflection declarations for every FSEL element instantiated by
-// the gallery. Production FSEL remains usable without developer tooling.
-#if FLOW_UI_DEV_MODE
-
+// Saved assignments name this header as their owner declaration source in every build.
 #include "FlowUi/Public/Flow.hpp"
 #include "FSEL.hpp"
+
+// Reflection metadata is development-only; the public owner types remain available in production.
+#if FLOW_UI_DEV_MODE
 #include "devSystems/devTooling/schema/DevSchemaDescriptor.hpp"
 
 namespace FlowUi {

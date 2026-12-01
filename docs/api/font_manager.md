@@ -431,7 +431,7 @@ The descriptor also borrows these handles. Rebuild it after `bindingRevision` ch
 
 ## Checked development inspection examples
 
-These hooks require `FLOW_UI_DEV_MODE`; viewport hooks also require `FLOWUI_PUBLIC_VULKAN_INTEROP`. They are observation/tooling APIs. A visitor returns `true` to continue; a successful returned `false` is distinct from a failed `Result`. Callback arguments and their resource views are borrowed. The examples use the already acquired manager for the owning App/window.
+These hooks require `FLOW_UI_DEV_MODE`; common viewport observation is also available with native interop disabled. They are observation/tooling APIs. A visitor returns `true` to continue; a successful returned `false` is distinct from a failed `Result`. Callback arguments and their resource views are borrowed. The examples use the already acquired manager for the owning App/window.
 
 See: [Owning header](include/FlowUi/Public/managers/FontManager.hpp).
 

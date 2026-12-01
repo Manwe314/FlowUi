@@ -27,14 +27,13 @@
 #if FLOWUI_INCLUDE_ICON_MANAGER
 #include "FlowUi/Public/managers/IconManager.hpp"
 #endif
-#include "FlowUi/Private/renderer/Vk_UiRenderer.hpp"
 #include "FlowUi/Public/managers/UiManager.hpp"
 #include "FlowUi/Public/managers/ViewPortManager.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/AgenticBuildInfo.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticService.hpp"
-#include "devSystems/devAgenticWorkflow/frameCapture/AgenticFrameCapture.hpp"
+#include "devSystems/devAgenticWorkflow/frameCapture/AgenticFrameCaptureTypes.hpp"
 #endif
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devInterface/Permanents/Backend/DevInterface.hpp"
@@ -52,10 +51,6 @@
 #include "devSystems/devTooling/DevTooling.hpp"
 #endif
 #include "FlowUi/Private/platformProviderService/PlatformProviderService.hpp"
-#include "FlowUi/Private/renderer/Vk_UiRenderer.hpp"
-#include "FlowUi/Private/renderer/vulkan/Vk_Context.hpp"
-#include "FlowUi/Private/renderer/vulkan/Vk_Frames.hpp"
-#include "FlowUi/Private/renderer/vulkan/Vk_Swapchain.hpp"
 #include "FlowUi/Private/resourceService/FontCatalogController.hpp"
 #include "FlowUi/Private/storageSystem/StorageConfigurationValidation.hpp"
 #include "FlowUi/Public/input/Key.hpp"
@@ -70,6 +65,7 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -78,6 +74,9 @@
 #include <vector>
 
 #include "FlowUi/Private/AppRuntime.hpp"
+#include "FlowUi/Private/inputService/InputFieldRenderOverrides.hpp"
+#include "FlowUi/Private/renderer/RendererConfigurationValidation.hpp"
+#include "FlowUi/Private/renderer/ViewportManagerAccess.hpp"
 #include "FlowUi/Public/defaults/FontDefaults.hpp"
 #include "FlowUi/Public/defaults/TextureDefaults.hpp"
 
@@ -221,18 +220,6 @@ void writeDefaultErrorEvent(std::FILE* output, const FlowUi::ErrorEventView& eve
 
 thread_local bool reportingErrorEvent = false;
 
-void vkCheck(VkResult result, FlowUi::ErrorSite site,
-			 FlowUi::ErrorCode code = FlowUi::ErrorCode::VulkanNativeCallFailed) {
-	if (result != VK_SUCCESS) {
-		if (result == VK_ERROR_DEVICE_LOST)
-			code = FlowUi::ErrorCode::VulkanDeviceLost;
-		if (result == VK_ERROR_OUT_OF_HOST_MEMORY || result == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
-			code = FlowUi::ErrorCode::AllocationFailed;
-		}
-		throw FlowUi::FlowUiException(
-			FlowUi::makeError(code, site, 0u, 0u, static_cast<std::uint32_t>(result)));
-	}
-}
 
 std::string toLowerAscii(std::string value) {
 	for (char& c : value) {
@@ -243,72 +230,6 @@ std::string toLowerAscii(std::string value) {
 
 bool isArfontPath(const std::filesystem::path& path) {
 	return !path.empty() && toLowerAscii(path.extension().string()) == ".arfont";
-}
-
-void transitionSwapchainImageLayout(VkCommandBuffer commandBuffer, VkImage image,
-									VkImageLayout oldLayout, VkImageLayout newLayout) {
-	if (oldLayout == newLayout) {
-		return;
-	}
-
-	VkPipelineStageFlags sourceStageMask = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-	VkPipelineStageFlags destinationStageMask = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-	VkAccessFlags sourceAccessMask = 0;
-	VkAccessFlags destinationAccessMask = 0;
-
-	if ((oldLayout == VK_IMAGE_LAYOUT_UNDEFINED || oldLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR) &&
-		newLayout == VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL) {
-		sourceStageMask = (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED)
-							  ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT
-							  : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-		destinationStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-		sourceAccessMask = (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED) ? 0 : VK_ACCESS_MEMORY_READ_BIT;
-		destinationAccessMask =
-			VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-	} else if (oldLayout == VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL &&
-			   newLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR) {
-		sourceStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-		destinationStageMask = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
-		sourceAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-		destinationAccessMask = VK_ACCESS_MEMORY_READ_BIT;
-	} else {
-		throw FlowUi::FlowUiException(FlowUi::makeError(FlowUi::ErrorCode::RenderCommandInvalid,
-														FlowUi::ErrorSite::AppDrawFrame));
-	}
-
-	VkImageMemoryBarrier imageBarrier{};
-	imageBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-	imageBarrier.oldLayout = oldLayout;
-	imageBarrier.newLayout = newLayout;
-	imageBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	imageBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	imageBarrier.image = image;
-	imageBarrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-	imageBarrier.subresourceRange.baseMipLevel = 0;
-	imageBarrier.subresourceRange.levelCount = 1;
-	imageBarrier.subresourceRange.baseArrayLayer = 0;
-	imageBarrier.subresourceRange.layerCount = 1;
-	imageBarrier.srcAccessMask = sourceAccessMask;
-	imageBarrier.dstAccessMask = destinationAccessMask;
-
-	vkCmdPipelineBarrier(commandBuffer, sourceStageMask, destinationStageMask, 0, 0, nullptr, 0,
-						 nullptr, 1, &imageBarrier);
-}
-
-void validateSecondarySurface(VulkanContext& vk, VkSurfaceKHR surface) {
-	VkSurfaceCapabilitiesKHR capabilities{};
-	vkCheck(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vk.phys, surface, &capabilities),
-			FlowUi::ErrorSite::AppCreateWindow);
-	uint32_t formatCount = 0;
-	vkCheck(vkGetPhysicalDeviceSurfaceFormatsKHR(vk.phys, surface, &formatCount, nullptr),
-			FlowUi::ErrorSite::AppCreateWindow);
-	uint32_t presentModeCount = 0;
-	vkCheck(vkGetPhysicalDeviceSurfacePresentModesKHR(vk.phys, surface, &presentModeCount, nullptr),
-			FlowUi::ErrorSite::AppCreateWindow);
-	if (formatCount == 0 || presentModeCount == 0) {
-		throw FlowUi::FlowUiException(FlowUi::makeError(
-			FlowUi::ErrorCode::WindowPresentationUnsupported, FlowUi::ErrorSite::AppCreateWindow));
-	}
 }
 
 } // namespace
@@ -374,6 +295,65 @@ std::atomic<const AppErrorObserver*> AppErrorObserver::active_{nullptr};
 } // namespace FlowUi::detail::app_runtime
 
 namespace FlowUi {
+
+namespace {
+/** The provider's terminal state establishes loss; application exceptions cannot spoof it. */
+template <typename Application>
+void observeRendererFailure(Application& application, FlowUiError error) noexcept {
+	if (application.rendererService.runtimeSnapshot().state !=
+		detail::renderer::RendererDomainState::Lost)
+		return;
+	if (!application.sharedGraphicsFailure)
+		application.sharedGraphicsFailure = error;
+	for (auto& windowEntry : application.windows)
+		application.stopWindowRendering(*windowEntry.second);
+}
+template <typename Application>
+void requireRendererSuccess(Application& application, Status status) {
+	if (!status) {
+		observeRendererFailure(application, status.error());
+		throw FlowUiException(status.error());
+	}
+}
+template <typename Application, typename Value>
+[[nodiscard]] Value requireRendererValue(Application& application, Result<Value> result) {
+	if (!result) {
+		observeRendererFailure(application, result.error());
+		throw FlowUiException(result.error());
+	}
+	return std::move(*result);
+}
+} // namespace
+
+#if FLOW_UI_DEV_MODE
+/** Shared lifetime guard for immutable replay publications that can outlive a source window. */
+struct DevReplayStorageContext {
+	std::mutex mutex{};
+	storage::ActiveStorageSystem* storage = nullptr;
+};
+
+class DevReplayRetainedResources final : public detail::render::RetainedPacketResources {
+public:
+	explicit DevReplayRetainedResources(std::shared_ptr<DevReplayStorageContext> context)
+		: context_(std::move(context)) {}
+	~DevReplayRetainedResources() override {
+		const std::lock_guard lock(context_->mutex);
+		if (!context_->storage)
+			return;
+		for (const TextureHandle texture : textures) {
+			try {
+				context_->storage->releaseAnonymousTexture(texture);
+			} catch (...) {
+				std::fputs("FlowUi retained preview resource release failed\n", stderr);
+			}
+		}
+	}
+	std::vector<TextureHandle> textures{};
+
+private:
+	std::shared_ptr<DevReplayStorageContext> context_;
+};
+#endif
 using detail::app_runtime::requireSuccess;
 using detail::app_runtime::requireValue;
 
@@ -438,10 +418,10 @@ WindowConfig mergeWindowConfig(const WindowConfig& base, const WindowConfigOverr
 AppWindowConfig makeWindowConfig(const AppConfig& config, const WindowConfig& native) {
 	AppWindowConfig result{
 		.native = native,
-		.vulkan = config.vk,
+		.renderer = config.renderer,
 		.ui = config.ui,
 	};
-	result.vulkan.framesInFlight = std::max(1u, result.vulkan.framesInFlight);
+	requireSuccess(detail::renderer::validateRendererConfiguration(result.renderer));
 	return result;
 }
 
@@ -451,7 +431,7 @@ AppWindowConfig makeMainWindowConfig(const AppConfig& config) {
 
 storage::StorageConfig makeStorageConfig(const AppConfig& config) {
 	storage::StorageConfig result{};
-	result.framesInFlight = std::max(1u, config.vk.framesInFlight);
+	result.framesInFlight = config.renderer.framesInFlight;
 	result.expectedWindows = std::max(2u, result.expectedWindows);
 	result.initialInstanceBytesPerFrame = 1024ull * 1024ull;
 	result.expectedBindingsPerWindow = kUiTextureDescriptorCapacity;
@@ -469,7 +449,7 @@ storage::WindowStorageDesc makeWindowStorageDesc(storage::ActiveStorageSystem& s
 												 const storage::StorageConfig& storageConfig,
 												 const AppWindowConfig& config) {
 	return storage::WindowStorageDesc{
-		.framesInFlight = config.vulkan.framesInFlight,
+		.framesInFlight = config.renderer.framesInFlight,
 		.workerCount = storageConfig.expectedWorkerCount,
 		.initialTextureBindings = config.uiTextureDescriptorCapacity,
 		.maxTextureBindings = config.uiTextureDescriptorCapacity,
@@ -482,7 +462,7 @@ storage::WindowStorageDesc makeWindowStorageDesc(storage::ActiveStorageSystem& s
 AppConfig makeUiManagerConfig(const AppConfig& appDefaults, const AppWindowConfig& window) {
 	AppConfig result = appDefaults;
 	result.window = window.native;
-	result.vk = window.vulkan;
+	result.renderer = window.renderer;
 	result.ui = window.ui;
 	return result;
 }
@@ -490,13 +470,13 @@ AppConfig makeUiManagerConfig(const AppConfig& appDefaults, const AppWindowConfi
 #if FLOW_UI_DEV_MODE
 
 void captureDevUiReplayPacket(const DevUiReplayRequest& request,
-							  const Clay_RenderCommandArray& source,
-							  const storage::PreparedTextureBindings& preparedBindings,
-							  uint32_t textureFrameSlot, DevUiReplayPacket& packet) {
+							  const Clay_RenderCommandArray& source, DevUiReplayPacket& packet) {
+	if (packet.captureSerial == std::numeric_limits<uint64_t>::max())
+		throw FlowUiException(
+			makeError(ErrorCode::IdentitySpaceExhausted, ErrorSite::ViewportPublish));
 	packet.clearCommands();
 	packet.sourceRootBounds = request.sourceRootBounds;
 	packet.requestKey = request.key;
-	packet.textureFrameSlot = textureFrameSlot;
 	++packet.captureSerial;
 	if (request.commandIds.empty() || source.length <= 0 || !source.internalArray)
 		return;
@@ -559,7 +539,6 @@ void captureDevUiReplayPacket(const DevUiReplayRequest& request,
 	}
 	packet.textByCommand.resize(packet.commands.size());
 	packet.textureByCommand.resize(packet.commands.size());
-	uint32_t maximumTextureIndex = 0u;
 	for (size_t commandIndex = 0u; commandIndex < packet.commands.size(); ++commandIndex) {
 		Clay_RenderCommand& command = packet.commands[commandIndex];
 		if (command.commandType == CLAY_RENDER_COMMAND_TYPE_TEXT) {
@@ -572,19 +551,64 @@ void captureDevUiReplayPacket(const DevUiReplayRequest& request,
 				   command.renderData.image.imageData) {
 			packet.textureByCommand[commandIndex] =
 				*static_cast<const TextureRef*>(command.renderData.image.imageData);
-			maximumTextureIndex =
-				std::max(maximumTextureIndex, packet.textureByCommand[commandIndex].handle.index);
 		}
 	}
-	if (!preparedBindings.bindingsByTextureIndex.empty()) {
-		const size_t bindingCount = std::min(preparedBindings.bindingsByTextureIndex.size(),
-											 static_cast<size_t>(maximumTextureIndex) + 1u);
-		packet.textureBindings.assign(preparedBindings.bindingsByTextureIndex.begin(),
-									  preparedBindings.bindingsByTextureIndex.begin() +
-										  static_cast<std::ptrdiff_t>(bindingCount));
-	}
+
 	packet.rebindPayloads();
 }
+
+[[nodiscard]] Status
+freezeDevUiReplayPacket(AppWindow& window, DevUiReplayPacket& packet,
+						const std::shared_ptr<DevReplayStorageContext>& context) noexcept try {
+	auto snapshot = std::make_shared<detail::render::RetainedRenderPacket>();
+	auto retained = std::make_unique<DevReplayRetainedResources>(context);
+	const detail::InputFieldFrameOverrides overrides{};
+	const auto capacity =
+		requireValue(detail::render::measureUiPacketCapacity(packet.commandArray, overrides));
+	snapshot->primitives.resize(capacity.primitives);
+	snapshot->clipIntervals.resize(capacity.clipIntervals);
+	snapshot->resources.resize(capacity.resources);
+	std::vector<detail::render::RenderRect> scissorStack(capacity.scissorDepth);
+	const float configuredDpi = std::max(1.0f, window.config.ui.dpi);
+	float pointsToPixelsScale = std::max(0.0f, window.config.ui.fontScale) * configuredDpi / 72.0f;
+	if (pointsToPixelsScale <= 0.0f)
+		pointsToPixelsScale = configuredDpi / 72.0f;
+	{
+		const auto compiled = requireValue(detail::render::compileUiPacket(
+			packet.commandArray, overrides, &window.fontFrameView, window.uiTextLayoutService,
+			PixelExtent{65535u, 65535u}, pointsToPixelsScale, 1.0f, 1.0f,
+			{snapshot->primitives, snapshot->clipIntervals, snapshot->resources, scissorStack},
+			window.storageFrame.epoch, window.fontFrameView.publicationRevision,
+			window.storageFrame.domainIdentity, window.id));
+		snapshot->packet = compiled.packet.view();
+	}
+	snapshot->primitives.resize(snapshot->packet.primitives.size());
+	snapshot->clipIntervals.resize(snapshot->packet.clipIntervals.size());
+	snapshot->resources.resize(snapshot->packet.resources.size());
+	retained->textures.reserve(snapshot->resources.size() + 1u);
+	for (auto& resource : snapshot->resources) {
+		if (!resource.texture)
+			continue;
+		if (resource.role == detail::render::PacketResourceRole::GlyphDistanceFieldAtlas) {
+			const auto source =
+				requireValue(window.storageSystem->nativeTextureSource(resource.texture));
+			if (source.state != storage::ResourceState::Ready || source.pendingTransfers != 0u)
+				return unexpectedError(
+					makeError(ErrorCode::FrameNotReady, ErrorSite::ViewportPublish));
+		}
+		const TextureHandle frozen =
+			requireValue(window.storageSystem->snapshotTexture(resource.texture));
+		retained->textures.emplace_back(frozen);
+		resource.texture = frozen;
+	}
+	snapshot->retainedResources = std::move(retained);
+	requireSuccess(snapshot->finalize());
+	packet.publication = std::move(snapshot);
+	return {};
+} catch (...) {
+	return unexpectedError(detail::currentExceptionError(ErrorSite::ViewportPublish));
+}
+
 #endif
 
 #if FLOW_UI_DEV_MODE
@@ -604,8 +628,8 @@ private:
 
 class WindowFrameExitGuard {
 public:
-	WindowFrameExitGuard(storage::ActiveStorageSystem& storageSystem, AppWindow& window,
-						 WindowId& activeWindow
+	WindowFrameExitGuard(detail::renderer::ActiveRendererService& rendererService,
+						 AppWindow& window, WindowId& activeWindow
 #if FLOW_UI_DEV_MODE
 						 ,
 						 devSystems::DevTimingRecorder& timingRecorder,
@@ -614,10 +638,10 @@ public:
 #if FLOW_UI_AGENTIC_WORKFLOW
 						 ,
 						 devSystems::agentic::AgenticWorkflowService* agentic_service,
-						 VulkanContext* agentic_context
+						 FlowUi::detail::renderer::ActiveRendererService* captureRenderer
 #endif
 						 ) noexcept
-		: storage_(&storageSystem), window_(&window), activeWindow_(&activeWindow)
+		: renderer_(&rendererService), window_(&window), activeWindow_(&activeWindow)
 #if FLOW_UI_DEV_MODE
 		  ,
 		  timingRecorder_(&timingRecorder), errorRecorder_(&errorRecorder),
@@ -625,7 +649,7 @@ public:
 #endif
 #if FLOW_UI_AGENTIC_WORKFLOW
 		  ,
-		  agentic_service_(agentic_service), agentic_context_(agentic_context)
+		  agentic_service_(agentic_service), captureRenderer_(captureRenderer)
 #endif
 	{
 	}
@@ -634,16 +658,23 @@ public:
 	void setTimingResult(devSystems::TimingRecordFlag result) noexcept { timingResult_ = result; }
 #endif
 	void acquiredNativeImage() noexcept { nativeImageAcquired_ = true; }
+	void canceledUnsubmittedAcquisition() noexcept { acquisitionCancellationProven_ = true; }
 
 	~WindowFrameExitGuard() {
-		if (nativeImageAcquired_ && std::uncaught_exceptions() > drawUncaughtExceptions_ &&
+#if FLOW_UI_DEV_MODE
+		if (window_->devReplayCandidatePending) {
+			window_->devReplayCandidate.clearCommands();
+			window_->devReplayCandidatePending = false;
+		}
+#endif
+		if (nativeImageAcquired_ && !acquisitionCancellationProven_ &&
+			std::uncaught_exceptions() > drawUncaughtExceptions_ &&
 			window_->phase != AppWindow::Phase::Closing)
 			window_->phase = AppWindow::Phase::Stopped;
 #if FLOW_UI_AGENTIC_WORKFLOW
 		if (agentic_service_ && window_->agentic_frame.key.window_frame) {
-			if (agentic_context_ && !window_->agentic_frame.submitted)
-				devSystems::agentic::frame_capture::cancel_frame(*agentic_context_, window_->id,
-																 window_->agentic_frame.frame_slot);
+			if (captureRenderer_ && !window_->agentic_frame.submitted)
+				captureRenderer_->cancelReadback(window_->id, window_->agentic_frame.frame_slot);
 			window_->agentic_frame.end_ns = devSystems::agentic::monotonic_nanoseconds();
 			window_->agentic_frame.cpu_duration_ns =
 				window_->agentic_frame.end_ns - window_->agentic_frame.begin_ns;
@@ -654,7 +685,11 @@ public:
 #endif
 		if (window_->storageFrame) {
 			try {
-				storage_->cancelFrame(window_->storageFrame);
+				const auto canceled = renderer_->cancelFrame(
+					window_->graphics, window_->storageFrame, window_->viewPorts);
+				if (!canceled)
+					detail::reportErrorEvent(ErrorEventView{.error = canceled.error(),
+															.kind = ErrorEventKind::Reported});
 			} catch (...) {}
 		}
 		window_->preparedUi = {};
@@ -684,11 +719,12 @@ public:
 
 private:
 	bool nativeImageAcquired_ = false;
+	bool acquisitionCancellationProven_ = false;
 	int drawUncaughtExceptions_ = std::uncaught_exceptions();
-	storage::ActiveStorageSystem* storage_;
+	detail::renderer::ActiveRendererService* renderer_;
 #if FLOW_UI_AGENTIC_WORKFLOW
 	devSystems::agentic::AgenticWorkflowService* agentic_service_ = nullptr;
-	VulkanContext* agentic_context_ = nullptr;
+	FlowUi::detail::renderer::ActiveRendererService* captureRenderer_ = nullptr;
 #endif
 	AppWindow* window_;
 	WindowId* activeWindow_;
@@ -700,17 +736,20 @@ private:
 #endif
 };
 
-App::Impl::Impl(const AppConfig& initialConfig)
+App::Impl::Impl(const AppConfig& initialConfig,
+				const detail::renderer::RendererInitializationConfig& initialization)
 #if FLOW_UI_DEV_MODE
 	: devMonitoring(initialConfig.dev.monitoring), devTooling(initialConfig.dev.tooling),
 	  platformErrorAttachment(devMonitoring.errors().attachCurrentThread("flowui.platform")),
 	  errorObserver(initialConfig.errors.observer, &devMonitoring.errors()),
 	  platformTimingAttachment(devMonitoring.timing().attachCurrentThread("flowui.platform")),
 	  config(initialConfig) {
+	requireRendererSuccess(*this, rendererService.configureOptions(initialization.options));
 	devMonitoring.memoryReporting().set_capacity_baseline(initialConfig.memoryCapacityProfile);
 }
 #else
 	: errorObserver(initialConfig.errors.observer), config(initialConfig) {
+	requireRendererSuccess(*this, rendererService.configureOptions(initialization.options));
 }
 #endif
 
@@ -735,6 +774,7 @@ devSystems::DevErrorRecorder& App::Impl::errorRecorder() noexcept {
 void App::Impl::sample_app_memory(const void* owner,
 								  devSystems::MemoryProbeContext& context) noexcept {
 	const auto& app = *static_cast<const Impl*>(owner);
+	app.rendererService.appendDomainMemorySamples(context.sink);
 	devSystems::append_capacity_demand(context.sink,
 									   FlowUi::detail::InitialCapacityTarget::app_windows,
 									   app.windows, app.capacity_demand);
@@ -811,7 +851,45 @@ void App::Impl::sampleWindowMemory(const void* owner,
 	const auto& window = *static_cast<const AppWindow*>(owner);
 	window.ui.appendDevMemorySamples(context.sink);
 	window.viewPorts.appendDevMemorySamples(context.sink);
-	window.renderer.appendDevMemorySamples(context.sink, &window.preparedUi);
+	window.rendererService->appendWindowMemorySamples(window.graphics, context.sink,
+													  &window.preparedUi);
+	devSystems::DevContainerMemoryAccumulator compilerMemory{};
+	compilerMemory.liveBytes = window.uiTextLayoutService.cacheBytes();
+	for (const auto* packet : {&window.devReplayPacket, &window.devReplayCandidate}) {
+		if (!packet->publication)
+			continue;
+		const auto& replay = *packet->publication;
+		compilerMemory.liveBytes +=
+			replay.primitives.size() * sizeof(detail::render::RenderPrimitive) +
+			replay.clipIntervals.size() * sizeof(detail::render::ClipInterval) +
+			replay.resources.size() * sizeof(detail::render::PacketResource);
+		compilerMemory.capacityBytes +=
+			replay.primitives.capacity() * sizeof(detail::render::RenderPrimitive) +
+			replay.clipIntervals.capacity() * sizeof(detail::render::ClipInterval) +
+			replay.resources.capacity() * sizeof(detail::render::PacketResource);
+	}
+	compilerMemory.capacityBytes += window.uiTextLayoutService.cache_backing_bytes();
+	compilerMemory.objectCount = window.uiTextLayoutService.cacheEntryCount();
+	compilerMemory.capacityCount = window.uiTextLayoutService.cache_entry_capacity();
+	compilerMemory.add(window.devOverlay.primitives);
+	compilerMemory.add(window.devOverlay.compiledPrimitives);
+	compilerMemory.add(window.devOverlay.clipIntervals);
+	compilerMemory.add(window.devOverlay.resources);
+	for (const auto& primitive : window.devOverlay.primitives)
+		compilerMemory.add(primitive.textLabel);
+	devSystems::appendManagerSample(context.sink, devSystems::memory_sources::kRenderCompiler.id,
+									compilerMemory, window.id);
+	(void)context.sink.append(devSystems::MemoryValueSample{
+		.source =
+			detail::initial_capacity_definitions[static_cast<size_t>(
+													 detail::InitialCapacityTarget::ui_text_cache)]
+				.id(),
+		.window = window.id,
+		.objectCount = window.uiTextLayoutService.consume_entry_demand(),
+		.capacityCount = window.uiTextLayoutService.cache_entry_capacity(),
+		.flags = devSystems::MemorySampleFlag::TuningAggregate,
+		.value_fields = uint16_t(devSystems::MemoryValueField::Objects) |
+						uint16_t(devSystems::MemoryValueField::Capacity)});
 }
 #endif
 #endif
@@ -831,7 +909,7 @@ void App::Impl::sample_agentic_memory(const void* owner,
 		.value_fields = static_cast<uint16_t>(devSystems::MemoryValueField::Backing)});
 	context.sink.append(devSystems::MemoryValueSample{
 		.source = devSystems::memory_sources::kAgenticReadback.id,
-		.backingAllocatedBytes = devSystems::agentic::frame_capture::pending_bytes(application.vk),
+		.backingAllocatedBytes = application.rendererService.readbackSnapshot().pendingBytes,
 		.flags = devSystems::MemorySampleFlag::OverlapsProcessResident,
 		.value_fields = static_cast<uint16_t>(devSystems::MemoryValueField::Backing)});
 }
@@ -1030,6 +1108,12 @@ void App::Impl::initializeDefaultFont() {
 }
 
 void App::Impl::init(App& owner) {
+	requireSuccess(detail::renderer::validateRendererConfiguration(config.renderer));
+	if (detail::renderer::ActiveRendererManifest::initializationModel !=
+			RendererInitializationModel::Immediate ||
+		config.renderer.initializationModel != RendererInitializationModel::Immediate)
+		throw FlowUiException(
+			makeError(ErrorCode::RendererConfigurationInvalid, ErrorSite::AppInitialize));
 #if FLOW_UI_DEV_MODE
 	FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::Lifecycle,
 						   devSystems::TimingZoneRole::Work, "flowui.app.init");
@@ -1042,29 +1126,26 @@ void App::Impl::init(App& owner) {
 	requireSuccess(inputService.initialize());
 	previousInputTickTimestamp = std::chrono::steady_clock::now();
 	initializeWindowPlatform(*mainPointer);
-	auto extensions = requireValue(platformService.requiredInstanceExtensions());
-	vk.createInstance(config, extensions);
-	mainPointer->surface =
-		requireValue(platformService.createSurface(mainPointer->platformState, vk.instance));
-
-	vk.pickPhysicalDevice(config, mainPointer->surface);
-	if (!vk.supportsPresentation(mainPointer->surface)) {
-		throw FlowUiException(
-			makeError(ErrorCode::WindowPresentationUnsupported, ErrorSite::AppInitialize));
-	}
 #if FLOW_UI_DEV_MODE
-	vk.flags.set_flag(VulkanContext::Flag::dev_gpu_timing_requested,
-		devMonitoring.timing().config().gpuTimingEnabled);
+	rendererService.configureDiagnostics(devMonitoring.timing().config().gpuTimingEnabled,
 #if FLOWUI_DEV_MEMORY_LEVEL >= 1
-	vk.flags.set_flag(VulkanContext::Flag::dev_gpu_memory_requested,
-		devMonitoring.memory().config().gpuMemory);
+										 devMonitoring.memory().config().gpuMemory
+#else
+										 false
 #endif
+	);
 #endif
-	vk.createDevice(config);
+	const auto domainReadiness = requireRendererValue(
+		*this, rendererService.initializeDomain(
+				   platformBridge, platformService,
+				   platformService.presentationTarget(mainPointer->platformState),
+				   mainPointer->graphics, config));
+	if (domainReadiness != detail::renderer::DomainInitializationState::Ready)
+		throw FlowUiException(
+			makeError(ErrorCode::RendererConfigurationInvalid, ErrorSite::AppInitialize));
 #if FLOW_UI_AGENTIC_WORKFLOW
 	auto agentic_configuration = config.agentic_workflow;
-	VkPhysicalDeviceProperties agentic_device_properties{};
-	vkGetPhysicalDeviceProperties(vk.phys, &agentic_device_properties);
+	const auto agentic_device_properties = rendererService.hardwareSnapshot();
 	agentic_configuration.provenance.set("flowui_source_digest",
 										 devSystems::agentic::build_info::source_digest);
 	agentic_configuration.provenance.set("knowledge_pack_digest",
@@ -1074,9 +1155,9 @@ void App::Impl::init(App& owner) {
 	agentic_configuration.provenance.set(
 		"hardware",
 		devSystems::agentic::Json::make_object(
-			{{"device_name", agentic_device_properties.deviceName},
-			 {"vendor_id", devSystems::agentic::Json::number(agentic_device_properties.vendorID)},
-			 {"device_id", devSystems::agentic::Json::number(agentic_device_properties.deviceID)},
+			{{"device_name", agentic_device_properties.deviceName.data()},
+			 {"vendor_id", devSystems::agentic::Json::number(agentic_device_properties.vendorId)},
+			 {"device_id", devSystems::agentic::Json::number(agentic_device_properties.deviceId)},
 			 {"driver_version",
 			  devSystems::agentic::Json::number(agentic_device_properties.driverVersion)}}));
 	agentic_configuration.provenance.set("build_profile",
@@ -1086,15 +1167,15 @@ void App::Impl::init(App& owner) {
 											  {"flags", FLOWUI_AGENTIC_BUILD_FLAGS},
 											  {"flowui_version", FLOWUI_AGENTIC_LIBRARY_VERSION},
 											  {"flowui_revision", FLOWUI_AGENTIC_LIBRARY_REVISION},
-											  {"validation", config.vk.enableValidation}}));
+											  {"validation", config.renderer.enableValidation}}));
 	agentic_configuration.provenance.set(
 		"window_configuration",
 		devSystems::agentic::Json::make_object(
 			{{"width", devSystems::agentic::Json::number(config.window.width)},
 			 {"height", devSystems::agentic::Json::number(config.window.height)},
-			 {"present_mode",
-			  devSystems::agentic::Json::number(static_cast<uint64_t>(config.vk.presentMode))},
-			 {"frame_slots", devSystems::agentic::Json::number(config.vk.framesInFlight)},
+			 {"present_mode", devSystems::agentic::Json::number(
+								  static_cast<uint64_t>(config.renderer.presentMode))},
+			 {"frame_slots", devSystems::agentic::Json::number(config.renderer.framesInFlight)},
 			 {"layout_dpi", devSystems::agentic::Json(static_cast<double>(config.ui.dpi))},
 			 {"font_scale", devSystems::agentic::Json(static_cast<double>(config.ui.fontScale))}}));
 	agentic_service = std::make_unique<devSystems::agentic::AgenticWorkflowService>(
@@ -1104,19 +1185,18 @@ void App::Impl::init(App& owner) {
 	const auto agentic_configured = agentic_service->configure(agentic_configuration);
 	if (!agentic_configured)
 		throw FlowUiException(agentic_configured.error());
-	const auto agentic_resources = devSystems::agentic::frame_capture::configure_resources(
-		vk, detail::requireApiValue(agentic_service->visual_capture_enabled()));
+	const auto agentic_resources = rendererService.configureReadback(
+		detail::requireApiValue(agentic_service->visual_capture_enabled()));
 	if (!agentic_resources)
 		throw FlowUiException(agentic_resources.error());
 #endif
 #if FLOW_UI_DEV_MODE
-	devMonitoring.gpuTiming().initialize(vk);
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
-	devMonitoring.memory().initializeEnvironmentProbes(vk);
-#endif
+	requireRendererSuccess(*this,
+						   rendererService.initializeDiagnostics(devMonitoring, timingRecorder()));
 #endif
 
-	storageSystem = std::make_unique<storage::ActiveStorageSystem>(vk);
+	storageSystem = std::make_unique<storage::ActiveStorageSystem>(rendererService.resourceOps());
+	requireRendererSuccess(*this, rendererService.attachStorage(*storageSystem));
 	storageConfig = makeStorageConfig(config);
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
 	storageConfig.memory_demand_control = devMonitoring.memory().demand_control();
@@ -1127,6 +1207,10 @@ void App::Impl::init(App& owner) {
 	if (!storageConfigurationStatus)
 		throw FlowUiException(storageConfigurationStatus.error());
 	storageSystem->initialize(storageConfig);
+#if FLOW_UI_DEV_MODE
+	replayStorageContext = std::make_shared<DevReplayStorageContext>();
+	replayStorageContext->storage = storageSystem.get();
+#endif
 	storageBinding.bind(*storageSystem);
 	pending_window_operations.reserve(16u);
 	detail::reserve_initial_capacity(
@@ -1169,6 +1253,7 @@ void App::Impl::init(App& owner) {
 	elementManager.setDevSchemaRegistry(&devTooling.schemas());
 #endif
 	mainPointer->storageSystem = storageSystem.get();
+	mainPointer->rendererService = &rendererService;
 	storageSystem->registerWindow(
 		mainPointer->id, makeWindowStorageDesc(*storageSystem, storageConfig, mainPointer->config));
 	mainPointer->flags.set_flag(AppWindow::Flag::storage_registered, true);
@@ -1190,43 +1275,33 @@ void App::Impl::init(App& owner) {
 	const auto window_shortcut_status = install_default_window_shortcuts(*mainPointer);
 	if (!window_shortcut_status)
 		throw FlowUiException(window_shortcut_status.error());
-	initSharedUiByteResources(*storageSystem, sharedUiByteResources);
-	const storage::TextureHandle fallbackTexture = storageSystem->publishTexture(
-		storage::ResourceKey{
-			.domain = storage::ResourceDomain::Internal,
-			.name = storageSystem->intern("flowui.ui.fallback"),
-			.window = InvalidWindowId,
-		},
-		storage::TextureViewDesc{
-			.imageView = sharedUiByteResources.placeholderUiView,
-			.sampler = sharedUiByteResources.missing_texture_sampler,
-			.sourceWidth = static_cast<int32_t>(defaults::missing_texture().width),
-			.sourceHeight = static_cast<int32_t>(defaults::missing_texture().height),
-		});
-	storageSystem->setFallbackTexture(fallbackTexture);
-
-	mainPointer->swapchain.create(mainPointer->config.native, mainPointer->config.vulkan, vk,
-								  mainPointer->surface,
-								  platformService.framebufferExtent(mainPointer->platformState));
-	mainPointer->frames.create(mainPointer->config.vulkan.framesInFlight, vk);
+	requireRendererSuccess(*this, rendererService.initializeSharedResources());
+	requireRendererSuccess(
+		*this,
+		rendererService.createWindow(
+			mainPointer->graphics, mainPointer->id, mainPointer->config.native,
+			mainPointer->config.renderer, mainPointer->config.ui, config.resources,
+			platformService.framebufferExtent(mainPointer->platformState),
+			storageConfig.initialInstanceBytesPerFrame,
+			mainPointer->config.uiTextureDescriptorCapacity,
+			config.errors.policy.transientCapacity == StorageCapacityPolicy::GrowWithinBudget));
 #if FLOW_UI_DEV_MODE
-	devMonitoring.timingReporting().noteFramesInFlight(mainPointer->config.vulkan.framesInFlight);
+	devMonitoring.timingReporting().noteFramesInFlight(mainPointer->config.renderer.framesInFlight);
 #endif
 	mainPointer->observedFramebufferExtent =
 		platformService.framebufferExtent(mainPointer->platformState);
 
-	mainPointer->renderer.init(
-		mainPointer->config.vulkan, mainPointer->config.ui, vk,
-		mainPointer->swapchain.swapchain.format, *storageSystem, mainPointer->id,
-		sharedUiByteResources, storageConfig.initialInstanceBytesPerFrame,
-		mainPointer->config.uiTextureDescriptorCapacity,
-		config.errors.policy.transientCapacity == StorageCapacityPolicy::GrowWithinBudget,
-		config.resources);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	mainPointer->uiTextLayoutService.bind_memory_demand(storageSystem->memory_demand_control());
+#endif
+	mainPointer->uiTextLayoutService.reserve_initial_entries(storageSystem->initial_memory_capacity(
+		FlowUi::detail::InitialCapacityTarget::ui_text_cache));
 	lifecycle_flags.set_flag(LifecycleFlag::images_initialized, true);
 	imageManager.init(storageBinding, config.errors.policy.missingImage);
-	mainPointer->viewPorts.init(storageBinding, vk, mainPointer->id,
-								mainPointer->config.vulkan.framesInFlight,
-								config.errors.policy.missingViewport);
+	requireRendererSuccess(*this, rendererService.initializeViewportManager(
+									  mainPointer->viewPorts, storageBinding, mainPointer->id,
+									  mainPointer->config.renderer.framesInFlight,
+									  config.errors.policy.missingViewport));
 	lifecycle_flags.set_flag(LifecycleFlag::fonts_initialized, true);
 	fonts.init(storageBinding, config.ui.fontAtlasSize);
 #if FLOWUI_INCLUDE_ICON_MANAGER
@@ -1252,6 +1327,8 @@ void App::Impl::init(App& owner) {
 	registerWindowMemoryProbe(*mainPointer);
 #endif
 	initializeDefaultFont();
+	requireRendererSuccess(*this, rendererService.drainTransfers());
+	collectRendererReports();
 	mainPointer->phase = AppWindow::Phase::Idle;
 #if FLOW_UI_DEV_MODE
 	Status devInterfaceStatus = devInterface.initialize(mainPointer->ui, config.dev);
@@ -1272,6 +1349,8 @@ void App::Impl::requireQuiescent() const {
 void App::Impl::requireGraphicsRunning() const {
 	if (sharedGraphicsFailure)
 		throw FlowUiException(sharedGraphicsFailure);
+	if (rendererService.runtimeSnapshot().state != detail::renderer::RendererDomainState::Ready)
+		throw FlowUiException(makeError(ErrorCode::ObjectNotInitialized, ErrorSite::AppDrawFrame));
 }
 
 void App::Impl::stopWindowRendering(AppWindow& window) noexcept {
@@ -1281,22 +1360,6 @@ void App::Impl::stopWindowRendering(AppWindow& window) noexcept {
 	quiesceWindowPlatform(window);
 }
 
-void App::Impl::checkGraphicsResult(VkResult result, ErrorSite site, WindowId windowId,
-		ErrorCode code, bool sharedFailure) {
-	if (result == VK_SUCCESS) return;
-	if (result == VK_ERROR_DEVICE_LOST) code = ErrorCode::VulkanDeviceLost;
-	else if (result == VK_ERROR_OUT_OF_HOST_MEMORY || result == VK_ERROR_OUT_OF_DEVICE_MEMORY)
-		code = ErrorCode::AllocationFailed;
-	if (result == VK_ERROR_DEVICE_LOST || sharedFailure) {
-		sharedGraphicsFailure = makeError(
-			code,
-			site, windowId, 0u, static_cast<uint32_t>(result));
-		for (auto& [id, window] : windows) stopWindowRendering(*window);
-	} else if (const auto found = windows.find(windowId); found != windows.end()) {
-		stopWindowRendering(*found->second);
-	}
-	vkCheck(result, site, code);
-}
 
 void App::Impl::requirePlatformThread() const {
 	if (std::this_thread::get_id() != platformThread) {
@@ -1523,19 +1586,18 @@ Status App::Impl::install_default_window_shortcuts(AppWindow& window) {
 
 void App::Impl::destroyUnsubmittedWindow(AppWindow& window) noexcept {
 	quiesceWindowPlatform(window);
+	window.fontFrameView = {};
 	try {
-		window.viewPorts.destroyDrained(vk);
+		requireRendererSuccess(*this, rendererService.destroyViewportManager(window.viewPorts));
 	} catch (...) {}
-	if (storageSystem) {
-		try {
-			window.renderer.destroy(vk, *storageSystem, window.lastSubmissionSerial);
-		} catch (...) {}
-	}
-	window.frames.destroy(vk);
-	for (SwapchainGeneration& generation : window.retiredSwapchains)
-		generation.destroy(vk);
-	window.retiredSwapchains.clear();
-	window.swapchain.destroy(vk);
+	try {
+		window.uiTextLayoutService.clear();
+	} catch (...) {}
+	if (const auto released =
+			rendererService.releaseWindow(window.graphics, window.id, window.lastSubmissionSerial);
+		!released)
+		detail::reportErrorEvent(
+			ErrorEventView{.error = released.error(), .kind = ErrorEventKind::Reported});
 	elementManager.destroyWindow(window.id);
 	window.ui.destroyStorage();
 	if (storageSystem && window.flags.has_flag(AppWindow::Flag::storage_registered)) {
@@ -1546,10 +1608,6 @@ void App::Impl::destroyUnsubmittedWindow(AppWindow& window) noexcept {
 		try {
 			storageSystem->collect();
 		} catch (...) {}
-	}
-	if (window.surface != VK_NULL_HANDLE && vk.instance != VK_NULL_HANDLE) {
-		vkDestroySurfaceKHR(vk.instance, window.surface, nullptr);
-		window.surface = VK_NULL_HANDLE;
 	}
 	platformService.shutdownWindow(window.platformState);
 }
@@ -1589,19 +1647,14 @@ WindowId App::Impl::createWindow(const WindowConfig& nativeConfig) {
 	auto pending = std::make_unique<AppWindow>(id, makeWindowConfig(config, nativeConfig), config);
 	try {
 		initializeWindowPlatform(*pending);
-		pending->surface =
-			requireValue(platformService.createSurface(pending->platformState, vk.instance));
-		if (!vk.supportsPresentation(pending->surface)) {
-			throw FlowUiException(makeError(ErrorCode::WindowPresentationUnsupported,
-											ErrorSite::AppCreateWindow, id));
-		}
-		validateSecondarySurface(vk, pending->surface);
-		if (!vk.supportsExactPresentCompletion()) {
-			throw FlowUiException(makeError(ErrorCode::WindowPresentationUnsupported,
-											ErrorSite::AppCreateWindow, id));
-		}
+		requireRendererSuccess(
+			*this,
+			rendererService.attachWindow(platformBridge, platformService,
+										 platformService.presentationTarget(pending->platformState),
+										 pending->graphics));
 
 		pending->storageSystem = storageSystem.get();
+		pending->rendererService = &rendererService;
 		storageSystem->registerWindow(
 			id, makeWindowStorageDesc(*storageSystem, storageConfig, pending->config));
 		pending->flags.set_flag(AppWindow::Flag::storage_registered, true);
@@ -1625,12 +1678,17 @@ WindowId App::Impl::createWindow(const WindowConfig& nativeConfig) {
 #if FLOW_UI_DEV_MODE
 
 #endif
-		pending->swapchain.create(pending->config.native, pending->config.vulkan, vk,
-								  pending->surface,
-								  platformService.framebufferExtent(pending->platformState));
-		pending->frames.create(pending->config.vulkan.framesInFlight, vk);
+		requireRendererSuccess(
+			*this,
+			rendererService.createWindow(
+				pending->graphics, id, pending->config.native, pending->config.renderer,
+				pending->config.ui, config.resources,
+				platformService.framebufferExtent(pending->platformState),
+				storageConfig.initialInstanceBytesPerFrame,
+				pending->config.uiTextureDescriptorCapacity,
+				config.errors.policy.transientCapacity == StorageCapacityPolicy::GrowWithinBudget));
 #if FLOW_UI_DEV_MODE
-		devMonitoring.timingReporting().noteFramesInFlight(pending->config.vulkan.framesInFlight);
+		devMonitoring.timingReporting().noteFramesInFlight(pending->config.renderer.framesInFlight);
 #endif
 		pending->observedFramebufferExtent =
 			platformService.framebufferExtent(pending->platformState);
@@ -1639,14 +1697,15 @@ WindowId App::Impl::createWindow(const WindowConfig& nativeConfig) {
 		if (!dev_interface_status)
 			throw FlowUiException(dev_interface_status.error());
 #endif
-		pending->renderer.init(
-			pending->config.vulkan, pending->config.ui, vk, pending->swapchain.swapchain.format,
-			*storageSystem, id, sharedUiByteResources, storageConfig.initialInstanceBytesPerFrame,
-			pending->config.uiTextureDescriptorCapacity,
-			config.errors.policy.transientCapacity == StorageCapacityPolicy::GrowWithinBudget,
-			config.resources);
-		pending->viewPorts.init(storageBinding, vk, id, pending->config.vulkan.framesInFlight,
-								config.errors.policy.missingViewport);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+		pending->uiTextLayoutService.bind_memory_demand(storageSystem->memory_demand_control());
+#endif
+		pending->uiTextLayoutService.reserve_initial_entries(storageSystem->initial_memory_capacity(
+			FlowUi::detail::InitialCapacityTarget::ui_text_cache));
+		requireRendererSuccess(*this, rendererService.initializeViewportManager(
+										  pending->viewPorts, storageBinding, id,
+										  pending->config.renderer.framesInFlight,
+										  config.errors.policy.missingViewport));
 
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
 		registerWindowMemoryProbe(*pending);
@@ -1750,12 +1809,193 @@ void App::Impl::pollEventsAndAdvanceSharedManagers() {
 		if (window->phase != AppWindow::Phase::Stopped && window->phase != AppWindow::Phase::Closing)
 			window->viewPorts.collect_dev_captures();
 #endif
+	progressRendererWork();
 	if (storageSystem)
 		storageSystem->collect();
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	if (lifecycle_flags.has_flag(LifecycleFlag::icons_initialized))
 		icons.beginAppTick();
 #endif
+}
+
+bool App::Impl::acceptRendererEvent(void* state,
+									const detail::renderer::RuntimeEvent& event) noexcept {
+	using namespace detail::renderer;
+	auto& application = *static_cast<Impl*>(state);
+	auto& snapshot = application.rendererDiagnostics;
+	if (event.sequence <= snapshot.lastEventSequence)
+		return true;
+	snapshot.lastEventSequence = event.sequence;
+	snapshot.graphicsDomainIdentity = event.graphicsDomainIdentity;
+	snapshot.deviceEpoch = event.deviceEpoch;
+	snapshot.lastWindow = event.window;
+	snapshot.lost = snapshot.lost || event.domainState == RendererDomainState::Lost;
+	if (event.kind != RuntimeEventKind::Work)
+		return true;
+	const auto increment = [](uint64_t& count) noexcept {
+		if (count != UINT64_MAX)
+			++count;
+	};
+	const auto& report = event.work;
+	switch (report.outcome) {
+	case WorkReportOutcome::Accepted:
+		increment(snapshot.acceptedSubmissionCount);
+		snapshot.highestAcceptedSerial =
+			std::max(snapshot.highestAcceptedSerial, report.receipt.serial);
+		break;
+	case WorkReportOutcome::Completed:
+		increment(snapshot.completedSubmissionCount);
+		snapshot.highestCompletedSerial =
+			std::max(snapshot.highestCompletedSerial, report.receipt.serial);
+		break;
+	case WorkReportOutcome::RejectedNoWork:
+		increment(snapshot.rejectedSubmissionCount);
+		break;
+	case WorkReportOutcome::Quarantined:
+		increment(snapshot.quarantinedSubmissionCount);
+		break;
+	case WorkReportOutcome::Cancelled:
+		increment(snapshot.canceledAttemptCount);
+		break;
+	case WorkReportOutcome::Lost:
+		increment(snapshot.lostEventCount);
+		snapshot.lost = true;
+		break;
+	}
+	if (report.error.code != ErrorCode::None) {
+		snapshot.lastError = report.error;
+		// Async observations have no synchronous error boundary to report their terminal failure.
+		if (report.operation == WorkOperation::Observation)
+			detail::reportErrorEvent({.error = report.error, .kind = ErrorEventKind::Reported});
+	}
+#if FLOW_UI_DEV_MODE
+	devSystems::recordGlobalDevBreadcrumb(
+		devSystems::makeDevErrorBreadcrumb("flowui.renderer.work"), report.window,
+		report.receipt.serial);
+#endif
+	return true;
+}
+void App::Impl::collectRendererReports() {
+	detail::renderer::RuntimeEventSink sink{this, &acceptRendererEvent};
+	const auto collected = rendererService.collectWorkReports({.maximumCompletions = 256}, sink);
+	if (!collected) {
+		observeRendererFailure(*this, collected.error());
+		throw FlowUiException(collected.error());
+	}
+}
+
+void App::Impl::progressRendererWork() {
+	using Access = detail::renderer::ViewportManagerAccess;
+	if (!storageSystem)
+		return;
+	collectRendererReports();
+	const auto transfers = rendererService.progressTransfers({});
+	if (!transfers) {
+		observeRendererFailure(*this, transfers.error());
+		throw FlowUiException(transfers.error());
+	}
+	for (auto& [windowId, ownedWindow] : windows) {
+		auto& window = *ownedWindow;
+		if (window.phase == AppWindow::Phase::Initializing ||
+			window.phase == AppWindow::Phase::Closing)
+			continue;
+		const auto progress = rendererService.progress(window.graphics, {});
+		if (!progress) {
+			observeRendererFailure(*this, progress.error());
+			throw FlowUiException(progress.error());
+		}
+		collectRetiredSwapchains(window);
+		if (window.phase == AppWindow::Phase::Idle &&
+			(window.flags.has_flag(AppWindow::Flag::framebuffer_resized) ||
+			 window.observedFramebufferExtent !=
+				 platformService.framebufferExtent(window.platformState)))
+			static_cast<void>(recreateSwapchainIfNeeded(window));
+		if (window.phase != AppWindow::Phase::Idle ||
+			!Access::hasPendingProduction(window.viewPorts))
+			continue;
+		storage::FrameToken job{};
+		detail::renderer::ActiveRendererService::PreparedFrame prepared{};
+		storage::SubmissionToken accepted{};
+		try {
+			if (window.offscreenJobNumber == std::numeric_limits<uint64_t>::max())
+				throw FlowUiException(makeError(ErrorCode::IdentitySpaceExhausted,
+												ErrorSite::ViewportPrepare, windowId));
+			requireRendererSuccess(*this, rendererService.beginFrame(window.graphics));
+			const uint32_t resourceSlot = rendererService.frameSlot(window.graphics);
+			requireRendererSuccess(
+				*this, rendererService.beginViewportFrame(window.viewPorts, resourceSlot));
+			job = storageSystem->beginJob(
+				windowId, {.frameSlot = resourceSlot, .frameNumber = ++window.offscreenJobNumber});
+#if FLOW_UI_AGENTIC_WORKFLOW
+			window.viewPorts.set_agentic_frame_context(appTick, 0u);
+#endif
+			const auto fontView = fonts.frameView(job);
+			Clay_RenderCommandArray noUiCommands{};
+			detail::renderer::ViewportManagerAccess::prepareTargets(window.viewPorts, noUiCommands,
+																	1.0f, 1.0f);
+			requireRendererSuccess(*this, rendererService.prepareCommonViewport(
+											  window.graphics, window.viewPorts, job));
+			const auto textures = detail::renderer::ViewportManagerAccess::prepareCommon(
+				window.viewPorts, job, fontView, imageManager,
+#if FLOWUI_INCLUDE_ICON_MANAGER
+				&icons
+#else
+				nullptr
+#endif
+			);
+			for (const TextureHandle texture : textures) {
+				const std::array uses{storage::useOf(texture)};
+				storageSystem->trackUses(job, uses);
+			}
+			requireRendererSuccess(*this,
+								   rendererService.encodeCommonViewport(window.viewPorts, job));
+			prepared = requireRendererValue(
+				*this, rendererService.prepareJobs(window.graphics, window.viewPorts, job));
+			const auto recorded = requireValue(
+				rendererService.recordJobs(window.graphics, prepared, window.viewPorts));
+			if (recorded.observationInterrupted)
+				throw FlowUiException(makeError(ErrorCode::ViewportRecordingFailed,
+												ErrorSite::ViewportRecord, windowId));
+			accepted = requireRendererValue(
+				*this, rendererService.submitJobs(window.graphics, std::move(prepared)));
+			const auto& receipt = accepted;
+			Access::commit(window.viewPorts, job.epoch);
+			Access::commitProduction(window.viewPorts, job.epoch, receipt);
+#if FLOW_UI_DEV_MODE
+			window.viewPorts.mark_dev_captures_submitted(receipt.serial);
+#endif
+#if FLOW_UI_AGENTIC_WORKFLOW
+			window.viewPorts.mark_agentic_submitted(receipt.serial);
+#endif
+			window.lastSubmissionSerial = std::max(window.lastSubmissionSerial, receipt.serial);
+			requireRendererSuccess(*this, rendererService.advanceFrame(window.graphics));
+		} catch (...) {
+			const auto error = detail::currentExceptionError(ErrorSite::ViewportPrepare);
+			if (error.code != ErrorCode::FrameNotReady)
+				Access::failProduction(window.viewPorts, job.epoch, error);
+			if (!accepted && prepared.readLease()) {
+				const auto canceled = rendererService.cancelPrepared(std::move(prepared));
+				if (!canceled)
+					detail::reportErrorEvent(
+						{.error = canceled.error(), .kind = ErrorEventKind::Reported});
+			} else if (!accepted && job) {
+				const auto canceled =
+					rendererService.cancelFrame(window.graphics, job, window.viewPorts);
+				if (!canceled)
+					detail::reportErrorEvent(
+						{.error = canceled.error(), .kind = ErrorEventKind::Reported});
+			}
+			detail::reportErrorEvent({.error = error, .kind = ErrorEventKind::Reported});
+			if (rendererService.runtimeSnapshot().state ==
+				detail::renderer::RendererDomainState::Lost) {
+				sharedGraphicsFailure = error;
+				for (auto& [affectedId, affectedWindow] : windows)
+					stopWindowRendering(*affectedWindow);
+				throw FlowUiException(error);
+			}
+		}
+	}
+	collectRendererReports();
 }
 
 void App::Impl::pollEvents() {
@@ -1768,17 +2008,28 @@ void App::Impl::cancelStorageFrame(AppWindow& window
 								   devSystems::TimingRecordFlag timingResult
 #endif
 								   ) noexcept {
+#if FLOW_UI_DEV_MODE
+	if (window.devReplayCandidatePending) {
+		window.devReplayCandidate.clearCommands();
+		window.devReplayCandidatePending = false;
+	}
+#endif
 	if (window.storageFrame) {
 #if FLOW_UI_DEV_MODE
 		devSystems::recordGlobalDevBreadcrumb(kDevStorageFrameCancel, window.id,
 											  window.storageFrame.epoch);
 #endif
 		elementManager.cancelWindowFrame(window.id, window.storageFrame.epoch);
-		if (storageSystem)
-			storageSystem->cancelFrame(window.storageFrame);
+		if (storageSystem) {
+			const auto canceled =
+				rendererService.cancelFrame(window.graphics, window.storageFrame, window.viewPorts);
+			if (!canceled)
+				detail::reportErrorEvent(
+					ErrorEventView{.error = canceled.error(), .kind = ErrorEventKind::Reported});
+		}
 	}
 #if FLOW_UI_AGENTIC_WORKFLOW
-	devSystems::agentic::frame_capture::cancel_frame(vk, window.id, window.frames.currentFrame);
+	rendererService.cancelReadback(window.id, rendererService.frameSlot(window.graphics));
 	if (agentic_service && window.agentic_frame.key.window_frame) {
 		window.agentic_frame.canceled = true;
 		window.agentic_frame.end_ns = devSystems::agentic::monotonic_nanoseconds();
@@ -1787,6 +2038,7 @@ void App::Impl::cancelStorageFrame(AppWindow& window
 	}
 #endif
 	window.ui.cancelFrameState();
+	window.fontFrameView = {};
 	window.preparedUi = {};
 	window.storageReadLease = {};
 	window.storageFrame = {};
@@ -1806,62 +2058,35 @@ void App::Impl::cancelStorageFrame(AppWindow& window
 #endif
 }
 
-void App::Impl::completeSubmission(FrameVk::Frame& frame) {
-	if (!storageSystem || !frame.storageSubmission)
-		return;
-	storageSystem->noteCompleted(frame.storageSubmission);
-	frame.storageSubmission = {};
-}
 
 void App::Impl::completeAllSubmissionsAfterIdle() {
 	if (!storageSystem)
 		return;
-	for (auto& [_, window] : windows) {
-		for (FrameVk::Frame& frame : window->frames.frames) {
-			if (frame.acquisitionPending) {
-				checkGraphicsResult(vkWaitForFences(vk.device, 1, &frame.imageAcquired, VK_TRUE, UINT64_MAX),
-					ErrorSite::AppAcquireFrame, window->id);
-				frame.acquisitionPending = false;
-			}
-			frame.submissionPending = false;
+	for (auto& [windowId, window] : windows) {
+		requireRendererSuccess(*this, rendererService.drainWindow(window->graphics, windowId
 #if FLOW_UI_DEV_MODE
-			devMonitoring.gpuTiming().resolveCompleted(vk, frame.gpuTiming);
+																  ,
+																  &devMonitoring.gpuTiming()
 #endif
-			completeSubmission(frame);
-		}
+																	  ));
 	}
 	storageSystem->collect();
 }
 
 void App::Impl::drainWindowGraphics(AppWindow& window) {
-	for (FrameVk::Frame& frame : window.frames.frames) {
-		if (frame.acquisitionPending) {
-			checkGraphicsResult(vkWaitForFences(vk.device, 1, &frame.imageAcquired, VK_TRUE, UINT64_MAX),
-				ErrorSite::AppAcquireFrame, window.id);
-			frame.acquisitionPending = false;
-		}
-		if (frame.submissionPending) {
-			checkGraphicsResult(vkWaitForFences(vk.device, 1, &frame.inFlight, VK_TRUE, UINT64_MAX),
-				ErrorSite::AppSubmitFrame, window.id);
-			frame.submissionPending = false;
-		}
+	requireRendererSuccess(*this, rendererService.drainWindow(window.graphics, window.id
 #if FLOW_UI_DEV_MODE
-		devMonitoring.gpuTiming().resolveCompleted(vk, frame.gpuTiming);
+															  ,
+															  &devMonitoring.gpuTiming()
 #endif
-		completeSubmission(frame);
-	}
-	if (storageSystem && !window.storageFrame) {
+																  ));
+	if (storageSystem && !window.storageFrame)
 		storageSystem->collect();
-	}
 }
 
 void App::Impl::collectRetiredSwapchains(AppWindow& window) {
-	for (SwapchainGeneration& generation : window.retiredSwapchains) {
-		checkGraphicsResult(generation.waitForPresentCompletion(vk),
-			ErrorSite::VulkanSwapchainPresent, window.id);
-		generation.destroy(vk);
-	}
-	window.retiredSwapchains.clear();
+	requireRendererSuccess(*this,
+						   rendererService.collectRetiredTargets(window.graphics, window.id));
 }
 
 void App::Impl::beginFrame(WindowId id) {
@@ -1880,7 +2105,12 @@ void App::Impl::beginFrame(WindowId id) {
 		throw FlowUiException(
 			makeError(ErrorCode::FrameAlreadyActive, ErrorSite::AppBeginFrame, activeWindowFrame));
 	}
-	if (window.frames.frames.empty()) {
+#if FLOW_UI_DEV_MODE
+	// Release the previous replay after acceptance, in the next mutation phase.
+	window.devReplayCandidate.clearCommands();
+	window.devReplayCandidatePending = false;
+#endif
+	if (!rendererService.drawable(window.graphics)) {
 		throw FlowUiException(makeError(ErrorCode::FrameNotReady, ErrorSite::AppBeginFrame, id));
 	}
 	if (window.frameNumber == std::numeric_limits<uint64_t>::max()) {
@@ -1893,9 +2123,9 @@ void App::Impl::beginFrame(WindowId id) {
 	window.agentic_frame = {};
 	window.agentic_frame.key = {{}, appTick, nextFrameNumber, window.id};
 	window.agentic_frame.begin_ns = devSystems::agentic::monotonic_nanoseconds();
-	window.agentic_frame.frame_slot = window.frames.currentFrame;
-	window.agentic_frame.width = window.swapchain.swapchain.extent.width;
-	window.agentic_frame.height = window.swapchain.swapchain.extent.height;
+	window.agentic_frame.frame_slot = rendererService.frameSlot(window.graphics);
+	window.agentic_frame.width = rendererService.targetExtent(window.graphics).width;
+	window.agentic_frame.height = rendererService.targetExtent(window.graphics).height;
 	window.agentic_frame.internal_window = window.id == devInterface.windowId();
 	window.agentic_frame.interrupted = window.flags.has_flag(AppWindow::Flag::framebuffer_resized);
 	window.agentic_frame.interrupted = window.agentic_frame.interrupted ||
@@ -1941,62 +2171,45 @@ void App::Impl::beginFrame(WindowId id) {
 		window.previousBeginFrameTimestamp = now;
 		window.flags.set_flag(AppWindow::Flag::has_previous_begin_frame_timestamp, true);
 
-		FrameVk::Frame& frame = window.frames.getCurrentFrame();
 		{
 #if FLOW_UI_DEV_MODE
 			FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::Wait,
 								   devSystems::TimingZoneRole::Wait,
 								   "flowui.wait.frame_slot_fence");
 #endif
-			if (frame.acquisitionPending) {
-				checkGraphicsResult(vkWaitForFences(vk.device, 1, &frame.imageAcquired, VK_TRUE, UINT64_MAX),
-					ErrorSite::AppAcquireFrame, id);
-				frame.acquisitionPending = false;
-			}
-			if (frame.submissionPending) {
-				checkGraphicsResult(vkWaitForFences(vk.device, 1, &frame.inFlight, VK_TRUE, UINT64_MAX),
-					ErrorSite::AppAcquireFrame, id);
-				frame.submissionPending = false;
-			}
+			requireRendererSuccess(*this, rendererService.beginFrame(window.graphics));
 		}
-#if FLOW_UI_DEV_MODE
-		devMonitoring.gpuTiming().resolveCompleted(vk, frame.gpuTiming);
-#endif
 		{
 #if FLOW_UI_DEV_MODE
 			FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::Prepare,
 											devSystems::TimingZoneRole::Work,
 											"flowui.storage.complete_collect");
 #endif
-			completeSubmission(frame);
+
 			storageSystem->collect();
 		}
 
-#if FLOW_UI_DEV_MODE && FLOWUI_PUBLIC_VULKAN_INTEROP
+#if FLOW_UI_DEV_MODE
 		if (!window.memory_history_controller)
 			window.memory_history_controller =
 				std::make_unique<devSystems::interface_elements::DevMemoryHistoryController>();
 		window.ui.memory_history_controller_ = window.memory_history_controller.get();
-		window.memory_history_controller->begin_frame(window.viewPorts, window.renderer,
-													  storageSystem->completedSerial());
+		window.memory_history_controller->begin_frame(window.viewPorts);
 		if (!window.timeline_controller)
 			window.timeline_controller =
 				std::make_unique<devSystems::interface_elements::DevTimelineController>();
 		window.ui.timeline_controller_ = window.timeline_controller.get();
-		window.timeline_controller->begin_frame(window.viewPorts, window.renderer,
-												storageSystem->completedSerial());
+		window.timeline_controller->begin_frame(window.viewPorts);
 #endif
-		const uint32_t frameSlot = window.frames.currentFrame;
-#if FLOW_UI_AGENTIC_WORKFLOW
-		devSystems::agentic::frame_capture::complete_slot(vk, window.id, frameSlot);
-#endif
+		const uint32_t frameSlot = rendererService.frameSlot(window.graphics);
 		{
 #if FLOW_UI_DEV_MODE
 			FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::Prepare,
 											devSystems::TimingZoneRole::Work,
 											"flowui.viewport.frame_start");
 #endif
-			window.viewPorts.onFrameStart(vk, frameSlot);
+			requireRendererSuccess(*this,
+								   rendererService.beginViewportFrame(window.viewPorts, frameSlot));
 		}
 
 		{
@@ -2058,16 +2271,16 @@ void App::Impl::beginFrame(WindowId id) {
 		}
 #endif
 		constexpr float kBaseScrollSensitivity = 20.0f;
-		const VkExtent2D windowExtent = platformService.windowExtent(window.platformState);
-		const VkExtent2D framebufferExtent =
+		const LogicalExtent2D windowExtent = platformService.windowExtent(window.platformState);
+		const PixelExtent framebufferExtent =
 			platformService.framebufferExtent(window.platformState);
 		if (framebufferExtent.width != window.observedFramebufferExtent.width ||
 			framebufferExtent.height != window.observedFramebufferExtent.height) {
 			window.flags.set_flag(AppWindow::Flag::framebuffer_resized, true);
 			window.observedFramebufferExtent = framebufferExtent;
 		}
-		const float logicalWidth = static_cast<float>(std::max(1u, windowExtent.width));
-		const float logicalHeight = static_cast<float>(std::max(1u, windowExtent.height));
+		const float logicalWidth = static_cast<float>(std::max(1.0f, windowExtent.width));
+		const float logicalHeight = static_cast<float>(std::max(1.0f, windowExtent.height));
 		const float framebufferWidth = static_cast<float>(std::max(1u, framebufferExtent.width));
 		const float framebufferHeight = static_cast<float>(std::max(1u, framebufferExtent.height));
 		const float layoutWidth = logicalWidth * inverseClampedUiScale;
@@ -2148,14 +2361,47 @@ void App::Impl::endFrame(WindowId id) {
 											   devSystems::TimingEntityRef::window(window.id));
 #endif
 		window.renderCommands = window.ui.endFrame();
+#if FLOW_UI_AGENTIC_WORKFLOW
+		window.viewPorts.set_agentic_frame_context(window.timingAppTick, window.frameNumber);
+		window.agentic_frame.tree_generation =
+			window.ui.devTreeSnapshot().frameNumber == window.frameNumber
+				? window.ui.devTreeSnapshot().generation
+				: 0;
+		if (agentic_service) {
+			agentic_service->observe_tree(window.id);
+			auto image_request = agentic_service->image_request(window.agentic_frame);
+			image_request.stamp.logical_to_physical_scale_x = window.uiToFramebufferScaleX;
+			image_request.stamp.logical_to_physical_scale_y = window.uiToFramebufferScaleY;
+			if (image_request.completed_image) {
+				window.agentic_frame.observers =
+					window.agentic_frame.observers |
+					devSystems::agentic::ObserverActivity::image_readback;
+				const auto selected =
+					rendererService.beginReadback(window.graphics, window.id, image_request);
+				if (!selected)
+					window.agentic_frame.interrupted = true;
+			}
+		}
+#endif
+#if FLOW_UI_DEV_MODE
+		if (window.memory_history_controller)
+			window.memory_history_controller->prepare(
+				window.fontFrameView, std::max(0.01f, window.config.ui.fontScale) *
+										  std::max(1.0f, window.config.ui.dpi) / 72.0f);
+		if (window.timeline_controller)
+			window.timeline_controller->prepare(window.fontFrameView,
+												std::max(0.01f, window.config.ui.fontScale) *
+													std::max(1.0f, window.config.ui.dpi) / 72.0f);
+#endif
 		{
 #if FLOW_UI_DEV_MODE
 			FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::Prepare,
 											devSystems::TimingZoneRole::Work,
 											"flowui.viewport.prepare_targets");
 #endif
-			window.viewPorts.prepareFrameTargets(
-				window.renderCommands, window.uiToFramebufferScaleX, window.uiToFramebufferScaleY);
+			detail::renderer::ViewportManagerAccess::prepareTargets(
+				window.viewPorts, window.renderCommands, window.uiToFramebufferScaleX,
+				window.uiToFramebufferScaleY);
 #if FLOW_UI_DEV_MODE
 			window.viewPorts.prepare_dev_captures(window.storageFrame);
 #endif
@@ -2172,75 +2418,41 @@ void App::Impl::endFrame(WindowId id) {
 		}
 #endif
 		window.viewPorts.remapRenderCommandsForFrame(window.renderCommands,
-													 window.frames.currentFrame);
-		storage::ArenaView textureArena{};
-		std::span<storage::TextureHandle> gathered{};
-		size_t gatheredCount = 0;
-		{
-#if FLOW_UI_DEV_MODE
-			FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::Prepare,
-											devSystems::TimingZoneRole::Work,
-											"flowui.texture.gather_bindings");
+													 rendererService.frameSlot(window.graphics));
+		requireRendererSuccess(*this, rendererService.prepareCommonViewport(
+										  window.graphics, window.viewPorts, window.storageFrame));
+		const auto commonTextures = detail::renderer::ViewportManagerAccess::prepareCommon(
+			window.viewPorts, window.storageFrame, window.fontFrameView, imageManager,
+#if FLOWUI_INCLUDE_ICON_MANAGER
+			&icons
+#else
+			nullptr
 #endif
-			textureArena = storageSystem->frameArena(window.storageFrame,
-													 storage::MemoryClass::FrameTransient);
-			gathered = textureArena.allocateArray<storage::TextureHandle>(
-				static_cast<size_t>(std::max(0, window.renderCommands.length)));
-			for (int32_t commandIndex = 0; commandIndex < window.renderCommands.length;
-				 ++commandIndex) {
-				const Clay_RenderCommand& command =
-					window.renderCommands.internalArray[commandIndex];
-				if (command.commandType != CLAY_RENDER_COMMAND_TYPE_IMAGE)
-					continue;
-				const auto* texture =
-					static_cast<const TextureRef*>(command.renderData.image.imageData);
-				if (!texture || !texture->handle)
-					continue;
-				bool duplicate = false;
-				for (size_t i = 0; i < gatheredCount; ++i) {
-					if (gathered[i] == texture->handle) {
-						duplicate = true;
-						break;
-					}
-				}
-				if (!duplicate)
-					gathered[gatheredCount++] = texture->handle;
-			}
-		}
-		storage::PreparedTextureBindings preparedBindings{};
-		{
-#if FLOW_UI_DEV_MODE
-			FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::Prepare,
-											devSystems::TimingZoneRole::Work,
-											"flowui.texture.prepare_bindings");
-#endif
-			preparedBindings = storageSystem->prepareTextureBindings(window.storageFrame,
-																	 gathered.first(gatheredCount));
-			window.renderer.applyTextureBindings(vk.device, window.frames.currentFrame,
-												 preparedBindings);
-			storageSystem->acknowledgeTextureBindings(window.storageFrame,
-													  preparedBindings.dirtyBindings);
-		}
+		);
 #if FLOW_UI_DEV_MODE
 		if (!devMonitoring.performance_capture().interface_work_suspended() &&
 			!window.devReplayRequest.commandIds.empty()) {
+			window.devReplayCandidate.captureSerial = window.devReplayPacket.captureSerial;
 			captureDevUiReplayPacket(window.devReplayRequest, window.renderCommands,
-									 preparedBindings, window.storageFrame.frameSlot,
-									 window.devReplayPacket);
-			window.devReplayRequest = {};
+									 window.devReplayCandidate);
+			requireSuccess(
+				freezeDevUiReplayPacket(window, window.devReplayCandidate, replayStorageContext));
+			window.devReplayCandidatePending = true;
 		}
 		window.devOverlay.clear();
 		devSystems::tooling::DevOverlaySelectionSpec overlaySelection{};
 		if (!devMonitoring.performance_capture().interface_work_suspended()
 #if FLOW_UI_AGENTIC_WORKFLOW
-			&& !(agentic_service && detail::requireApiValue(agentic_service->interaction_controls_window(window.id)))
+			&& !(agentic_service &&
+				 detail::requireApiValue(agentic_service->interaction_controls_window(window.id)))
 #endif
 		)
 			devTooling.inspect_interaction().finish_frame(window.ui.devTreeSnapshot(),
 														  window.inspect_pointer);
 		if (!devMonitoring.performance_capture().interface_work_suspended() &&
 #if FLOW_UI_AGENTIC_WORKFLOW
-			!(agentic_service && detail::requireApiValue(agentic_service->interaction_controls_window(window.id))) &&
+			!(agentic_service &&
+			  detail::requireApiValue(agentic_service->interaction_controls_window(window.id))) &&
 #endif
 			devTooling.inspect_interaction().eligible_window(window.id) &&
 			(devTooling.inspect_interaction().overlay_selection(window.ui.devTreeSnapshot(),
@@ -2250,50 +2462,95 @@ void App::Impl::endFrame(WindowId id) {
 			const float scaleY = std::max(window.uiToFramebufferScaleY, 1.0e-6f);
 			devTooling.overlays().generateOverlayCommands(
 				overlaySelection, window.ui.devTreeSnapshot(),
-				static_cast<float>(window.swapchain.swapchain.extent.width) / scaleX,
-				static_cast<float>(window.swapchain.swapchain.extent.height) / scaleY,
+				static_cast<float>(rendererService.targetExtent(window.graphics).width) / scaleX,
+				static_cast<float>(rendererService.targetExtent(window.graphics).height) / scaleY,
 				window.devOverlay, &window.renderCommands);
 			const float configuredDpi = std::max(1.0f, window.config.ui.dpi);
 			float pointsToPixelsScale =
 				std::max(0.0f, window.config.ui.fontScale) * (configuredDpi / 72.0f);
 			if (pointsToPixelsScale <= 0.0f)
 				pointsToPixelsScale = configuredDpi / 72.0f;
-			devTooling.overlays().buildUiRendererInstances(
+			requireSuccess(devTooling.overlays().compilePacket(
 				window.devOverlay, window.fontFrameView, pointsToPixelsScale, scaleX, scaleY,
-				static_cast<float>(window.swapchain.swapchain.extent.width),
-				static_cast<float>(window.swapchain.swapchain.extent.height));
+				detail::render::PacketTarget{
+					.domainIdentity = window.storageFrame.domainIdentity,
+					.window = window.id,
+					.frameEpoch = window.storageFrame.epoch,
+					.publicationRevision = window.fontFrameView.publicationRevision,
+					.extent = rendererService.targetExtent(window.graphics)}));
 		}
 #endif
-#if FLOW_UI_DEV_MODE && FLOWUI_PUBLIC_VULKAN_INTEROP
-		if (window.memory_history_controller)
-			window.memory_history_controller->prepare(window.fontFrameView,
-													  std::max(0.01f, window.config.ui.fontScale) *
-														  std::max(1.0f, window.config.ui.dpi) /
-														  72.0f,
-													  window.frames.currentFrame);
-		if (window.timeline_controller)
-			window.timeline_controller->prepare(window.fontFrameView,
-												std::max(0.01f, window.config.ui.fontScale) *
-													std::max(1.0f, window.config.ui.dpi) / 72.0f,
-												window.frames.currentFrame);
-#endif
-		window.preparedUi = window.renderer.prepareFrame(
-			vk, *storageSystem, window.storageFrame, preparedBindings, window.renderCommands,
-			window.ui.inputFieldFrameOverrides(), window.fontFrameView,
-			window.swapchain.swapchain.extent, window.uiToFramebufferScaleX,
-			window.uiToFramebufferScaleY
+		for (const TextureHandle texture : commonTextures) {
+			const std::array uses{storage::useOf(texture)};
+			storageSystem->trackUses(window.storageFrame, uses);
+		}
+		requireRendererSuccess(
+			*this, rendererService.encodeCommonViewport(window.viewPorts, window.storageFrame));
+		const auto& overrides = window.ui.inputFieldFrameOverrides();
+		const auto packetCapacity = detail::app_runtime::requireValue(
+			detail::render::measureUiPacketCapacity(window.renderCommands, overrides));
+		storage::ArenaView packetArena =
+			storageSystem->frameArena(window.storageFrame, storage::MemoryClass::FrameTransient);
+		const detail::render::UiPacketStorage packetStorage{
+			.primitives = packetArena.allocateArray<detail::render::RenderPrimitive>(
+				packetCapacity.primitives),
+			.clipIntervals = packetArena.allocateArray<detail::render::ClipInterval>(
+				packetCapacity.clipIntervals),
+			.resources =
+				packetArena.allocateArray<detail::render::PacketResource>(packetCapacity.resources),
+			.scissorStack =
+				packetArena.allocateArray<detail::render::RenderRect>(packetCapacity.scissorDepth),
+		};
+		const float configuredDpi = std::max(1.0f, window.config.ui.dpi);
+		float pointsToPixelsScale =
+			std::max(0.0f, window.config.ui.fontScale) * (configuredDpi / 72.0f);
+		if (pointsToPixelsScale <= 0.0f)
+			pointsToPixelsScale = configuredDpi / 72.0f;
+		const PixelExtent targetExtent = rendererService.targetExtent(window.graphics);
+		const auto compiled = [&] {
 #if FLOW_UI_DEV_MODE
-			,
-			&window.devOverlay, &timingRecorder()
+			FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::RendererCpu,
+								   devSystems::TimingZoneRole::Work,
+								   "flowui.compiler.compile_packet");
 #endif
-		);
+			return detail::app_runtime::requireValue(detail::render::compileUiPacket(
+				window.renderCommands, overrides, &window.fontFrameView, window.uiTextLayoutService,
+				PixelExtent{targetExtent.width, targetExtent.height}, pointsToPixelsScale,
+				std::max(window.uiToFramebufferScaleX, 1.0e-6f),
+				std::max(window.uiToFramebufferScaleY, 1.0e-6f), packetStorage,
+				window.storageFrame.epoch, window.fontFrameView.publicationRevision,
+				window.storageFrame.domainIdentity, window.id));
+		}();
+		const detail::render::PacketTarget expectedTarget{
+			.domainIdentity = window.storageFrame.domainIdentity,
+			.window = window.id,
+			.frameEpoch = window.storageFrame.epoch,
+			.publicationRevision = window.fontFrameView.publicationRevision,
+			.extent = targetExtent,
+		};
+		std::array<detail::render::FinalizedRenderPacket, 2> layers{compiled.packet,
+																	compiled.packet};
+		size_t layerCount = 1u;
+#if FLOW_UI_DEV_MODE
+		if (window.devOverlay.packet)
+			layers[layerCount++] = *window.devOverlay.packet;
+#endif
+		window.preparedUi = requireRendererValue(
+			*this, rendererService.prepare(
+					   window.graphics, window.viewPorts, window.storageFrame, expectedTarget,
+					   detail::render::RenderInput{std::span(layers).first(layerCount)}
+#if FLOW_UI_DEV_MODE
+					   ,
+					   &timingRecorder()
+#endif
+						   ));
 		{
 #if FLOW_UI_DEV_MODE
 			FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::Prepare,
 											devSystems::TimingZoneRole::Work,
 											"flowui.storage.seal_frame");
 #endif
-			window.storageReadLease = storageSystem->sealFrame(window.storageFrame);
+			window.storageReadLease = window.preparedUi.readLease();
 #if FLOW_UI_DEV_MODE
 			devSystems::recordGlobalDevBreadcrumb(kDevStorageFrameSeal, window.id,
 												  window.storageFrame.epoch);
@@ -2339,14 +2596,14 @@ void App::Impl::drawFrame(WindowId id) {
 #if FLOW_UI_DEV_MODE
 	window.preparedGapTiming.end();
 #endif
-	WindowFrameExitGuard frameExit(*storageSystem, window, activeWindowFrame
+	WindowFrameExitGuard frameExit(rendererService, window, activeWindowFrame
 #if FLOW_UI_DEV_MODE
 								   ,
 								   timingRecorder(), errorRecorder()
 #endif
 #if FLOW_UI_AGENTIC_WORKFLOW
 														 ,
-								   agentic_service.get(), &vk
+								   agentic_service.get(), &rendererService
 #endif
 	);
 #if FLOW_UI_DEV_MODE
@@ -2354,8 +2611,7 @@ void App::Impl::drawFrame(WindowId id) {
 											devSystems::timing_zones::kWindowFrameDraw,
 											devSystems::TimingEntityRef::window(window.id));
 #endif
-	if (window.frames.frames.empty() || window.swapchain.swapchain.swapchain == VK_NULL_HANDLE ||
-		window.swapchain.swapchain.views.empty()) {
+	if (!rendererService.drawable(window.graphics)) {
 #if FLOW_UI_DEV_MODE
 		drawTiming.end(devSystems::TimingRecordFlag::Minimized);
 		frameExit.setTimingResult(devSystems::TimingRecordFlag::Minimized);
@@ -2377,7 +2633,7 @@ void App::Impl::drawFrame(WindowId id) {
 										devSystems::TimingZoneRole::Work,
 										"flowui.swapchain.resize_check");
 #endif
-		const VkExtent2D framebufferExtent =
+		const PixelExtent framebufferExtent =
 			platformService.framebufferExtent(window.platformState);
 		if (framebufferExtent.width != window.observedFramebufferExtent.width ||
 			framebufferExtent.height != window.observedFramebufferExtent.height) {
@@ -2407,21 +2663,19 @@ void App::Impl::drawFrame(WindowId id) {
 		return;
 	}
 
-	FrameVk::Frame& frame = window.frames.getCurrentFrame();
-	uint32_t swapchainImageIndex = 0;
-	VkResult acquireResult = VK_SUCCESS;
-	{
+	const auto acquired =
+		requireRendererValue(*this, rendererService.acquireFrame(window.graphics, id));
+	if (acquired.state == detail::renderer::FrameAcquisitionState::Pending ||
+		acquired.state == detail::renderer::FrameAcquisitionState::Skipped) {
 #if FLOW_UI_DEV_MODE
-		FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::Wait,
-							   devSystems::TimingZoneRole::Wait, "flowui.wait.acquire_image");
+		drawTiming.end(devSystems::TimingRecordFlag::Canceled);
+		frameExit.setTimingResult(devSystems::TimingRecordFlag::Canceled);
 #endif
-		checkGraphicsResult(vkResetFences(vk.device, 1, &frame.imageAcquired), ErrorSite::AppAcquireFrame, id);
-		acquireResult =
-			vkAcquireNextImageKHR(vk.device, window.swapchain.swapchain.swapchain, UINT64_MAX,
-								  frame.imageAvailable, frame.imageAcquired, &swapchainImageIndex);
-		frame.acquisitionPending = acquireResult == VK_SUCCESS || acquireResult == VK_SUBOPTIMAL_KHR;
+		cancelStorageFrame(window);
+		return;
 	}
-	if (acquireResult == VK_ERROR_OUT_OF_DATE_KHR) {
+
+	if (acquired.state == detail::renderer::FrameAcquisitionState::OutOfDate) {
 		window.flags.set_flag(AppWindow::Flag::framebuffer_resized, true);
 #if FLOW_UI_DEV_MODE
 		const auto result =
@@ -2429,260 +2683,165 @@ void App::Impl::drawFrame(WindowId id) {
 		drawTiming.end(result);
 		frameExit.setTimingResult(result);
 #endif
-		cancelStorageFrame(window
-#if FLOW_UI_DEV_MODE
-						   ,
-						   result
-#endif
-		);
+		cancelStorageFrame(window);
 		const bool recreated = recreateSwapchainIfNeeded(window);
 		detail::reportErrorEvent(ErrorEventView{
 			.error = makeError(ErrorCode::SwapchainOutOfDate, ErrorSite::AppAcquireFrame, id, 0u,
-							   static_cast<std::uint32_t>(acquireResult)),
+							   acquired.nativeDiagnostic),
 			.kind = ErrorEventKind::Resolved,
 			.resolution = recreated ? ErrorResolution::RecreatedWindow : ErrorResolution::Skipped,
 		});
 		return;
 	}
-	if (acquireResult != VK_SUCCESS && acquireResult != VK_SUBOPTIMAL_KHR) {
-		checkGraphicsResult(acquireResult, ErrorSite::AppAcquireFrame, id);
-	}
 	frameExit.acquiredNativeImage();
+	if ((acquired.state != detail::renderer::FrameAcquisitionState::Ready &&
+		 acquired.state != detail::renderer::FrameAcquisitionState::Suboptimal) ||
+		!acquired)
+		throw FlowUiException(
+			makeError(ErrorCode::RendererConfigurationInvalid, ErrorSite::AppAcquireFrame, id));
 
-	const bool acquiredSuboptimalSwapchain = acquireResult == VK_SUBOPTIMAL_KHR;
-	if (swapchainImageIndex >= window.swapchain.swapchain.views.size() ||
-		swapchainImageIndex >= window.swapchain.imageInFlight.size() ||
-		swapchainImageIndex >= window.swapchain.layouts.size() ||
-		swapchainImageIndex >= window.swapchain.renderFinished.size()) {
-		detail::terminateForFatalError(makeError(
-			ErrorCode::SwapchainImageInvalid, ErrorSite::AppAcquireFrame, id, swapchainImageIndex));
-	}
-	if (window.swapchain.imageInFlight[swapchainImageIndex] != VK_NULL_HANDLE) {
-		FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::Wait,
-							   devSystems::TimingZoneRole::Wait,
-							   "flowui.wait.swapchain_image_fence");
-		checkGraphicsResult(vkWaitForFences(vk.device, 1, &window.swapchain.imageInFlight[swapchainImageIndex],
-								VK_TRUE, UINT64_MAX),
-				ErrorSite::AppAcquireFrame, id);
-	}
-	window.swapchain.imageInFlight[swapchainImageIndex] = frame.inFlight;
+	const std::uint32_t swapchainImageIndex = acquired.imageIndex;
+	const bool acquiredSuboptimalSwapchain =
+		acquired.state == detail::renderer::FrameAcquisitionState::Suboptimal;
 
-	{
+	auto recording = rendererService.recordFrame(
+		window.graphics, id, swapchainImageIndex, window.preparedUi, window.viewPorts
 #if FLOW_UI_DEV_MODE
-		FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::RendererCpu,
-										devSystems::TimingZoneRole::Work,
-										"flowui.renderer.command_buffer_begin");
+		,
+		devMonitoring, window.timingFrame, window.timingAppTick
 #endif
-		checkGraphicsResult(vkResetCommandPool(vk.device, frame.pool, 0), ErrorSite::AppDrawFrame, id);
-		VkCommandBufferBeginInfo beginInfo{};
-		beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-		beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-		checkGraphicsResult(vkBeginCommandBuffer(frame.cmd, &beginInfo), ErrorSite::AppDrawFrame, id);
-	}
-
-#if FLOW_UI_DEV_MODE
-	devSystems::GpuTimingCommandContext gpuTiming = devMonitoring.gpuTiming().beginFrameRecording(
-		vk, frame.gpuTiming, frame.cmd, window.timingFrame, window.timingAppTick);
-#endif
-
-	transitionSwapchainImageLayout(
-		frame.cmd, window.swapchain.swapchain.images[swapchainImageIndex],
-		window.swapchain.layouts[swapchainImageIndex], VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
-	window.swapchain.layouts[swapchainImageIndex] = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
-
-#if FLOW_UI_AGENTIC_WORKFLOW
-	window.viewPorts.set_agentic_frame_context(window.timingAppTick, window.frameNumber);
-	window.agentic_frame.tree_generation =
-		window.ui.devTreeSnapshot().frameNumber == window.frameNumber
-			? window.ui.devTreeSnapshot().generation
-			: 0;
-	if (agentic_service) {
-		agentic_service->observe_tree(window.id);
-		auto image_request = agentic_service->image_request(window.agentic_frame);
-		image_request.stamp.logical_to_physical_scale_x = window.uiToFramebufferScaleX;
-		image_request.stamp.logical_to_physical_scale_y = window.uiToFramebufferScaleY;
-		if (image_request.completed_image) {
-			window.agentic_frame.observers = window.agentic_frame.observers |
-											 devSystems::agentic::ObserverActivity::image_readback;
-			const auto selected = devSystems::agentic::frame_capture::begin_frame(
-				vk, window.id, window.frames.currentFrame, image_request);
-			if (!selected)
-				window.agentic_frame.interrupted = true;
+	);
+	if (!recording) {
+		// Resolve the acquired capability before stack unwinding can discard its cleanup result.
+		const auto canceled =
+			rendererService.cancelFrame(window.graphics, window.storageFrame, window.viewPorts);
+		if (canceled) {
+			frameExit.canceledUnsubmittedAcquisition();
+			window.flags.set_flag(AppWindow::Flag::framebuffer_resized, true);
+		} else {
+			stopWindowRendering(window);
+			detail::reportErrorEvent(
+				ErrorEventView{.error = canceled.error(), .kind = ErrorEventKind::Reported});
 		}
 	}
-#endif
-	window.viewPorts.recordFramePasses(vk, frame.cmd, window.frames.currentFrame
-#if FLOW_UI_DEV_MODE
-									   ,
-									   &timingRecorder(), &gpuTiming
-#endif
-	);
-	window.renderer.recordPreparedFrame(vk, frame.cmd, window.swapchain.swapchain.extent,
-										window.swapchain.swapchain.views[swapchainImageIndex],
-										window.frames.currentFrame, window.preparedUi
-#if FLOW_UI_DEV_MODE
-										,
-										&timingRecorder(), &gpuTiming
-#endif
-	);
+	const auto recorded = requireRendererValue(*this, std::move(recording));
 #if FLOW_UI_AGENTIC_WORKFLOW
-	if (devSystems::agentic::frame_capture::requested(vk) &&
-		devSystems::agentic::frame_capture::supports_surface(vk, window.surface)) {
-		const auto readback = devSystems::agentic::frame_capture::record(
-			vk, frame.cmd, window.swapchain.swapchain.images[swapchainImageIndex],
-			window.swapchain.swapchain.extent, window.swapchain.swapchain.format,
-			VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL, window.id, window.frames.currentFrame, "window");
-		if (!readback)
-			window.agentic_frame.interrupted = true;
-	}
+	window.agentic_frame.interrupted =
+		window.agentic_frame.interrupted || recorded.observationInterrupted;
 #endif
-
-	{
-#if FLOW_UI_DEV_MODE
-		FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::RendererCpu,
-										devSystems::TimingZoneRole::Work,
-										"flowui.renderer.command_buffer_end");
-#endif
-		transitionSwapchainImageLayout(
-			frame.cmd, window.swapchain.swapchain.images[swapchainImageIndex],
-			window.swapchain.layouts[swapchainImageIndex], VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-		window.swapchain.layouts[swapchainImageIndex] = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-#if FLOW_UI_DEV_MODE
-		devMonitoring.gpuTiming().endFrameRecording(gpuTiming, frame.cmd);
-#endif
-		checkGraphicsResult(vkEndCommandBuffer(frame.cmd), ErrorSite::AppDrawFrame, id);
-	}
-
-	VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
-	VkSemaphore presentWaitSemaphore = window.swapchain.renderFinished[swapchainImageIndex];
-	VkSubmitInfo submitInfo{};
-	submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-	submitInfo.waitSemaphoreCount = 1;
-	submitInfo.pWaitSemaphores = &frame.imageAvailable;
-	submitInfo.pWaitDstStageMask = waitStages;
-	submitInfo.commandBufferCount = 1;
-	submitInfo.pCommandBuffers = &frame.cmd;
-	submitInfo.signalSemaphoreCount = 1;
-	submitInfo.pSignalSemaphores = &presentWaitSemaphore;
-
-	frame.storageSubmission = storageSystem->noteSubmission(window.storageReadLease);
-	window.lastSubmissionSerial = std::max(window.lastSubmissionSerial, frame.storageSubmission.serial);
-	window.swapchain.lastGraphicsUse = std::max(window.swapchain.lastGraphicsUse, frame.storageSubmission.serial);
-	window.preparedUi = {};
-	window.storageReadLease = {};
-	window.storageFrame = {};
-	checkGraphicsResult(vkResetFences(vk.device, 1, &frame.inFlight), ErrorSite::AppSubmitFrame, id);
-	{
+	auto accepted = [&]() {
 #if FLOW_UI_DEV_MODE
 		FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::RendererCpu,
 							   devSystems::TimingZoneRole::Work, "flowui.renderer.queue_submit");
 #endif
-		checkGraphicsResult(vkQueueSubmit(vk.graphicsQ, 1, &submitInfo, frame.inFlight),
-				ErrorSite::AppSubmitFrame, id, ErrorCode::VulkanNativeCallFailed, true);
-		frame.submissionPending = true;
-#if FLOW_UI_DEV_MODE
-		window.viewPorts.mark_dev_captures_submitted(frame.storageSubmission.serial);
-#endif
 #if FLOW_UI_AGENTIC_WORKFLOW
-		window.viewPorts.mark_agentic_submitted(frame.storageSubmission.serial);
-		window.agentic_frame.submitted = true;
-		window.agentic_frame.submission_serial = frame.storageSubmission.serial;
-		window.agentic_frame.submit_ns = devSystems::agentic::monotonic_nanoseconds();
-		window.agentic_frame.device_id = 1;
-		window.agentic_frame.queue_id = 1;
-		devSystems::agentic::frame_capture::mark_submitted(
-			vk, window.id, window.frames.currentFrame, frame.storageSubmission.serial,
-			window.agentic_frame.device_id, window.agentic_frame.queue_id);
+		rendererService.quarantineReadback(window.graphics, window.id);
 #endif
-#if FLOW_UI_DEV_MODE
-		devMonitoring.gpuTiming().markSubmitted(frame.gpuTiming, frame.storageSubmission.serial);
-#endif
-	}
-#if FLOW_UI_DEV_MODE && FLOWUI_PUBLIC_VULKAN_INTEROP
-	if (window.memory_history_controller)
-		window.memory_history_controller->submitted(frame.storageSubmission.serial);
-	if (window.timeline_controller)
-		window.timeline_controller->submitted(frame.storageSubmission.serial);
-#endif
-	window.lastSubmissionSerial =
-		std::max(window.lastSubmissionSerial, frame.storageSubmission.serial);
-	window.swapchain.lastGraphicsUse =
-		std::max(window.swapchain.lastGraphicsUse, frame.storageSubmission.serial);
+		auto submitted = rendererService.submit(window.graphics, std::move(window.preparedUi),
+												swapchainImageIndex);
+		if (!submitted) {
+			if (rendererService.runtimeSnapshot().state ==
+				detail::renderer::RendererDomainState::Lost) {
+				sharedGraphicsFailure = submitted.error();
+				for (auto& [windowId, affectedWindow] : windows)
+					stopWindowRendering(*affectedWindow);
+			} else {
+				stopWindowRendering(window);
+			}
+			throw FlowUiException(submitted.error());
+		}
+		return std::move(*submitted);
+	}();
+	const auto submittedFrame = window.storageFrame;
+	window.lastSubmissionSerial = std::max(window.lastSubmissionSerial, accepted.receipt.serial);
 	window.preparedUi = {};
 	window.storageReadLease = {};
 	window.storageFrame = {};
-
-	VkPresentInfoKHR presentInfo{};
-	presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-	presentInfo.waitSemaphoreCount = 1;
-	presentInfo.pWaitSemaphores = &presentWaitSemaphore;
-	presentInfo.swapchainCount = 1;
-	presentInfo.pSwapchains = &window.swapchain.swapchain.swapchain;
-	presentInfo.pImageIndices = &swapchainImageIndex;
-	VkSwapchainPresentFenceInfoEXT presentFenceInfo{};
-	VkPresentIdKHR presentIdInfo{};
-	uint64_t presentId = 0;
-	if (vk.wsiRetirementMode == WsiRetirementMode::PresentFence) {
-		VkFence& presentFence = window.swapchain.presentComplete[swapchainImageIndex];
-		if (window.swapchain.presentPending[swapchainImageIndex] != 0u) {
-			checkGraphicsResult(vkWaitForFences(vk.device, 1, &presentFence, VK_TRUE, UINT64_MAX),
-					ErrorSite::AppPresent, id);
-			window.swapchain.presentPending[swapchainImageIndex] = 0u;
+	{
+		window.viewPorts.commitFrameLayouts(submittedFrame.epoch);
+		detail::renderer::ViewportManagerAccess::commitProduction(
+			window.viewPorts, submittedFrame.epoch, accepted.receipt);
+#if FLOW_UI_DEV_MODE
+		if (window.devReplayCandidatePending) {
+			std::swap(window.devReplayPacket, window.devReplayCandidate);
+			window.devReplayPacket.rebindPayloads();
+			window.devReplayCandidatePending = false;
+			window.devReplayRequest = {};
 		}
-		checkGraphicsResult(vkResetFences(vk.device, 1, &presentFence), ErrorSite::AppPresent, id);
-		presentFenceInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_FENCE_INFO_EXT;
-		presentFenceInfo.swapchainCount = 1;
-		presentFenceInfo.pFences = &presentFence;
-		presentInfo.pNext = &presentFenceInfo;
-	} else if (vk.wsiRetirementMode == WsiRetirementMode::PresentWait) {
-		if (window.swapchain.lastPresentId == std::numeric_limits<uint64_t>::max()) {
-			detail::terminateForFatalError(
-				makeError(ErrorCode::PresentIdSpaceExhausted, ErrorSite::AppPresent, id));
-		}
-		presentId = window.swapchain.lastPresentId + 1u;
-		presentIdInfo.sType = VK_STRUCTURE_TYPE_PRESENT_ID_KHR;
-		presentIdInfo.swapchainCount = 1;
-		presentIdInfo.pPresentIds = &presentId;
-		presentInfo.pNext = &presentIdInfo;
+		window.viewPorts.mark_dev_captures_submitted(accepted.receipt.serial);
+#endif
+#if FLOW_UI_AGENTIC_WORKFLOW
+		window.viewPorts.mark_agentic_submitted(accepted.receipt.serial);
+		window.agentic_frame.submitted = true;
+		window.agentic_frame.submission_serial = accepted.receipt.serial;
+		window.agentic_frame.submit_ns = devSystems::agentic::monotonic_nanoseconds();
+		window.agentic_frame.device_id = rendererService.runtimeSnapshot().domainIdentity;
+		window.agentic_frame.queue_id =
+			static_cast<std::uint64_t>(accepted.receipt.completionLane) + 1u;
+#endif
+#if FLOW_UI_DEV_MODE
+		requireRendererSuccess(*this, rendererService.markObservationSubmitted(
+										  window.graphics, accepted.receipt, devMonitoring));
+#endif
 	}
-	VkResult presentResult = VK_SUCCESS;
+#if FLOW_UI_DEV_MODE
+	if (window.memory_history_controller)
+		window.memory_history_controller->submitted();
+	if (window.timeline_controller)
+		window.timeline_controller->submitted();
+#endif
+
+	detail::renderer::PresentationResult presentResult{};
 	{
 #if FLOW_UI_DEV_MODE
 		FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::Wait,
 							   devSystems::TimingZoneRole::Wait, "flowui.wait.present_call");
 #endif
-		presentResult = vkQueuePresentKHR(vk.presentQ, &presentInfo);
+		const auto presented = rendererService.present(window.graphics, std::move(accepted.output));
+		if (!presented) {
+			observeRendererFailure(*this, presented.error());
+			stopWindowRendering(window);
+			throw FlowUiException(presented.error());
+		}
+		presentResult = *presented;
 #if FLOW_UI_AGENTIC_WORKFLOW
 		window.agentic_frame.present_ns = devSystems::agentic::monotonic_nanoseconds();
 		window.agentic_frame.presented =
-			presentResult == VK_SUCCESS || presentResult == VK_SUBOPTIMAL_KHR;
+			presented->state == detail::renderer::PresentationState::Presented ||
+			presented->state == detail::renderer::PresentationState::Suboptimal;
 		window.agentic_frame.interrupted =
-			window.agentic_frame.interrupted || presentResult != VK_SUCCESS;
+			window.agentic_frame.interrupted ||
+			presented->state != detail::renderer::PresentationState::Presented;
 #endif
 	}
-	if (presentId != 0 && (presentResult == VK_SUCCESS || presentResult == VK_SUBOPTIMAL_KHR)) {
-		window.swapchain.lastPresentId = presentId;
-	}
-	if (vk.wsiRetirementMode == WsiRetirementMode::PresentFence &&
-		(presentResult == VK_SUCCESS || presentResult == VK_SUBOPTIMAL_KHR)) {
-		window.swapchain.presentPending[swapchainImageIndex] = 1u;
-	}
-	if (presentResult == VK_ERROR_OUT_OF_DATE_KHR || presentResult == VK_SUBOPTIMAL_KHR ||
-		acquiredSuboptimalSwapchain || window.flags.has_flag(AppWindow::Flag::framebuffer_resized)) {
+	if (presentResult.state != detail::renderer::PresentationState::Presented &&
+		presentResult.state != detail::renderer::PresentationState::Suboptimal &&
+		presentResult.state != detail::renderer::PresentationState::OutOfDate &&
+		presentResult.state != detail::renderer::PresentationState::Pending)
+		throw FlowUiException(
+			makeError(ErrorCode::RendererConfigurationInvalid, ErrorSite::AppPresent, id));
+	if (presentResult.state == detail::renderer::PresentationState::Pending) {
+		if (acquiredSuboptimalSwapchain)
+			window.flags.set_flag(AppWindow::Flag::framebuffer_resized, true);
+	} else if (presentResult.state == detail::renderer::PresentationState::Suboptimal ||
+			   presentResult.state == detail::renderer::PresentationState::OutOfDate ||
+			   acquiredSuboptimalSwapchain ||
+			   window.flags.has_flag(AppWindow::Flag::framebuffer_resized)) {
 		window.flags.set_flag(AppWindow::Flag::framebuffer_resized, true);
 		const bool recreated = recreateSwapchainIfNeeded(window);
-		const VkResult observedResult = presentResult != VK_SUCCESS ? presentResult : acquireResult;
+		const std::uint32_t observedResult =
+			presentResult.state != detail::renderer::PresentationState::Presented
+				? presentResult.nativeDiagnostic
+				: acquired.nativeDiagnostic;
 		detail::reportErrorEvent(ErrorEventView{
 			.error = makeError(ErrorCode::SwapchainOutOfDate, ErrorSite::AppPresent, id, 0u,
 							   static_cast<std::uint32_t>(observedResult)),
 			.kind = ErrorEventKind::Resolved,
 			.resolution = recreated ? ErrorResolution::RecreatedWindow : ErrorResolution::Skipped,
 		});
-	} else if (presentResult != VK_SUCCESS) {
-		checkGraphicsResult(presentResult, ErrorSite::AppPresent, id, ErrorCode::PresentationFailed);
 	}
 
-	window.frames.advance();
+	requireRendererSuccess(*this, rendererService.advanceFrame(window.graphics));
 #if FLOW_UI_DEV_MODE
 	drawTiming.end();
 	window.frameTotalTiming.end();
@@ -2694,73 +2853,31 @@ void App::Impl::drawFrame(WindowId id) {
 }
 
 bool App::Impl::recreateSwapchainIfNeeded(AppWindow& window) {
-	if (vk.device == VK_NULL_HANDLE || window.surface == VK_NULL_HANDLE)
-		return false;
-	const VkExtent2D framebufferExtent = platformService.framebufferExtent(window.platformState);
-	window.observedFramebufferExtent = framebufferExtent;
-	if (framebufferExtent.width == 0 || framebufferExtent.height == 0) {
-		window.flags.set_flag(AppWindow::Flag::framebuffer_resized, true);
-		return false;
-	}
+	const auto extent = platformService.framebufferExtent(window.platformState);
+	window.observedFramebufferExtent = extent;
+
 #if FLOW_UI_DEV_MODE
 	FLOWUI_DEV_TIMING_ZONE_ENTITY(
 		timingRecorder(), devSystems::TimingCategory::Lifecycle, devSystems::TimingZoneRole::Work,
 		"flowui.window.recreate_swapchain", devSystems::TimingEntityRef::window(window.id));
 #endif
-
-	if (!vk.supportsExactPresentCompletion()) {
-		if (windows.size() != 1u || window.id != mainWindowId) {
-			throw FlowUiException(makeError(ErrorCode::WindowPresentationUnsupported,
-											ErrorSite::AppRecreateWindow, window.id));
-		}
-		checkGraphicsResult(vkDeviceWaitIdle(vk.device), ErrorSite::AppRecreateWindow, window.id,
-			ErrorCode::VulkanNativeCallFailed, true);
-		completeAllSubmissionsAfterIdle();
-		SwapchainGeneration replacement{};
-		try {
-			replacement.create(window.config.native, window.config.vulkan, vk, window.surface,
-							   framebufferExtent, window.swapchain.swapchain.swapchain);
-		} catch (...) {
-			platformService.setShouldClose(window.platformState, true);
-			throw;
-		}
-		try {
-			window.renderer.onSwapchainFormatChanged(vk, replacement.swapchain.format,
-													 window.lastSubmissionSerial);
-		} catch (...) {
-			replacement.destroy(vk);
-			platformService.setShouldClose(window.platformState, true);
-			throw;
-		}
-		window.swapchain.destroy(vk);
-		window.swapchain = std::move(replacement);
-	} else {
-		drainWindowGraphics(window);
-		SwapchainGeneration replacement{};
-		try {
-			replacement.create(window.config.native, window.config.vulkan, vk, window.surface,
-							   framebufferExtent, window.swapchain.swapchain.swapchain);
-		} catch (...) {
-			platformService.setShouldClose(window.platformState, true);
-			throw;
-		}
-		try {
-			window.renderer.onSwapchainFormatChanged(vk, replacement.swapchain.format,
-													 window.lastSubmissionSerial);
-			window.retiredSwapchains.reserve(window.retiredSwapchains.size() + 1u);
-		} catch (...) {
-			replacement.destroy(vk);
-			platformService.setShouldClose(window.platformState, true);
-			throw;
-		}
-		window.retiredSwapchains.push_back(std::move(window.swapchain));
-		window.swapchain = std::move(replacement);
-		collectRetiredSwapchains(window);
-		if (!window.storageFrame)
-			storageSystem->collect();
+	auto configured = rendererService.requestTargetConfiguration(
+		window.graphics, window.id, window.config.native, window.config.renderer, extent,
+		window.lastSubmissionSerial
+#if FLOW_UI_DEV_MODE
+		,
+		&devMonitoring.gpuTiming()
+#endif
+	);
+	if (!configured) {
+		observeRendererFailure(*this, configured.error());
+		platformService.setShouldClose(window.platformState, true);
+		throw FlowUiException(configured.error());
 	}
-	window.flags.set_flag(AppWindow::Flag::framebuffer_resized, false);
-	return true;
+	if (!window.storageFrame)
+		storageSystem->collect();
+	window.flags.set_flag(AppWindow::Flag::framebuffer_resized, !*configured);
+	return *configured;
 }
 
 void App::Impl::destroyWindow(WindowId id) {
@@ -2803,15 +2920,10 @@ void App::Impl::destroyWindow(WindowId id) {
 		quiesceWindowPlatform(window);
 		drainWindowGraphics(window);
 		collectRetiredSwapchains(window);
-		checkGraphicsResult(window.swapchain.waitForPresentCompletion(vk),
-			ErrorSite::VulkanSwapchainPresent, id);
 		window.closeStage = AppWindow::CloseStage::GraphicsDrained;
 	}
 	if (window.closeStage == AppWindow::CloseStage::GraphicsDrained) {
-#if FLOW_UI_AGENTIC_WORKFLOW
-		devSystems::agentic::frame_capture::release_window(vk, id);
-#endif
-#if FLOW_UI_DEV_MODE && FLOWUI_PUBLIC_VULKAN_INTEROP
+#if FLOW_UI_DEV_MODE
 		if (window.memory_history_controller) {
 			window.memory_history_controller->destroy_drained();
 			window.memory_history_controller.reset();
@@ -2821,12 +2933,13 @@ void App::Impl::destroyWindow(WindowId id) {
 			window.timeline_controller.reset();
 		}
 #endif
-		window.renderer.destroy(vk, *storageSystem, window.lastSubmissionSerial);
-		window.viewPorts.destroyDrained(vk);
-		window.frames.destroy(vk);
-		window.swapchain.destroy(vk);
+		window.uiTextLayoutService.clear();
+		requireRendererSuccess(*this, rendererService.destroyViewportManager(window.viewPorts));
+		requireSuccess(
+			rendererService.releaseWindow(window.graphics, id, window.lastSubmissionSerial));
 		elementManager.destroyWindow(id);
 		window.ui.destroyStorage();
+		window.fontFrameView = {};
 		window.closeStage = AppWindow::CloseStage::WindowResourcesReleased;
 	}
 	if (window.flags.has_flag(AppWindow::Flag::storage_registered)) {
@@ -2834,10 +2947,6 @@ void App::Impl::destroyWindow(WindowId id) {
 		window.flags.set_flag(AppWindow::Flag::storage_registered, false);
 	}
 	storageSystem->collect();
-	if (window.surface != VK_NULL_HANDLE) {
-		vkDestroySurfaceKHR(vk.instance, window.surface, nullptr);
-		window.surface = VK_NULL_HANDLE;
-	}
 	platformService.shutdownWindow(window.platformState);
 	windows.erase(id);
 	std::erase_if(managedWindows, [id](const ManagedWindowEntry& entry) { return entry.id == id; });
@@ -2847,6 +2956,14 @@ void App::Impl::cleanup() noexcept {
 	if (lifecycle_flags.has_flag(LifecycleFlag::cleaned_up))
 		return;
 	lifecycle_flags.set_flag(LifecycleFlag::cleaned_up, true);
+	const auto collectFinalReports = [this]() noexcept {
+		detail::renderer::RuntimeEventSink sink{this, &acceptRendererEvent};
+		const auto collected = rendererService.collectWorkReports(
+			{.maximumCompletions = std::numeric_limits<uint32_t>::max()}, sink);
+		if (!collected)
+			std::fputs("FlowUi renderer reporting incomplete during teardown\n", stderr);
+	};
+	rendererService.beginShutdown();
 #if FLOW_UI_AGENTIC_WORKFLOW
 	if (agentic_service && !agentic_service->stop_admission())
 		std::fputs("FlowUi agentic admission shutdown incomplete during teardown\n", stderr);
@@ -2866,20 +2983,16 @@ void App::Impl::cleanup() noexcept {
 #if FLOW_UI_AGENTIC_WORKFLOW
 	bool agentic_device_lost = false;
 #endif
-	if (vk.device != VK_NULL_HANDLE) {
-		const auto drain_result = vkDeviceWaitIdle(vk.device);
-		if (drain_result == VK_SUCCESS)
-			try {
-				completeAllSubmissionsAfterIdle();
-			} catch (...) {}
-#if FLOW_UI_AGENTIC_WORKFLOW
-		agentic_device_lost = drain_result != VK_SUCCESS;
-		if (agentic_device_lost)
-			devSystems::agentic::frame_capture::discard_device(vk);
-		else
-			devSystems::agentic::frame_capture::release_device(vk);
-#endif
+	const auto drainResult = rendererService.drainDomain();
+	collectFinalReports();
+	if (drainResult) {
+		try {
+			completeAllSubmissionsAfterIdle();
+		} catch (...) {}
 	}
+#if FLOW_UI_AGENTIC_WORKFLOW
+	agentic_device_lost = !drainResult;
+#endif
 #if FLOW_UI_AGENTIC_WORKFLOW
 	if (agentic_service) {
 		const auto agentic_stopped = agentic_service->shutdown(
@@ -2917,7 +3030,7 @@ void App::Impl::cleanup() noexcept {
 		fonts.destroy();
 
 	for (auto& [_, window] : windows) {
-#if FLOW_UI_DEV_MODE && FLOWUI_PUBLIC_VULKAN_INTEROP
+#if FLOW_UI_DEV_MODE
 		if (window->memory_history_controller) {
 			try { window->memory_history_controller->destroy_drained(); } catch (...) {}
 			window->memory_history_controller.reset();
@@ -2927,17 +3040,19 @@ void App::Impl::cleanup() noexcept {
 			window->timeline_controller.reset();
 		}
 #endif
-		window->viewPorts.destroyDrained(vk);
-		if (storageSystem) {
-			try {
-				window->renderer.destroy(vk, *storageSystem, window->lastSubmissionSerial);
-			} catch (...) {}
-		}
-		window->frames.destroy(vk);
-		for (SwapchainGeneration& generation : window->retiredSwapchains)
-			generation.destroy(vk);
-		window->retiredSwapchains.clear();
-		window->swapchain.destroy(vk);
+		if (const auto destroyed = rendererService.destroyViewportManager(window->viewPorts);
+			!destroyed)
+			detail::reportErrorEvent(
+				{.error = destroyed.error(), .kind = ErrorEventKind::Reported});
+		try {
+			window->uiTextLayoutService.clear();
+		} catch (...) {}
+		if (const auto released = rendererService.releaseWindow(window->graphics, window->id,
+																window->lastSubmissionSerial);
+			!released)
+			detail::reportErrorEvent(
+				ErrorEventView{.error = released.error(), .kind = ErrorEventKind::Reported});
+		collectFinalReports();
 		window->ui.destroyStorage();
 		if (storageSystem && window->flags.has_flag(AppWindow::Flag::storage_registered)) {
 			try {
@@ -2945,14 +3060,10 @@ void App::Impl::cleanup() noexcept {
 			} catch (...) {}
 			window->flags.set_flag(AppWindow::Flag::storage_registered, false);
 		}
-		if (window->surface != VK_NULL_HANDLE && vk.instance != VK_NULL_HANDLE) {
-			vkDestroySurfaceKHR(vk.instance, window->surface, nullptr);
-			window->surface = VK_NULL_HANDLE;
-		}
 		platformService.shutdownWindow(window->platformState);
 	}
 	if (storageSystem) {
-		destroySharedUiByteResources(*storageSystem, sharedUiByteResources);
+		rendererService.releaseSharedResources();
 		try {
 			storageSystem->collect();
 		} catch (...) {}
@@ -2964,8 +3075,15 @@ void App::Impl::cleanup() noexcept {
 		devMonitoring.memoryReporting().consume(appTick);
 		devMonitoring.memory().setStorageSystem(nullptr);
 #endif
+#if FLOW_UI_DEV_MODE
+		if (replayStorageContext) {
+			const std::lock_guard lock(replayStorageContext->mutex);
+			replayStorageContext->storage = nullptr;
+		}
+#endif
 		storageBinding.detach();
 		storageSystem->shutdown();
+		rendererService.detachStorage();
 		storageSystem.reset();
 	}
 	windows.clear();
@@ -2975,7 +3093,10 @@ void App::Impl::cleanup() noexcept {
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 1
 	devMonitoring.memory().detachEnvironmentProbes();
 #endif
-	vk.destroy();
+	const Status rendererDestroyed = rendererService.destroyDrained();
+	collectFinalReports();
+	if (!rendererDestroyed)
+		std::fputs("FlowUi renderer domain still has storage borrowers during teardown\n", stderr);
 #if FLOW_UI_DEV_MODE
 	devMonitoring.performance_capture().shutdown(appTick, devMonitoring.timing().nowNs());
 	shutdownTiming.end();

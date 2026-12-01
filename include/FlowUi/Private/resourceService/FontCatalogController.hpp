@@ -1,13 +1,13 @@
 #pragma once
 
-#include "FlowUi/Public/interop/vulkan/FontAtlas.hpp"
 #include "FlowUi/Private/storageSystem/capacity/MemoryDemandPeaks.hpp"
 
 #include <cstdint>
 #include <deque>
 #include <limits>
-#include <string>
+#include <memory>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -31,16 +31,49 @@ struct FontFamilyRecord {
 	std::vector<FontFamilyFaceRecord> faces{};
 };
 
+/** Own one ordinary registered atlas alias through synchronous semantic/native preparation. */
+class FrameAtlasPublication final {
+public:
+	/** Borrow storage that outlives the capture and create its independent ordinary alias. */
+	FrameAtlasPublication(storage::ActiveStorageSystem& storageSystem,
+						  const storage::TextureViewDesc& description);
+	~FrameAtlasPublication() noexcept;
+	/** Observe the alias whose creator reference remains owned by this capture. */
+	[[nodiscard]] TextureHandle texture() const noexcept { return texture_; }
+	FrameAtlasPublication(const FrameAtlasPublication&) = delete;
+	FrameAtlasPublication& operator=(const FrameAtlasPublication&) = delete;
+
+private:
+	storage::ActiveStorageSystem* storage_ = nullptr;
+	TextureHandle texture_{};
+};
+
 struct FontFrameView {
+	std::unique_ptr<FrameAtlasPublication> atlasPublication{};
 	const std::deque<FontFamilyRecord>* families = nullptr;
 	const std::deque<Font::FontFaceData>* fonts = nullptr;
 	size_t familyCount = 0;
 	size_t fontCount = 0;
-	Font::AtlasArrayResource atlas{};
+	Font::AtlasPublication atlas{};
 	storage::ImageHandle atlasImage{};
 	storage::ImageViewHandle atlasView{};
 	storage::SamplerHandle atlasSampler{};
+	TextureHandle atlasTexture{};
 	uint64_t publicationRevision = 0;
+
+	/** Borrow captured metadata while the original frame view retains the registered alias. */
+	[[nodiscard]] FontFrameView borrowed() const noexcept {
+		return {.families = families,
+				.fonts = fonts,
+				.familyCount = familyCount,
+				.fontCount = fontCount,
+				.atlas = atlas,
+				.atlasImage = atlasImage,
+				.atlasView = atlasView,
+				.atlasSampler = atlasSampler,
+				.atlasTexture = atlasTexture,
+				.publicationRevision = publicationRevision};
+	}
 
 	[[nodiscard]] const Font::FontFaceData* font(FontId id) const noexcept {
 		if (!fonts) return nullptr;
@@ -49,6 +82,19 @@ struct FontFrameView {
 			if ((*fonts)[index].id == id) return &(*fonts)[index];
 		}
 		return nullptr;
+	}
+	/** Validate a managed glyph against the exact immutable face captured by this frame. */
+	[[nodiscard]] const Font::GlyphData*
+	managedGlyph(const ManagedGlyphReference& reference) const noexcept {
+		const auto* face = font(reference.face);
+		if (!face || reference.faceGeneration == 0 ||
+			reference.faceGeneration != face->faceGeneration ||
+			reference.metricsRevision != face->metricsRevision)
+			return nullptr;
+		const auto* variant = face->defaultVariant();
+		return variant && reference.catalogueIndex < variant->glyphs.size()
+				   ? &variant->glyphs[reference.catalogueIndex]
+				   : nullptr;
 	}
 	[[nodiscard]] FontId resolve(FontFamilyId familyId, uint32_t weight, FontStyle style) const noexcept {
 		if (!families || familyId >= familyCount) return 0;
@@ -113,7 +159,8 @@ public:
 	storage::ImageHandle atlasImage{};
 	storage::ImageViewHandle atlasView{};
 	storage::SamplerHandle atlasSampler{};
-	Font::AtlasArrayResource borrowedAtlas{};
+	TextureHandle atlasTexture{};
+	Font::AtlasPublication borrowedAtlas{};
 };
 
 } // namespace FlowUi::detail::manager_storage

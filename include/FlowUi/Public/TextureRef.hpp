@@ -27,11 +27,13 @@ enum class TextureFitMode : uint8_t {
  * The handle, UV coordinates, and source dimensions are populated by
  * FlowUi managers and should normally be left unchanged. TextureRef owns no
  * GPU resource and does not extend manager or sourceKey storage lifetime.
+ * Color textures must sample as linear RGB premultiplied by alpha. Their storage format may
+ * apply sRGB encoding; image and icon managers normalize source pixels before upload.
  */
 struct TextureRef {
 	/**
-	 * Borrowed logical source key used for stable reconstruction; backing bytes must outlive retained
-	 * references.
+	 * Borrowed logical source key used for stable reconstruction; backing bytes must outlive
+	 * retained references.
 	 */
 	std::string_view sourceKey{};
 
@@ -62,6 +64,8 @@ struct TextureRef {
 
 	/** @brief Manager-owned logical texture handle; do not edit manually. */
 	TextureHandle handle{};
+	/** Originating storage domain; manager-owned references cannot alias another application. */
+	uint64_t storageDomainIdentity = 0;
 	/** Stable manager lookup retained for overrides and baked changes. */
 	ResourceDomain sourceDomain = ResourceDomain::Auto;
 

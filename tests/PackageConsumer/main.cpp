@@ -1,7 +1,17 @@
-#include "../TestHarness.hpp"
 #include "FlowUi.hpp"
 #include "FlowUi/Public/Resources.hpp"
+#include "FlowUi/Public/errorManagement/Exception.hpp"
 #include <iostream>
+
+namespace {
+template <typename Value>
+[[nodiscard]] Value checked(FlowUi::Result<Value> result) {
+	if (!result)
+		throw FlowUi::FlowUiException(result.error());
+	return std::move(*result);
+}
+} // namespace
+
 #if defined(_MSC_VER)
 #include <crtdbg.h>
 #include <cstdlib>
@@ -31,15 +41,15 @@ int main(int argument_count, char**) {
 		}
 		app_config.window.width = 320;
 		app_config.window.height = 240;
-		app_config.vk.enableValidation = true;
+		app_config.renderer.enableValidation = true;
 		app_config.errors.policy.defaultFont = FlowUi::DefaultFontFailurePolicy::FailAppImmediately;
-		application = ::FlowUi::test::requireValue(FlowUi::makeApplication(app_config));
+		application = checked(FlowUi::makeApplication(app_config));
 		for (unsigned frame = 0; frame < 4; ++frame) {
 			if (!application.beginFrame() || !application.endFrame() || !application.drawFrame())
 				return 2;
 		}
 	}
 	const auto layout = CLAY_LAYOUT_DEFAULT;
-	std::cout << ::FlowUi::test::requireValue(FlowUi::path_to_utf8(*font)) << '\n';
+	std::cout << checked(FlowUi::path_to_utf8(*font)) << '\n';
 	return layout.childGap == 0u && Clay_MinMemorySize() > 0u ? 0 : 1;
 }

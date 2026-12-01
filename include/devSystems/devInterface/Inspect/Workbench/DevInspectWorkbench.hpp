@@ -88,8 +88,6 @@ struct DevRulerState {
 };
 
 struct DevPreviewState {
-#if FLOWUI_PUBLIC_VULKAN_INTEROP
-#endif
 	tooling::DevOverlayModeFlags sidecarFlags =
 		tooling::DevOverlayModeFlags::None;
 	uint64_t lastSelectedNodeKey = 0u;
@@ -105,7 +103,6 @@ struct DevPreviewState {
 	float canvasHeight = 0.0f;
 	float elementWidth = 0.0f;
 	float elementHeight = 0.0f;
-	uint32_t viewportColorFormat = 0u;
 	bool isDraggingPan = false;
 	bool pendingAutoFit = true;
 };
@@ -168,9 +165,7 @@ struct DevPreviewControl {
 struct DevPreviewCanvasParameters {
 	DevInspectContentParameters inspect{};
 	DevPreviewState* preview = nullptr;
-#if FLOWUI_PUBLIC_VULKAN_INTEROP
 	std::shared_ptr<DevPreviewViewPortRenderer> viewportRenderer{};
-#endif
 };
 
 struct DevPreviewCanvas {
@@ -200,9 +195,7 @@ struct DevPreview {
 		TextureRef zoom_in_icon{};
 		TextureRef zoom_out_icon{};
 		TextureRef fit_icon{};
-#if FLOWUI_PUBLIC_VULKAN_INTEROP
 		std::shared_ptr<DevPreviewViewPortRenderer> viewportRenderer{};
-#endif
 
 		Resources() = default;
 		explicit Resources(App& app);

@@ -7,7 +7,7 @@
 #include <utility>
 #include <vector>
 
-#include "FlowUi/Private/storageSystem/vulkan/Vma.hpp"
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/Vma.hpp"
 
 namespace FlowUi::test {
 namespace {
@@ -35,9 +35,9 @@ struct DeviceCandidate {
 
 } // namespace
 
-HeadlessVulkanFixture::HeadlessVulkanFixture() {
+HeadlessVulkanFixture::HeadlessVulkanFixture(bool rendererFeatures) {
 	try {
-		create();
+		create(rendererFeatures);
 	} catch (...) {
 		reset();
 		throw;
@@ -48,7 +48,44 @@ HeadlessVulkanFixture::~HeadlessVulkanFixture() {
 	reset();
 }
 
-void HeadlessVulkanFixture::create() {
+detail::renderer::TransferExecutionResult
+HeadlessVulkanFixture::executeTransfer(void* owner,
+									   detail::renderer::VulkanTransferPayload& transfer,
+									   detail::storage::SubmissionToken submission) noexcept {
+	using namespace detail::renderer;
+	auto& fixture = *static_cast<HeadlessVulkanFixture*>(owner);
+	if (!submission || submission.domainEpoch == 0 || submission.completionLane != 0)
+		return {
+			makeError(ErrorCode::StorageFrameProtocolViolation, ErrorSite::ResourceFlushUploads),
+			TransferExecutionState::RejectedNoWork};
+	VkFence fence = VK_NULL_HANDLE;
+	VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+	VkResult result = vkCreateFence(fixture.context_.device, &fenceInfo, nullptr, &fence);
+	if (result != VK_SUCCESS)
+		return {makeError(ErrorCode::VulkanNativeCallFailed, ErrorSite::ResourceFlushUploads, 0, 0,
+						  static_cast<uint32_t>(result)),
+				TransferExecutionState::RejectedNoWork};
+	const VkCommandBuffer commandBuffer = transfer.commandBuffer();
+	VkSubmitInfo submitInfo{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+	submitInfo.commandBufferCount = 1;
+	submitInfo.pCommandBuffers = &commandBuffer;
+	result = vkQueueSubmit(fixture.context_.graphicsQ, 1, &submitInfo, fence);
+	if (result == VK_SUCCESS)
+		result = vkWaitForFences(fixture.context_.device, 1, &fence, VK_TRUE, UINT64_MAX);
+	if (result != VK_SUCCESS) {
+		// Device loss is terminal; idle resolves any residual fence lifetime before cleanup.
+		vkDeviceWaitIdle(fixture.context_.device);
+		vkDestroyFence(fixture.context_.device, fence, nullptr);
+		return {makeError(result == VK_ERROR_DEVICE_LOST ? ErrorCode::VulkanDeviceLost
+														 : ErrorCode::VulkanNativeCallFailed,
+						  ErrorSite::ResourceFlushUploads, 0, 0, static_cast<uint32_t>(result)),
+				TransferExecutionState::Uncertain};
+	}
+	vkDestroyFence(fixture.context_.device, fence, nullptr);
+	return {{}, TransferExecutionState::Completed};
+}
+
+void HeadlessVulkanFixture::create(bool rendererFeatures) {
 	uint32_t loaderVersion = VK_API_VERSION_1_0;
 	if (const auto enumerateVersion = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
 			vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceVersion"))) {
@@ -117,7 +154,48 @@ void HeadlessVulkanFixture::create() {
 	deviceInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
 	deviceInfo.queueCreateInfoCount = 1;
 	deviceInfo.pQueueCreateInfos = &queueInfo;
-	requireVk(vkCreateDevice(context_.phys, &deviceInfo, nullptr, &context_.device), "vkCreateDevice");
+	VkPhysicalDeviceVulkan13Features features13{
+		VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+	VkPhysicalDeviceVulkan12Features features12{
+		VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+	if (rendererFeatures) {
+		features13.pNext = &features12;
+		VkPhysicalDeviceFeatures2 available{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+		available.pNext = &features13;
+		vkGetPhysicalDeviceFeatures2(context_.phys, &available);
+		if (!features13.dynamicRendering || !features12.descriptorIndexing ||
+			!features12.runtimeDescriptorArray ||
+			!features12.shaderSampledImageArrayNonUniformIndexing ||
+			!features12.descriptorBindingPartiallyBound ||
+			!features12.descriptorBindingSampledImageUpdateAfterBind)
+			throw VulkanUnavailable("common viewport tests require dynamic rendering and the "
+									"renderer descriptor-indexing feature set");
+		const auto& limits = selected->properties.limits;
+		if (limits.maxPerStageDescriptorSamplers < 257 ||
+			limits.maxPerStageDescriptorSampledImages < 257 ||
+			limits.maxDescriptorSetSamplers < 257 || limits.maxDescriptorSetSampledImages < 257)
+			throw VulkanUnavailable("common viewport tests require 257 sampled-image descriptors");
+		features13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+		features12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+		features13.dynamicRendering = VK_TRUE;
+		features12.descriptorIndexing = VK_TRUE;
+		features12.runtimeDescriptorArray = VK_TRUE;
+		features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+		features12.descriptorBindingPartiallyBound = VK_TRUE;
+		features12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+		features13.pNext = &features12;
+		deviceInfo.pNext = &features13;
+	}
+	requireVk(vkCreateDevice(context_.phys, &deviceInfo, nullptr, &context_.device),
+			  "vkCreateDevice");
+	context_.dynamicRenderingEnabled = rendererFeatures;
+	context_.sampledImageArrayNonUniformIndexingEnabled = rendererFeatures;
+	uint32_t negotiatedFamilyCount = 0;
+	vkGetPhysicalDeviceQueueFamilyProperties(context_.phys, &negotiatedFamilyCount, nullptr);
+	std::vector<VkQueueFamilyProperties> negotiatedFamilies(negotiatedFamilyCount);
+	vkGetPhysicalDeviceQueueFamilyProperties(context_.phys, &negotiatedFamilyCount,
+											 negotiatedFamilies.data());
+	context_.graphicsQueueFlags = negotiatedFamilies[context_.graphicsQFamily].queueFlags;
 	vkGetDeviceQueue(context_.device, context_.graphicsQFamily, 0, &context_.graphicsQ);
 	context_.presentQ = context_.graphicsQ;
 

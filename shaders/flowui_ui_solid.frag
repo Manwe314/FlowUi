@@ -88,5 +88,5 @@ void main() {
     }
 
     float alpha = vColor.a * finalCoverage;
-    outColor = vec4(vColor.rgb, alpha);
+    outColor = vec4(vColor.rgb * finalCoverage, alpha);
 }

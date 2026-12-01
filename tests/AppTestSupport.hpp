@@ -11,7 +11,7 @@ namespace FlowUi::test {
 	AppConfig config{};
 	config.window.width = 160;
 	config.window.height = 120;
-	config.vk.enableValidation = false;
+	config.renderer.enableValidation = false;
 	const auto application = makeApplication(config);
 	if (application)
 		return 0;

@@ -60,7 +60,22 @@ enum class DevCatalogueQuery : std::uint8_t {
 	/** @brief Observation cache for themes. */
 	Themes,
 	/** @brief Observation cache for elements. */
-	Elements
+	Elements,
+	/** Registered native lifetime units and qualified private graphics allocation cost. */
+	NativeGroups
+};
+
+/** Whether private native graphics cost is unavailable, measured, or estimated. */
+enum class DevNativeCostAccuracy : uint8_t { Unavailable, Measured, Estimated };
+/** Callable-free registered native group observation; no native handles or CPU payloads escape. */
+struct DevNativeGroupCatalogEntry {
+	std::string_view debugName{};
+	uint64_t lifetimeId = 0;
+	uint64_t allocationBytes = 0;
+	uint64_t retireAfter = 0;
+	WindowId window = InvalidWindowId;
+	DevResourceStatus status = DevResourceStatus::Ready;
+	DevNativeCostAccuracy costAccuracy = DevNativeCostAccuracy::Unavailable;
 };
 
 /** @brief Normalized texture UV rectangle, expressed as origin plus extent. */
@@ -85,8 +100,9 @@ struct DevImageCatalogEntry {
 	std::uint32_t width = 0;
 	/** @brief Source image height in pixels. */
 	std::uint32_t height = 0;
-	/** @brief Numeric Vulkan image format. */
-	std::uint32_t formatVulkan = 0;
+	/** @brief Renderer-independent pixel format of the uploaded publication. */
+	::FlowUi::detail::storage::PixelFormat format =
+		::FlowUi::detail::storage::PixelFormat::Undefined;
 	/** @brief Observed backing GPU allocation in bytes. */
 	std::uint64_t gpuMemoryBytes = 0;
 	/** @brief Generation-checked logical texture binding. */

@@ -15,9 +15,9 @@
 namespace FlowUi::detail::storage {
 class StorageBinding;
 }
-struct VulkanContext;
 
 namespace FlowUi::devSystems {
+struct GpuMemoryProbeBinding;
 
 /**
  * Owns memory source/probe registration, the bounded operation recorder, and environment sampling.
@@ -81,9 +81,9 @@ public:
 		const ::FlowUi::detail::storage::StorageMemorySnapshotRequest& request,
 		::FlowUi::detail::storage::StorageMemorySnapshot& destination) const noexcept;
 #if FLOWUI_DEV_MEMORY_LEVEL >= 1
-	/** Attach borrowed Vulkan/VMA resources for GPU environment sampling. */
-	void initializeEnvironmentProbes(const ::VulkanContext& context) noexcept;
-	/** Detach GPU environment resources before Vulkan shutdown. */
+	/** Attach the selected GPU memory producer; its borrowed owner must remain alive. */
+	[[nodiscard]] Status initializeEnvironmentProbes(const GpuMemoryProbeBinding& binding) noexcept;
+	/** Detach GPU observations before their selected producer is released. */
 	void detachEnvironmentProbes() noexcept;
 	/** Forward the active frame index to GPU allocation-budget sampling. */
 	void advanceGpuFrameIndex(uint32_t frameIndex) noexcept;

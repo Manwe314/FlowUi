@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 namespace FlowUi::test {
+namespace renderer = FlowUi::detail::renderer;
 using namespace FlowUi::detail::storage;
 /** Recording lifecycle hooks implemented in the provider's separate static dependency. */
 void noteRecordingStorageConstruction() noexcept;
@@ -13,6 +14,59 @@ void noteRecordingStorageConstruction() noexcept;
 /** Full nonvirtual recording replacement which delegates the existing storage behavior. */
 class RecordingStorageSystem {
 public:
+	using PreparedUpload = FlowStorageSystem::PreparedUpload;
+	using PreparedJob = FlowStorageSystem::PreparedJob;
+	[[nodiscard]] Result<PreparedJob> reserveJob(std::span<const ResourceUse> resources,
+												 WindowId owner = InvalidWindowId) noexcept {
+		return storage_.reserveJob(resources, owner);
+	}
+	[[nodiscard]] Status commitJob(PreparedJob&& job, SubmissionToken receipt) noexcept {
+		return storage_.commitJob(std::move(job), receipt);
+	}
+	[[nodiscard]] Status abortJob(PreparedJob&& job) noexcept {
+		return storage_.abortJob(std::move(job));
+	}
+	void quarantineJob(PreparedJob&& job) noexcept { storage_.quarantineJob(std::move(job)); }
+	[[nodiscard]] Result<TextureHandle>
+	pinTextureForReadback(TextureHandle texture, uint32_t* sourceRevision = nullptr) noexcept {
+		return storage_.pinTextureForReadback(texture, sourceRevision);
+	}
+	void releaseReadbackPin(TextureHandle texture) noexcept {
+		storage_.releaseReadbackPin(texture);
+	}
+	[[nodiscard]] bool imageReadbackPinned(ImageHandle image) const noexcept {
+		return storage_.imageReadbackPinned(image);
+	}
+	[[nodiscard]] bool imageSnapshotPinned(ImageHandle image) const noexcept {
+		return storage_.imageSnapshotPinned(image);
+	}
+	[[nodiscard]] Result<NativeTextureSource>
+	nativeTextureSource(TextureHandle texture) const noexcept {
+		return storage_.nativeTextureSource(texture);
+	}
+	void commitImageAccess(ImageHandle image,
+						   renderer::ActiveGraphicsTypes::ImageAccessState access) noexcept {
+		storage_.commitImageAccess(image, access);
+	}
+
+	[[nodiscard]] Result<std::optional<PreparedUpload>> prepareUpload() noexcept {
+		return storage_.prepareUpload();
+	}
+	[[nodiscard]] Status commitUpload(PreparedUpload&& prepared, SubmissionToken receipt) noexcept {
+		return storage_.commitUpload(std::move(prepared), receipt);
+	}
+	[[nodiscard]] Status abortUpload(PreparedUpload&& prepared) noexcept {
+		return storage_.abortUpload(std::move(prepared));
+	}
+	void quarantineUpload(PreparedUpload&& prepared) noexcept {
+		storage_.quarantineUpload(std::move(prepared));
+	}
+	[[nodiscard]] uint64_t queuedUploadCount() const noexcept {
+		return storage_.queuedUploadCount();
+	}
+	void stopSubmissionAdmission() noexcept { storage_.stopSubmissionAdmission(); }
+	[[nodiscard]] bool hasPendingUploads() const noexcept { return storage_.hasPendingUploads(); }
+
 	static constexpr uint32_t contractRevision = storageContractRevision;
 	static constexpr uint32_t interfaceVersionValue = currentStorageInterfaceVersion;
 	static constexpr uint64_t supportedCapabilities = flowStorageSupportedCapabilities;
@@ -119,7 +173,8 @@ public:
 		std::atomic_uint64_t destructions{0};
 	};
 	static Calls calls;
-	explicit RecordingStorageSystem(VulkanContext& context) : storage_(context) {
+	explicit RecordingStorageSystem(FlowUi::detail::renderer::ActiveResourceOps& operations)
+		: storage_(operations) {
 		++calls.constructions;
 		noteRecordingStorageConstruction();
 	}
@@ -128,6 +183,62 @@ public:
 	RecordingStorageSystem& operator=(const RecordingStorageSystem&) = delete;
 	RecordingStorageSystem(RecordingStorageSystem&&) = delete;
 	RecordingStorageSystem& operator=(RecordingStorageSystem&&) = delete;
+	[[nodiscard]] bool
+	usesResourceOps(const FlowUi::detail::renderer::ActiveResourceOps& operations) const noexcept {
+		return storage_.usesResourceOps(operations);
+	}
+	template <typename Group>
+	[[nodiscard]] Result<NativeObjectGroupHandle<Group>>
+	adoptNativeGroup(Group&& candidate, std::span<const ResourceUse> dependencies = {},
+					 WindowId window = InvalidWindowId, StringId debugName = 0) noexcept {
+		return storage_.adoptNativeGroup(std::move(candidate), dependencies, window, debugName);
+	}
+	template <typename Group>
+	[[nodiscard]] const Group* nativeGroup(NativeObjectGroupHandle<Group> handle) const noexcept {
+		return storage_.nativeGroup(handle);
+	}
+	template <typename Group>
+	void releaseNativeGroup(NativeObjectGroupHandle<Group> handle, SubmissionSerial lastUse = 0) {
+		storage_.releaseNativeGroup(handle, lastUse);
+	}
+	[[nodiscard]] Result<RendererObjectHandle>
+	adoptNativeGroupErased(const NativeObjectGroupDesc& desc) noexcept {
+		return storage_.adoptNativeGroupErased(desc);
+	}
+	[[nodiscard]] const void* nativeGroupErased(RendererObjectHandle handle,
+												const void* typeIdentity) const noexcept {
+		return storage_.nativeGroupErased(handle, typeIdentity);
+	}
+	template <typename Group>
+	[[nodiscard]] Result<NativeObjectGroupHandle<Group>>
+	acquireNativeGroup(NativeObjectGroupHandle<Group> handle) noexcept {
+		return storage_.acquireNativeGroup(handle);
+	}
+	[[nodiscard]] Status retainNativeGroupRegistration(RendererObjectHandle handle,
+													   const void* typeIdentity) noexcept {
+		return storage_.retainNativeGroupRegistration(handle, typeIdentity);
+	}
+	void releaseNativeGroupRegistration(RendererObjectHandle handle, SubmissionSerial lastUse = 0) {
+		storage_.releaseNativeGroupRegistration(handle, lastUse);
+	}
+	[[nodiscard]] uint64_t storageDomainIdentity() const noexcept {
+		return storage_.storageDomainIdentity();
+	}
+	[[nodiscard]] Result<WindowId> nativeGroupWindow(ResourceUse resource) const noexcept {
+		return storage_.nativeGroupWindow(resource);
+	}
+	[[nodiscard]] bool nativeGroupRegistrationAlive(ResourceUse resource) const noexcept {
+		return storage_.nativeGroupRegistrationAlive(resource);
+	}
+	[[nodiscard]] bool matchesNativeGroupDomain(ResourceUse resource) const noexcept {
+		return storage_.matchesNativeGroupDomain(resource);
+	}
+	[[nodiscard]] uint64_t graphicsDomainIdentity() const noexcept {
+		return storage_.graphicsDomainIdentity();
+	}
+	[[nodiscard]] uint64_t graphicsDeviceEpoch() const noexcept {
+		return storage_.graphicsDeviceEpoch();
+	}
 	void initialize(const StorageConfig& config) {
 		++calls.initialize;
 		if (storage_.interfaceVersion() != interfaceVersionValue ||
@@ -168,6 +279,10 @@ public:
 		++calls.unregisterWindow;
 		storage_.unregisterWindow(id, lastUse);
 	}
+	[[nodiscard]] FrameToken beginJob(WindowId owner, const FrameStorageDesc& desc) {
+		return storage_.beginJob(owner, desc);
+	}
+	[[nodiscard]] FrameReadLease sealJob(const FrameToken& job) { return storage_.sealJob(job); }
 	[[nodiscard]] FrameToken beginFrame(WindowId id, const FrameStorageDesc& desc) {
 		++calls.beginFrame;
 		return storage_.beginFrame(id, desc);
@@ -356,6 +471,9 @@ public:
 		++calls.createAnonymousTexture;
 		return storage_.createAnonymousTexture(desc);
 	}
+	[[nodiscard]] Result<TextureHandle> snapshotTexture(TextureHandle texture) noexcept {
+		return storage_.snapshotTexture(texture);
+	}
 	void releaseAnonymousTexture(TextureHandle texture, SubmissionSerial lastUse = 0) {
 		++calls.releaseAnonymousTexture;
 		storage_.releaseAnonymousTexture(texture, lastUse);
@@ -404,6 +522,16 @@ public:
 	prepareTextureBindings(const FrameToken& frame, std::span<const TextureHandle> textures) {
 		++calls.prepareTextureBindings;
 		return storage_.prepareTextureBindings(frame, textures);
+	}
+	[[nodiscard]] PreparedTextureBindings
+	prepareTextureBindings(const FrameToken& frame, std::span<const TextureHandle> textures,
+						   RendererBindingHandle target) {
+		return storage_.prepareTextureBindings(frame, textures, target);
+	}
+	void acknowledgeTextureBindings(const FrameToken& frame,
+									std::span<const DescriptorWriteRecord> writes,
+									RendererBindingHandle target) {
+		storage_.acknowledgeTextureBindings(frame, writes, target);
 	}
 	void acknowledgeTextureBindings(const FrameToken& frame,
 									std::span<const DescriptorWriteRecord> appliedBindings) {
@@ -455,6 +583,9 @@ public:
 		++calls.uploadState;
 		return storage_.uploadState(ticket);
 	}
+	void setTransferExecutor(FlowUi::detail::renderer::TransferExecutor executor) noexcept {
+		storage_.setTransferExecutor(executor);
+	}
 	void flushUploads() {
 		++calls.flushUploads;
 		storage_.flushUploads();
@@ -463,9 +594,24 @@ public:
 		++calls.noteSubmission;
 		return storage_.noteSubmission(lease);
 	}
-	void noteCompleted(SubmissionToken submission) {
+	[[nodiscard]] Result<SubmissionReservation>
+	reserveSubmission(const FrameReadLease& lease) noexcept {
+		return storage_.reserveSubmission(lease);
+	}
+	[[nodiscard]] Status commitSubmission(SubmissionReservation&& reservation,
+										  SubmissionToken receipt) noexcept {
+		++calls.noteSubmission;
+		return storage_.commitSubmission(std::move(reservation), receipt);
+	}
+	[[nodiscard]] Status abortSubmission(SubmissionReservation&& reservation) noexcept {
+		return storage_.abortSubmission(std::move(reservation));
+	}
+	void quarantineSubmission(SubmissionReservation&& reservation) noexcept {
+		storage_.quarantineSubmission(std::move(reservation));
+	}
+	void noteCompleted(CompletionProof proof) {
 		++calls.noteCompleted;
-		storage_.noteCompleted(submission);
+		storage_.noteCompleted(std::move(proof));
 	}
 	[[nodiscard]] SubmissionSerial completedSerial() const noexcept {
 		++calls.completedSerial;
@@ -507,62 +653,11 @@ public:
 		++calls.setBudget;
 		storage_.setBudget(cpuBytes, gpuBytes);
 	}
-	[[nodiscard]] NativePublishResult<RendererLayoutHandle>
-	publishRendererLayout(const RendererLayoutKey& key, const NativeRendererLayout& native,
-						  StringId debugName = 0) {
-		++calls.publishRendererLayout;
-		return storage_.publishRendererLayout(key, native, debugName);
+	[[nodiscard]] RendererBindingHandle createRendererBinding(const RendererBindingDesc& desc) {
+		return storage_.createRendererBinding(desc);
 	}
-	[[nodiscard]] RendererLayoutHandle acquireRendererLayout(const RendererLayoutKey& key) {
-		++calls.acquireRendererLayout;
-		return storage_.acquireRendererLayout(key);
-	}
-	[[nodiscard]] NativePublishResult<RendererPipelineBundleHandle>
-	publishRendererPipelineBundle(const RendererPipelineKey& key,
-								  const NativeRendererPipelineBundle& native,
-								  StringId debugName = 0) {
-		++calls.publishRendererPipelineBundle;
-		return storage_.publishRendererPipelineBundle(key, native, debugName);
-	}
-	[[nodiscard]] RendererPipelineBundleHandle
-	acquireRendererPipelineBundle(const RendererPipelineKey& key) {
-		++calls.acquireRendererPipelineBundle;
-		return storage_.acquireRendererPipelineBundle(key);
-	}
-	[[nodiscard]] WindowDescriptorBundleHandle
-	adoptWindowDescriptorBundle(const WindowDescriptorBundleDesc& desc,
-								const NativeWindowDescriptorBundle& native) {
-		++calls.adoptWindowDescriptorBundle;
-		return storage_.adoptWindowDescriptorBundle(desc, native);
-	}
-	[[nodiscard]] NativeRendererLayout
-	nativeRendererLayout(RendererLayoutHandle layout) const noexcept {
-		++calls.nativeRendererLayout;
-		return storage_.nativeRendererLayout(layout);
-	}
-	[[nodiscard]] NativeRendererPipelineBundle
-	nativeRendererPipelineBundle(RendererPipelineBundleHandle bundle) const noexcept {
-		++calls.nativeRendererPipelineBundle;
-		return storage_.nativeRendererPipelineBundle(bundle);
-	}
-	[[nodiscard]] NativeWindowDescriptorView
-	nativeWindowDescriptorBundle(WindowDescriptorBundleHandle bundle) const noexcept {
-		++calls.nativeWindowDescriptorBundle;
-		return storage_.nativeWindowDescriptorBundle(bundle);
-	}
-	void releaseRendererLayout(RendererLayoutHandle layout, SubmissionSerial lastUse = 0) {
-		++calls.releaseRendererLayout;
-		storage_.releaseRendererLayout(layout, lastUse);
-	}
-	void releaseRendererPipelineBundle(RendererPipelineBundleHandle bundle,
-									   SubmissionSerial lastUse = 0) {
-		++calls.releaseRendererPipelineBundle;
-		storage_.releaseRendererPipelineBundle(bundle, lastUse);
-	}
-	void releaseWindowDescriptorBundle(WindowDescriptorBundleHandle bundle,
-									   SubmissionSerial lastUse = 0) {
-		++calls.releaseWindowDescriptorBundle;
-		storage_.releaseWindowDescriptorBundle(bundle, lastUse);
+	void releaseRendererBinding(RendererBindingHandle handle, SubmissionSerial lastUse = 0) {
+		storage_.releaseRendererBinding(handle, lastUse);
 	}
 	[[nodiscard]] NativeBufferView nativeBuffer(BufferHandle buffer) const noexcept {
 		++calls.nativeBuffer;

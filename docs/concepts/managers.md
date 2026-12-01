@@ -216,30 +216,45 @@ The manager does not prescribe visual styling, content, modal backdrops, focus t
 
 ## ViewPortManager
 
-`ViewPortManager` owns offscreen render targets that can be displayed inside the UI as textures. It is available when public Vulkan interop is enabled.
+`ViewPortManager` owns window-local offscreen producers and their managed texture outputs. Common callbacks are available for every selected renderer, including builds with native interop disabled.
 
 Typical usage:
 
 ```cpp
-auto& viewPorts = FlowUi::ValueOrThrow(app.viewPorts()).get();
-(void)FlowUi::ValueOrThrow(viewPorts.create("preview", {.clearColor = {0.02f, 0.02f, 0.03f, 1.0f}}));
+#include <array>
 
-if (FlowUi::ViewPort* preview = FlowUi::ValueOrThrow(viewPorts.getViewPort("preview"))) {
-    preview->setRenderCallback([](const FlowUi::ViewPortRenderContext& context) {
-        recordPreviewCommands(context);
+auto result = app.viewPorts();
+if (!result) {
+    throw FlowUi::FlowUiException(result.error());
+}
+auto& viewPorts = result->get();
+const auto created = viewPorts.create(
+    "preview", FlowUi::ViewPortCreateInfo{.logicalExtent = {256, 192}},
+    [](FlowUi::CommonViewportContext& context) noexcept -> FlowUi::Status {
+        const std::array<FlowUi::ViewportCommand, 1> commands{
+            FlowUi::ViewportRectangle{.bounds = {16, 16, 160, 96},
+                                      .cornerRadii = {12, 12, 12, 12},
+                                      .colorRgba8 = 0xff806040u}};
+        return context.draw(commands);
     });
+if (!created) {
+    throw FlowUi::FlowUiException(created.error());
 }
 ```
 
-Then UI can display it through a texture ref:
+Reacquire the output each UI frame and pass it through `UiManager::imageData()`:
 
 ```cpp
-FlowUi::TextureRef previewTexture = FlowUi::ValueOrThrow(viewPorts.getTexture("preview"));
+auto texture = viewPorts.getTexture("preview");
+if (!texture) {
+    throw FlowUi::FlowUiException(texture.error());
+}
+const FlowUi::TextureRef previewTexture = *texture;
 ```
 
-The manager handles per-frame render target images, size tracking from UI image bounds, command resources, texture registry slots, and invoking render callbacks. User code records custom Vulkan work into the callback context, but the manager owns the target and frame integration.
+The shared manager plans output demand and declared producer dependencies, freezes camera/metrics snapshots, copies commands and retains exact managed resources. Callback failure cancels the unsubmitted frame and restores any staged target replacement. A pending asynchronous asset returns `FrameNotReady` so the frame can retry after normal event-pump progress. Explicit production tickets schedule hidden jobs; observation alone does not.
 
-This is the subsystem to use for scene previews, graph views, custom renderers, editor canvases, and other content that needs to be rendered separately and then composed into the Clay UI.
+Native authoring uses the selected explicit extension. Vulkan provides InPass and SeparatePass contexts while FlowUi owns submission, registered asset lifetimes and layout/completion accounting. See the [viewport API](docs/api/viewport_manager.md) and [provider guide](RendererProviderArchitecture.md).
 
 ## FlowUi::ThemeManager
 

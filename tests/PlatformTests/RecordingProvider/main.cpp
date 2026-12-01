@@ -31,7 +31,7 @@ int main() {
 	AppConfig configuration;
 	configuration.window.width = 320;
 	configuration.window.height = 240;
-	configuration.vk.enableValidation = false;
+	configuration.renderer.enableValidation = false;
 	configuration.resources.use_build_directory = false;
 	{
 		auto initialApplication = ::FlowUi::test::requireValue(makeApplication(configuration));

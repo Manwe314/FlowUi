@@ -43,15 +43,13 @@ public:
 		DevOverlayCommandBuffer& outCommandBuffer,
 		const Clay_RenderCommandArray* renderCommands = nullptr) noexcept;
 
-	/** @brief Convert overlay primitives to contiguous draw instances using borrowed font-frame data and the supplied layout/framebuffer scales. */
-	void buildUiRendererInstances(
-		DevOverlayCommandBuffer& commandBuffer,
-		const ::FlowUi::detail::manager_storage::FontFrameView& fontView,
-		float pointsToPixelsScale,
-		float uiToFramebufferScaleX,
-		float uiToFramebufferScaleY,
-		float framebufferWidth,
-		float framebufferHeight) noexcept;
+	/** Compile overlay primitives into a semantic packet using the ordinary text service. */
+	[[nodiscard]] Status
+	compilePacket(DevOverlayCommandBuffer& commandBuffer,
+				  const ::FlowUi::detail::manager_storage::FontFrameView& fontView,
+				  float pointsToPixelsScale, float uiToFramebufferScaleX,
+				  float uiToFramebufferScaleY,
+				  const ::FlowUi::detail::render::PacketTarget& target) noexcept;
 
 private:
 	std::unique_ptr<::FlowUi::detail::text::TextLayoutService> textLayoutService_;

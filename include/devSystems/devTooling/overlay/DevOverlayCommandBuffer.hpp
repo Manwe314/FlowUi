@@ -5,13 +5,18 @@
 #if FLOW_UI_DEV_MODE
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
-#include "FlowUi/Private/renderer/UiRenderTypes.hpp"
+#include "FlowUi/Private/renderer/RenderPacket.hpp"
+#include "FlowUi/Public/TextureRef.hpp"
 #include "FlowUi/Public/managerStructs/FontTypes.hpp"
 
 namespace FlowUi::devSystems::tooling {
+
+/** Semantic overlay bounds in layout coordinates. */
+using OverlayBounds = ::FlowUi::detail::render::RenderRect;
 
 /** @brief Renderer-only primitive recorded by the overlay generator. */
 enum class DevOverlayPrimitiveKind : uint8_t {
@@ -32,7 +37,7 @@ struct DevOverlayPrimitive {
 	/** @brief Primitive shape or text/texture operation. */
 	DevOverlayPrimitiveKind kind = DevOverlayPrimitiveKind::FilledRect;
 	/** @brief Layout-space rectangle, or line endpoints encoded by the renderer. */
-	RectF bounds{};
+	OverlayBounds bounds{};
 	/** @brief Packed RGBA debug color. */
 	uint32_t colorRGBA = 0xFFFFFFFFu;
 	/** @brief Per-corner radius in UI layout units. */
@@ -47,24 +52,32 @@ struct DevOverlayPrimitive {
 	float textSizePoints = 11.0f;
 	/** @brief Additional text spacing consumed by the text layout service. */
 	uint16_t letterSpacing = 0;
-	/** @brief Renderer texture slot for a TextureQuad primitive. */
-	uint32_t textureIndex = 0;
+	/** @brief Logical texture publication for a TextureQuad primitive. */
+	TextureRef texture{};
 };
 
-/** @brief Owned primitive and renderer-instance storage reused across overlay frames. */
+/** @brief Owned semantic packet backing reused across overlay frames. */
 struct DevOverlayCommandBuffer {
 	/** @brief Authoring primitives generated from the inspection selection. */
 	std::vector<DevOverlayPrimitive> primitives{};
-	/** @brief Contiguous renderer instances produced from primitives. */
-	std::vector<UiInstance> instances{};
-	/** @brief Contiguous renderer draw runs referencing instances. */
-	std::vector<UiRun> runs{};
+	/** @brief Contiguous semantic visuals produced from authoring primitives. */
+	std::vector<::FlowUi::detail::render::RenderPrimitive> compiledPrimitives{};
+	/** @brief Ordered semantic clip intervals referencing compiled primitives. */
+	std::vector<::FlowUi::detail::render::ClipInterval> clipIntervals{};
+	/** @brief Logical texture references resolved by normal frame preparation. */
+	std::vector<::FlowUi::detail::render::PacketResource> resources{};
 
-	/** @brief Clear primitives, renderer instances, and draw runs while retaining vector capacity. */
+	/** Checked candidate, invalidated before any compiled backing mutation. */
+	std::optional<::FlowUi::detail::render::FinalizedRenderPacket> packet{};
+
+	/** @brief Clear authoring and compiled semantic packet backing while retaining vector capacity.
+	 */
 	void clear() noexcept {
+		packet.reset();
 		primitives.clear();
-		instances.clear();
-		runs.clear();
+		compiledPrimitives.clear();
+		clipIntervals.clear();
+		resources.clear();
 	}
 };
 

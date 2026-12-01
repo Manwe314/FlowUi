@@ -146,6 +146,10 @@ inline constexpr auto kUiLayout = makeMemorySourceDescriptor(
 inline constexpr auto kRenderer = makeMemorySourceDescriptor(
 	"flowui.memory.managers.renderer", MemoryDomain::ManagerCpu, MemorySourceKind::Manager,
 	MemoryAccuracy::Estimate, kManagers.id, makeMemorySourceId("flowui.tuning.renderer"));
+/** Core text preparation retained independently of the selected graphics encoder. */
+inline constexpr auto kRenderCompiler =
+	makeMemorySourceDescriptor("flowui.memory.managers.render_compiler", MemoryDomain::ManagerCpu,
+							   MemorySourceKind::Manager, MemoryAccuracy::Estimate, kManagers.id);
 /** Static source descriptor for per-frame renderer instance data. */
 inline constexpr auto kRendererFramePayload = makeMemorySourceDescriptor(
 	"flowui.memory.managers.renderer.frame_payload", MemoryDomain::ManagerCpu,
@@ -181,23 +185,54 @@ inline constexpr auto kFontAtlasCombine = makeMemorySourceDescriptor(
 inline constexpr auto kProcess = makeMemorySourceDescriptor(
 	"flowui.memory.process", MemoryDomain::Process, MemorySourceKind::Process,
 	MemoryAccuracy::Estimate);
-/** Static source descriptor for Vulkan/VMA heap accounting. */
-inline constexpr auto kVulkanHeaps = makeMemorySourceDescriptor(
-	"flowui.memory.vulkan.heaps", MemoryDomain::VulkanHeap, MemorySourceKind::GpuHeap,
-	MemoryAccuracy::AllocatorRequested);
+/** Static source descriptor for selected graphics heap accounting. */
+inline constexpr auto kGraphicsHeaps =
+	makeMemorySourceDescriptor("flowui.memory.graphics.heaps", MemoryDomain::GraphicsHeap,
+							   MemorySourceKind::GpuHeap, MemoryAccuracy::AllocatorRequested);
 
 /** Built-in source catalog registered by the monitoring service. */
 inline constexpr StaticMemorySourceDescriptor kAll[] = {
-	kStorageCpu, kStorageMetadata, kStorageTransient, kStorageGpu,
-	kDevelopment, kMonitoring, kDevTooling, kDevTreeCapture, kMemoryWorkbench,
-	kStoragePersistent, kStorageStringPool, kStorageFrameTransient, kStorageWorkerTransient,
-	kStorageDecodeTransient, kStorageUploadStaging,
-	kManagers, kElements, kInputFields, kInputTextPayload, kFonts, kFontAtlasCpuPixels,
-	kIcons, kIconSvgDocuments, kIconAtlasMetadata, kViewports, kPopups,
-	kShortcuts, kActions, kThemes, kUiLayout, kRenderer, kTemporaries,
+	kStorageCpu,
+	kStorageMetadata,
+	kStorageTransient,
+	kStorageGpu,
+	kDevelopment,
+	kMonitoring,
+	kDevTooling,
+	kDevTreeCapture,
+	kMemoryWorkbench,
+	kStoragePersistent,
+	kStorageStringPool,
+	kStorageFrameTransient,
+	kStorageWorkerTransient,
+	kStorageDecodeTransient,
+	kStorageUploadStaging,
+	kManagers,
+	kElements,
+	kInputFields,
+	kInputTextPayload,
+	kFonts,
+	kFontAtlasCpuPixels,
+	kIcons,
+	kIconSvgDocuments,
+	kIconAtlasMetadata,
+	kViewports,
+	kPopups,
+	kShortcuts,
+	kActions,
+	kThemes,
+	kUiLayout,
+	kRenderer,
+	kTemporaries,
 	kRendererFramePayload,
-	kImageDecode, kIconRaster, kIconTightUpload, kFontDecode, kFontAtlasCombine,
-	kProcess, kVulkanHeaps,
+	kRenderCompiler,
+	kImageDecode,
+	kIconRaster,
+	kIconTightUpload,
+	kFontDecode,
+	kFontAtlasCombine,
+	kProcess,
+	kGraphicsHeaps,
 };
 
 /** Physical parent for a diagnostic demand child; child bytes must not be added again. */

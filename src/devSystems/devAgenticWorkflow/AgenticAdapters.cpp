@@ -531,12 +531,32 @@ Status materialize_tooling(AgenticCaptureSnapshot& snapshot, DevTooling& tooling
 				 {"source", source_path(entry.sourcePathOrDebugName)},
 				 {"width", Json::number(entry.width)},
 				 {"height", Json::number(entry.height)},
-				 {"source_vk_format", Json::number(entry.formatVulkan)},
+				 {"source_pixel_format", Json::number(static_cast<uint8_t>(entry.format))},
 				 {"gpu_memory_bytes", decimal(entry.gpuMemoryBytes)},
 				 {"texture", decimal(entry.textureHandle.packed())},
 				 {"status", Json::number(static_cast<std::uint8_t>(entry.status))},
 				 {"anonymous", entry.isAnonymous}}));
 		catalogue.set("images", std::move(images));
+		Json native_groups = Json::make_array();
+		const auto native_entries = catalogues.queryNativeGroups();
+		admit_records(native_entries.size());
+		for (const auto& entry : native_entries) {
+			const auto accuracy = entry.costAccuracy;
+			native_groups.array.emplace_back(Json::make_object(
+				{{"lifetime_id", decimal(entry.lifetimeId)},
+				 {"name", Json(entry.debugName)},
+				 {"window_id", decimal(entry.window)},
+				 {"retire_after", decimal(entry.retireAfter)},
+				 {"status", Json::number(static_cast<uint8_t>(entry.status))},
+				 {"allocation_bytes", accuracy == tooling::DevNativeCostAccuracy::Unavailable
+										  ? Json{}
+										  : decimal(entry.allocationBytes)},
+				 {"cost_accuracy",
+				  accuracy == tooling::DevNativeCostAccuracy::Unavailable ? Json("unavailable")
+				  : accuracy == tooling::DevNativeCostAccuracy::Estimated ? Json("estimated")
+																		  : Json("measured")}}));
+		}
+		catalogue.set("native_groups", std::move(native_groups));
 		Json icons = Json::make_array();
 		const auto icon_entries = catalogues.queryIcons();
 		admit_records(icon_entries.size());

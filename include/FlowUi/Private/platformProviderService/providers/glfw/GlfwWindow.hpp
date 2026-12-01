@@ -1,7 +1,6 @@
 #pragma once
 
 #include "FlowUi/Private/platformProviderService/providers/glfw/GlfwRuntime.hpp"
-#include "FlowUi/Private/platformProviderService/providers/glfw/GlfwVulkanSurface.hpp"
 #include "FlowUi/Private/utility/EnumFlags.hpp"
 #include "FlowUi/Public/configurationStructs/WindowConfig.hpp"
 #include "FlowUi/Public/managerStructs/WindowOperationTypes.hpp"
@@ -11,7 +10,6 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include <vulkan/vulkan.h>
 
 namespace FlowUi::detail::platform {
 /** Nonmovable native window and retained native window geometry. */
@@ -437,26 +435,26 @@ public:
 		return {};
 	}
 	/** Observe the logical native window extent. */
-	[[nodiscard]] VkExtent2D windowExtent() const noexcept {
+	[[nodiscard]] LogicalExtent2D windowExtent() const noexcept {
 		if (!validate())
 			return {};
 		int width = 0;
 		int height = 0;
 		glfwGetWindowSize(window, &width, &height);
-		VkExtent2D extent{};
-		extent.width = static_cast<uint32_t>(std::max(0, width));
-		extent.height = static_cast<uint32_t>(std::max(0, height));
+		LogicalExtent2D extent{};
+		extent.width = static_cast<float>(std::max(0, width));
+		extent.height = static_cast<float>(std::max(0, height));
 		return extent;
 	}
 
 	/** Observe the framebuffer extent used for presentation. */
-	[[nodiscard]] VkExtent2D framebufferExtent() const noexcept {
+	[[nodiscard]] PixelExtent framebufferExtent() const noexcept {
 		if (!validate())
 			return {};
 		int width = 0;
 		int height = 0;
 		glfwGetFramebufferSize(window, &width, &height);
-		VkExtent2D extent{};
+		PixelExtent extent{};
 		extent.width = static_cast<uint32_t>(std::max(0, width));
 		extent.height = static_cast<uint32_t>(std::max(0, height));
 		return extent;
@@ -507,14 +505,13 @@ public:
 	[[nodiscard]] bool isMinimized() const noexcept {
 		return window && glfwGetWindowAttrib(window, GLFW_ICONIFIED) == GLFW_TRUE;
 	}
-	/** Supply a Vulkan presentation surface for the current renderer. */
-	[[nodiscard]] Result<VkSurfaceKHR> createSurface(VkInstance instance) noexcept {
-		if (const auto status = validate(); !status)
-			return unexpectedError(status.error());
-		if (instance == VK_NULL_HANDLE)
-			return unexpectedError(
-				makeError(ErrorCode::ObjectNotInitialized, ErrorSite::WindowSurfaceCreate));
-		return createGlfwVulkanSurface(window, instance);
+	/** Observe the host's DPI sizing recommendation without applying UI scale. */
+	[[nodiscard]] Point2D contentScale() const noexcept {
+		if (!validate())
+			return {1.0f, 1.0f};
+		Point2D scale{1.0f, 1.0f};
+		glfwGetWindowContentScale(window, &scale.x, &scale.y);
+		return scale;
 	}
 };
 } // namespace FlowUi::detail::platform

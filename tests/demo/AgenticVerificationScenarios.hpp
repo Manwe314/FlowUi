@@ -11,6 +11,10 @@ struct DemoAgenticVerificationHarness {
 	WindowId interface_window = InvalidWindowId;
 	bool opening_requested = false;
 	bool closing_requested = false;
+#if !FLOW_UI_DEV_CAPTURE_CLAY
+	Clay_Context* interfaceClayContext = nullptr;
+	std::uint64_t capturedWindowFrame = 0;
+#endif
 };
 
 /* Resolve the developer window through application metadata, without assuming an identity. */
@@ -21,12 +25,70 @@ struct DemoAgenticVerificationHarness {
 	return InvalidWindowId;
 }
 
-/* Compile a real pointer click against a unique completed developer-header element. */
-[[nodiscard]] Result<agentic::Json> demo_agentic_interface_click(App& application, WindowId window,
-																 std::string_view suffix) noexcept {
+#if !FLOW_UI_DEV_CAPTURE_CLAY
+/* This demo owns only its main window and the built-in managed developer window.
+ * Main drawFrame() dispatches the latter synchronously, leaving its completed Clay
+ * context current. Verify both unique header roots before borrowing that context;
+ * no callback is replaced and no private manager storage is inspected. */
+[[nodiscard]] Status
+observe_demo_agentic_verification_window(App& application,
+										 DemoAgenticVerificationHarness& harness) noexcept {
 	try {
-		const auto& tree = ::FlowUi::test::requireValue(application.ui(window)).get().devTreeSnapshot();
+		harness.interfaceClayContext = nullptr;
+		harness.capturedWindowFrame = 0;
+		const auto window = demo_agentic_interface_window(application);
+		if (window == InvalidWindowId)
+			return {};
+		for (const auto& observed : ::FlowUi::test::requireValue(application.devWindowSnapshot()))
+			if (observed.id != application.mainWindowId() && observed.id != window)
+				return unexpectedError(agentic::agentic_error(agentic::AgenticError::unavailable));
+		const auto& ui = ::FlowUi::test::requireValue(application.ui(window)).get();
+		const auto& tree = ui.devTreeSnapshot();
+		if (!tree.frameNumber || tree.frameNumber != ui.dev_completed_window_frame() ||
+			tree.app_tick != ui.dev_completed_app_tick())
+			return {};
+		std::array<std::uint32_t, 2> headerRoots{};
+		for (const auto& node : tree.flow.nodes) {
+			if (node.definition != FSEL::RadioChoice::definitionId)
+				continue;
+			const auto name = tree.string(node.debugName);
+			for (std::size_t header = 0; header < headerRoots.size(); ++header) {
+				const auto suffix = header == 0 ? "/tab-catalogue" : "/tab-inspect";
+				if (!name.ends_with(suffix))
+					continue;
+				if (headerRoots[header])
+					return unexpectedError(
+						agentic::agentic_error(agentic::AgenticError::invalid_request));
+				headerRoots[header] = node.expectedClayId;
+			}
+		}
+		if (!Clay_GetCurrentContext() || !headerRoots[0] || !headerRoots[1])
+			return {};
+		for (const auto identity : headerRoots)
+			if (!Clay_GetElementData(Clay_ElementId{.id = identity}).found)
+				return {};
+		harness.interfaceClayContext = Clay_GetCurrentContext();
+		harness.capturedWindowFrame = tree.frameNumber;
+		return {};
+	} catch (const FlowUiException& exception) {
+		return unexpectedError(exception.error());
+	} catch (...) {
+		return unexpectedError(makeError(ErrorCode::AllocationFailed, ErrorSite::AgenticScenario));
+	}
+}
+#endif
+
+/* Compile a real pointer click against a unique completed developer-header element. */
+[[nodiscard]] Result<agentic::Json>
+demo_agentic_interface_click(App& application, WindowId window, std::string_view suffix,
+							 [[maybe_unused]] DemoAgenticVerificationHarness& harness) noexcept {
+	try {
+		const auto& ui = ::FlowUi::test::requireValue(application.ui(window)).get();
+		const auto& tree = ui.devTreeSnapshot();
 		std::uint64_t instance_id = 0;
+#if !FLOW_UI_DEV_CAPTURE_CLAY
+		std::uint32_t clayId = 0;
+#endif
 		for (const auto& node : tree.flow.nodes) {
 			if (node.definition != FSEL::RadioChoice::definitionId ||
 				!tree.string(node.debugName).ends_with(suffix))
@@ -35,9 +97,73 @@ struct DemoAgenticVerificationHarness {
 				return unexpectedError(
 					agentic::agentic_error(agentic::AgenticError::invalid_request));
 			instance_id = node.instance.value;
+#if !FLOW_UI_DEV_CAPTURE_CLAY
+			clayId = node.expectedClayId;
+#endif
 		}
 		if (!instance_id)
 			return unexpectedError(agentic::agentic_error(agentic::AgenticError::unavailable));
+#if FLOW_UI_DEV_CAPTURE_CLAY
+		const auto selector =
+			agentic::Json::make_object({{"flow_instance_id", agentic::decimal(instance_id)}});
+#else
+		if (!harness.interfaceClayContext || !clayId ||
+			harness.capturedWindowFrame != tree.frameNumber)
+			return unexpectedError(agentic::agentic_error(agentic::AgenticError::unavailable));
+		struct ContextScope {
+			Clay_Context* previous = Clay_GetCurrentContext();
+			~ContextScope() noexcept { Clay_SetCurrentContext(previous); }
+		} scope;
+		Clay_SetCurrentContext(harness.interfaceClayContext);
+		const auto element = Clay_GetElementData(Clay_ElementId{.id = clayId});
+		const auto& bounds = element.boundingBox;
+		const auto dimensions = ui.dev_layout_dimensions();
+		const auto left = std::max(0.0, static_cast<double>(bounds.x));
+		const auto top = std::max(0.0, static_cast<double>(bounds.y));
+		const auto right = std::min(static_cast<double>(dimensions.width),
+									static_cast<double>(bounds.x) + bounds.width);
+		const auto bottom = std::min(static_cast<double>(dimensions.height),
+									 static_cast<double>(bounds.y) + bounds.height);
+		if (!element.found || right <= left || bottom <= top)
+			return unexpectedError(agentic::agentic_error(agentic::AgenticError::unavailable));
+		agentic::AgenticCustomInteractionTarget target;
+		target.target_id = "demo.dev_interface." + std::to_string(window) + "." +
+						   std::string(suffix.starts_with('/') ? suffix.substr(1) : suffix);
+		target.label = std::string(suffix);
+		target.bounds = {bounds.x, bounds.y, bounds.width, bounds.height};
+		target.clips.emplace_back(
+			agentic::AgenticInteractionRegion{left, top, right - left, bottom - top});
+		target.window_id = window;
+		target.revision = tree.generation;
+		target.app_tick = tree.app_tick;
+		target.window_frame = tree.frameNumber;
+		target.observe = [&application, window, clayId](
+							 const auto&) -> Result<agentic::AgenticCustomInteractionObservation> {
+			const auto& interaction = ::FlowUi::test::requireValue(application.ui(window))
+										  .get()
+										  .dev_completed_interaction();
+			const auto member = [clayId](const auto& identities) {
+				return std::find(identities.begin(), identities.end(), clayId) != identities.end();
+			};
+			agentic::AgenticCustomInteractionObservation observation;
+			observation.hovered = member(interaction.hoveredElementIds);
+			observation.pressed = member(interaction.pressedElementIds);
+			observation.held = member(interaction.heldElementIds);
+			observation.released = member(interaction.releasedElementIds);
+			return observation;
+		};
+		const auto selector =
+			agentic::Json::make_object({{"custom_id", target.target_id},
+										{"custom_revision", agentic::decimal(target.revision)}});
+		auto runtime = ::FlowUi::test::requireValue(application.agentic_workflow())
+						   .get()
+						   .interaction_runtime();
+		if (!runtime)
+			return unexpectedError(runtime.error());
+		const auto registered = (*runtime)->targets().register_target(std::move(target));
+		if (!registered)
+			return unexpectedError(registered.error());
+#endif
 		return agentic::Json::make_object(
 			{{"mode", "common_controls"},
 			 {"window_id", agentic::decimal(window)},
@@ -49,11 +175,12 @@ struct DemoAgenticVerificationHarness {
 													{"maximum_artifact_bytes", "1048576"}})},
 			 {"steps", agentic::Json::make_array({agentic::Json::make_object(
 						   {{"operation", "click"},
-							{"target", agentic::Json::make_object(
-										   {{"flow_instance_id", agentic::decimal(instance_id)}})},
+							{"target", selector},
 							{"expect", agentic::Json::make_array(
 										   {"target_hovered", "target_pressed", "target_released",
 											"layout_completed"})}})})}});
+	} catch (const FlowUiException& exception) {
+		return unexpectedError(exception.error());
 	} catch (...) {
 		return unexpectedError(makeError(ErrorCode::AllocationFailed, ErrorSite::AgenticScenario));
 	}
@@ -92,16 +219,27 @@ register_demo_agentic_verification_scenario(App& application,
 					harness.interface_window = demo_agentic_interface_window(application);
 					if (harness.interface_window != InvalidWindowId)
 						harness.opening_frame =
-							::FlowUi::test::requireValue(application.ui(harness.interface_window)).get().dev_completed_window_frame();
+							::FlowUi::test::requireValue(application.ui(harness.interface_window))
+								.get()
+								.dev_completed_window_frame();
 					harness.opening_requested = true;
 					application.request_dev_interface_toggle();
 					return agentic::AgenticScenarioProgress::pending;
 				}
 				harness.interface_window = demo_agentic_interface_window(application);
 				if (harness.interface_window == InvalidWindowId ||
-					::FlowUi::test::requireValue(application.ui(harness.interface_window)).get().dev_completed_window_frame() <=
-						harness.opening_frame)
+					::FlowUi::test::requireValue(application.ui(harness.interface_window))
+							.get()
+							.dev_completed_window_frame() <= harness.opening_frame)
 					return agentic::AgenticScenarioProgress::pending;
+#if !FLOW_UI_DEV_CAPTURE_CLAY
+				if (!harness.interfaceClayContext ||
+					harness.capturedWindowFrame !=
+						::FlowUi::test::requireValue(application.ui(harness.interface_window))
+							.get()
+							.dev_completed_window_frame())
+					return agentic::AgenticScenarioProgress::pending;
+#endif
 				return agentic::AgenticScenarioProgress::complete;
 			});
 		};
@@ -110,16 +248,19 @@ register_demo_agentic_verification_scenario(App& application,
 				auto& application = *context.application;
 				if (harness.click_job_id.empty()) {
 					auto plan = demo_agentic_interface_click(application, harness.interface_window,
-															 "/tab-catalogue");
+															 "/tab-catalogue", harness);
 					if (!plan)
 						return unexpectedError(plan.error());
-					auto started = ::FlowUi::test::requireValue(application.agentic_workflow()).get().start_interaction(*plan);
+					auto started = ::FlowUi::test::requireValue(application.agentic_workflow())
+									   .get()
+									   .start_interaction(*plan);
 					if (!started)
 						return unexpectedError(started.error());
 					harness.click_job_id = *started;
 				}
-				const auto result =
-					::FlowUi::test::requireValue(application.agentic_workflow()).get().query_interaction(harness.click_job_id);
+				const auto result = ::FlowUi::test::requireValue(application.agentic_workflow())
+										.get()
+										.query_interaction(harness.click_job_id);
 				if (!result)
 					return unexpectedError(result.error());
 				if (result->phase == agentic::AgenticInteractionPhase::failed ||
@@ -134,11 +275,15 @@ register_demo_agentic_verification_scenario(App& application,
 		scenario.verify = [&harness](const agentic::AgenticScenarioContext& context) {
 			return run_demo_scenario_step([&]() -> Result<agentic::AgenticScenarioProgress> {
 				auto& application = *context.application;
-				const auto result =
-					::FlowUi::test::requireValue(application.agentic_workflow()).get().query_interaction(harness.click_job_id);
+				const auto result = ::FlowUi::test::requireValue(application.agentic_workflow())
+										.get()
+										.query_interaction(harness.click_job_id);
 				if (!result)
 					return unexpectedError(result.error());
-				const auto& tree = ::FlowUi::test::requireValue(application.ui(harness.interface_window)).get().devTreeSnapshot();
+				const auto& tree =
+					::FlowUi::test::requireValue(application.ui(harness.interface_window))
+						.get()
+						.devTreeSnapshot();
 				const auto contains_definition = [&](FlowDefinitionID identity) {
 					return std::ranges::any_of(tree.flow.nodes, [&](const auto& node) {
 						return node.definition == identity;
@@ -147,7 +292,10 @@ register_demo_agentic_verification_scenario(App& application,
 				const bool complete_layout =
 					contains_definition(DefinitionID("flowui.dev_interface.catalogue.selector")) &&
 					contains_definition(DefinitionID("flowui.dev_interface.catalogue.workbench"));
-				const auto capabilities = ::FlowUi::test::requireValue(application.agentic_workflow()).get().capabilities();
+				const auto capabilities =
+					::FlowUi::test::requireValue(application.agentic_workflow())
+						.get()
+						.capabilities();
 				if (!capabilities)
 					return unexpectedError(capabilities.error());
 				for (const auto& [identity, passed] :
@@ -183,16 +331,19 @@ register_demo_agentic_verification_scenario(App& application,
 				}
 				if (harness.cleanup_job_id.empty()) {
 					auto plan = demo_agentic_interface_click(application, harness.interface_window,
-															 "/tab-inspect");
+															 "/tab-inspect", harness);
 					if (!plan)
 						return unexpectedError(plan.error());
-					auto started = ::FlowUi::test::requireValue(application.agentic_workflow()).get().start_interaction(*plan);
+					auto started = ::FlowUi::test::requireValue(application.agentic_workflow())
+									   .get()
+									   .start_interaction(*plan);
 					if (!started)
 						return unexpectedError(started.error());
 					harness.cleanup_job_id = *started;
 				}
-				const auto result =
-					::FlowUi::test::requireValue(application.agentic_workflow()).get().query_interaction(harness.cleanup_job_id);
+				const auto result = ::FlowUi::test::requireValue(application.agentic_workflow())
+										.get()
+										.query_interaction(harness.cleanup_job_id);
 				if (!result)
 					return unexpectedError(result.error());
 				if (result->phase == agentic::AgenticInteractionPhase::failed ||
@@ -210,7 +361,9 @@ register_demo_agentic_verification_scenario(App& application,
 				return agentic::AgenticScenarioProgress::complete;
 			});
 		};
-		return ::FlowUi::test::requireValue(application.agentic_workflow()).get().register_scenario(std::move(scenario));
+		return ::FlowUi::test::requireValue(application.agentic_workflow())
+			.get()
+			.register_scenario(std::move(scenario));
 	} catch (...) {
 		return unexpectedError(makeError(ErrorCode::AllocationFailed, ErrorSite::AgenticScenario));
 	}

@@ -18,11 +18,11 @@ namespace FlowUi::devSystems {
 /** Accounting domain; process and heap measurements may overlap subsystem totals. */
 enum class MemoryDomain : uint8_t {
 	StorageCpu = 0, /**< FlowUi CPU storage. */
-	ManagerCpu, /**< Manager-owned CPU allocations. */
-	TransientCpu, /**< Temporary CPU allocations. */
-	Process, /**< Whole-process virtual/resident memory. */
-	GpuAllocation, /**< Tracked GPU resource allocations. */
-	VulkanHeap, /**< Vulkan/VMA heap-wide usage and budget. */
+	ManagerCpu,		/**< Manager-owned CPU allocations. */
+	TransientCpu,	/**< Temporary CPU allocations. */
+	Process,		/**< Whole-process virtual/resident memory. */
+	GpuAllocation,	/**< Tracked GPU resource allocations. */
+	GraphicsHeap,	/**< Selected graphics heap usage and budget. */
 };
 
 /** Accounting interpretation of a byte quantity. */
@@ -315,7 +315,7 @@ struct ProcessMemorySnapshot {
 	MemoryAccuracy accuracy = MemoryAccuracy::Unavailable;
 };
 
-/** Heuristic interpretation of a Vulkan memory heap. */
+/** Heuristic interpretation of a graphics allocation heap. */
 enum class GpuHeapClass : uint8_t {
 	DedicatedLike = 0, /**< Device-local heap resembling dedicated VRAM. */
 	SharedLike, /**< Shared/unified device and host physical memory. */
@@ -323,28 +323,31 @@ enum class GpuHeapClass : uint8_t {
 	Unknown, /**< No reliable heap classification. */
 };
 
+/** Semantic heap properties reported by a selected graphics allocation provider. */
+enum class GpuHeapProperty : uint8_t { None = 0, DeviceLocal = 1u << 0u, MultiInstance = 1u << 1u };
+
 /**
- * Vulkan/VMA accounting for one memory heap. Heap classification and overlap flags prevent summing
- * shared physical memory twice.
+ * Provider accounting for one graphics memory heap. Heap classification and overlap flags prevent
+ * summing shared physical memory twice.
  */
 struct GpuHeapMemorySample {
-	/** Vulkan physical-device memory heap index. */
+	/** Selected provider memory heap index. */
 	uint32_t heapIndex = 0u;
-	/** Native VkMemoryHeapFlagBits value. */
-	uint32_t heapFlags = 0u;
-	/** Physical heap size reported by Vulkan. */
+	/** Semantic graphics heap property bits. */
+	GpuHeapProperty properties = GpuHeapProperty::None;
+	/** Physical heap size reported by the selected provider. */
 	uint64_t heapSizeBytes = 0u;
-	/** VMA-reported heap usage in bytes. */
+	/** Provider-reported heap usage in bytes. */
 	uint64_t allocatorUsageBytes = 0u;
-	/** VMA-reported heap budget in bytes. */
+	/** Provider-reported heap budget in bytes. */
 	uint64_t allocatorBudgetBytes = 0u;
-	/** Bytes requested by tracked VMA allocations. */
+	/** Bytes requested by tracked graphics allocations. */
 	uint64_t allocationBytes = 0u;
-	/** Bytes in VMA backing blocks. */
+	/** Bytes in graphics allocation backing blocks. */
 	uint64_t blockBytes = 0u;
-	/** Number of tracked VMA allocations. */
+	/** Number of tracked graphics allocations. */
 	uint32_t allocationCount = 0u;
-	/** Number of VMA backing blocks. */
+	/** Number of graphics allocation backing blocks. */
 	uint32_t blockCount = 0u;
 	/** Shared/dedicated/host-like interpretation of this heap. */
 	GpuHeapClass classification = GpuHeapClass::Unknown;
@@ -365,8 +368,8 @@ struct GpuMemorySnapshot {
 	uint64_t sampleSequence = 0u;
 	/** Owned per-heap measurements. */
 	std::vector<GpuHeapMemorySample> heaps{};
-	/** Whether the Vulkan memory-budget extension is enabled. */
-	bool memoryBudgetExtensionEnabled = false;
+	/** Whether actual device memory budget measurements are available. */
+	bool budgetAvailable = false;
 	/** Whether detailed allocation/block statistics were collected. */
 	bool detailedStatisticsIncluded = false;
 	/** Whether GPU sampling produced valid evidence. */

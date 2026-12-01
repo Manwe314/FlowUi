@@ -1,9 +1,12 @@
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/Vma.hpp"
 #include "FlowUi/Private/resourceService/FontCatalogController.hpp"
 #include "FlowUi/Private/storageSystem/StorageBinding.hpp"
+#include "FlowUi/Public/interop/vulkan/FontAtlas.hpp"
 #include "FlowUi/Public/managers/FontManager.hpp"
 #include "HeadlessVulkanFixture.hpp"
 #include "TestHarness.hpp"
 #include <array>
+#include <cstring>
 #include <iostream>
 
 namespace FlowUi::detail::font {
@@ -14,6 +17,10 @@ struct FontManagerAccess {
 		manager.init(binding, atlasExtent);
 	}
 	static void destroy(FontManager& manager) noexcept { manager.destroy(); }
+	[[nodiscard]] static manager_storage::FontFrameView
+	captureFrame(const FontManager& manager, const storage::FrameToken& frame) {
+		return manager.frameView(frame);
+	}
 	[[nodiscard]] static manager_storage::FontCatalogController&
 	controller(FontManager& manager) noexcept {
 		return *manager.controller_;
@@ -25,10 +32,10 @@ using namespace FlowUi;
 namespace storage = FlowUi::detail::storage;
 namespace font = FlowUi::detail::font;
 constexpr uint64_t generousBudget = 1ull << 30u;
-[[nodiscard]] std::vector<std::byte> fontBytes() {
+[[nodiscard]] std::vector<std::byte> fontBytes(uint8_t sample = 128u) {
 	font::FontCpuAsset asset;
 	asset.atlas.width = asset.atlas.height = 4u;
-	asset.atlas.pixels.resize(64u, std::byte{128});
+	asset.atlas.pixels.resize(64u, static_cast<std::byte>(sample));
 	font::FontCpuVariant variant;
 	variant.name = "publication";
 	variant.fontSizePx = 18.0f;
@@ -68,9 +75,10 @@ struct Fixture {
 	FontManager manager;
 	std::vector<std::byte> bytes;
 	explicit Fixture(test::HeadlessVulkanFixture& vulkan, uint32_t atlasExtent = 16u)
-		: storageSystem(vulkan.context()), bytes(fontBytes()) {
+		: storageSystem(vulkan.resourceOps()), bytes(fontBytes()) {
 		storage::StorageConfig config;
 		config.cpuSoftBudgetBytes = config.gpuSoftBudgetBytes = generousBudget;
+		vulkan.configureStorage(storageSystem);
 		storageSystem.initialize(config);
 		binding.bind(storageSystem);
 		font::FontManagerAccess::initialize(manager, binding, atlasExtent);
@@ -201,6 +209,249 @@ void testFamilyFailureAfterAtlasGrowth(test::HeadlessVulkanFixture& vulkan) {
 				 initialCapacity);
 }
 
+void testManagedGlyphExportAndNeutralAtlas(test::HeadlessVulkanFixture& vulkan) {
+	Fixture fixture(vulkan);
+	const auto family = test::requireValue(fixture.manager.createFamily(fixture.family()));
+	auto& controller = font::FontManagerAccess::controller(fixture.manager);
+	const auto catalogue = test::requireValue(fixture.manager.glyphCatalogue(0u));
+	FLOWUI_CHECK(catalogue.size() == 3u);
+	FLOWUI_CHECK(catalogue.front().reference.catalogueIndex == 0u);
+	FLOWUI_CHECK(catalogue.front().reference.faceGeneration != 0u);
+	FLOWUI_CHECK(catalogue[1].metrics.advanceX == 2.0f);
+	const auto firstGlyph = test::requireValue(fixture.manager.managedGlyph(0u, 0u));
+	FLOWUI_CHECK(firstGlyph.reference == catalogue.front().reference);
+	FLOWUI_CHECK(!fixture.manager.managedGlyph(0u, UINT32_MAX));
+	FLOWUI_CHECK(!fixture.manager.glyphCatalogue(100u));
+	const auto publication = test::requireValue(fixture.manager.getAtlasResource());
+	const auto native = test::requireValue(FlowUi::vulkan::fontAtlasResource(fixture.manager));
+	FLOWUI_CHECK(publication.width == 16u && publication.layersUsed == 1u);
+	FLOWUI_CHECK(native.image ==
+				 fixture.storageSystem.nativeImage(controller.atlasImage).nativeImage);
+	FLOWUI_CHECK(native.view ==
+				 fixture.storageSystem.nativeImageView(controller.atlasView).nativeImageView);
+	FLOWUI_CHECK(native.sampler ==
+				 fixture.storageSystem.nativeSampler(controller.atlasSampler).nativeSampler);
+	FLOWUI_CHECK(native.bindingRevision == publication.bindingRevision);
+	const auto originalReference = catalogue.front().reference;
+	for (uint32_t layer = 1u; layer <= publication.layersCapacity; ++layer)
+		FLOWUI_CHECK(fixture.manager.addFamilyFace(family, fixture.face()));
+	FLOWUI_CHECK(controller.borrowedAtlas.bindingRevision > publication.bindingRevision);
+	FLOWUI_CHECK(test::requireValue(fixture.manager.managedGlyph(0u, 0u)).reference ==
+				 originalReference);
+	FlowUi::detail::manager_storage::FontFrameView frame{.fonts = &controller.fonts,
+														 .fontCount = controller.fonts.size(),
+														 .atlas = controller.borrowedAtlas};
+	FLOWUI_CHECK(frame.managedGlyph(originalReference));
+	auto stale = originalReference;
+	++stale.metricsRevision;
+	FLOWUI_CHECK(!frame.managedGlyph(stale));
+	stale = originalReference;
+	++stale.faceGeneration;
+	FLOWUI_CHECK(!frame.managedGlyph(stale));
+	stale = originalReference;
+	stale.catalogueIndex = UINT32_MAX;
+	FLOWUI_CHECK(!frame.managedGlyph(stale));
+	Fixture other(vulkan);
+	FLOWUI_CHECK(other.manager.createFamily(other.family()));
+	FLOWUI_CHECK(test::requireValue(other.manager.managedGlyph(0u, 0u)).reference.faceGeneration !=
+				 originalReference.faceGeneration);
+}
+
+[[nodiscard]] std::vector<uint8_t> readAtlasLayer(test::HeadlessVulkanFixture& vulkan,
+												  storage::ActiveStorageSystem& storageSystem,
+												  TextureHandle texture, uint32_t layer) {
+	const auto source = test::requireValue(storageSystem.nativeTextureSource(texture));
+	FLOWUI_CHECK(layer < source.viewDesc.arrayLayerCount);
+	FLOWUI_CHECK(source.nativeAccess.layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+	const uint64_t byteCount =
+		static_cast<uint64_t>(source.imageDesc.width) * source.imageDesc.height * 4u;
+	auto readback = test::requireValue(
+		vulkan.resourceOps().createBuffer({.size = byteCount,
+										   .usage = storage::BufferUsage::TransferDestination,
+										   .memory = storage::MemoryPreference::HostVisible,
+										   .access = storage::AccessMode::CpuAndGpuWrite,
+										   .persistentlyMapped = true}));
+	struct CommandOwner {
+		VkDevice device;
+		VkCommandPool pool = VK_NULL_HANDLE;
+		VkFence fence = VK_NULL_HANDLE;
+		~CommandOwner() noexcept {
+			if (fence)
+				vkDestroyFence(device, fence, nullptr);
+			if (pool)
+				vkDestroyCommandPool(device, pool, nullptr);
+		}
+	} commands{vulkan.context().device};
+	VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+	poolInfo.queueFamilyIndex = vulkan.context().graphicsQFamily;
+	FLOWUI_CHECK(vkCreateCommandPool(commands.device, &poolInfo, nullptr, &commands.pool) ==
+				 VK_SUCCESS);
+	VkCommandBufferAllocateInfo allocation{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+	allocation.commandPool = commands.pool;
+	allocation.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+	allocation.commandBufferCount = 1u;
+	VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+	FLOWUI_CHECK(vkAllocateCommandBuffers(commands.device, &allocation, &commandBuffer) ==
+				 VK_SUCCESS);
+	VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+	begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+	FLOWUI_CHECK(vkBeginCommandBuffer(commandBuffer, &begin) == VK_SUCCESS);
+	VkImageMemoryBarrier imageBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+	imageBarrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+	imageBarrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+	imageBarrier.oldLayout = source.nativeAccess.layout;
+	imageBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+	imageBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	imageBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	imageBarrier.image = source.nativeAccess.image;
+	imageBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u,
+									 source.viewDesc.baseArrayLayer + layer, 1u};
+	vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+						 VK_PIPELINE_STAGE_TRANSFER_BIT, 0u, 0u, nullptr, 0u, nullptr, 1u,
+						 &imageBarrier);
+	VkBufferImageCopy copy{};
+	copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, source.viewDesc.baseArrayLayer + layer,
+							 1u};
+	copy.imageExtent = {source.imageDesc.width, source.imageDesc.height, 1u};
+	vkCmdCopyImageToBuffer(commandBuffer, source.nativeAccess.image,
+						   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+						   vulkan.resourceOps().bufferHandle(readback), 1u, &copy);
+	imageBarrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+	imageBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+	imageBarrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+	imageBarrier.newLayout = source.nativeAccess.layout;
+	VkMemoryBarrier hostBarrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+	hostBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+	hostBarrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+	vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+						 VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT, 0u, 1u,
+						 &hostBarrier, 0u, nullptr, 1u, &imageBarrier);
+	FLOWUI_CHECK(vkEndCommandBuffer(commandBuffer) == VK_SUCCESS);
+	VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+	FLOWUI_CHECK(vkCreateFence(commands.device, &fenceInfo, nullptr, &commands.fence) ==
+				 VK_SUCCESS);
+	VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+	submit.commandBufferCount = 1u;
+	submit.pCommandBuffers = &commandBuffer;
+	FLOWUI_CHECK(vkQueueSubmit(vulkan.context().graphicsQ, 1u, &submit, commands.fence) ==
+				 VK_SUCCESS);
+	FLOWUI_CHECK(vkWaitForFences(commands.device, 1u, &commands.fence, VK_TRUE, 5'000'000'000u) ==
+				 VK_SUCCESS);
+	const auto nativeBuffer = vulkan.resourceOps().nativeView(readback);
+	FLOWUI_CHECK(vmaInvalidateAllocation(nativeBuffer.allocator, nativeBuffer.allocation, 0u,
+										 byteCount) == VK_SUCCESS);
+	const auto mapped = vulkan.resourceOps().mappedBytes(readback);
+	FLOWUI_CHECK(mapped.size() >= byteCount);
+	std::vector<uint8_t> pixels(static_cast<size_t>(byteCount));
+	std::memcpy(pixels.data(), mapped.data(), pixels.size());
+	return pixels;
+}
+
+void testRetainedAtlasAppendWithinCapacityCopiesBacking(test::HeadlessVulkanFixture& vulkan) {
+	Fixture fixture(vulkan);
+	const auto family = test::requireValue(fixture.manager.createFamily(fixture.family()));
+	fixture.storageSystem.flushUploads();
+	auto& controller = font::FontManagerAccess::controller(fixture.manager);
+	const auto oldImage = controller.atlasImage;
+	const auto oldTexture = controller.atlasTexture;
+	const auto oldCapacity = controller.borrowedAtlas.layersCapacity;
+	const auto oldBindingRevision = controller.borrowedAtlas.bindingRevision;
+	FLOWUI_CHECK(controller.borrowedAtlas.layersUsed == 1u && oldCapacity > 1u);
+	const auto frozen = test::requireValue(fixture.storageSystem.snapshotTexture(oldTexture));
+	FLOWUI_CHECK(fixture.storageSystem.imageSnapshotPinned(oldImage));
+	const auto frozenPixels = readAtlasLayer(vulkan, fixture.storageSystem, frozen, 0u);
+	FLOWUI_CHECK(frozenPixels == controller.atlasLayerPixels[0]);
+	const auto contrastingBytes = fontBytes(241u);
+	auto additionalFace = fixture.face();
+	additionalFace.baked_data = contrastingBytes;
+	FLOWUI_CHECK(test::requireValue(fixture.manager.addFamilyFace(family, additionalFace)) == 1u);
+	FLOWUI_CHECK(controller.atlasImage != oldImage && controller.atlasTexture != oldTexture);
+	FLOWUI_CHECK(controller.borrowedAtlas.layersCapacity == oldCapacity);
+	FLOWUI_CHECK(controller.borrowedAtlas.layersUsed == 2u);
+	FLOWUI_CHECK(controller.borrowedAtlas.bindingRevision > oldBindingRevision);
+	FLOWUI_CHECK(fixture.storageSystem.imageSnapshotPinned(oldImage));
+	FLOWUI_CHECK(!fixture.storageSystem.imageSnapshotPinned(controller.atlasImage));
+	fixture.storageSystem.flushUploads();
+	const auto retainedSource =
+		test::requireValue(fixture.storageSystem.nativeTextureSource(frozen));
+	FLOWUI_CHECK(retainedSource.image == oldImage &&
+				 retainedSource.state == storage::ResourceState::Ready);
+	FLOWUI_CHECK(readAtlasLayer(vulkan, fixture.storageSystem, frozen, 0u) == frozenPixels);
+	FLOWUI_CHECK(readAtlasLayer(vulkan, fixture.storageSystem, controller.atlasTexture, 0u) ==
+				 frozenPixels);
+	const auto freshPixels =
+		readAtlasLayer(vulkan, fixture.storageSystem, controller.atlasTexture, 1u);
+	FLOWUI_CHECK(freshPixels == controller.atlasLayerPixels[1] && freshPixels != frozenPixels);
+	fixture.storageSystem.releaseAnonymousTexture(frozen);
+	fixture.storageSystem.collect();
+	FLOWUI_CHECK(!fixture.storageSystem.validateHandle(storage::ResourceKind::GpuImage,
+													   oldImage.index, oldImage.generation));
+}
+
+void testCapturedAtlasAliasSurvivesFontPublicationReplacement(test::HeadlessVulkanFixture& vulkan) {
+	for (const bool frozenCopyOnWrite : {false, true}) {
+		Fixture fixture(vulkan);
+		const auto family = test::requireValue(fixture.manager.createFamily(fixture.family()));
+		auto& controller = font::FontManagerAccess::controller(fixture.manager);
+		if (!frozenCopyOnWrite)
+			for (uint32_t layer = 1u; layer < controller.borrowedAtlas.layersCapacity; ++layer)
+				FLOWUI_CHECK(fixture.manager.addFamilyFace(family, fixture.face()));
+		fixture.storageSystem.flushUploads();
+		fixture.storageSystem.registerWindow(1u, {.framesInFlight = 2u,
+												  .initialTextureBindings = 1u,
+												  .maxTextureBindings = 4u,
+												  .transientBytesPerFrame = 1024u,
+												  .transientBytesPerWorker = 256u});
+		const auto frame =
+			fixture.storageSystem.beginFrame(1u, {.frameSlot = 0u, .frameNumber = 1u});
+		const auto oldImage = controller.atlasImage;
+		const auto oldView = controller.atlasView;
+		const auto oldTexture = controller.atlasTexture;
+		const auto oldLayerCount = controller.borrowedAtlas.layersUsed;
+		TextureHandle frozen{};
+		if (frozenCopyOnWrite)
+			frozen = test::requireValue(fixture.storageSystem.snapshotTexture(oldTexture));
+		TextureHandle capturedAlias{};
+		{
+			const auto captured = font::FontManagerAccess::captureFrame(fixture.manager, frame);
+			capturedAlias = captured.atlasTexture;
+			FLOWUI_CHECK(capturedAlias && capturedAlias != oldTexture);
+			FLOWUI_CHECK(captured.atlasImage == oldImage && captured.atlasView == oldView);
+			const auto originalPixels =
+				readAtlasLayer(vulkan, fixture.storageSystem, capturedAlias, 0u);
+			FLOWUI_CHECK(fixture.manager.addFamilyFace(family, fixture.face()));
+			FLOWUI_CHECK(controller.atlasImage != oldImage &&
+						 controller.atlasTexture != oldTexture);
+			FLOWUI_CHECK(captured.atlas.layersUsed == oldLayerCount &&
+						 captured.fontCount == oldLayerCount);
+			FLOWUI_CHECK(captured.publicationRevision != controller.catalogRevision);
+			const auto source =
+				test::requireValue(fixture.storageSystem.nativeTextureSource(capturedAlias));
+			FLOWUI_CHECK(source.image == oldImage && source.imageView == oldView);
+			FLOWUI_CHECK(source.sampler == captured.atlasSampler &&
+						 source.state == storage::ResourceState::Ready);
+			const std::array exactUses{storage::useOf(capturedAlias),
+									   storage::useOf(source.imageView),
+									   storage::useOf(source.sampler)};
+			fixture.storageSystem.trackUses(frame, exactUses);
+			fixture.storageSystem.flushUploads();
+			FLOWUI_CHECK(readAtlasLayer(vulkan, fixture.storageSystem, capturedAlias, 0u) ==
+						 originalPixels);
+			FLOWUI_CHECK(readAtlasLayer(vulkan, fixture.storageSystem, controller.atlasTexture,
+										0u) == originalPixels);
+		}
+		FLOWUI_CHECK(!fixture.storageSystem.nativeTextureSource(capturedAlias));
+		FLOWUI_CHECK(fixture.storageSystem.validateHandle(storage::ResourceKind::GpuImage,
+														  oldImage.index, oldImage.generation));
+		if (frozen)
+			fixture.storageSystem.releaseAnonymousTexture(frozen);
+		fixture.storageSystem.cancelFrame(frame);
+		fixture.storageSystem.collect();
+		FLOWUI_CHECK(!fixture.storageSystem.validateHandle(storage::ResourceKind::GpuImage,
+														   oldImage.index, oldImage.generation));
+	}
+}
+
 void testRuntimeBakingPolicy(test::HeadlessVulkanFixture& vulkan) {
 	Fixture fixture(vulkan, 512u);
 	const auto family = test::requireValue(fixture.manager.createFamily(fixture.family()));
@@ -227,6 +478,11 @@ int main() {
 	try {
 		FlowUi::test::HeadlessVulkanFixture vulkan;
 		FlowUi::test::Runner runner;
+		runner.run("captured frame atlas alias survives growth and frozen copy on write",
+				   [&] { testCapturedAtlasAliasSurvivesFontPublicationReplacement(vulkan); });
+		runner.run(
+			"retained atlas append within capacity copies backing and preserves exact pixels",
+			[&] { testRetainedAtlasAppendWithinCapacityCopiesBacking(vulkan); });
 		runner.run("font upload and map staging failure restore IDs, records and atlas",
 				   [&] { testUploadAndMapRollback(vulkan); });
 		runner.run("font family rollback preserves existing face and borrowed bytes precedence",
@@ -234,6 +490,8 @@ int main() {
 		runner.run(
 			"failed family after native atlas growth preserves live faces and invalidates borrows",
 			[&] { testFamilyFailureAfterAtlasGrowth(vulkan); });
+		runner.run("managed glyph export survives unrelated registrations and atlas replacement",
+				   [&] { testManagedGlyphExportAndNeutralAtlas(vulkan); });
 		runner.run(
 			"font manager runtime baking policy reaches the selected provider only when enabled",
 			[&] { testRuntimeBakingPolicy(vulkan); });

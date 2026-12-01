@@ -11,6 +11,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -155,6 +156,17 @@ namespace key_storage = detail::managerStorage;
 namespace storage = detail::storage;
 
 namespace {
+[[nodiscard]] uint32_t acquireFaceGeneration() {
+	static std::atomic<uint32_t> nextGeneration{1};
+	uint32_t candidate = nextGeneration.load(std::memory_order_relaxed);
+	while (candidate != std::numeric_limits<uint32_t>::max()) {
+		if (nextGeneration.compare_exchange_weak(candidate, candidate + 1u,
+												 std::memory_order_relaxed))
+			return candidate;
+	}
+	throw FlowUiException(
+		makeError(ErrorCode::ResourceGenerationExhausted, ErrorSite::FontPublishAtlas));
+}
 
 std::string toLowerAscii(std::string text) {
 	for (char& character : text)
@@ -612,6 +624,7 @@ FontManager::FontId FontManager::registerCpuFont(detail::font::FontCpuAsset asse
 #endif
 	Font::FontFaceData fontFace{};
 	fontFace.id = controller_->nextFontId;
+	fontFace.faceGeneration = acquireFaceGeneration();
 	fontFace.sourcePath = sourcePath;
 	fontFace.metadata = std::move(asset.metadata);
 	fontFace.atlasLayer = static_cast<uint32_t>(controller_->atlasLayerPixels.size());
@@ -704,21 +717,87 @@ const Font::FontFaceData* FontManager::getFontById(FontId fontId) const noexcept
 	return (index < controller_->fonts.size()) ? &controller_->fonts[index] : nullptr;
 }
 
-Result<std::reference_wrapper<const Font::AtlasArrayResource>> FontManager::getAtlasResource() const noexcept {
-	if (!controller_) return unexpectedError(makeError(ErrorCode::ObjectNotInitialized, ErrorSite::FontLookupFamily));
-	return std::cref(controller_->borrowedAtlas);
+Result<Font::AtlasPublication> FontManager::getAtlasResource() const noexcept {
+	if (!controller_)
+		return unexpectedError(
+			makeError(ErrorCode::ObjectNotInitialized, ErrorSite::FontLookupFamily));
+	return controller_->borrowedAtlas;
+}
+
+Result<ManagedGlyphMetrics> FontManager::managedGlyph(FontId fontId,
+													  uint32_t catalogueIndex) const noexcept {
+	if (!controller_)
+		return unexpectedError(
+			makeError(ErrorCode::ObjectNotInitialized, ErrorSite::FontLookupFamily));
+	const auto* face = getFontById(fontId);
+	if (!face)
+		return unexpectedError(makeError(ErrorCode::ResourceNotFound, ErrorSite::FontLookupFamily));
+	const auto* variant = face->defaultVariant();
+	if (!variant || catalogueIndex >= variant->glyphs.size())
+		return unexpectedError(
+			makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::FontLookupFamily));
+	return ManagedGlyphMetrics{
+		.metrics = variant->glyphs[catalogueIndex],
+		.reference = {face->metricsRevision, face->faceGeneration, catalogueIndex, face->id},
+		.fontSizePx = variant->fontSizePx,
+		.emSize = variant->emSize,
+	};
+}
+
+Result<std::vector<ManagedGlyphMetrics>> FontManager::glyphCatalogue(FontId fontId) const noexcept
+	try {
+	if (!controller_)
+		return unexpectedError(
+			makeError(ErrorCode::ObjectNotInitialized, ErrorSite::FontLookupFamily));
+	const auto* face = getFontById(fontId);
+	if (!face)
+		return unexpectedError(makeError(ErrorCode::ResourceNotFound, ErrorSite::FontLookupFamily));
+	const auto* variant = face->defaultVariant();
+	if (!variant)
+		return unexpectedError(
+			makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::FontLookupFamily));
+	std::vector<ManagedGlyphMetrics> metrics;
+	metrics.reserve(variant->glyphs.size());
+	for (size_t catalogueIndex = 0; catalogueIndex < variant->glyphs.size(); ++catalogueIndex) {
+		auto glyph = managedGlyph(fontId, static_cast<uint32_t>(catalogueIndex));
+		if (!glyph)
+			return unexpectedError(glyph.error());
+		metrics.emplace_back(*glyph);
+	}
+	return metrics;
+} catch (...) {
+	return unexpectedError(detail::currentExceptionError(ErrorSite::FontLookupFamily));
 }
 
 manager_storage::FontFrameView FontManager::frameView(const storage::FrameToken& frame) const {
-	if (!controller_ || !storage_) throw FlowUiException(makeError(ErrorCode::ObjectNotInitialized, ErrorSite::FontLookupFamily));
-	std::array<storage::ResourceUse, 3> uses{};
+	if (!controller_ || !storage_)
+		throw FlowUiException(
+			makeError(ErrorCode::ObjectNotInitialized, ErrorSite::FontLookupFamily));
+	auto& storageSystem = storage_->system();
+	TextureHandle capturedAtlas{};
+	std::unique_ptr<manager_storage::FrameAtlasPublication> atlasPublication;
+	if (controller_->atlasView && controller_->atlasSampler) {
+		atlasPublication = std::make_unique<manager_storage::FrameAtlasPublication>(
+			storageSystem,
+			storage::TextureViewDesc{
+				.imageView = controller_->atlasView,
+				.sampler = controller_->atlasSampler,
+				.sourceWidth = static_cast<int32_t>(controller_->borrowedAtlas.width),
+				.sourceHeight = static_cast<int32_t>(controller_->borrowedAtlas.height)});
+		capturedAtlas = atlasPublication->texture();
+	}
+
+	std::array<storage::ResourceUse, 4> uses{};
 	size_t count = 0;
 	if (controller_->atlasImage) uses[count++] = storage::useOf(controller_->atlasImage);
 	if (controller_->atlasView) uses[count++] = storage::useOf(controller_->atlasView);
 	if (controller_->atlasSampler) uses[count++] = storage::useOf(controller_->atlasSampler);
+	if (capturedAtlas)
+		uses[count++] = storage::useOf(capturedAtlas);
 	if (count > 0)
-		storage_->system().trackUses(frame, std::span(uses).first(count));
+		storageSystem.trackUses(frame, std::span(uses).first(count));
 	return manager_storage::FontFrameView{
+		.atlasPublication = std::move(atlasPublication),
 		.families = &controller_->families,
 		.fonts = &controller_->fonts,
 		.familyCount = controller_->families.size(),
@@ -727,6 +806,7 @@ manager_storage::FontFrameView FontManager::frameView(const storage::FrameToken&
 		.atlasImage = controller_->atlasImage,
 		.atlasView = controller_->atlasView,
 		.atlasSampler = controller_->atlasSampler,
+		.atlasTexture = capturedAtlas,
 		.publicationRevision = controller_->catalogRevision,
 	};
 }

@@ -1,0 +1,27 @@
+{
+  "command": [
+    "cmake",
+    "-S",
+    ".",
+    "-B",
+    "/tmp/flowui-assessment-recording-tests",
+    "-G",
+    "Ninja",
+    "-DCMAKE_BUILD_TYPE=Debug",
+    "-DFLOWUI_BUILD_FONT_BAKER=OFF",
+    "-DFLOWUI_BUILD_TESTS=ON",
+    "-DFLOWUI_VIEWPORT_INTEROP=OFF",
+    "-DCMAKE_DISABLE_FIND_PACKAGE_Vulkan=TRUE",
+    "-DCMAKE_DISABLE_FIND_PACKAGE_glfw3=TRUE",
+    "-DFLOWUI_RENDERER_MANIFEST_HEADER=recording/RecordingRendererTypes.hpp",
+    "-DFLOWUI_RENDERER_MANIFEST_TYPE=::FlowUi::test::recording_resources::RecordingRendererManifest",
+    "-DFLOWUI_RENDERER_SERVICE_HEADER=recording/RecordingRendererService.hpp",
+    "-DFLOWUI_RENDERER_RESOURCE_OPS_HEADER=RecordingResourceOps.hpp",
+    "-DFLOWUI_RENDERER_FORWARD_HEADER=recording/RecordingRendererFwd.hpp",
+    "-DFLOWUI_RENDERER_NATIVE_FORWARD_HEADER=recording/RecordingNativeFwd.hpp",
+    "-DFLOWUI_RENDERER_PLATFORM_BRIDGE_HEADER=recording/RecordingPlatformBridge.hpp",
+    "-DFLOWUI_PLATFORM_PROVIDER_HEADER=recording/RecordingPlatformProvider.hpp",
+    "-DFLOWUI_PLATFORM_PROVIDER_TYPE=::FlowUi::test::recording_resources::RecordingPlatformProviderService"
+  ],
+  "exitCode": 1
+}

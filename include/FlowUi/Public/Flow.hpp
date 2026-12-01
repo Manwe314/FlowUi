@@ -3,10 +3,11 @@
  */
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
-#include "FlowUi/Public/identificationTypes/ElementID.hpp"
-#include "FlowUi/Public/identificationTypes/AppActionID.hpp"
 #include "FlowUi/Public/App.hpp"
+#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/RendererBuildInfo.hpp"
+#include "FlowUi/Public/identificationTypes/AppActionID.hpp"
+#include "FlowUi/Public/identificationTypes/ElementID.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devSystems.hpp"
 #endif
@@ -30,9 +31,7 @@
 #include "FlowUi/Public/managers/UiManager.hpp"
 #include "FlowUi/Public/AppElementWindows.hpp"
 #include "clay.h"
-#if FLOWUI_PUBLIC_VULKAN_INTEROP
 #include "FlowUi/Public/managers/ViewPortManager.hpp"
-#endif
 #if COMPILE_FSELI
 #include "FSEL.hpp"
 #endif

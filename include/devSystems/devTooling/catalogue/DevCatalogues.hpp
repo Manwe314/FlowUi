@@ -48,6 +48,9 @@ public:
 
 	/** @brief Borrow the lazily refreshed image catalogue; queryFailed(Images) distinguishes failure from an empty result. */
 	[[nodiscard]] std::span<const DevImageCatalogEntry> queryImages() noexcept;
+	/** Observe registered native lifetime units; an unavailable private allocation remains
+	 * explicitly unknown. */
+	[[nodiscard]] std::span<const DevNativeGroupCatalogEntry> queryNativeGroups() noexcept;
 	/** @brief Borrow the lazily refreshed icon catalogue; queryFailed(Icons) distinguishes failure from an empty result. */
 	[[nodiscard]] std::span<const DevIconCatalogEntry> queryIcons() noexcept;
 	/** @brief Borrow the lazily refreshed atlas catalogue; texture previews require an inspection lease while displayed. */
@@ -111,6 +114,7 @@ private:
 	uint32_t failedQueries_ = 0;
 	const tooling::DevTreeSnapshot* cachedElementTree_ = nullptr;
 	std::vector<DevImageCatalogEntry> cachedImages_{};
+	std::vector<DevNativeGroupCatalogEntry> cachedNativeGroups_{};
 	std::vector<DevIconCatalogEntry> cachedIcons_{};
 	std::vector<DevAtlasCatalogEntry> cachedAtlases_{};
 	std::vector<DevFontCatalogEntry> cachedFonts_{};

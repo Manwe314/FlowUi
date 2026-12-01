@@ -1,12 +1,11 @@
-#include "FlowUi/Public/Color.hpp"
 #include "devSystems/devInterface/Performance/Workbench/DevTimelineViewport.hpp"
+#include "FlowUi/Public/Color.hpp"
 #include "FlowUi/Public/input/Key.hpp"
-#if FLOW_UI_DEV_MODE && FLOWUI_PUBLIC_VULKAN_INTEROP
-#include "FlowUi/Private/renderer/Vk_UiRenderer.hpp"
+#if FLOW_UI_DEV_MODE
 #include "FlowUi/Private/resourceService/FontCatalogController.hpp"
 #include "FlowUi/Private/textLayoutService/TextLayoutService.hpp"
-#include "FlowUi/Private/storageSystem/vulkan/Vma.hpp"
 #include "FlowUi/Public/managers/ViewPortManager.hpp"
+#include "devSystems/devInterface/CommonViewportDrawList.hpp"
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -29,206 +28,111 @@ namespace {
 	return horizontal >= bounds.x && horizontal < bounds.x + bounds.width && vertical >= bounds.y &&
 		   vertical < bounds.y + bounds.height;
 }
-[[nodiscard]] uint32_t packed(Clay_Color color) noexcept {
-	return uint32_t(color.r) | uint32_t(color.g) << 8 | uint32_t(color.b) << 16 |
-		   uint32_t(color.a) << 24;
-}
-struct UploadSlot {
-	VkBuffer buffer = VK_NULL_HANDLE;
-	VmaAllocation allocation = nullptr;
-	void* mapped = nullptr;
-	VkDeviceSize capacity = 0;
-	uint64_t generation = 0;
-	VkDescriptorSet descriptors = VK_NULL_HANDLE;
-};
-struct SurfaceUpload {
-	std::vector<UploadSlot> slots{};
-	VkDevice device = VK_NULL_HANDLE;
-	VmaAllocator allocator = nullptr;
-	VkDescriptorPool pool = VK_NULL_HANDLE;
-	~SurfaceUpload() {
-		for (const auto& slot : slots)
-			if (slot.buffer)
-				vmaDestroyBuffer(allocator, slot.buffer, slot.allocation);
-		if (pool)
-			vkDestroyDescriptorPool(device, pool, nullptr);
-	}
-	[[nodiscard]] Status initialize(const ViewPortVulkanInterop& interop,
-									VkDescriptorSetLayout layout) {
-		if (pool)
-			return {};
-		device = interop.device;
-		allocator = interop.allocator;
-		slots.resize(std::max(1u, interop.framesInFlight));
-		VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, uint32_t(slots.size())};
-		VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-		info.maxSets = uint32_t(slots.size());
-		info.poolSizeCount = 1;
-		info.pPoolSizes = &size;
-		if (vkCreateDescriptorPool(device, &info, nullptr, &pool) != VK_SUCCESS)
-			return unexpectedError(
-				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
-		std::vector<VkDescriptorSetLayout> layouts(slots.size(), layout);
-		std::vector<VkDescriptorSet> sets(slots.size());
-		VkDescriptorSetAllocateInfo allocation{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-		allocation.descriptorPool = pool;
-		allocation.descriptorSetCount = uint32_t(sets.size());
-		allocation.pSetLayouts = layouts.data();
-		if (vkAllocateDescriptorSets(device, &allocation, sets.data()) != VK_SUCCESS) {
-			vkDestroyDescriptorPool(device, pool, nullptr);
-			pool = VK_NULL_HANDLE;
-			return unexpectedError(
-				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
-		}
-		for (size_t index = 0; index < slots.size(); ++index)
-			slots[index].descriptors = sets[index];
-		return {};
-	}
-	[[nodiscard]] Status upload(uint32_t index, std::span<const UiInstance> instances,
-								uint64_t generation) {
-		if (index >= slots.size() || instances.empty())
-			return unexpectedError(
-				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
-		auto& slot = slots[index];
-		const VkDeviceSize bytes = instances.size_bytes();
-		if (slot.generation == generation && slot.buffer)
-			return {};
-		if (bytes > slot.capacity) {
-			VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-			info.size = std::max(bytes, slot.capacity + slot.capacity / 2 + 4096);
-			info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-			VmaAllocationCreateInfo allocation{};
-			allocation.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
-			allocation.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
-							   VMA_ALLOCATION_CREATE_MAPPED_BIT;
-			VkBuffer replacement{};
-			VmaAllocation replacement_allocation{};
-			VmaAllocationInfo mapped{};
-			if (vmaCreateBuffer(allocator, &info, &allocation, &replacement,
-								&replacement_allocation, &mapped) != VK_SUCCESS)
-				return unexpectedError(
-					makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
-			// The hosting runtime has waited this slot's fence before recording any callback.
-			if (slot.buffer)
-				vmaDestroyBuffer(allocator, slot.buffer, slot.allocation);
-			slot.buffer = replacement;
-			slot.allocation = replacement_allocation;
-			slot.mapped = mapped.pMappedData;
-			slot.capacity = info.size;
-			VkDescriptorBufferInfo binding{slot.buffer, 0, slot.capacity};
-			VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-			write.dstSet = slot.descriptors;
-			write.dstBinding = 0;
-			write.descriptorCount = 1;
-			write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-			write.pBufferInfo = &binding;
-			vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
-		}
-		if (!slot.mapped)
-			return unexpectedError(
-				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
-		std::memcpy(slot.mapped, instances.data(), size_t(bytes));
-		if (vmaFlushAllocation(allocator, slot.allocation, 0, bytes) != VK_SUCCESS)
-			return unexpectedError(
-				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
-		slot.generation = generation;
-		return {};
-	}
-};
+
 struct Surface {
 	TimelineLayout pending{}, presented{};
 	std::array<uint64_t, 13> layout_key{};
 	std::array<uint64_t, 4> lanes_key{};
 	std::vector<TimelineTrackLane> lanes{};
-	std::vector<UiInstance> base_instances{};
-	std::vector<UiRun> base_runs{};
-	std::array<uint64_t, 12> render_key{};
-	uint64_t layout_generation = 0, upload_generation = 1;
-	size_t uploaded_hover = timeline_no_parent;
+	CommonViewportDrawList base_geometry{};
+	std::array<uint64_t, 13> render_key{};
+	uint64_t layout_generation = 0;
 	bool pending_ready = false, failed = false;
 	[[nodiscard]] const TimelineLayout& scene() const noexcept {
 		return pending_ready ? pending : presented;
 	}
-	std::unique_ptr<SurfaceUpload> upload = std::make_unique<SurfaceUpload>();
 	std::string key{};
 	Clay_ElementId image_id{}, body_id{}, clip_id{}, column_clip_id{};
 	Clay_BoundingBox bounds{}, effective_clip{}, presented_bounds{}, presented_clip{};
-	uint64_t identity = 0, last_serial = 0;
+	uint64_t identity = 0;
 	float content_y = 0, presented_content_y = 0, press_x = 0, press_y = 0;
 	size_t hovered = timeline_no_parent, pressed = timeline_no_parent;
 	size_t last_clicked = timeline_no_parent;
 	uint64_t last_click_revision = 0;
 	std::chrono::steady_clock::time_point last_click_time{};
-	VkFormat format = VK_FORMAT_UNDEFINED;
 	bool seen = false, recorded = false, available = false, panning = false, scrubbing = false,
 		 primary = false;
 };
 } // namespace
 struct DevTimelineController::Impl {
 	std::vector<std::unique_ptr<Surface>> surfaces{};
-	std::vector<std::unique_ptr<Surface>> retired{};
-	std::vector<UiInstance> instances{};
-	std::vector<UiRun> runs{};
+	CommonViewportDrawList geometry{};
 	::FlowUi::detail::text::TextLayoutService text{};
 	ViewPortManager* viewports = nullptr;
-	VulkanUiRenderer* renderer = nullptr;
 	const ::FlowUi::detail::manager_storage::FontFrameView* fonts = nullptr;
 	float font_scale = 96.0f / 72.0f;
-	uint32_t texture_slot = 0;
 	uint64_t next_identity = 1;
 	bool tooltip_emitted = false;
 	TimelineViewportStats stats{};
 
-	void record(const ViewPortRenderContext& context, uint64_t identity) {
+	[[nodiscard]] Status record(CommonViewportContext& context, uint64_t identity) {
 		auto found = std::ranges::find_if(
 			surfaces, [&](const auto& surface) { return surface->identity == identity; });
 		if (found == surfaces.end())
-			return;
+			return unexpectedError(
+				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
 		auto& surface = **found;
 		surface.recorded = false;
-		if (!surface.seen || !context.vulkan || !context.commandBuffer || !renderer || !fonts ||
-			context.colorFormat != renderer->devReplayTargetFormat() || !context.extent.width ||
-			!context.extent.height || surface.bounds.width <= 0 || surface.bounds.height <= 0 ||
-			surface.effective_clip.height <= 0)
-			return;
-		instances.clear();
-		runs.clear();
+		const auto extent = context.metrics().pixelExtent;
+		if (!surface.seen || !fonts || !extent.drawable())
+			return unexpectedError(
+				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
+		if (surface.bounds.width <= 0 || surface.bounds.height <= 0 ||
+			surface.effective_clip.width <= 0 || surface.effective_clip.height <= 0) {
+			// Clay can settle a new floating/scroll layout one frame after target demand.
+			// Publish a deterministic background while withholding interaction-scene promotion.
+			geometry.clear();
+			geometry.rectangle({0, 0, float(extent.width), float(extent.height)},
+							   interface_theme::kDepth0Keel);
+			surface.available = false;
+			const auto drawn = geometry.draw(context);
+			surface.failed = !drawn;
+			return drawn;
+		}
+		const auto* face = ::FlowUi::detail::text::resolveFontFace(fonts, 0);
+		if (!face)
+			return unexpectedError(
+				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
 		const auto& scene = surface.scene();
-		const float scale_x = context.extent.width / surface.bounds.width;
-		const float scale_y = context.extent.height / surface.bounds.height;
-		const RectF scissor{(surface.effective_clip.x - surface.bounds.x) * scale_x,
-							(surface.effective_clip.y - surface.bounds.y) * scale_y,
-							surface.effective_clip.width * scale_x,
-							surface.effective_clip.height * scale_y};
+		const float scale_x = extent.width / surface.bounds.width;
+		const float scale_y = extent.height / surface.bounds.height;
+		const Clay_BoundingBox scissor{(surface.effective_clip.x - surface.bounds.x) * scale_x,
+									   (surface.effective_clip.y - surface.bounds.y) * scale_y,
+									   surface.effective_clip.width * scale_x,
+									   surface.effective_clip.height * scale_y};
+		CommonViewportDrawList* drawList = &geometry;
 		const auto rectangle = [&](Clay_BoundingBox bounds, Clay_Color color) {
-			UiInstance instance{};
-			instance.x = std::round(bounds.x * scale_x);
-			instance.y = std::round((bounds.y - surface.content_y) * scale_y);
-			instance.w =
-				std::max(1.0f, std::round((bounds.x + bounds.width) * scale_x) - instance.x);
-			instance.h = std::max(
-				1.0f,
-				std::round((bounds.y + bounds.height - surface.content_y) * scale_y) - instance.y);
-			instance.colorRGBA = packed(color);
-			instances.emplace_back(instance);
+			const float left = std::round(bounds.x * scale_x);
+			const float top = std::round((bounds.y - surface.content_y) * scale_y);
+			drawList->rectangle(
+				{left, top, std::max(1.0f, std::round((bounds.x + bounds.width) * scale_x) - left),
+				 std::max(1.0f,
+						  std::round((bounds.y + bounds.height - surface.content_y) * scale_y) -
+							  top)},
+				color);
 		};
 		const auto visible = [&](const TimelineDisplayItem& item) {
 			return item.screen_space || (item.bounds.y + item.bounds.height > surface.content_y &&
 										 item.bounds.y < surface.content_y + surface.bounds.height);
 		};
-		const std::array<uint64_t, 12> render_key{surface.layout_generation,
+		const std::array<uint64_t, 13> render_key{surface.layout_generation,
 												  fonts->publicationRevision,
 												  reinterpret_cast<uintptr_t>(fonts->fonts),
 												  std::bit_cast<uint32_t>(font_scale),
-												  context.extent.width,
-												  context.extent.height,
+												  extent.width,
+												  extent.height,
 												  std::bit_cast<uint32_t>(surface.content_y),
 												  std::bit_cast<uint32_t>(surface.bounds.width),
 												  std::bit_cast<uint32_t>(surface.bounds.height),
+												  std::bit_cast<uint32_t>(scissor.x),
 												  std::bit_cast<uint32_t>(scissor.y),
-												  std::bit_cast<uint32_t>(scissor.w),
-												  std::bit_cast<uint32_t>(scissor.h)};
-		if (render_key != surface.render_key || surface.base_instances.empty()) {
+												  std::bit_cast<uint32_t>(scissor.width),
+												  std::bit_cast<uint32_t>(scissor.height)};
+		if (render_key != surface.render_key || !surface.base_geometry.commandCount()) {
+			auto& base = surface.base_geometry;
+			drawList = &base;
+			base.clear();
+			base.reserve(scene.items.size() * 5 + 4, scene.items.size() * 12);
 			std::vector<TimelineDisplayItem> render_items;
 			render_items.reserve(scene.items.size());
 			for (const auto& item : scene.items)
@@ -240,22 +144,22 @@ struct DevTimelineController::Impl {
 					render_items.back().bounds.y += surface.content_y;
 				}
 			++stats.base_builds;
-			++surface.upload_generation;
-			instances.reserve(scene.items.size() * 2 + 1);
+			base.pushClip({scissor.x, scissor.y, scissor.width, scissor.height});
 			rectangle({0, surface.content_y, surface.bounds.width, surface.bounds.height},
 					  interface_theme::kDepth0Keel);
-			for (const auto& item : render_items)
-				if (visible(item)) {
-					auto clipped_bounds = item.bounds;
-					if (!item.screen_space)
-						clipped_bounds = intersection(
-							clipped_bounds,
-							{0, surface.content_y + scene.ruler_height, surface.bounds.width,
-							 std::max(0.0f, surface.bounds.height - scene.ruler_height)});
-					if (clipped_bounds.height > 0)
-						rectangle(clipped_bounds, item.color);
-				}
-			runs.emplace_back(UiRun{UiType::Solid, scissor, 0, uint32_t(instances.size())});
+			for (const auto& item : render_items) {
+				if (!visible(item))
+					continue;
+				auto clipped_bounds = item.bounds;
+				if (!item.screen_space)
+					clipped_bounds = intersection(
+						clipped_bounds,
+						{0, surface.content_y + scene.ruler_height, surface.bounds.width,
+						 std::max(0.0f, surface.bounds.height - scene.ruler_height)});
+				if (clipped_bounds.height > 0)
+					rectangle(clipped_bounds, item.color);
+			}
+			base.popClip();
 			for (const auto& item : render_items) {
 				if (!visible(item) || item.label.empty() || item.bounds.width < 18)
 					continue;
@@ -265,8 +169,22 @@ struct DevTimelineController::Impl {
 												  .fontSize = 11,
 												  .includeGlyphGeometry = true});
 				if (!layout.success)
+					return unexpectedError(
+						makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
+				const auto clipped = intersection(
+					{scissor.x,
+					 item.screen_space ? scissor.y
+									   : std::max(scissor.y, scene.ruler_height * scale_y),
+					 scissor.width,
+					 item.screen_space
+						 ? scissor.height
+						 : std::max(0.0f, scissor.height - scene.ruler_height * scale_y)},
+					{item.bounds.x * scale_x, (item.bounds.y - surface.content_y) * scale_y,
+					 item.bounds.width * scale_x, item.bounds.height * scale_y});
+				if (clipped.width <= 0 || clipped.height <= 0)
 					continue;
-				const uint32_t first = uint32_t(instances.size());
+				base.pushClip({clipped.x, clipped.y, clipped.width, clipped.height});
+				const size_t first = base.glyphCount();
 				const float top =
 					item.bounds.y + std::max(0.0f, (item.bounds.height - layout.lineHeight) / 2);
 				for (const auto& glyph : layout.glyphs) {
@@ -274,44 +192,23 @@ struct DevTimelineController::Impl {
 						break;
 					if (glyph.x + item.text_offset_x + glyph.width < 0)
 						continue;
-					UiInstance instance{};
-					instance.type = uint32_t(UiType::Msdf);
-					instance.x = (item.bounds.x + item.text_offset_x + 4 + glyph.x) * scale_x;
-					instance.y = (top - surface.content_y + glyph.y) * scale_y;
-					instance.w = glyph.width * scale_x;
-					instance.h = glyph.height * scale_y;
-					instance.colorRGBA = packed(interface_theme::kTextCanvas);
-					instance.uv0x = glyph.u0;
-					instance.uv0y = glyph.v0;
-					instance.uv1x = glyph.u1;
-					instance.uv1y = glyph.v1;
-					instance.atlasLayer = layout.atlasLayer;
-					instance.r0 = layout.distanceRangePx;
-					instances.emplace_back(instance);
+					base.glyph(
+						{face->metricsRevision, face->faceGeneration, glyph.glyphIndex, face->id},
+						{(item.bounds.x + item.text_offset_x + 4 + glyph.x) * scale_x,
+						 (top - surface.content_y + glyph.y) * scale_y, glyph.width * scale_x,
+						 glyph.height * scale_y});
 				}
-				const auto clipped = intersection(
-					{scissor.x,
-					 item.screen_space ? scissor.y
-									   : std::max(scissor.y, scene.ruler_height * scale_y),
-					 scissor.w,
-					 item.screen_space ? scissor.h
-									   : std::max(0.0f, scissor.h - scene.ruler_height * scale_y)},
-					{item.bounds.x * scale_x, (item.bounds.y - surface.content_y) * scale_y,
-					 item.bounds.width * scale_x, item.bounds.height * scale_y});
-				if (instances.size() > first)
-					runs.emplace_back(UiRun{UiType::Msdf,
-											{clipped.x, clipped.y, clipped.width, clipped.height},
-											first,
-											uint32_t(instances.size()) - first});
+				base.glyphRun(first, interface_theme::kTextCanvas);
+				base.popClip();
 			}
-			surface.base_instances = instances;
-			surface.base_runs = runs;
 			surface.render_key = render_key;
-		} else {
-			instances = surface.base_instances;
-			runs = surface.base_runs;
 		}
-		const uint32_t outline_start = uint32_t(instances.size());
+		geometry.clear();
+		drawList = &geometry;
+		geometry.pushClip({std::max(scissor.x, scene.label_width * scale_x),
+						   std::max(scissor.y, scene.ruler_height * scale_y),
+						   std::max(0.0f, scissor.width - scene.label_width * scale_x),
+						   std::max(0.0f, scissor.height - scene.ruler_height * scale_y)});
 		for (size_t index = 0; index < scene.items.size(); ++index) {
 			const auto& item = scene.items[index];
 			if (item.bounds.width <= 3 && !item.selected && index != surface.hovered)
@@ -322,55 +219,35 @@ struct DevTimelineController::Impl {
 			const auto bounds = item.bounds;
 			const float thickness =
 				index == surface.hovered || item.focused_root || item.selected ? 2.0f : 1.0f;
-			const auto outline_color = index == surface.hovered ? interface_theme::kTextCanvas
-									   : item.selected			? interface_theme::kAccentSeaGlass
-									   : item.focused_root		? Flow_Color("#F59E0B")
-																: Flow_Color("#10232A");
-			rectangle({bounds.x, bounds.y, bounds.width, thickness}, outline_color);
+			const auto color = index == surface.hovered ? interface_theme::kTextCanvas
+							   : item.selected			? interface_theme::kAccentSeaGlass
+							   : item.focused_root		? Flow_Color("#F59E0B")
+														: Flow_Color("#10232A");
+			rectangle({bounds.x, bounds.y, bounds.width, thickness}, color);
 			rectangle({bounds.x, bounds.y + bounds.height - thickness, bounds.width, thickness},
-					  outline_color);
+					  color);
 			rectangle({bounds.x, bounds.y, std::min(thickness, bounds.width), bounds.height},
-					  outline_color);
+					  color);
 			rectangle({bounds.x + std::max(0.0f, bounds.width - thickness), bounds.y,
 					   std::min(thickness, bounds.width), bounds.height},
-					  outline_color);
+					  color);
 		}
-		if (instances.size() > outline_start)
-			runs.emplace_back(UiRun{UiType::Solid,
-									{std::max(scissor.x, scene.label_width * scale_x),
-									 std::max(scissor.y, scene.ruler_height * scale_y),
-									 std::max(0.0f, scissor.w - scene.label_width * scale_x),
-									 std::max(0.0f, scissor.h - scene.ruler_height * scale_y)},
-									outline_start,
-									uint32_t(instances.size()) - outline_start});
-		if (surface.uploaded_hover != surface.hovered) {
-			surface.uploaded_hover = surface.hovered;
-			++surface.upload_generation;
-		}
-		const bool initialized =
-			surface.upload->initialize(*context.vulkan, renderer->devReplayGlobalsLayout())
-				.has_value();
-		const bool needs_upload =
-			initialized && context.frameIndex < surface.upload->slots.size() &&
-			surface.upload->slots[context.frameIndex].generation != surface.upload_generation;
-		const bool uploaded = initialized && surface.upload->upload(context.frameIndex, instances,
-																	surface.upload_generation);
-		if (!uploaded) {
-			surface.failed = true;
+		geometry.popClip();
+		auto drawn = surface.base_geometry.draw(context);
+		if (drawn)
+			drawn = geometry.draw(context);
+		surface.failed = !drawn;
+		if (!drawn) {
 			surface.available = false;
-			return;
+			return drawn;
 		}
-		surface.failed = false;
-		renderer->recordExternalReplay(context.commandBuffer, context.extent,
-									   surface.upload->slots[context.frameIndex].descriptors,
-									   texture_slot, runs);
 		surface.recorded = true;
 		++stats.surfaces;
-		stats.instances += instances.size();
-		stats.runs += runs.size();
-		if (needs_upload)
-			stats.uploaded_bytes += instances.size() * sizeof(UiInstance);
-		stats.visible_pixels += uint64_t(context.extent.width) * context.extent.height;
+		stats.primitives += surface.base_geometry.primitiveCount() + geometry.primitiveCount();
+		stats.commands += surface.base_geometry.commandCount() + geometry.commandCount();
+		stats.prepared_bytes += surface.base_geometry.preparedBytes() + geometry.preparedBytes();
+		stats.visible_pixels += uint64_t(extent.width) * extent.height;
+		return {};
 	}
 	void input(Surface& surface, UiManager& manager, DevTimelineState& state, size_t card_index) {
 		const auto& input = manager.getCurrentFrameInput();
@@ -592,33 +469,28 @@ struct DevTimelineController::Impl {
 };
 DevTimelineController::DevTimelineController() : impl_(std::make_unique<Impl>()) {}
 DevTimelineController::~DevTimelineController() = default;
-void DevTimelineController::begin_frame(ViewPortManager& viewports, VulkanUiRenderer& renderer,
-										uint64_t completed_serial) {
+void DevTimelineController::begin_frame(ViewPortManager& viewports) {
 	impl_->viewports = &viewports;
-	impl_->renderer = &renderer;
 	impl_->fonts = nullptr;
 	impl_->tooltip_emitted = false;
 	impl_->stats = {};
-	std::erase_if(impl_->retired,
-				  [&](const auto& surface) { return surface->last_serial <= completed_serial; });
 	for (auto& surface : impl_->surfaces) {
 		surface->seen = false;
 		surface->recorded = false;
 	}
 }
 void DevTimelineController::prepare(const ::FlowUi::detail::manager_storage::FontFrameView& fonts,
-									float font_scale, uint32_t texture_slot) {
+									float font_scale) {
 	impl_->fonts = &fonts;
 	impl_->font_scale = font_scale;
-	impl_->texture_slot = texture_slot;
 	for (auto& surface : impl_->surfaces) {
 		if (!surface->seen) {
 			if (auto* viewport = FlowUi::ValueOrThrow(impl_->viewports->getViewPort(surface->key)))
-				FlowUi::ValueOrThrow(viewport->setRenderCallback({}));
+				FlowUi::ValueOrThrow(viewport->clearPrepareCallback());
 			const auto removed = impl_->viewports->remove(surface->key);
 			if (!removed)
 				surface->available = false;
-			impl_->retired.emplace_back(std::move(surface));
+			surface.reset();
 			continue;
 		}
 		const auto image = Clay_GetElementData(surface->image_id);
@@ -653,13 +525,12 @@ void DevTimelineController::prepare(const ::FlowUi::detail::manager_storage::Fon
 TimelineViewportStats DevTimelineController::stats() const noexcept {
 	return impl_->stats;
 }
-void DevTimelineController::submitted(uint64_t serial) {
+void DevTimelineController::submitted() {
 	for (auto& surface : impl_->surfaces) {
 		if (!surface->recorded) {
 			surface->available = false;
 			continue;
 		}
-		surface->last_serial = serial;
 		if (surface->pending_ready)
 			surface->presented = std::move(surface->pending);
 		surface->pending_ready = false;
@@ -673,9 +544,8 @@ void DevTimelineController::destroy_drained() {
 	if (impl_->viewports)
 		for (const auto& surface : impl_->surfaces)
 			if (auto* viewport = FlowUi::ValueOrThrow(impl_->viewports->getViewPort(surface->key)))
-				FlowUi::ValueOrThrow(viewport->setRenderCallback({}));
+				FlowUi::ValueOrThrow(viewport->clearPrepareCallback());
 	impl_->surfaces.clear();
-	impl_->retired.clear();
 }
 bool DevTimelineController::owns_scroll(const FrameInput& input) const noexcept {
 	if (input.shift)
@@ -714,21 +584,16 @@ void DevTimelineController::draw(UiManager& manager, Clay_ElementId id, Clay_Ele
 	const auto card_identity = kind == TimelineSurfaceKind::Card && card_index < state.cards.size()
 								   ? state.cards[card_index].surface_identity
 								   : 0;
-	const std::string key = "performance.timeline." + std::to_string(manager.windowId()) + "." +
-							std::to_string(id.id) + "." +
-							std::to_string(impl_->renderer->devReplayTargetFormat());
+	const std::string key =
+		"performance.timeline." + std::to_string(manager.windowId()) + "." + std::to_string(id.id);
 	auto found = std::ranges::find_if(impl_->surfaces,
 									  [&](const auto& surface) { return surface->key == key; });
 	if (found == impl_->surfaces.end()) {
 		auto surface = std::make_unique<Surface>();
 		surface->key = key;
 		surface->identity = impl_->next_identity++;
-		surface->format = impl_->renderer->devReplayTargetFormat();
-		// Successful recordings paint an opaque background. If preparation or upload
-		// is temporarily unavailable, keep the last complete image in this frame slot.
-		const auto created = impl_->viewports->create(
-			key,
-			{.colorFormat = surface->format, .clearColor = {0, 0, 0, 0}, .clearEveryFrame = false});
+		const auto created =
+			impl_->viewports->create(key, ViewPortCreateInfo{.clearColor = {0, 0, 0, 0}});
 		if (!created) {
 			Clay_TextElementConfig text{};
 			text.fontSize = 11;
@@ -739,18 +604,21 @@ void DevTimelineController::draw(UiManager& manager, Clay_ElementId id, Clay_Ele
 			return;
 		}
 		if (auto* viewport = FlowUi::ValueOrThrow(impl_->viewports->getViewPort(key)))
-			FlowUi::ValueOrThrow(viewport->setRenderCallback([controller = impl_.get(), identity = surface->identity](
-											const ViewPortRenderContext& context) {
-				try {
-					controller->record(context, identity);
-				} catch (...) {
-					for (auto& entry : controller->surfaces)
-						if (entry->identity == identity) {
-							entry->available = entry->recorded = false;
-							entry->failed = true;
-						}
-				}
-			}));
+			FlowUi::ValueOrThrow(viewport->setPrepareCallback(
+				[controller = impl_.get(),
+				 identity = surface->identity](CommonViewportContext& context) noexcept -> Status {
+					try {
+						return controller->record(context, identity);
+					} catch (...) {
+						for (auto& entry : controller->surfaces)
+							if (entry->identity == identity) {
+								entry->available = entry->recorded = false;
+								entry->failed = true;
+							}
+						return unexpectedError(makeError(ErrorCode::ViewportRecordingFailed,
+														 ErrorSite::ViewportRecord));
+					}
+				}));
 		impl_->surfaces.emplace_back(std::move(surface));
 		found = std::prev(impl_->surfaces.end());
 	}
@@ -885,17 +753,6 @@ void timeline_viewport(UiManager& manager, Clay_ElementId id, DevTimelineParamet
 		controller->draw(manager, id, parameters.canvas_clip, *parameters.timeline,
 						 *parameters.selection, kind, parameters.card_index,
 						 parameters.column_clip);
-}
-} // namespace FlowUi::devSystems::interface_elements
-#elif FLOW_UI_DEV_MODE
-namespace FlowUi::devSystems::interface_elements {
-void timeline_viewport(UiManager& manager, Clay_ElementId, DevTimelineParameters,
-					   TimelineSurfaceKind) {
-	Clay_TextElementConfig text{};
-	text.fontSize = 11;
-	text.textColor = interface_theme::kTextSecondary;
-	CLAY_TEXT(manager.toClayString("Timeline viewport unavailable: Vulkan interop is disabled."),
-			  CLAY_TEXT_CONFIG(text));
 }
 } // namespace FlowUi::devSystems::interface_elements
 #endif

@@ -3,14 +3,14 @@
 FlowUi is a C++23 Vulkan-first UI runtime built around:
 
 - [Clay](https://github.com/nicbarker/clay) for layout and command generation
-- A custom Vulkan renderer
+- Build-selected rendering with a default Vulkan provider
 - A typed element system for reusable UI components
 
 For source navigation, supported core headers are grouped under [include/FlowUi/Public](../include/FlowUi/Public/), and identity/handle types under [identificationTypes](../include/FlowUi/Public/identificationTypes/). Private declarations and template/constexpr support live under [include/FlowUi/Private](../include/FlowUi/Private/); required consumer support is intentionally installed. Out-of-line definitions live under [src/FlowUi/Public](../src/FlowUi/Public/) and [src/FlowUi/Private](../src/FlowUi/Private/). See the [repository layout](internals/architecture.md) for the current header and source groups.
 
 ## What is FlowUi?
 
-FlowUi is a runtime library for cross-platform desktop applications. At its core, FlowUi acts as a C++ wrapper around [Clay](https://github.com/nicbarker/clay), paired with a built-in custom [Vulkan](https://www.vulkan.org/) renderer.
+FlowUi is a runtime library for cross-platform desktop applications. At its core, FlowUi acts as a C++ wrapper around [Clay](https://github.com/nicbarker/clay), paired with a renderer selected for the whole library; [Vulkan](https://www.vulkan.org/) is the included default provider.
 
 FlowUi also offers more than that minimal layer. With multiple managers, a custom element system, and developer tooling built around those systems, FlowUi aims to make low-level desktop application development faster to start and easier to iterate on.
 
@@ -117,14 +117,16 @@ These options are set before `add_subdirectory(external/FlowUi)`.
 | `FLOWUI_INSTALL` | `ON` | Enable install rules and CMake package export files. |
 | `FLOWUI_BUILD_FONT_BAKER` | `ON` | Build the offline `flowui_font_baker` tool. If install rules are enabled, the tool is installed with FlowUi. |
 | `FLOWUI_ENABLE_RUNTIME_FONT_BAKING` | `OFF` | Link the runtime TTF-to-MSDF atlas generation dependencies and define `FLOWUI_RUNTIME_FONT_BAKING=1`. |
-| `FLOWUI_PUBLIC_VULKAN_INTEROP` | `ON` | Expose viewport Vulkan interop APIs in public headers. |
+| `FLOWUI_VIEWPORT_INTEROP` | `ON` | Expose the selected native viewport extension; common viewports remain available when disabled. |
 | `FLOWUI_INCLUDE_ICON_MANAGER` | `ON` | Build IconManager support and link PlutoSVG. |
 | `FLOW_UI_DEV_MODE` | `OFF` | Compile the modern `devSystems` schema, capture, overrides, catalogue, monitoring, and dedicated developer interface. |
 | `FLOWUI_GLFW_PROVIDER` | `auto` | Select the GLFW provider: `auto`, `system`, or `vendored`. |
 
-`FLOWUI_GLFW_PROVIDER=auto` uses the vendored GLFW submodule when it is present, otherwise it falls back to a system `glfw3` package.
+`FLOWUI_PUBLIC_VULKAN_INTEROP` remains a CMake compatibility alias; `FLOWUI_VIEWPORT_INTEROP` takes precedence when both are supplied. The generated package configuration is fixed for consumers. See [Renderer providers and semantic graphics](RendererProviderArchitecture.md) for whole-library provider selection.
 
-FlowUi requires Vulkan. During configuration it looks for `glslc` first and falls back to `glslangValidator` for shader compilation.
+When the selected platform uses GLFW, `FLOWUI_GLFW_PROVIDER=auto` uses the vendored submodule when present, otherwise the system `glfw3` package.
+
+The default Vulkan renderer discovers Vulkan and looks for `glslc`, with `glslangValidator` as its shader-compiler fallback. Dependency discovery follows the selected renderer/platform pair; the recording package builds without either native SDK or shader tools.
 
 ## Minimal App Loop Example
 
@@ -162,14 +164,14 @@ int main() {
 
 FlowUi is intended to keep the core application loop explicit while making UI code reusable and inspectable.
 
-- **Clay owns layout.** FlowUi builds on Clay's immediate-mode layout model and converts Clay output into Vulkan draw work.
+- **Clay owns layout.** FlowUi builds on Clay's immediate-mode layout model and compiles its output into semantic render packets for the selected renderer.
 - **`App` owns the runtime.** A `FlowUi::App` is created from `FlowUi::AppConfig` and gives access to the window, UI manager, asset managers, input systems, and render lifecycle.
 - **Frames are explicit.** Application code builds UI between `beginFrame()` and `endFrame()`, then presents with `drawFrame()`.
 - **Elements are typed.** Reusable UI uses empty tag structs satisfying `FlowElement`, with optional `Parameters`, `State`, and `Resources` aliases, a strong `definitionId`, and static callbacks.
 - **Managers own specialized systems.** Fonts, images, icons, input fields, shortcuts, popups, viewports, and UI rendering have dedicated managers instead of one large global API.
 - **Actions wire behavior once.** App actions select semantic app operations, while inline UI actions connect local element state without polling or callback modes.
 - **Developer mode is opt-in.** `FLOW_UI_DEV_MODE` compiles `devSystems`; `AppConfig::dev.enabled` activates its dedicated developer interface and runtime collection.
-- **Vulkan interop is a first-class path.** Viewport APIs can expose Vulkan render context data when `FLOWUI_PUBLIC_VULKAN_INTEROP` is enabled, so apps can integrate custom rendering where needed.
+- **Viewports support common and native authoring.** Common commands are available for every renderer. `FLOWUI_VIEWPORT_INTEROP` enables the selected native extension; Vulkan clients explicitly include its interop header.
 
 ## Documentation Map
 

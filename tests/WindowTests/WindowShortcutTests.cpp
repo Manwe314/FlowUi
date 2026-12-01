@@ -23,7 +23,7 @@ using namespace FlowUi;
 [[nodiscard]] AppConfig shortcut_configuration() {
 	AppConfig configuration{};
 	configuration.window = {.width = 720, .height = 460, .title = "FlowUi shortcuts main"};
-	configuration.vk.enableValidation = false;
+	configuration.renderer.enableValidation = false;
 	configuration.ui.shortcuts.window.enabled = true;
 	configuration.ui.shortcuts.window.close_window.chord = ShortcutChord{.key = GLFW_KEY_F8};
 	configuration.ui.shortcuts.window.minimize.chord = ShortcutChord{.key = GLFW_KEY_F9};
@@ -158,7 +158,7 @@ void test_window_configuration_validation() {
 	}
 	{
 		AppConfig configuration{};
-		configuration.vk.enableValidation = false;
+		configuration.renderer.enableValidation = false;
 		configuration.ui.shortcuts.window.enabled = true;
 		configuration.ui.shortcuts.window.maximize_restore.chord = ShortcutChord{.key = -1};
 		auto application = ::FlowUi::test::requireValue(makeApplication(configuration));

@@ -62,7 +62,7 @@ int main() {
 	config.window.title = "Inspect overlay menu regression";
 	config.window.width = 480;
 	config.window.height = 560;
-	config.vk.enableValidation = false;
+	config.renderer.enableValidation = false;
 	auto app = ::FlowUi::test::requireValue(makeApplication(config));
 	const auto trigger = ::FlowUi::detail::element_id::resolveLocal(
 		FlowElementID{.value = menu_id.value}, FSEL::Button::definitionId,

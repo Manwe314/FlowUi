@@ -3,24 +3,35 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <type_traits>
 
+#include "FlowUi/Private/renderer/RendererNativeGroupTypes.hpp"
+#include "FlowUi/Private/renderer/RendererStorageTypes.hpp"
+#include "FlowUi/Private/renderer/RendererTransferTypes.hpp"
 #include "FlowUi/Private/storageSystem/StorageContractMetadata.hpp"
 #include "FlowUi/Private/storageSystem/StorageTypes.hpp"
 #include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/errorManagement/Result.hpp"
 
-struct VulkanContext;
+#include "FlowUi/Private/renderer/RendererTypesSelection.hpp"
 
 namespace FlowUi::detail::storage {
 
-/** Complete private storage contract for the current Vulkan renderer. */
+/** Complete private storage contract for the selected renderer family. */
 template <typename Storage>
 concept StorageSystemConcept =
-	std::is_constructible_v<Storage, VulkanContext&> && std::is_nothrow_destructible_v<Storage> &&
+	std::is_constructible_v<Storage, renderer::ActiveResourceOps&> &&
+	std::is_nothrow_destructible_v<Storage> &&
+	!std::is_copy_constructible_v<typename Storage::PreparedUpload> &&
+	std::is_nothrow_move_constructible_v<typename Storage::PreparedUpload> &&
+	!std::is_copy_constructible_v<typename Storage::PreparedJob> &&
+	std::is_nothrow_move_constructible_v<typename Storage::PreparedJob> &&
 	requires(
 		Storage& storage, const Storage& observed, const StorageConfig& config,
+		const renderer::ActiveResourceOps& operations,
 		FlowUi::detail::InitialCapacityTarget capacityTarget, WindowId window,
 		const WindowStorageDesc& windowDesc, const FrameStorageDesc& frameDesc,
 		const FrameToken& frame, const FrameReadLease& lease, SubmissionSerial serial, size_t bytes,
@@ -37,13 +48,11 @@ concept StorageSystemConcept =
 		std::span<const TextureHandle> textures,
 		std::span<const DescriptorWriteRecord> descriptorWrites,
 		std::span<const ResourceUse> resources, const UploadRequest& uploadRequest,
-		UploadTicket uploadTicket, SubmissionToken submission, const RetirementRequest& retirement,
-		const RendererLayoutKey& layoutKey, const NativeRendererLayout& nativeLayout,
-		RendererLayoutHandle layout, const RendererPipelineKey& pipelineKey,
-		const NativeRendererPipelineBundle& nativePipelines, RendererPipelineBundleHandle pipelines,
-		const WindowDescriptorBundleDesc& descriptorDesc,
-		const NativeWindowDescriptorBundle& nativeDescriptors,
-		WindowDescriptorBundleHandle descriptors) {
+		renderer::TransferExecutor executor, UploadTicket uploadTicket, SubmissionToken submission,
+		CompletionProof& completionProof, SubmissionReservation& reservation,
+		const RetirementRequest& retirement, const RendererBindingDesc& bindingDesc,
+		RendererBindingHandle descriptors, const NativeObjectGroupDesc& nativeGroupDesc,
+		RendererObjectHandle nativeGroup, const void* groupTypeIdentity) {
 		// Must be usable as a constant expression, not just a runtime value.
 		typename std::integral_constant<uint32_t, Storage::contractRevision>;
 		typename std::integral_constant<uint32_t, Storage::interfaceVersionValue>;
@@ -56,6 +65,21 @@ concept StorageSystemConcept =
 		requires((Storage::supportedCapabilities & requiredStorageCapabilities) ==
 				 requiredStorageCapabilities);
 
+		{ observed.usesResourceOps(operations) } noexcept -> std::same_as<bool>;
+		{ observed.storageDomainIdentity() } noexcept -> std::same_as<uint64_t>;
+		{ observed.graphicsDomainIdentity() } noexcept -> std::same_as<uint64_t>;
+		{ observed.graphicsDeviceEpoch() } noexcept -> std::same_as<uint64_t>;
+		{
+			storage.adoptNativeGroupErased(nativeGroupDesc)
+		} noexcept -> std::same_as<Result<RendererObjectHandle>>;
+		{
+			observed.nativeGroupErased(nativeGroup, groupTypeIdentity)
+		} noexcept -> std::same_as<const void*>;
+		{
+			storage.retainNativeGroupRegistration(nativeGroup, groupTypeIdentity)
+		} noexcept -> std::same_as<Status>;
+		{ storage.releaseNativeGroupRegistration(nativeGroup) } -> std::same_as<void>;
+		{ storage.releaseNativeGroupRegistration(nativeGroup, serial) } -> std::same_as<void>;
 		{ storage.initialize(config) } -> std::same_as<void>;
 		{ storage.shutdown() } noexcept -> std::same_as<void>;
 		{ observed.interfaceVersion() } noexcept -> std::same_as<uint32_t>;
@@ -68,6 +92,8 @@ concept StorageSystemConcept =
 #endif
 		{ storage.registerWindow(window, windowDesc) } -> std::same_as<void>;
 		{ storage.unregisterWindow(window, serial) } -> std::same_as<void>;
+		{ storage.beginJob(window, frameDesc) } -> std::same_as<FrameToken>;
+		{ storage.sealJob(frame) } -> std::same_as<FrameReadLease>;
 		{ storage.beginFrame(window, frameDesc) } -> std::same_as<FrameToken>;
 		{ storage.sealFrame(frame) } -> std::same_as<FrameReadLease>;
 		{ storage.cancelFrame(frame) } noexcept -> std::same_as<void>;
@@ -133,6 +159,7 @@ concept StorageSystemConcept =
 		{ storage.publishTexture(key, textureDesc, inserted) } -> std::same_as<TextureHandle>;
 		{ storage.publishTexture(key, textureDesc) } -> std::same_as<TextureHandle>;
 		{ storage.createAnonymousTexture(textureDesc) } -> std::same_as<TextureHandle>;
+		{ storage.snapshotTexture(texture) } noexcept -> std::same_as<Result<TextureHandle>>;
 		{ storage.releaseAnonymousTexture(texture, serial) } -> std::same_as<void>;
 		{ storage.releaseAnonymousTexture(texture) } -> std::same_as<void>;
 		{ storage.replaceTexture(key, textureDesc) } -> std::same_as<TextureHandle>;
@@ -150,7 +177,13 @@ concept StorageSystemConcept =
 		{
 			storage.prepareTextureBindings(frame, textures)
 		} -> std::same_as<PreparedTextureBindings>;
+		{
+			storage.prepareTextureBindings(frame, textures, descriptors)
+		} -> std::same_as<PreparedTextureBindings>;
 		{ storage.acknowledgeTextureBindings(frame, descriptorWrites) } -> std::same_as<void>;
+		{
+			storage.acknowledgeTextureBindings(frame, descriptorWrites, descriptors)
+		} -> std::same_as<void>;
 		{ storage.resetTextureBindings(window, count) } -> std::same_as<void>;
 		{ storage.resolveTexture(frame, texture) } -> std::same_as<ResolvedTextureBinding>;
 		{ storage.trackUse(frame, buffer) } -> std::same_as<void>;
@@ -163,9 +196,69 @@ concept StorageSystemConcept =
 
 		{ storage.enqueueUpload(uploadRequest) } -> std::same_as<UploadTicket>;
 		{ observed.uploadState(uploadTicket) } noexcept -> std::same_as<ResourceState>;
-		{ storage.flushUploads() } -> std::same_as<void>;
+
+		{
+			storage.prepareUpload()
+		} noexcept -> std::same_as<Result<std::optional<typename Storage::PreparedUpload>>>;
+		{
+			storage.commitUpload(std::declval<typename Storage::PreparedUpload &&>(), submission)
+		} noexcept -> std::same_as<Status>;
+		{
+			storage.abortUpload(std::declval<typename Storage::PreparedUpload &&>())
+		} noexcept -> std::same_as<Status>;
+		{
+			storage.quarantineUpload(std::declval<typename Storage::PreparedUpload &&>())
+		} noexcept -> std::same_as<void>;
+		{
+			observed.nativeGroupWindow(std::declval<ResourceUse>())
+		} noexcept -> std::same_as<Result<WindowId>>;
+		{ observed.queuedUploadCount() } noexcept -> std::same_as<uint64_t>;
+		{ observed.hasPendingUploads() } noexcept -> std::same_as<bool>;
+		{ storage.stopSubmissionAdmission() } noexcept -> std::same_as<void>;
+		{
+			storage.reserveJob(resources, window)
+		} noexcept -> std::same_as<Result<typename Storage::PreparedJob>>;
+		{
+			storage.commitJob(std::declval<typename Storage::PreparedJob &&>(), submission)
+		} noexcept -> std::same_as<Status>;
+		{
+			storage.abortJob(std::declval<typename Storage::PreparedJob &&>())
+		} noexcept -> std::same_as<Status>;
+		{
+			storage.quarantineJob(std::declval<typename Storage::PreparedJob &&>())
+		} noexcept -> std::same_as<void>;
+		{
+			observed.nativeTextureSource(texture)
+		} noexcept -> std::same_as<Result<NativeTextureSource>>;
+		{
+			storage.pinTextureForReadback(texture, std::declval<uint32_t*>())
+		} noexcept -> std::same_as<Result<TextureHandle>>;
+		{ storage.releaseReadbackPin(texture) } noexcept -> std::same_as<void>;
+		{ observed.imageReadbackPinned(image) } noexcept -> std::same_as<bool>;
+		{ observed.imageSnapshotPinned(image) } noexcept -> std::same_as<bool>;
+		{
+			std::declval<const typename Storage::PreparedUpload&>().submission()
+		} noexcept -> std::same_as<SubmissionToken>;
+		{
+			std::declval<const typename Storage::PreparedUpload&>().payload()
+		} noexcept -> std::same_as<renderer::ActiveGraphicsTypes::TransferPayload*>;
+		{
+			std::declval<const typename Storage::PreparedJob&>().submission()
+		} noexcept -> std::same_as<SubmissionToken>;
+		{
+			storage.commitImageAccess(
+				image, std::declval<renderer::ActiveGraphicsTypes::ImageAccessState>())
+		} noexcept -> std::same_as<void>;
+		{
+			storage.reserveSubmission(lease)
+		} noexcept -> std::same_as<Result<SubmissionReservation>>;
+		{
+			storage.commitSubmission(std::move(reservation), submission)
+		} noexcept -> std::same_as<Status>;
+		{ storage.abortSubmission(std::move(reservation)) } noexcept -> std::same_as<Status>;
+		{ storage.quarantineSubmission(std::move(reservation)) } noexcept -> std::same_as<void>;
 		{ storage.noteSubmission(lease) } -> std::same_as<SubmissionToken>;
-		{ storage.noteCompleted(submission) } -> std::same_as<void>;
+		{ storage.noteCompleted(std::move(completionProof)) } -> std::same_as<void>;
 		{ observed.completedSerial() } noexcept -> std::same_as<SubmissionSerial>;
 		{ storage.retire(retirement) } -> std::same_as<void>;
 		{ storage.collect() } -> std::same_as<void>;
@@ -175,38 +268,9 @@ concept StorageSystemConcept =
 		{ observed.validateHandle(kind, count, count) } noexcept -> std::same_as<bool>;
 		{ storage.setBudget(byteCount, byteCount) } -> std::same_as<void>;
 
-		{
-			storage.publishRendererLayout(layoutKey, nativeLayout, debugName)
-		} -> std::same_as<NativePublishResult<RendererLayoutHandle>>;
-		{
-			storage.publishRendererLayout(layoutKey, nativeLayout)
-		} -> std::same_as<NativePublishResult<RendererLayoutHandle>>;
-		{ storage.acquireRendererLayout(layoutKey) } -> std::same_as<RendererLayoutHandle>;
-		{
-			storage.publishRendererPipelineBundle(pipelineKey, nativePipelines, debugName)
-		} -> std::same_as<NativePublishResult<RendererPipelineBundleHandle>>;
-		{
-			storage.publishRendererPipelineBundle(pipelineKey, nativePipelines)
-		} -> std::same_as<NativePublishResult<RendererPipelineBundleHandle>>;
-		{
-			storage.acquireRendererPipelineBundle(pipelineKey)
-		} -> std::same_as<RendererPipelineBundleHandle>;
-		{
-			storage.adoptWindowDescriptorBundle(descriptorDesc, nativeDescriptors)
-		} -> std::same_as<WindowDescriptorBundleHandle>;
-		{ observed.nativeRendererLayout(layout) } noexcept -> std::same_as<NativeRendererLayout>;
-		{
-			observed.nativeRendererPipelineBundle(pipelines)
-		} noexcept -> std::same_as<NativeRendererPipelineBundle>;
-		{
-			observed.nativeWindowDescriptorBundle(descriptors)
-		} noexcept -> std::same_as<NativeWindowDescriptorView>;
-		{ storage.releaseRendererLayout(layout, serial) } -> std::same_as<void>;
-		{ storage.releaseRendererLayout(layout) } -> std::same_as<void>;
-		{ storage.releaseRendererPipelineBundle(pipelines, serial) } -> std::same_as<void>;
-		{ storage.releaseRendererPipelineBundle(pipelines) } -> std::same_as<void>;
-		{ storage.releaseWindowDescriptorBundle(descriptors, serial) } -> std::same_as<void>;
-		{ storage.releaseWindowDescriptorBundle(descriptors) } -> std::same_as<void>;
+		{ storage.createRendererBinding(bindingDesc) } -> std::same_as<RendererBindingHandle>;
+		{ storage.releaseRendererBinding(descriptors, serial) } -> std::same_as<void>;
+		{ storage.releaseRendererBinding(descriptors) } -> std::same_as<void>;
 		{ observed.nativeBuffer(buffer) } noexcept -> std::same_as<NativeBufferView>;
 		{ observed.nativeImage(image) } noexcept -> std::same_as<NativeImageView>;
 		{ observed.nativeImageView(imageView) } noexcept -> std::same_as<NativeImageViewInfo>;

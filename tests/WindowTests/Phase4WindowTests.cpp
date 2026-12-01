@@ -450,8 +450,8 @@ int main(int argument_count, char* arguments[]) {
 		config.window.title = "FlowUi Phase 4 main";
 		config.window.width = 320;
 		config.window.height = 240;
-		config.vk.enableValidation = true;
-		config.vk.framesInFlight = 2;
+		config.renderer.enableValidation = true;
+		config.renderer.framesInFlight = 2;
 		FlowUi::App app = ::FlowUi::test::requireValue(FlowUi::makeApplication(config));
 		errorCapture = {};
 		const FlowUi::FlowUiError reportedError = FlowUi::makeError(

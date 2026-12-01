@@ -13,7 +13,13 @@ using namespace FlowUi;
 
 static_assert(noexcept(std::declval<const FontManager&>().getAtlasResource()));
 static_assert(std::same_as<decltype(std::declval<const FontManager&>().getAtlasResource()),
-	Result<std::reference_wrapper<const Font::AtlasArrayResource>>>);
+						   Result<Font::AtlasPublication>>);
+static_assert(noexcept(std::declval<const FontManager&>().managedGlyph(0u, 0u)));
+static_assert(std::same_as<decltype(std::declval<const FontManager&>().managedGlyph(0u, 0u)),
+						   Result<ManagedGlyphMetrics>>);
+static_assert(noexcept(std::declval<const FontManager&>().glyphCatalogue(0u)));
+static_assert(std::same_as<decltype(std::declval<const FontManager&>().glyphCatalogue(0u)),
+						   Result<std::vector<ManagedGlyphMetrics>>>);
 static_assert(noexcept(Font::FontVariantData::kerningKey(65, 66)));
 static_assert(noexcept(std::declval<const Font::FontVariantData&>().kerningAdvance(65, 66)));
 static_assert(noexcept(std::declval<const Font::FontFaceData&>().defaultVariant()));
@@ -24,6 +30,8 @@ void verifyDetachedFontAtlas() {
 	FLOWUI_CHECK(!atlas);
 	FLOWUI_CHECK(atlas.error().code == ErrorCode::ObjectNotInitialized);
 	FLOWUI_CHECK(atlas.error().site == ErrorSite::FontLookupFamily);
+	FLOWUI_CHECK(!fonts.managedGlyph(0u, 0u));
+	FLOWUI_CHECK(!fonts.glyphCatalogue(0u));
 }
 
 void verifyBorrowedFontValues() {
@@ -41,11 +49,9 @@ void verifyBorrowedFontValues() {
 }
 
 #if FLOWUI_PUBLIC_VULKAN_INTEROP
-static_assert(!noexcept(std::declval<ViewPort&>().clearRenderCallback()));
+static_assert(noexcept(std::declval<ViewPort&>().clearPrepareCallback()));
 static_assert(!noexcept(std::declval<ViewPort&>().setClearColor(0, 0, 0, 1)));
 static_assert(!noexcept(std::declval<ViewPort&>().setClearEveryFrame(true)));
-static_assert(!noexcept(std::declval<ViewPort&>().setRenderCallback(
-	std::declval<const ViewPort::RenderCallback&>())));
 static_assert(noexcept(std::declval<const ViewPort&>().getSize()));
 static_assert(noexcept(std::declval<const ViewPort&>().clearEveryFrame()));
 static_assert(noexcept(std::declval<const ViewPortManager&>().getVulkanInterop()));
@@ -66,8 +72,13 @@ struct ThrowingCallable {
 		if (*failCopy) throw CallableCopyFailure{};
 	}
 
-	void operator()(const ViewPortRenderContext&) const { ++*invocationCount; }
+	[[nodiscard]] Status operator()(CommonViewportContext&) const noexcept {
+		++*invocationCount;
+		return {};
+	}
 };
+static_assert(noexcept(
+	std::declval<ViewPort&>().setPrepareCallback(std::declval<const ThrowingCallable&>())));
 
 void verifyViewportConfigurationChannels() {
 	ViewPort viewport;
@@ -76,34 +87,24 @@ void verifyViewportConfigurationChannels() {
 		FLOWUI_CHECK(status.error().code == ErrorCode::ViewportDetached);
 		FLOWUI_CHECK(status.error().site == ErrorSite::ViewportConfigure);
 	};
-	checkDetached(viewport.clearRenderCallback());
+	checkDetached(viewport.clearPrepareCallback());
 	checkDetached(viewport.setClearColor(1, 0, 0, 1));
 	checkDetached(viewport.setClearEveryFrame(false));
 	FLOWUI_CHECK(viewport.clearEveryFrame());
-	FLOWUI_CHECK(!viewport.hasRenderCallback());
+	FLOWUI_CHECK(!viewport.hasPrepareCallback());
 	FLOWUI_CHECK(viewport.clearColor() == (std::array<float, 4>{0, 0, 0, 0}));
 
 	int invocations = 0;
 	bool failCopy = false;
 	ThrowingCallable callable(invocations, failCopy);
-	ViewPort::RenderCallback adapted(callable);
+	checkDetached(viewport.setPrepareCallback(callable));
 	failCopy = true;
-	// A checked detached facade does not need to copy an already adapted callable.
-	checkDetached(viewport.setRenderCallback(adapted));
-	bool originalPayloadObserved = false;
-	try {
-		(void)viewport.setRenderCallback(callable);
-	} catch (const CallableCopyFailure& failure) {
-		originalPayloadObserved = failure.marker == 73;
-	}
-	FLOWUI_CHECK(originalPayloadObserved);
+	const auto failedCopy = viewport.setPrepareCallback(callable);
+	FLOWUI_CHECK(!failedCopy);
+	FLOWUI_CHECK(failedCopy.error().code == ErrorCode::ForeignExceptionObserved);
+	FLOWUI_CHECK(failedCopy.error().site == ErrorSite::ViewportConfigure);
 	FLOWUI_CHECK(invocations == 0);
-	FLOWUI_CHECK(!viewport.hasRenderCallback());
-
-	const auto nullPayload = viewport.setRenderCallback(std::shared_ptr<int>{},
-		[](const ViewPortRenderContext&, int& value) { ++value; });
-	FLOWUI_CHECK(!nullPayload);
-	FLOWUI_CHECK(nullPayload.error().code == ErrorCode::ViewportConfigurationInvalid);
+	FLOWUI_CHECK(!viewport.hasPrepareCallback());
 
 	ViewPortManager viewports;
 	const auto interop = viewports.getVulkanInterop();
@@ -120,8 +121,8 @@ int main() {
 	runner.run("detached font atlas keeps its checked R contract", verifyDetachedFontAtlas);
 	runner.run("borrowed font values preserve ordinary absence outcomes", verifyBorrowedFontValues);
 #if FLOWUI_PUBLIC_VULKAN_INTEROP
-	runner.run("viewport hybrid configuration preserves checked errors and original exceptions",
-		verifyViewportConfigurationChannels);
+	runner.run("viewport configuration reports detached and callback-copy errors",
+			   verifyViewportConfigurationChannels);
 #endif
 	return runner.finish();
 }

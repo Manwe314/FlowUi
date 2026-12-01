@@ -57,11 +57,31 @@ float aaCoverage(float signedDistance) {
 	return clamp(0.5 - signedDistance / aa, 0.0, 1.0);
 }
 
+// Color publications already contain premultiplied linear samples before filtering.
+vec4 sampleMaterial(uint index, vec2 coordinates) {
+    if ((vSolidMode & 24u) == 0u)
+        return texture(uiTextureSamplers[nonuniformEXT(index)], coordinates);
+    ivec2 dimensions = textureSize(uiTextureSamplers[nonuniformEXT(index)], 0);
+    ivec2 maximum = dimensions - ivec2(1);
+    if ((vSolidMode & 8u) != 0u) {
+        ivec2 texel = clamp(ivec2(floor(clamp(coordinates, vec2(0), vec2(1)) * vec2(dimensions))), ivec2(0), maximum);
+        return texelFetch(uiTextureSamplers[nonuniformEXT(index)], texel, 0);
+    }
+    vec2 position = clamp(coordinates, vec2(0), vec2(1)) * vec2(dimensions) - vec2(0.5);
+    ivec2 first = ivec2(floor(position));
+    vec2 fraction = fract(position);
+    vec4 topLeft = texelFetch(uiTextureSamplers[nonuniformEXT(index)], clamp(first, ivec2(0), maximum), 0);
+    vec4 topRight = texelFetch(uiTextureSamplers[nonuniformEXT(index)], clamp(first + ivec2(1, 0), ivec2(0), maximum), 0);
+    vec4 bottomLeft = texelFetch(uiTextureSamplers[nonuniformEXT(index)], clamp(first + ivec2(0, 1), ivec2(0), maximum), 0);
+    vec4 bottomRight = texelFetch(uiTextureSamplers[nonuniformEXT(index)], clamp(first + ivec2(1), ivec2(0), maximum), 0);
+    return mix(mix(topLeft, topRight, fraction.x), mix(bottomLeft, bottomRight, fraction.x), fraction.y);
+}
+
 void main() {
 	uint texIndex = min(vTexIndex, 255u);
 	vec2 image_position = clamp(vLocal / (2.0 * vHalf) + vec2(0.5), vec2(0.0), vec2(1.0));
 	vec2 texture_coordinates = mix(vUvBounds.xy, vUvBounds.zw, image_position);
-	vec4 sampled = texture(uiTextureSamplers[nonuniformEXT(texIndex)], texture_coordinates);
+	vec4 sampled = sampleMaterial(texIndex, texture_coordinates);
 
 	bool tintEnabled = (vSolidMode & 0x1u) != 0u;
 	if (tintEnabled) {
@@ -72,8 +92,5 @@ void main() {
 	float coverage = aaCoverage(outerDistance);
 	float alpha = sampled.a * coverage;
 
-	outColor = vec4(sampled.rgb, alpha);
-	if (outColor.a <= 0.001) {
-		discard;
-	}
+	outColor = vec4(sampled.rgb * coverage, alpha);
 }

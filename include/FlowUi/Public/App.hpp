@@ -15,6 +15,8 @@
 #include "FlowUi/Private/ApiBoundary.hpp"
 #include "FlowUi/Public/BuildConfig.hpp"
 #include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/RendererBuildInfo.hpp"
+#include "FlowUi/Public/RendererDiagnostics.hpp"
 #include "FlowUi/Public/configurationStructs/AppConfig.hpp"
 #include "FlowUi/Public/elementAuthoring/ElementConcepts.hpp"
 #include "FlowUi/Public/errorManagement/Result.hpp"
@@ -27,6 +29,10 @@
 #include "devSystems/DevAppIntegration.hpp"
 
 namespace FlowUi {
+
+namespace detail {
+struct AppConstructionBridge;
+}
 
 struct FontManager;
 
@@ -50,9 +56,7 @@ class AgenticWorkflowService;
 #if FLOWUI_INCLUDE_ICON_MANAGER
 class IconManager;
 #endif
-#if FLOWUI_PUBLIC_VULKAN_INTEROP
 class ViewPortManager;
-#endif
 
 /**
  * @brief Main FlowUi application object and owner of runtime managers.
@@ -113,6 +117,8 @@ public:
 	 * @brief Copying App owners is disabled; move the owner instead.
 	 */
 	App& operator=(const App&) = delete;
+	/** Observe delivered execution outcomes without exposing native graphics objects. */
+	[[nodiscard]] Result<RendererDiagnosticsSnapshot> rendererDiagnostics() const noexcept;
 	/**
 	 * @brief Destroy the app and owned runtime resources.
 	 *
@@ -1512,7 +1518,10 @@ public:
 	 */
 	[[nodiscard]] Status release_dev_viewport_capture_texture(TextureHandle texture) noexcept;
 	/**
-	 * Return the latest owned raw-command packet captured for development replay.
+	 * Return the latest owned semantic packet from an accepted rendering submission.
+	 * Preparation and canceled attempts do not publish a replay. The retained resources remain
+	 * ordered through the renderer's submission authority; this observation is not a GPU completion
+	 * proof.
 	 * @note Available only when FLOW_UI_DEV_MODE is enabled in the library build.
 	 *
 	 * @par Example
@@ -1524,17 +1533,18 @@ public:
 	 */
 	[[nodiscard]] devSystems::DevUiReplaySource devUiReplaySource(WindowId id) noexcept;
 	/**
-	 * Request capture of raw Clay commands owned by the supplied subtree IDs.
+	 * Request semantic replay of the supplied Clay subtree IDs on the next accepted submission.
 	 *
-	 * @note Check success before continuing or reading a value. This noexcept App boundary returns operational failures as FlowUiError and preserves their attribution. Caller argument construction occurs before entry.
+	 * @note Check success before continuing or reading a value. This noexcept App boundary returns
+	 * operational failures as FlowUiError and preserves their attribution. Caller argument
+	 * construction occurs before entry.
 	 * @note Available only when FLOW_UI_DEV_MODE is enabled in the library build.
 	 *
 	 * @par Example
 	 * @code{.cpp}
 	 * #if FLOW_UI_DEV_MODE
-	 * const auto status = application.requestDevUiReplay(window, requestKey, commandIds, rootBounds);
-	 * if (!status) {
-	 *     throw FlowUi::FlowUiException(status.error());
+	 * const auto status = application.requestDevUiReplay(window, requestKey, commandIds,
+	 * rootBounds); if (!status) { throw FlowUi::FlowUiException(status.error());
 	 * }
 	 * #endif
 	 * @endcode
@@ -1594,28 +1604,23 @@ public:
 	 */
 	[[nodiscard]] Result<std::reference_wrapper<const IconManager>> icons() const noexcept;
 #endif
-#if FLOWUI_PUBLIC_VULKAN_INTEROP
 	/**
 	 * @brief Access the viewport manager.
 	 *
-	 * @note FlowUi must be built with FLOWUI_PUBLIC_VULKAN_INTEROP enabled to use ViewPortManager.
 	 *
 	 * @return Borrowed reference wrapper, or an unavailable-app/window access error, for FlowUi::ViewPortManager.
 	 * @see @ref flowui_viewport_manager "ViewPort Manager"
 	 *
 	 * @note Check success before continuing or reading a value. This noexcept App boundary returns operational failures as FlowUiError and preserves their attribution. Caller argument construction occurs before entry.
 	 * @note The example first obtains a checked result, then a comfortable borrowed reference. The result/reference does not own or extend the manager lifetime. App-owned managers expire with App; window-owned managers also expire when that window is destroyed. Reacquire after moving/replacing the owning App.
-	 * @note Available only when FLOWUI_PUBLIC_VULKAN_INTEROP is enabled in the library build.
 	 *
 	 * @par Example
 	 * @code{.cpp}
-	 * #if FLOWUI_PUBLIC_VULKAN_INTEROP
 	 * auto result = application.viewPorts();
 	 * if (!result) {
 	 *     throw FlowUi::FlowUiException(result.error());
 	 * }
 	 * FlowUi::ViewPortManager& viewports = result->get();
-	 * #endif
 	 * @endcode
 	 */
 	[[nodiscard]] Result<std::reference_wrapper<ViewPortManager>> viewPorts() noexcept;
@@ -1627,42 +1632,35 @@ public:
 	 *
 	 * @note Check success before continuing or reading a value. This noexcept App boundary returns operational failures as FlowUiError and preserves their attribution. Caller argument construction occurs before entry.
 	 * @note The example first obtains a checked result, then a comfortable borrowed reference. The result/reference does not own or extend the manager lifetime. App-owned managers expire with App; window-owned managers also expire when that window is destroyed. Reacquire after moving/replacing the owning App.
-	 * @note Available only when FLOWUI_PUBLIC_VULKAN_INTEROP is enabled in the library build.
 	 *
 	 * @par Example
 	 * @code{.cpp}
-	 * #if FLOWUI_PUBLIC_VULKAN_INTEROP
 	 * auto result = application.viewPorts(window);
 	 * if (!result) {
 	 *     throw FlowUi::FlowUiException(result.error());
 	 * }
 	 * FlowUi::ViewPortManager& viewports = result->get();
-	 * #endif
 	 * @endcode
 	 */
 	[[nodiscard]] Result<std::reference_wrapper<ViewPortManager>> viewPorts(WindowId id) noexcept;
 	/**
 	 * @brief Access the viewport manager.
 	 *
-	 * @note FlowUi must be built with FLOWUI_PUBLIC_VULKAN_INTEROP enabled to use ViewPortManager.
 	 *
 	 * @return Borrowed const reference wrapper, or an unavailable-app/window access error, for FlowUi::ViewPortManager.
 	 * @see @ref flowui_viewport_manager "ViewPort Manager"
 	 *
 	 * @note Check success before continuing or reading a value. This noexcept App boundary returns operational failures as FlowUiError and preserves their attribution. Caller argument construction occurs before entry.
 	 * @note The example first obtains a checked result, then a comfortable borrowed reference. The result/reference does not own or extend the manager lifetime. App-owned managers expire with App; window-owned managers also expire when that window is destroyed. Reacquire after moving/replacing the owning App.
-	 * @note Available only when FLOWUI_PUBLIC_VULKAN_INTEROP is enabled in the library build.
 	 *
 	 * @par Example
 	 * @code{.cpp}
-	 * #if FLOWUI_PUBLIC_VULKAN_INTEROP
 	 * const FlowUi::App& readOnlyApplication = application;
 	 * auto result = readOnlyApplication.viewPorts();
 	 * if (!result) {
 	 *     throw FlowUi::FlowUiException(result.error());
 	 * }
 	 * const FlowUi::ViewPortManager& viewports = result->get();
-	 * #endif
 	 * @endcode
 	 */
 	[[nodiscard]] Result<std::reference_wrapper<const ViewPortManager>> viewPorts() const noexcept;
@@ -1674,22 +1672,18 @@ public:
 	 *
 	 * @note Check success before continuing or reading a value. This noexcept App boundary returns operational failures as FlowUiError and preserves their attribution. Caller argument construction occurs before entry.
 	 * @note The example first obtains a checked result, then a comfortable borrowed reference. The result/reference does not own or extend the manager lifetime. App-owned managers expire with App; window-owned managers also expire when that window is destroyed. Reacquire after moving/replacing the owning App.
-	 * @note Available only when FLOWUI_PUBLIC_VULKAN_INTEROP is enabled in the library build.
 	 *
 	 * @par Example
 	 * @code{.cpp}
-	 * #if FLOWUI_PUBLIC_VULKAN_INTEROP
 	 * const FlowUi::App& readOnlyApplication = application;
 	 * auto result = readOnlyApplication.viewPorts(window);
 	 * if (!result) {
 	 *     throw FlowUi::FlowUiException(result.error());
 	 * }
 	 * const FlowUi::ViewPortManager& viewports = result->get();
-	 * #endif
 	 * @endcode
 	 */
 	[[nodiscard]] Result<std::reference_wrapper<const ViewPortManager>> viewPorts(WindowId id) const noexcept;
-#endif
 
 	/**
 	 * @brief Access the UI manager.
@@ -2118,6 +2112,7 @@ private:
 	}
 
 	friend Result<App> makeApplication(const AppConfig& cfg) noexcept;
+	friend struct detail::AppConstructionBridge;
 };
 
 /**
@@ -2143,7 +2138,16 @@ private:
  * FlowUi::App application = std::move(*result);
  * @endcode
  */
-[[nodiscard]] Result<App> makeApplication(const AppConfig& cfg) noexcept;
+namespace detail {
+[[nodiscard]] Result<App> makeApplicationImpl(const AppConfig& configuration) noexcept;
+}
+[[nodiscard]] inline Result<App> makeApplication(const AppConfig& cfg) noexcept {
+	if (!FLOWUI_HEADER_CONFIGURATION_COMPATIBLE ||
+		detail::FLOWUI_RENDERER_ABI_SYMBOL() != FLOWUI_RENDERER_ABI_ID)
+		return unexpectedError(
+			makeError(ErrorCode::RendererConfigurationInvalid, ErrorSite::AppInitialize));
+	return detail::makeApplicationImpl(cfg);
+}
 
 /** @} */
 

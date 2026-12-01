@@ -1858,22 +1858,20 @@ See: [Owning header](include/FlowUi/Public/App.hpp).
 - **Returns:** Borrowed reference wrapper, or an unavailable-app/window access error, for FlowUi::ViewPortManager.
 - **Arguments:** none.
 
-**Build condition:** `FLOWUI_PUBLIC_VULKAN_INTEROP`.
+**Build condition:** available for every selected renderer, including `FLOWUI_VIEWPORT_INTEROP=OFF`.
 
 Access the viewport manager.
 
-**Note:** FlowUi must be built with FLOWUI_PUBLIC_VULKAN_INTEROP enabled to use ViewPortManager.
+**Note:** The common manager uses semantic types. Native commands require the explicit selected-provider interop extension.
 
 **Example:**
 
 ```cpp
-#if FLOWUI_PUBLIC_VULKAN_INTEROP
 auto result = application.viewPorts();
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
 }
 FlowUi::ViewPortManager& viewports = result->get();
-#endif
 ```
 
 See: [Owning header](include/FlowUi/Public/App.hpp).
@@ -1885,20 +1883,18 @@ See: [Owning header](include/FlowUi/Public/App.hpp).
 - **Returns:** Borrowed mutable viewport manager wrapper, or an app/window access error.
 - **Arguments:** `id` Registered window identity.
 
-**Build condition:** `FLOWUI_PUBLIC_VULKAN_INTEROP`.
+**Build condition:** available for every selected renderer, including `FLOWUI_VIEWPORT_INTEROP=OFF`.
 
 Access the viewport manager owned by a specific window.
 
 **Example:**
 
 ```cpp
-#if FLOWUI_PUBLIC_VULKAN_INTEROP
 auto result = application.viewPorts(window);
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
 }
 FlowUi::ViewPortManager& viewports = result->get();
-#endif
 ```
 
 See: [Owning header](include/FlowUi/Public/App.hpp).
@@ -1910,23 +1906,21 @@ See: [Owning header](include/FlowUi/Public/App.hpp).
 - **Returns:** Borrowed const reference wrapper, or an unavailable-app/window access error, for FlowUi::ViewPortManager.
 - **Arguments:** none.
 
-**Build condition:** `FLOWUI_PUBLIC_VULKAN_INTEROP`.
+**Build condition:** available for every selected renderer, including `FLOWUI_VIEWPORT_INTEROP=OFF`.
 
 Access the viewport manager.
 
-**Note:** FlowUi must be built with FLOWUI_PUBLIC_VULKAN_INTEROP enabled to use ViewPortManager.
+**Note:** The common manager uses semantic types. Native commands require the explicit selected-provider interop extension.
 
 **Example:**
 
 ```cpp
-#if FLOWUI_PUBLIC_VULKAN_INTEROP
 const FlowUi::App& readOnlyApplication = application;
 auto result = readOnlyApplication.viewPorts();
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
 }
 const FlowUi::ViewPortManager& viewports = result->get();
-#endif
 ```
 
 See: [Owning header](include/FlowUi/Public/App.hpp).
@@ -1938,21 +1932,19 @@ See: [Owning header](include/FlowUi/Public/App.hpp).
 - **Returns:** Borrowed immutable viewport manager wrapper, or an app/window access error.
 - **Arguments:** `id` Registered window identity.
 
-**Build condition:** `FLOWUI_PUBLIC_VULKAN_INTEROP`.
+**Build condition:** available for every selected renderer, including `FLOWUI_VIEWPORT_INTEROP=OFF`.
 
 Access the immutable viewport manager owned by a specific window.
 
 **Example:**
 
 ```cpp
-#if FLOWUI_PUBLIC_VULKAN_INTEROP
 const FlowUi::App& readOnlyApplication = application;
 auto result = readOnlyApplication.viewPorts(window);
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
 }
 const FlowUi::ViewPortManager& viewports = result->get();
-#endif
 ```
 
 See: [Owning header](include/FlowUi/Public/App.hpp).

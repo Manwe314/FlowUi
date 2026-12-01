@@ -1,9 +1,10 @@
+#include "FlowUi/Private/renderer/RendererCompletionProof.hpp"
 #include "HeadlessVulkanFixture.hpp"
 #include "TestHarness.hpp"
 
+#include "FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/Vma.hpp"
 #include "FlowUi/Private/resourceService/FontCatalogController.hpp"
 #include "FlowUi/Private/storageSystem/StorageSystemSelection.hpp"
-#include "FlowUi/Private/storageSystem/vulkan/Vma.hpp"
 #include "FlowUi/Public/Flow.hpp"
 #include "FlowUi/Public/managers/FontManager.hpp"
 #include "devSystems/devInterface/Catalogue/DevCatalogueModel.hpp"
@@ -151,18 +152,15 @@ public:
 
 	[[nodiscard]] std::array<uint32_t, 3> sample(storage::ActiveStorageSystem& resources,
 												 storage::ImageViewHandle preview_view,
-												 const Controller& controller) {
-		const auto sampler = reinterpret_cast<VkSampler>(
-			static_cast<uintptr_t>(resources.nativeSampler(controller.atlasSampler).nativeSampler));
-		const VkDescriptorImageInfo preview{
-			sampler,
-			reinterpret_cast<VkImageView>(
-				static_cast<uintptr_t>(resources.nativeImageView(preview_view).nativeImageView)),
-			VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+												 const Controller& controller,
+												 const storage::FrameReadLease* lease = nullptr,
+												 storage::SubmissionToken* accepted = nullptr) {
+		const auto sampler = resources.nativeSampler(controller.atlasSampler).nativeSampler;
+		const VkDescriptorImageInfo preview{sampler,
+											resources.nativeImageView(preview_view).nativeImageView,
+											VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 		const VkDescriptorImageInfo atlas{
-			sampler,
-			reinterpret_cast<VkImageView>(static_cast<uintptr_t>(
-				resources.nativeImageView(controller.atlasView).nativeImageView)),
+			sampler, resources.nativeImageView(controller.atlasView).nativeImageView,
 			VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 		const VkDescriptorBufferInfo output{buffer_, 0, sizeof(std::array<uint32_t, 3>)};
 		std::array<VkWriteDescriptorSet, 3> writes{};
@@ -203,7 +201,19 @@ public:
 		VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
 		submit.commandBufferCount = 1;
 		submit.pCommandBuffers = &command_buffer_;
-		FLOWUI_CHECK(vkQueueSubmit(context_.graphicsQ, 1, &submit, fence_) == VK_SUCCESS);
+		if (lease) {
+			FLOWUI_CHECK(accepted);
+			auto reservation = ::FlowUi::test::requireValue(resources.reserveSubmission(*lease));
+			const auto submission = reservation.submission();
+			const auto submitted = vkQueueSubmit(context_.graphicsQ, 1, &submit, fence_);
+			if (submitted != VK_SUCCESS)
+				resources.quarantineSubmission(std::move(reservation));
+			FLOWUI_CHECK(submitted == VK_SUCCESS);
+			FLOWUI_CHECK(resources.commitSubmission(std::move(reservation), submission));
+			*accepted = submission;
+		} else {
+			FLOWUI_CHECK(vkQueueSubmit(context_.graphicsQ, 1, &submit, fence_) == VK_SUCCESS);
+		}
 		FLOWUI_CHECK(vkWaitForFences(context_.device, 1, &fence_, VK_TRUE, 5'000'000'000) ==
 					 VK_SUCCESS);
 		FLOWUI_CHECK(vmaInvalidateAllocation(context_.allocator, allocation_, 0, VK_WHOLE_SIZE) ==
@@ -299,7 +309,8 @@ void check_layer_bindings(storage::ActiveStorageSystem& resources, const storage
 	resources.acknowledgeTextureBindings(frame, bindings.dirtyBindings);
 }
 void check_layers_and_growth(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	storage::ActiveStorageSystem resources(vulkan.context());
+	storage::ActiveStorageSystem resources(vulkan.resourceOps());
+	vulkan.configureStorage(resources);
 	resources.initialize(test_config());
 	const auto fallback = create_fallback(resources);
 	constexpr FlowUi::WindowId window = 97;
@@ -320,6 +331,7 @@ void check_layers_and_growth(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 		const auto original_image = controller.atlasImage;
 		const auto original_array_view = controller.atlasView;
 		controller.uploadLayerTransactional(1, page(second_pixel));
+		resources.flushUploads();
 		FLOWUI_CHECK(controller.dev_atlas_layers.size() == 2);
 		FLOWUI_CHECK(controller.dev_atlas_layers.front().texture == first_layer.texture);
 		FLOWUI_CHECK(controller.dev_atlas_layers.front().image_view == first_layer.image_view);
@@ -329,13 +341,15 @@ void check_layers_and_growth(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 		const auto old_frame = resources.beginFrame(
 			window, storage::FrameStorageDesc{.frameSlot = 0, .frameNumber = 1});
 		check_layer_bindings(resources, old_frame, controller.dev_atlas_layers);
-		const auto old_submission = resources.noteSubmission(resources.sealFrame(old_frame));
+		const auto old_lease = resources.sealFrame(old_frame);
+		storage::SubmissionToken old_submission{};
 		FLOWUI_CHECK(first_layer.texture != second_layer.texture);
 		FLOWUI_CHECK(first_layer.image_view != second_layer.image_view);
 		FLOWUI_CHECK(first_layer.layer_index == 0 && second_layer.layer_index == 1);
 		FLOWUI_CHECK(resources.nativeImageView(first_layer.image_view).image == original_image);
 		FLOWUI_CHECK(resources.nativeImageView(second_layer.image_view).image == original_image);
-		const auto first_sample = sampler.sample(resources, first_layer.image_view, controller);
+		const auto first_sample = sampler.sample(resources, first_layer.image_view, controller,
+												 &old_lease, &old_submission);
 		const auto second_sample = sampler.sample(resources, second_layer.image_view, controller);
 		FLOWUI_CHECK(first_sample[0] == packed_pixel(first_pixel, true));
 		FLOWUI_CHECK(second_sample[0] == packed_pixel(second_pixel, true));
@@ -351,11 +365,13 @@ void check_layers_and_growth(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 
 		for (uint32_t layer = 2; layer < FlowUi::FontManager::kInitialAtlasLayerCapacity; ++layer)
 			controller.uploadLayerTransactional(layer, page(first_pixel));
+		resources.flushUploads();
 		retired_layers.assign(controller.dev_atlas_layers.begin(),
 							  controller.dev_atlas_layers.end());
 		const auto capacity_before = controller.borrowedAtlas.layersCapacity;
 		FLOWUI_CHECK(resources.retainTextureForDevInspection(first_layer.texture));
 		controller.uploadLayerTransactional(capacity_before, page(second_pixel));
+		resources.flushUploads();
 		FLOWUI_CHECK(controller.borrowedAtlas.layersCapacity > capacity_before);
 		FLOWUI_CHECK(controller.dev_atlas_layers.size() == capacity_before + 1);
 		FLOWUI_CHECK(controller.atlasImage != original_image &&
@@ -379,8 +395,13 @@ void check_layers_and_growth(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 		const auto new_frame = resources.beginFrame(
 			window, storage::FrameStorageDesc{.frameSlot = 1, .frameNumber = 2});
 		check_layer_bindings(resources, new_frame, controller.dev_atlas_layers);
-		const auto new_submission = resources.noteSubmission(resources.sealFrame(new_frame));
-		resources.noteCompleted(old_submission);
+		const auto new_lease = resources.sealFrame(new_frame);
+		storage::SubmissionToken new_submission{};
+		FLOWUI_CHECK(sampler.sample(resources, controller.dev_atlas_layers[0].image_view,
+									controller, &new_lease,
+									&new_submission)[0] == packed_pixel(first_pixel, true));
+		resources.noteCompleted(
+			::FlowUi::detail::renderer::CompletionProofAuthority::observe(old_submission));
 		resources.collect();
 		FLOWUI_CHECK(!resources.textureRetirementComplete(first_layer.texture));
 		FLOWUI_CHECK(resources.nativeImage(original_image).nativeImage != 0);
@@ -394,7 +415,8 @@ void check_layers_and_growth(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 			FLOWUI_CHECK(resources.nativeImageView(retired.image_view).nativeImageView == 0);
 		}
 		FLOWUI_CHECK(resources.nativeImage(original_image).nativeImage == 0);
-		resources.noteCompleted(new_submission);
+		resources.noteCompleted(
+			::FlowUi::detail::renderer::CompletionProofAuthority::observe(new_submission));
 		resources.unregisterWindow(window, new_submission.serial);
 	}
 	resources.collect();
@@ -406,12 +428,14 @@ void check_layers_and_growth(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 }
 
 void check_budget_and_partial_publication_rollback(FlowUi::test::HeadlessVulkanFixture& vulkan) {
-	storage::ActiveStorageSystem resources(vulkan.context());
+	storage::ActiveStorageSystem resources(vulkan.resourceOps());
+	vulkan.configureStorage(resources);
 	resources.initialize(test_config());
 	{
 		Controller controller(resources, atlas_extent);
 		for (uint32_t layer = 0; layer < FlowUi::FontManager::kInitialAtlasLayerCapacity; ++layer)
 			controller.uploadLayerTransactional(layer, page(first_pixel));
+		resources.flushUploads();
 		const auto original_layers = controller.dev_atlas_layers;
 		const auto original_image = controller.atlasImage;
 		const auto original_array_view = controller.atlasView;
@@ -441,13 +465,17 @@ void check_budget_and_partial_publication_rollback(FlowUi::test::HeadlessVulkanF
 	resources.collect();
 	FLOWUI_CHECK(resources.resourceStats(storage::ResourceKind::TextureView).live == 0);
 
-	storage::ActiveStorageSystem limited(vulkan.context());
+	storage::ActiveStorageSystem limited(vulkan.resourceOps());
+	vulkan.configureStorage(limited);
 	auto config = test_config();
 	limited.initialize(config);
 	{
 		Controller controller(limited, atlas_extent);
 		controller.uploadLayerTransactional(0, page(first_pixel));
+		limited.flushUploads();
 		const auto original = controller.dev_atlas_layers.front();
+		FLOWUI_CHECK(controller.atlasTexture && controller.atlasTexture != original.texture);
+		const auto originalTextureStats = limited.resourceStats(storage::ResourceKind::TextureView);
 		// Exhaust only CPU upload bytes after the new preview view and texture are created.
 		static_cast<void>(limited.intern("flowui.font.atlas.layer"));
 		limited.collect();
@@ -465,11 +493,14 @@ void check_budget_and_partial_publication_rollback(FlowUi::test::HeadlessVulkanF
 					 controller.dev_atlas_layers.size() == 1);
 		FLOWUI_CHECK(controller.dev_atlas_layers.front().texture == original.texture);
 		FLOWUI_CHECK(limited.resourceStats(storage::ResourceKind::ImageView).live == 2);
-		FLOWUI_CHECK(limited.resourceStats(storage::ResourceKind::TextureView).live == 1);
+		FLOWUI_CHECK(limited.resourceStats(storage::ResourceKind::TextureView).live ==
+					 originalTextureStats.live);
 		FLOWUI_CHECK(limited.resourceStats(storage::ResourceKind::ImageView).slots == 3);
 		FLOWUI_CHECK(limited.resourceStats(storage::ResourceKind::ImageView).free == 1);
-		FLOWUI_CHECK(limited.resourceStats(storage::ResourceKind::TextureView).slots == 2);
-		FLOWUI_CHECK(limited.resourceStats(storage::ResourceKind::TextureView).free == 1);
+		FLOWUI_CHECK(limited.resourceStats(storage::ResourceKind::TextureView).slots ==
+					 originalTextureStats.slots + 1u);
+		FLOWUI_CHECK(limited.resourceStats(storage::ResourceKind::TextureView).free ==
+					 originalTextureStats.free + 1u);
 		FLOWUI_CHECK(limited.resourceStats(storage::ResourceKind::GpuImage).live == 1);
 		AtlasSampler sampler(vulkan.context());
 		FLOWUI_CHECK(sampler.sample(limited, original.image_view, controller)[0] ==
@@ -485,7 +516,7 @@ void check_public_font_catalogue() {
 	config.window.title = "Font atlas catalogue layer regression";
 	config.window.width = 480;
 	config.window.height = 360;
-	config.vk.enableValidation = true;
+	config.renderer.enableValidation = true;
 	auto app = ::FlowUi::test::requireValue(FlowUi::makeApplication(config));
 	const auto initial_count = ::FlowUi::test::requireValue(app.fonts()).get().dev_atlas_layers().size();
 	FLOWUI_CHECK(initial_count > 0);

@@ -6,6 +6,7 @@
 #include "FlowUi/Public/BuildConfig.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
 
+#include "FlowUi/Private/storageSystem/StorageTypes.hpp"
 #include "FlowUi/Public/errorManagement/Error.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticJson.hpp"
 
@@ -89,8 +90,9 @@ struct AgenticCompletedImage {
 	std::uint32_t width = 0;
 	/** @brief RGB image height in physical pixels. */
 	std::uint32_t height = 0;
-	/** @brief Numeric source GPU pixel format recorded before RGB conversion. */
-	std::uint32_t source_format = 0;
+	/** @brief Semantic source pixel format recorded before RGB conversion. */
+	::FlowUi::detail::storage::PixelFormat source_format =
+		::FlowUi::detail::storage::PixelFormat::Undefined;
 	/** @brief Original source image width before cropping, in physical pixels. */
 	std::uint32_t original_width = 0;
 	/** @brief Original source image height before cropping, in physical pixels. */

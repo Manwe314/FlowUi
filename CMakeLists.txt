@@ -5,7 +5,11 @@ project(FlowUi VERSION 0.1.0 LANGUAGES CXX)
 option(FLOWUI_INSTALL "Enable install rules" ON)
 option(FLOWUI_BUILD_FONT_BAKER "Build FlowUi offline font baker tool" ON)
 option(FLOWUI_ENABLE_RUNTIME_FONT_BAKING "Enable runtime TTF->MSDF atlas generation" OFF)
-option(FLOWUI_PUBLIC_VULKAN_INTEROP "Expose viewport Vulkan interop API in public headers" ON)
+if(DEFINED FLOWUI_PUBLIC_VULKAN_INTEROP AND NOT DEFINED FLOWUI_VIEWPORT_INTEROP)
+    set(FLOWUI_VIEWPORT_INTEROP "${FLOWUI_PUBLIC_VULKAN_INTEROP}" CACHE BOOL "Expose the selected native viewport extension")
+endif()
+option(FLOWUI_VIEWPORT_INTEROP "Expose the selected native viewport extension" ON)
+set(FLOWUI_PUBLIC_VULKAN_INTEROP "${FLOWUI_VIEWPORT_INTEROP}" CACHE BOOL "Legacy alias of FLOWUI_VIEWPORT_INTEROP" FORCE)
 option(FLOWUI_INCLUDE_ICON_MANAGER "Enable IconManager support (PlutoSVG)." ON)
 option(FLOW_UI_DEV_MODE "Enable the modern FlowUi developer systems and APIs." OFF)
 option(AGENTIC_WORKFLOW "Build FlowUi agentic workflow services and tools. Requires FLOW_UI_DEV_MODE." OFF)
@@ -83,6 +87,42 @@ foreach(selection IN ITEMS PLATFORM_PROVIDER ADDITIONAL_TRANSLATORS STORAGE_SYST
         set(FLOWUI_CONFIG_CUSTOM_${selection} 0)
     endif()
 endforeach()
+set(FLOWUI_RENDERER_MANIFEST_HEADER "" CACHE STRING "Custom whole-build renderer manifest header; empty selects Vulkan")
+set(FLOWUI_RENDERER_MANIFEST_TYPE "" CACHE STRING "Fully qualified custom renderer manifest type")
+foreach(role IN ITEMS SERVICE RESOURCE_OPS FORWARD NATIVE_FORWARD PLATFORM_BRIDGE)
+    set(FLOWUI_RENDERER_${role}_HEADER "" CACHE STRING "Custom selected renderer ${role} header")
+endforeach()
+set(FLOWUI_CONFIG_CUSTOM_RENDERER 0)
+if(NOT FLOWUI_RENDERER_MANIFEST_HEADER STREQUAL "")
+    if(NOT FLOWUI_RENDERER_MANIFEST_TYPE MATCHES "^(::)?[A-Za-z_][A-Za-z_0-9]*(::[A-Za-z_][A-Za-z_0-9]*)*$")
+        message(FATAL_ERROR "FLOWUI_RENDERER_MANIFEST_TYPE must name the selected coherent renderer manifest.")
+    endif()
+    foreach(role IN ITEMS SERVICE RESOURCE_OPS FORWARD NATIVE_FORWARD PLATFORM_BRIDGE)
+        if(FLOWUI_RENDERER_${role}_HEADER STREQUAL "")
+            message(FATAL_ERROR "A custom renderer requires FLOWUI_RENDERER_${role}_HEADER; roles cannot independently fall back to Vulkan.")
+        endif()
+    endforeach()
+    set(FLOWUI_CONFIG_CUSTOM_RENDERER 1)
+elseif(NOT FLOWUI_RENDERER_MANIFEST_TYPE STREQUAL "")
+    message(FATAL_ERROR "Renderer manifest header and type must both be supplied.")
+else()
+    foreach(role IN ITEMS SERVICE RESOURCE_OPS FORWARD NATIVE_FORWARD PLATFORM_BRIDGE)
+        if(NOT FLOWUI_RENDERER_${role}_HEADER STREQUAL "")
+            message(FATAL_ERROR "A renderer role header requires a selected custom manifest.")
+        endif()
+    endforeach()
+endif()
+foreach(header IN ITEMS MANIFEST SERVICE RESOURCE_OPS FORWARD NATIVE_FORWARD PLATFORM_BRIDGE)
+    if(FLOWUI_RENDERER_${header}_HEADER MATCHES "[\";\n\r]")
+        message(FATAL_ERROR "Renderer header spellings must not contain quotes, semicolons, or line breaks.")
+    endif()
+endforeach()
+if(FLOWUI_CONFIG_CUSTOM_RENDERER)
+    set(FLOWUI_RENDERER_VULKAN_VALUE 0)
+else()
+    set(FLOWUI_RENDERER_VULKAN_VALUE 1)
+endif()
+include(cmake/FlowUiRenderer.cmake)
 include(cmake/FlowUiPlatformProvider.cmake)
 include(cmake/FlowUiStorageSystem.cmake)
 include(cmake/FlowUiContentProviders.cmake)
@@ -96,6 +136,17 @@ endif()
 set(FLOWUI_NEEDS_DEFAULT_ICON 0)
 if(FLOWUI_INCLUDE_ICON_MANAGER AND NOT FLOWUI_CONFIG_CUSTOM_ICON_RASTER_PROVIDER)
     set(FLOWUI_NEEDS_DEFAULT_ICON 1)
+endif()
+
+set(FLOWUI_RENDERER_PACKAGE_REQUIREMENTS "")
+if(NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
+    string(APPEND FLOWUI_RENDERER_PACKAGE_REQUIREMENTS "find_dependency(Vulkan)\n")
+else()
+    get_property(FLOWUI_SELECTED_RENDERER_PACKAGES GLOBAL PROPERTY FLOWUI_RENDERER_PACKAGES)
+    list(REMOVE_DUPLICATES FLOWUI_SELECTED_RENDERER_PACKAGES)
+    foreach(package IN LISTS FLOWUI_SELECTED_RENDERER_PACKAGES)
+        string(APPEND FLOWUI_RENDERER_PACKAGE_REQUIREMENTS "find_dependency(${package})\n")
+    endforeach()
 endif()
 
 include(GNUInstallDirs)
@@ -173,6 +224,12 @@ else()
     set(COMPILE_FSELI_VALUE 0)
 endif()
 
+# Link-time identity for construction across installed generated-header/library boundaries.
+string(SHA256 FLOWUI_RENDERER_ABI_HASH
+    "renderer2;storage9;packet3;common2;${FLOWUI_RENDERER_MANIFEST_HEADER};${FLOWUI_RENDERER_MANIFEST_TYPE};${FLOWUI_RENDERER_SERVICE_HEADER};${FLOWUI_RENDERER_RESOURCE_OPS_HEADER};${FLOWUI_RENDERER_FORWARD_HEADER};${FLOWUI_RENDERER_NATIVE_FORWARD_HEADER};${FLOWUI_RENDERER_PLATFORM_BRIDGE_HEADER};${FLOWUI_PLATFORM_PROVIDER_HEADER};${FLOWUI_PLATFORM_PROVIDER_TYPE};${FLOWUI_STORAGE_SYSTEM_HEADER};${FLOWUI_STORAGE_SYSTEM_TYPE};${FLOWUI_RENDERER_VULKAN_VALUE};${FLOWUI_PUBLIC_VULKAN_INTEROP_VALUE};${FLOW_UI_DEV_MODE_VALUE};${FLOW_UI_AGENTIC_WORKFLOW_VALUE};${FLOW_UI_DEV_CAPTURE_CLAY_VALUE};${FLOWUI_INCLUDE_ICON_MANAGER_VALUE};${COMPILE_FSELI_VALUE};${FLOWUI_DEV_MEMORY_LEVEL};${FLOWUI_DEV_TIMING_LEVEL};${FLOWUI_DEV_ERROR_LEVEL}")
+string(SUBSTRING "${FLOWUI_RENDERER_ABI_HASH}" 0 16 FLOWUI_RENDERER_ABI_ID)
+set(FLOWUI_RENDERER_ABI_SYMBOL "flowui_renderer_abi_${FLOWUI_RENDERER_ABI_ID}")
+
 set(FLOWUI_GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/include")
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/cmake/FlowUiBuildConfig.hpp.in
@@ -180,7 +237,10 @@ configure_file(
     @ONLY
 )
 
-# Dependencies
+# Dependencies are owned by the selected renderer family.
+set(FLOWUI_SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+set(FLOWUI_SHADER_SPIRV_FILES)
+if(NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
 find_package(Vulkan REQUIRED)
 
 set(FLOWUI_SHADER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
@@ -228,14 +288,21 @@ foreach(FLOWUI_SHADER_SOURCE IN LISTS FLOWUI_SHADER_SOURCES)
     list(APPEND FLOWUI_SHADER_SPIRV_FILES "${FLOWUI_SHADER_SPIRV}")
 endforeach()
 
+endif()
+
 add_custom_target(flowui_shaders DEPENDS ${FLOWUI_SHADER_SPIRV_FILES})
 set(FLOWUI_RESOURCE_DIRECTORY "${CMAKE_BINARY_DIR}/share/${FLOWUI_RESOURCE_SUBDIRECTORY}")
 add_custom_target(flowui_resources ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory "${FLOWUI_RESOURCE_DIRECTORY}/shaders" "${FLOWUI_RESOURCE_DIRECTORY}/fonts"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${FLOWUI_SHADER_SPIRV_FILES} "${FLOWUI_RESOURCE_DIRECTORY}/shaders"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/Inter.arfont" "${FLOWUI_RESOURCE_DIRECTORY}/fonts/Inter.arfont"
     DEPENDS flowui_shaders "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/Inter.arfont"
     VERBATIM)
+
+if(FLOWUI_SHADER_SPIRV_FILES)
+    add_custom_command(TARGET flowui_resources POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${FLOWUI_SHADER_SPIRV_FILES} "${FLOWUI_RESOURCE_DIRECTORY}/shaders"
+        VERBATIM)
+endif()
 
 set(FLOWUI_MSDF_ATLAS_GEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/msdf-atlas-gen")
 
@@ -510,14 +577,12 @@ target_sources(flowui
         src/FlowUi/Public/managers/ElementManager.cpp
 		src/FlowUi/Public/managers/ActionManager.cpp
         src/FlowUi/Private/elementSystem/ElementStorageController.cpp
-        src/FlowUi/Private/renderer/ViewportStorageController.cpp
         src/FlowUi/Public/managers/ImageManager.cpp
         src/FlowUi/Public/managers/InputFieldManager.cpp
 		src/FlowUi/Public/managers/PopupManager.cpp
         src/FlowUi/Public/managers/ShortcutManager.cpp
         src/FlowUi/Public/managers/ThemeManager.cpp
         src/FlowUi/Private/resourceService/ThemeStorageController.cpp
-        src/FlowUi/Public/managers/ViewPortManager.cpp
         src/FlowUi/Public/managers/UiManager.cpp
         src/FlowUi/Private/layoutService/UiManagerState.cpp
         src/FlowUi/Private/elementSystem/FlowUiElementBridge.cpp
@@ -525,18 +590,58 @@ target_sources(flowui
 		src/FlowUi/Private/textLayoutService/TextLineBreaker.cpp
 		src/FlowUi/Private/textLayoutService/TextLayoutService.cpp
 		src/FlowUi/Private/textLayoutService/TextStorage.cpp
-        src/FlowUi/Private/renderer/Vk_UiRenderer.cpp
+        src/FlowUi/Private/renderer/RendererBuildInfo.cpp
+        src/FlowUi/Private/renderer/UiRenderCompiler.cpp
+        src/FlowUi/Private/renderer/CommonViewportCompiler.cpp
+        src/FlowUi/Private/renderer/ViewportManager.cpp
+        src/FlowUi/Private/renderer/ViewportRegistry.cpp
         src/FlowUi/Private/storageSystem/FlowStorageSystem.cpp
         src/FlowUi/Private/storageSystem/StorageRecordAccess.cpp
         src/FlowUi/Private/inputService/InputQueue.cpp
         src/FlowUi/Private/inputService/InputState.cpp
         src/FlowUi/Private/inputService/InputService.cpp
         src/FlowUi/Private/platformProviderService/WindowPlatformServices.cpp
-        src/FlowUi/Private/renderer/vulkan/Vk_Context.cpp
-        src/FlowUi/Private/renderer/vulkan/Vk_Frames.cpp
-        src/FlowUi/Private/renderer/vulkan/Vk_Swapchain.cpp
 
 )
+
+if(FLOWUI_CONFIG_CUSTOM_RENDERER)
+    get_property(FLOWUI_SELECTED_RENDERER_SOURCES GLOBAL PROPERTY FLOWUI_RENDERER_SOURCES)
+    target_sources(flowui PRIVATE ${FLOWUI_SELECTED_RENDERER_SOURCES})
+else()
+    target_sources(flowui PRIVATE
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/ViewportStorageController.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/VulkanViewPortManager.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/VulkanRendererViewport.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/VulkanViewportResourceAccess.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/VulkanNativeViewportApi.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_UiRenderer.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/VulkanResourceOps.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanApplication.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanRendererService.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanRendererReadback.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanRendererWork.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanRendererWindow.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanRendererDiagnostics.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanGpuTiming.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanGpuMemoryProbe.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanFontAtlas.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanPlatformBridge/VulkanPlatformBridge.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_Context.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_Frames.cpp
+        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_Swapchain.cpp
+    )
+endif()
+set(FLOWUI_RENDERER_HEADER_INSTALL_ARGUMENTS)
+get_property(FLOWUI_SELECTED_RENDERER_HEADERS GLOBAL PROPERTY FLOWUI_RENDERER_PUBLIC_HEADERS)
+if(FLOWUI_SELECTED_RENDERER_HEADERS)
+    get_property(FLOWUI_SELECTED_RENDERER_HEADER_BASE GLOBAL PROPERTY FLOWUI_RENDERER_HEADER_BASE_DIR)
+    target_sources(flowui PUBLIC FILE_SET renderer_provider_headers TYPE HEADERS
+        BASE_DIRS "${FLOWUI_SELECTED_RENDERER_HEADER_BASE}" FILES ${FLOWUI_SELECTED_RENDERER_HEADERS})
+    list(APPEND FLOWUI_RENDERER_HEADER_INSTALL_ARGUMENTS FILE_SET renderer_provider_headers
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+endif()
+get_property(FLOWUI_SELECTED_RENDERER_TARGETS GLOBAL PROPERTY FLOWUI_RENDERER_TARGETS)
+target_link_libraries(flowui PRIVATE ${FLOWUI_SELECTED_RENDERER_TARGETS})
 
 include(cmake/FlowUiHeaders.cmake)
 foreach(flowui_header IN LISTS FLOWUI_PUBLIC_HEADERS FLOWUI_PRIVATE_SUPPORT_HEADERS FLOWUI_RUNTIME_ONLY_HEADERS)
@@ -570,11 +675,11 @@ if(FLOW_UI_DEV_MODE)
 			src/devSystems/devInterface/Inspect/Workbench/DevThemeWorkbench.cpp
 			src/devSystems/devInterface/Inspect/Selector/DevInspectSelector.cpp
 			src/devSystems/devInterface/Inspect/Selector/DevInspectSelectorElements.cpp
+			src/devSystems/devInterface/Inspect/Workbench/DevPreviewViewPortRendering.cpp
 			src/devSystems/devInterface/Inspect/Workbench/DevInspectWorkbench.cpp
 			src/devSystems/devInterface/Inspect/Workbench/DevClayWorkbench.cpp
 			src/devSystems/devInterface/Inspect/Workbench/DevClayDataDump.cpp
 			src/devSystems/devInterface/Inspect/Workbench/DevClayCodeGenerator.cpp
-			src/devSystems/devInterface/Inspect/Workbench/DevPreviewViewPortRendering.cpp
 			src/devSystems/devInterface/Inspect/Inspector/DevInspectInspector.cpp
 			src/devSystems/devInterface/Inspect/Inspector/DevClayInspector.cpp
 			src/devSystems/devInterface/Inspect/Inspector/TypeEditorElements/DevTypeEditorElements.cpp
@@ -583,6 +688,7 @@ if(FLOW_UI_DEV_MODE)
 			src/devSystems/devInterface/Performance/Selector/DevPerformanceSelectorElements.cpp
 			src/devSystems/devInterface/Performance/Workbench/DevTimelineLayout.cpp
 			src/devSystems/devInterface/Performance/Workbench/DevTimelineViewport.cpp
+			src/devSystems/devInterface/Memory/Workbench/DevMemoryHistoryViewport.cpp
 			src/devSystems/devInterface/Performance/DevPerformanceSelection.cpp
 			src/devSystems/devInterface/Permanents/Elements/DevSelectorSearch.cpp
 			src/devSystems/devInterface/Performance/Workbench/DevPerformanceWorkbench.cpp
@@ -596,7 +702,6 @@ if(FLOW_UI_DEV_MODE)
 			src/devSystems/devInterface/Memory/Workbench/DevMemoryWorkbench.cpp
 			src/devSystems/devInterface/Memory/Workbench/DevMemoryWorkbenchData.cpp
 			src/devSystems/devInterface/Memory/Workbench/DevMemoryWorkbenchControls.cpp
-			src/devSystems/devInterface/Memory/Workbench/DevMemoryHistoryViewport.cpp
 			src/devSystems/devInterface/Memory/Inspector/DevMemoryInspector.cpp
 			src/devSystems/devInterface/Memory/Analysis/DevMemoryCapacityTool.cpp
 			src/devSystems/devInterface/Memory/Analysis/DevMemoryPlanner.cpp
@@ -711,6 +816,7 @@ if(FLOW_UI_DEV_MODE)
 			$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/devSystems/devInterface/Performance/Workbench/DevTimelineControls.hpp>
 			$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/devSystems/devInterface/Performance/Workbench/DevTimelineLayout.hpp>
 			$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/devSystems/devInterface/Performance/Workbench/DevTimelineViewport.hpp>
+			$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/devSystems/devInterface/CommonViewportDrawList.hpp>
 			$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/devSystems/devInterface/Performance/Workbench/DevWorkbenchHeader.hpp>
 			$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/devSystems/devInterface/Performance/Workbench/DevContiguousTimelineStrip.hpp>
 			$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/devSystems/devInterface/Performance/Workbench/DevDrillDownTimelineCard.hpp>
@@ -836,10 +942,15 @@ target_include_directories(flowui
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/external>
 )
 
-target_link_libraries(flowui
-    PUBLIC
-        Vulkan::Vulkan
-)
+set(FLOWUI_RENDERER_COMPANION_TARGETS)
+if(NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
+    target_link_libraries(flowui PRIVATE Vulkan::Vulkan)
+    add_library(flowui_vulkan_interop INTERFACE)
+    add_library(FlowUi::VulkanInterop ALIAS flowui_vulkan_interop)
+    set_target_properties(flowui_vulkan_interop PROPERTIES EXPORT_NAME VulkanInterop)
+    target_link_libraries(flowui_vulkan_interop INTERFACE FlowUi::FlowUi Vulkan::Vulkan)
+    list(APPEND FLOWUI_RENDERER_COMPANION_TARGETS flowui_vulkan_interop)
+endif()
 target_link_libraries(flowui PRIVATE ${FLOWUI_PLATFORM_DEPENDENCY_TARGETS} ${FLOWUI_STORAGE_DEPENDENCY_TARGETS})
 
 target_link_libraries(flowui PRIVATE flowui_text_provider flowui_font_cpu flowui_image_decode)
@@ -899,8 +1010,9 @@ if(FLOWUI_INSTALL)
 
     endif()
     get_property(FLOWUI_CONTENT_PROVIDER_MODULES GLOBAL PROPERTY FLOWUI_CONTENT_PROVIDER_MODULES)
-    install(TARGETS flowui flowui_artery ${FLOWUI_CONTENT_PROVIDER_MODULES}
+    install(TARGETS flowui flowui_artery ${FLOWUI_CONTENT_PROVIDER_MODULES} ${FLOWUI_RENDERER_COMPANION_TARGETS}
         EXPORT FlowUiTargets
+        ${FLOWUI_RENDERER_HEADER_INSTALL_ARGUMENTS}
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
@@ -935,7 +1047,7 @@ if(FLOWUI_INSTALL)
     endforeach()
     install(DIRECTORY include/FSEL include/devSystems DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
     install(DIRECTORY "${FLOWUI_RESOURCE_DIRECTORY}/" DESTINATION "${FLOWUI_INSTALL_RESOURCE_DIRECTORY}")
-    install(FILES cmake/FlowUiResources.cmake cmake/FlowUiCopyResources.cmake cmake/FlowUiCopyRuntime.cmake cmake/FlowUiPlatformProvider.cmake cmake/FlowUiStorageSystem.cmake cmake/FlowUiContentProviders.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/FlowUi)
+    install(FILES cmake/FlowUiResources.cmake cmake/FlowUiCopyResources.cmake cmake/FlowUiCopyRuntime.cmake cmake/FlowUiPlatformProvider.cmake cmake/FlowUiStorageSystem.cmake cmake/FlowUiContentProviders.cmake cmake/FlowUiRenderer.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/FlowUi)
     install(FILES external/clay.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/external)
     install(FILES
         "${FLOWUI_GENERATED_INCLUDE_DIR}/FlowUi/Public/BuildConfig.hpp"

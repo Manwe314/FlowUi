@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 import struct
 import subprocess
-import tempfile
 import time
 import uuid
 
@@ -53,6 +52,10 @@ class VerificationSuite:
         self.cli = arguments.cli.resolve(strict=True)
         self.demo = arguments.demo.resolve(strict=True)
         self.workspace = workspace
+        self.runtime_environment = dict(os.environ)
+        if os.name != "nt":
+            # The demo and CLI use the same cwd for bounded relative AF_UNIX endpoints.
+            self.runtime_environment["TMPDIR"] = "."
         self.store = workspace / ".flowui/agentic/v1"
         self.log_path = Path(__file__).resolve().parents[2] / ".flowui/agentic/logs/verification-suites" / workspace.name / "demo.log"
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -67,6 +70,7 @@ class VerificationSuite:
             outgoing["request"].setdefault("instance", self.run_id)
         completed = subprocess.run([str(self.cli), *operation.split("."), "--store", str(self.store),
             "--instance", self.run_id, "--arguments-json", json.dumps(outgoing), "--json"],
+            cwd=self.workspace, env=self.runtime_environment,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
         try:
             envelope = json.loads(completed.stdout)
@@ -81,7 +85,7 @@ class VerificationSuite:
         with self.log_path.open("wb") as log:
             self.process = subprocess.Popen([str(self.demo), "--agentic-store", str(self.store),
                 "--agentic-input", "--agentic-actions", "--agentic-visual", "--agentic-dev-interface"],
-                cwd=self.workspace, stdout=log, stderr=subprocess.STDOUT)
+                cwd=self.workspace, env=self.runtime_environment, stdout=log, stderr=subprocess.STDOUT)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             assert self.process.poll() is None, self.log_path.read_text(errors="replace")[-4000:]
@@ -229,6 +233,11 @@ class VerificationSuite:
             "operation": "assert", "target": {"custom_id": "demo.primary_button"},
             "expect": ["target_pressed"]}], [{"checkpoint_id": "after-failed-observation",
                 "trigger": "case_failed", "evidence": "image_and_tree"}])
+        # Retain the genuine negative observation until its unchanged two-second deadline.
+        # Immediate presentation can exceed the small positive-plan frame budget first.
+        interaction_limits = self.command("interaction.capabilities")["result"]["limits"]
+        for limit in ("maximum_frames", "maximum_observations", "maximum_artifact_bytes"):
+            impossible["workload"]["plan"]["limits"][limit] = interaction_limits[limit]
         failed = self.run(request([impossible], "failure-001", visual=True))
         assert failed["verdict"] == "fail", failed
         assert int(failed["coverage"]["failed"]) > 0, failed
@@ -318,7 +327,7 @@ class VerificationSuite:
                 self.process.wait(timeout=5)
             self.process = None
         if os.name != "nt" and self.run_id:
-            (Path(tempfile.gettempdir()) / f"flowui_{self.run_id}.sock").unlink(missing_ok=True)
+            (self.workspace / f"flowui_{self.run_id}.sock").unlink(missing_ok=True)
 
 
 def main() -> int:

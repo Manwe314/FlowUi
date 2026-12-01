@@ -30,8 +30,8 @@ TimelineSampleDetails TimelineBlockSlice::details() const noexcept {
 		result.timestamp_valid_bits = sample.timestamp_valid_bits;
 		result.calibration_id = sample.calibrationId;
 		result.calibration_deviation_ns = sample.calibrationMaximumDeviationNs;
-		result.begin_stage = sample.beginStage;
-		result.end_stage = sample.endStage;
+		result.begin_stage = static_cast<uint64_t>(sample.beginStage);
+		result.end_stage = static_cast<uint64_t>(sample.endStage);
 	}
 	return result;
 }

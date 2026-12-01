@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="(empty)"
+	tests="4"
+	failures="0"
+	disabled="0"
+	skipped="0"
+	hostname=""
+	time="0"
+	timestamp="2026-12-01T17:39:49"
+	>
+	<testcase name="flowui_ui_renderer_conversion_tests" classname="flowui_ui_renderer_conversion_tests" time="0.0132759" status="run">
+		<properties/>
+		<system-out>[PASS] atlas transitions and per glyph pages
+[PASS] maximum alternation native run capacity
+[PASS] checked authority and explicit raw admission
+[PASS] raw resource and coverage failures
+[PASS] checked capacity failure is terminal
+[PASS] mixed intervals CUSTOM markers and native capacity
+[PASS] neutral packet painter order and logical resources
+[PASS] malformed packets before Vulkan writes
+[PASS] compiler finite values and bounded failures
+[PASS] packet target and glyph publication validation
+[PASS] range packing preserves accepted fields
+[PASS] compiler constructs independently valid packets
+[PASS] bounded direct renderer conversion
+[PASS] text fallback and empty image conversion
+[PASS] instance capacity growth and invalid input
+[PASS] logical texture binding direct conversion
+[PASS] bounded text input overflow policies
+[PASS] renderer has no direct VMA ownership
+[PASS] startup primitive antialiasing configuration
+19 passed, 0 failed
+</system-out>
+	</testcase>
+	<testcase name="flowui_renderer_service_contract_tests" classname="flowui_renderer_service_contract_tests" time="0.0536203" status="run">
+		<properties/>
+		<system-out>[PASS] invalid renderer configuration rejects before host acquisition
+[PASS] Owned startup requirements and linked renderer identity
+[PASS] Acquired image move and abandonment ownership
+[PASS] unowned work is rejected before native access
+[PASS] presentation failure consumes output authority
+[PASS] detached bootstrap rolls back without native acquisition
+6 passed, 0 failed
+</system-out>
+	</testcase>
+	<testcase name="flowui_graphics_storage_protocol_tests" classname="flowui_graphics_storage_protocol_tests" time="0.0624061" status="run">
+		<properties/>
+		<system-out>Actual storage protocol on llvmpipe (LLVM 15.0.7, 256 bits); completion evidence is controlled by this test; atlas uploads use real GPU transfers.
+[PASS] SYN-01 stale and foreign lease admission
+[PASS] SYN-12 move-only single-use reservation
+[PASS] SYN-04/SYN-10 no-work hole progression
+[PASS] SYN-09 exact out-of-order window slot reuse
+[PASS] SYN-07 foreign domain/epoch/lane receipt quarantine
+[PASS] SYN-08 foreign/future/duplicate completion rejection
+[PASS] SYN-12 abandoned admission retains resource holds
+[PASS] SYN-06 uncertain acceptance retains resources
+[PASS] RES-05 accepted resources retire only after proof
+[PASS] SYN-03 accepted commit performs zero C++ allocations
+[PASS] SYN-03 concurrent admissions preserve retirement capacity
+[PASS] SYN-12 move overwrite retains abandoned attempt
+[PASS] SYN-02 allocation failure preserves admission retry
+[PASS] REV3-L05 alternate native binding partial acknowledgement and retry
+[PASS] REV3-V09 required atlas aliases admit accepted uploads before completion
+[PASS...
+[This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
+</system-out>
+	</testcase>
+	<testcase name="flowui_swapchain_present_completion_tests" classname="flowui_swapchain_present_completion_tests" time="0.00188562" status="run">
+		<properties/>
+		<system-out>[PASS] successful present proof is reused without resetting monotonic IDs
+[PASS] timeout and loss outcomes never become completion proof
+[PASS] proof belongs to the exact native wait request
+[PASS] move ownership preserves each swapchain generation's completion proof
+[PASS] unsupported completion and fence modes never invent KHR evidence
+[PASS] legacy retirement waits for pending presents and preserves failed waits
+[PASS] queued rejection retirement follows generation ownership
+[PASS] unwaitable present IDs retire without manufacturing KHR proof
+8 passed, 0 failed
+</system-out>
+	</testcase>
+</testsuite>

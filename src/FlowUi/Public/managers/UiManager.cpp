@@ -145,7 +145,7 @@ namespace FlowUi
 			devSystems::appendManagerSample(
 				sink, devSystems::memory_sources::kUiLayout.id, memory, window_);
 
-#if FLOWUI_PUBLIC_VULKAN_INTEROP
+#if FLOW_UI_DEV_MODE
 			if (memory_history_controller_) {
 				const auto bytes = memory_history_controller_->capacity_bytes();
 				(void)sink.append(devSystems::MemoryValueSample{
@@ -390,7 +390,7 @@ namespace FlowUi
 		state_->activeFrame = frame;
 		state_->frameArena =
 			storage_->system().frameArena(frame, storage::MemoryClass::FrameTransient);
-		state_->fontView = fontView;
+		state_->fontView = fontView.borrowed();
 		inputFieldManager_.setFontFrameView(fontView, state_->pointsToPixelsScale);
 		if (!state_->frameArena.context) {
 			throw FlowUiException(makeError(ErrorCode::FrameNotReady, ErrorSite::UiManagerBeginFrame));
@@ -472,7 +472,7 @@ namespace FlowUi
 				devSystems::TimingZoneRole::Work, "flowui.layout.scroll_update");
 #endif
 			bool timeline_scroll = false;
-#if FLOW_UI_DEV_MODE && FLOWUI_PUBLIC_VULKAN_INTEROP
+#if FLOW_UI_DEV_MODE
 			timeline_scroll =
 				(timeline_controller_ && timeline_controller_->owns_scroll(frameInput)) ||
 				(memory_history_controller_ && memory_history_controller_->owns_scroll(frameInput));

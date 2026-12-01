@@ -1,0 +1,60 @@
+#pragma once
+
+#include "FlowUi/Private/renderer/RendererDiagnosticConcept.hpp"
+#include "FlowUi/Private/renderer/RendererManifestConcept.hpp"
+#include "FlowUi/Private/renderer/RendererPlatformBridgeConcept.hpp"
+#include "FlowUi/Private/renderer/RendererServiceRuntimeConcept.hpp"
+#include "FlowUi/Private/renderer/RendererServiceWorkConcept.hpp"
+#include "FlowUi/Private/renderer/RendererStorageBridgeConcept.hpp"
+#include "FlowUi/Private/renderer/RendererViewportConcept.hpp"
+#include "FlowUi/Private/storageSystem/StorageSystemConcept.hpp"
+
+#include <string_view>
+
+namespace FlowUi {
+struct AppConfig;
+}
+
+namespace FlowUi::detail::renderer {
+
+/** Runtime and Work share the same facade, roots, and submission authority. */
+template <typename Renderer, typename Storage>
+concept RendererServiceConcept =
+	RendererServiceRuntimeConcept<Renderer, Storage> && RendererServiceWorkConcept<Renderer>;
+
+/** Enabled native access must be part of the same checked selected package. */
+template <typename Renderer>
+concept RendererNativeExtensionConcept =
+#if FLOWUI_VIEWPORT_INTEROP
+	requires { typename Renderer::NativeViewportApi; } &&
+	NativeViewportApiConcept<typename Renderer::NativeViewportApi, Renderer>;
+#else
+	true;
+#endif
+
+/** Exact complete selected role package; native correctness additionally requires conformance
+ * tests. */
+template <typename Renderer, typename Platform, typename Storage, typename Bridge>
+concept RendererConcept =
+	RendererManifestConcept<typename Renderer::Manifest> &&
+	std::same_as<Renderer, typename Renderer::Manifest::Service> &&
+	RendererDiagnosticConcept<Renderer> && RendererServiceConcept<Renderer, Storage> &&
+	RendererViewportConcept<Renderer> && RendererNativeExtensionConcept<Renderer> &&
+	storage::StorageSystemConcept<Storage> &&
+	RendererPlatformBridgeConcept<Bridge, typename Renderer::Manifest, Platform> &&
+	RendererStorageBridgeConcept<typename Renderer::ResourceOps,
+								 typename Renderer::GraphicsTypes> &&
+	std::same_as<typename Renderer::ResourceOps, typename Renderer::Manifest::ResourceOps> &&
+	std::same_as<typename Renderer::GraphicsTypes, typename Renderer::Manifest::GraphicsTypes> &&
+	requires(Renderer& renderer, Bridge& bridge, Platform& platform,
+			 const typename Platform::PresentationTarget& target,
+			 typename Renderer::WindowState& window, const AppConfig& configuration) {
+		{
+			renderer.initializeDomain(bridge, platform, target, window, configuration)
+		} noexcept -> std::same_as<Result<DomainInitializationState>>;
+		{
+			renderer.attachWindow(bridge, platform, target, window)
+		} noexcept -> std::same_as<Status>;
+	};
+
+} // namespace FlowUi::detail::renderer

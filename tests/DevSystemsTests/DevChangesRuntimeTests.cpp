@@ -38,7 +38,8 @@ struct Fixture {
 	devSystems::tooling::DevSchemaView schema{};
 	std::uint64_t transaction = 0;
 
-	explicit Fixture(VulkanContext& context) : storage(context) {
+	explicit Fixture(test::HeadlessVulkanFixture& context) : storage(context.resourceOps()) {
+		context.configureStorage(storage);
 		storage.initialize({});
 		storageBinding.bind(storage);
 		themes.init(storageBinding);
@@ -450,7 +451,7 @@ void verify_partial_payload_assignment(Fixture& fixture) {
 int main() {
 	try {
 		test::HeadlessVulkanFixture context;
-		changes_runtime_test::Fixture fixture(context.context());
+		changes_runtime_test::Fixture fixture(context);
 		changes_runtime_test::verify_theme_decisions(fixture);
 		changes_runtime_test::verify_stable_actions_and_resource_diagnostics(fixture);
 		changes_runtime_test::verify_owned_resource_copies(fixture);

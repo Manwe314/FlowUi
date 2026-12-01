@@ -18,7 +18,7 @@ int main() {
 	AppConfig configuration;
 	configuration.window.width = 320;
 	configuration.window.height = 240;
-	configuration.vk.enableValidation = true;
+	configuration.renderer.enableValidation = true;
 	configuration.resources.use_build_directory = false;
 	unsigned actionInvocations = 0;
 	{

@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <string>
 
+#include "FlowUi/Public/GraphicsTypes.hpp"
+#include "FlowUi/Public/configurationStructs/RendererConfig.hpp"
 #include "FlowUi/Public/identificationTypes/TextureHandle.hpp"
 #include "FlowUi/Public/identificationTypes/WindowId.hpp"
 
@@ -19,8 +21,8 @@ struct DevWindowInfo {
 	std::string title{};
 	/** Frame resource slot count for this window. */
 	uint32_t framesInFlight = 1u;
-	/** Selected backend presentation-mode numeric value. */
-	uint32_t actual_present_mode = 0u;
+	/** Selected semantic presentation mode. */
+	PresentMode actual_present_mode = PresentMode::Fifo;
 	/** Logical DPI used for point-to-pixel text conversion. */
 	float layout_dpi = 96.0f;
 	/** Effective text scaling reported for this window. */
@@ -37,12 +39,12 @@ struct DevViewportInfo {
 	uint64_t captured_frame = 0, /**< Application frame of the most recent capture. */
 		 captured_generation = 0, /**< Target generation of the most recent capture. */
 		 captured_submission = 0; /**< GPU submission of the most recent capture. */
-	uint32_t width = 0, /**< Current target width in pixels. */
-		 height = 0, /**< Current target height in pixels. */
-		 format = 0; /**< Current backend pixel-format value. */
-	uint32_t captured_width = 0, /**< Captured image width in pixels. */
-		 captured_height = 0, /**< Captured image height in pixels. */
-		 captured_format = 0; /**< Captured backend pixel-format value. */
+	uint32_t width = 0,			  /**< Current target width in pixels. */
+		height = 0;				  /**< Current target height in pixels. */
+	PixelFormat format = PixelFormat::Undefined;		  /**< Current semantic image format. */
+	uint32_t captured_width = 0,						  /**< Captured image width in pixels. */
+		captured_height = 0;							  /**< Captured image height in pixels. */
+	PixelFormat captured_format = PixelFormat::Undefined; /**< Captured semantic image format. */
 	bool has_callback = false, /**< Whether a render callback is registered. */
 		 clear_every_frame = true; /**< Whether each viewport pass clears its target. */
 	bool capture_supported = false, /**< Whether this viewport can produce capture evidence. */

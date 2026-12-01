@@ -13,6 +13,6 @@ using ActivePlatformProviderService = FLOWUI_CONFIG_PLATFORM_PROVIDER_TYPE;
 using ActivePlatformProviderService = GlfwPlatformProviderService;
 #endif
 static_assert(PlatformProviderServiceConcept<ActivePlatformProviderService>,
-			  "Selected platform provider must satisfy the complete phase-1 Vulkan "
+			  "Selected platform provider must satisfy the complete graphics-neutral "
 			  "PlatformProviderServiceConcept");
 } // namespace FlowUi::detail::platform

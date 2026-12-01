@@ -34,6 +34,9 @@ struct DemoAgenticInteractionHarness {
 		  "Writing Studio document body",
 		  FlowUi::FSEL::TextArea::definitionId}}};
 	bool input_enabled = false, actions_enabled = false, reset_available = false;
+#if !FLOW_UI_DEV_CAPTURE_CLAY
+	Clay_Context* mainClayContext = nullptr;
+#endif
 };
 
 inline constexpr auto kAgenticResetDemo = AppAction("flowui.demo.agentic.reset");
@@ -237,7 +240,11 @@ publish_demo_agentic_targets(App& application, DemoAgenticHarness& scenario_harn
 			agentic::AgenticInteractionTarget selector;
 			selector.kind = agentic::AgenticTargetKind::flow_instance;
 			selector.window_id = application.mainWindowId();
-			const auto& tree = ::FlowUi::test::requireValue(application.ui()).get().devTreeSnapshot();
+			const auto& ui = ::FlowUi::test::requireValue(application.ui()).get();
+			const auto& tree = ui.devTreeSnapshot();
+#if !FLOW_UI_DEV_CAPTURE_CLAY
+			std::uint32_t expectedClayId = 0;
+#endif
 			bool ambiguous = false;
 			for (const auto& node : tree.flow.nodes) {
 				if (node.definition != alias.definition ||
@@ -255,12 +262,57 @@ publish_demo_agentic_targets(App& application, DemoAgenticHarness& scenario_harn
 					break;
 				}
 				selector.flow_instance_id = node.instance.value;
+#if !FLOW_UI_DEV_CAPTURE_CLAY
+				expectedClayId = node.expectedClayId;
+#endif
 			}
 			// Optional aliases disappear on absent/ambiguous layouts; never select a first match.
 			if (ambiguous)
 				selector.flow_instance_id = 0;
+#if FLOW_UI_DEV_CAPTURE_CLAY
 			auto current =
 				targets.resolve(application, application.mainWindowId(), selector, ui_scale);
+#else
+			Result<agentic::AgenticResolvedInteractionTarget> current =
+				unexpectedError(agentic::agentic_error(agentic::AgenticError::unavailable));
+			if (selector.flow_instance_id && expectedClayId &&
+				interaction_harness.mainClayContext &&
+				tree.frameNumber == ui.dev_completed_window_frame() &&
+				tree.app_tick == ui.dev_completed_app_tick()) {
+				struct ContextScope {
+					Clay_Context* previous = Clay_GetCurrentContext();
+					~ContextScope() noexcept { Clay_SetCurrentContext(previous); }
+				} scope;
+				Clay_SetCurrentContext(interaction_harness.mainClayContext);
+				const auto element = Clay_GetElementData(Clay_ElementId{.id = expectedClayId});
+				const auto dimensions = ui.dev_layout_dimensions();
+				const auto& bounds = element.boundingBox;
+				const auto left = std::max(0.0, static_cast<double>(bounds.x));
+				const auto top = std::max(0.0, static_cast<double>(bounds.y));
+				const auto right = std::min(static_cast<double>(dimensions.width),
+											static_cast<double>(bounds.x) + bounds.width);
+				const auto bottom = std::min(static_cast<double>(dimensions.height),
+											 static_cast<double>(bounds.y) + bounds.height);
+				if (element.found && bounds.width > 0 && bounds.height > 0 && right > left &&
+					bottom > top) {
+					agentic::AgenticResolvedInteractionTarget resolved;
+					resolved.selector = selector;
+					resolved.bounds = {bounds.x, bounds.y, bounds.width, bounds.height};
+					resolved.visible_region = {left, top, right - left, bottom - top};
+					resolved.layout_point = {(left + right) / 2, (top + bottom) / 2};
+					resolved.window_point = {resolved.layout_point.x * ui_scale,
+											 resolved.layout_point.y * ui_scale};
+					resolved.clay_id = expectedClayId;
+					resolved.flow_instance_id = selector.flow_instance_id;
+					resolved.tree_generation = tree.generation;
+					resolved.layout_revision = tree.frameNumber;
+					resolved.window_frame = tree.frameNumber;
+					resolved.app_tick = tree.app_tick;
+					resolved.layout_to_window_x = resolved.layout_to_window_y = ui_scale;
+					current = std::move(resolved);
+				}
+			}
+#endif
 			if (!current) {
 				if (alias.previous) {
 					const auto removed = targets.unregister_target(alias.target_id, alias.revision);

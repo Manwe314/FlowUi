@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "FlowUi/Private/resourceService/IconCacheController.hpp"
+#include "FlowUi/Private/resourceService/providerTypes/ColorTextureConversions.hpp"
 #include "FlowUi/Private/resourceService/iconRasterProvider/IconRasterCalculations.hpp"
 #include "FlowUi/Private/storageSystem/ManagerStateAccess.hpp"
 #include "FlowUi/Private/storageSystem/ResourceKeyNormalization.hpp"
@@ -306,7 +307,8 @@ IconManager::AtlasPage IconManager::createAtlasPage(uint32_t pageIndex) const
 			.width = page.width,
 			.height = page.height,
 			.format = storage::PixelFormat::Rgba8Srgb,
-			.usage = storage::ImageUsage::Sampled | storage::ImageUsage::TransferDestination,
+			.usage = storage::ImageUsage::Sampled | storage::ImageUsage::TransferDestination |
+					 storage::ImageUsage::TransferSource,
 			.sharing = storage::ResourceSharing::AppShared,
 			.debugName = name,
 		});
@@ -325,7 +327,6 @@ IconManager::AtlasPage IconManager::createAtlasPage(uint32_t pageIndex) const
 			.destination = storage::UploadDestination::Image,
 			.releaseSourceWhenComplete = true,
 		});
-		storage_->system().flushUploads();
 		zeroBlob = {};
 	} catch (...) {
 		if (zeroBlob)
@@ -533,7 +534,11 @@ void IconManager::uploadRasterToAtlasPage(
 	storage::BlobHandle blob{};
 	try {
 		const storage::StringId name = storage_->system().intern("flowui.icon.atlas.region");
-		blob = storage_->system().createBlob(raster.image.pixels, name);
+		auto sampledPixels = raster.image.pixels;
+		if (!detail::premultiplySrgbRgba8(sampledPixels))
+			throw FlowUiException(
+				makeError(ErrorCode::IconRasterInvalid, ErrorSite::IconPublishAtlas));
+		blob = storage_->system().createBlob(sampledPixels, name);
 		(void)storage_->system().enqueueUpload(storage::UploadRequest{
 			.byteCount = raster.image.pixels.size(),
 			.imageRegion =
@@ -548,7 +553,6 @@ void IconManager::uploadRasterToAtlasPage(
 			.destination = storage::UploadDestination::Image,
 			.releaseSourceWhenComplete = true,
 		});
-		storage_->system().flushUploads();
 		blob = {};
 	} catch (...) {
 		if (blob)
@@ -816,6 +820,10 @@ void IconManager::prepareFrameTextures(
 		}
 
 		auto* textureRef = reinterpret_cast<TextureRef*>(command.renderData.image.imageData);
+		if (textureRef && textureRef->storageDomainIdentity != 0 &&
+			textureRef->storageDomainIdentity != storage_->system().storageDomainIdentity())
+			throw FlowUiException(
+				makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::IconLookup));
 		if (!textureRef || !textureRef->handle) {
 			continue;
 		}
@@ -873,6 +881,7 @@ void IconManager::prepareFrameTextures(
 		}
 
 		textureRef->handle = variant.texture;
+		textureRef->storageDomainIdentity = storage_->system().storageDomainIdentity();
 		textureRef->uv0x = variant.uv0x;
 		textureRef->uv0y = variant.uv0y;
 		textureRef->uv1x = variant.uv1x;
@@ -1149,8 +1158,10 @@ Result<TextureRef> IconManager::textureRef(ResourceKey key) noexcept try {
 		}
 		return TextureRef{
 			.sourceKey = stableKey,
+			.storageDomainIdentity = storage_->system().storageDomainIdentity(),
 			.sourceDomain = ResourceDomain::Icon,
-			.skipIfUnavailable = generationPolicy_ == IconGenerationFailurePolicy::SkipVisual,};
+			.skipIfUnavailable = generationPolicy_ == IconGenerationFailurePolicy::SkipVisual,
+		};
 	}
 
 	auto requestIdIt = controller_->requestTextureByKey.find(keyString);
@@ -1199,6 +1210,7 @@ Result<TextureRef> IconManager::textureRef(ResourceKey key) noexcept try {
 	texture.sourceDomain = ResourceDomain::Icon;
 	texture.sourceKey = stableKey;
 	texture.handle = requestIdIt->second;
+	texture.storageDomainIdentity = storage_->system().storageDomainIdentity();
 	texture.sourceWidth = static_cast<int32_t>(std::max(1.0f, std::round(documentIt->second.intrinsicWidth)));
 	texture.sourceHeight = static_cast<int32_t>(std::max(1.0f, std::round(documentIt->second.intrinsicHeight)));
 	return texture;

@@ -162,11 +162,7 @@ void DevMemoryWorkbench::buildElement(BuildContext& context) {
 			resolve_memory_history_tracks(state, reporting, state.selected_ns);
 		state.next_live_ns = now + 200'000'000;
 	}
-#if FLOWUI_PUBLIC_VULKAN_INTEROP
 	auto* controller = context.uiManager.memory_history_controller();
-#else
-	constexpr auto* controller = static_cast<DevMemoryHistoryController*>(nullptr);
-#endif
 	std::string track_tooltip;
 	auto root = column();
 	root.layout.sizing = {.width = CLAY_SIZING_PERCENT(1), .height = CLAY_SIZING_PERCENT(1)};
@@ -610,11 +606,9 @@ void DevMemoryWorkbench::buildElement(BuildContext& context) {
 				CLAY_SIZING_FIXED(state.lane_count == 1 ? 238 : 18 + float(state.lane_count) * 160);
 			plot.clip = {.horizontal = true, .vertical = true};
 			CLAY(FlowUi::ValueOrThrow(context.clayID("history-plot")), plot) {
-#if FLOWUI_PUBLIC_VULKAN_INTEROP
 				if (controller)
 					controller->draw(context.uiManager, FlowUi::ValueOrThrow(context.clayID("history-image")), state,
 									 reporting);
-#endif
 				if (!controller)
 					text(context, "History viewport unavailable", interface_theme::kStatusAmber);
 			}

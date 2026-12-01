@@ -172,7 +172,8 @@ static_assert(std::is_empty_v<std::remove_cv_t<decltype(kMixedElements)>>);
 class ResourceStore {
 public:
 	explicit ResourceStore(FlowUi::test::HeadlessVulkanFixture& vulkan)
-		: storage_(vulkan.context()), controller_(storage_) {
+		: storage_(vulkan.resourceOps()), controller_(storage_) {
+		vulkan.configureStorage(storage_);
 		FlowUi::detail::storage::StorageConfig config{};
 		config.initialPersistentCpuBytes = 4096;
 		config.expectedPersistentRecords = 16;

@@ -284,7 +284,9 @@ void append_gpu(DevMemoryWorkbenchState& state, Node node, const MemoryLiveRead&
 	track.title = node == Node::GpuImages ? "GPU Images" : "GPU Buffers";
 	track.recipe = Recipe::Resource;
 	track.note = "GPU allocation bytes: active / awaiting release (images use reported byte size)";
-	if (read.storage && read.storage->flags.has_flag(FlowUi::detail::storage::StorageMemorySnapshot::Flag::includes_resource_kinds)) {
+	if (read.storage &&
+		read.storage->flags.has_flag(
+			FlowUi::detail::storage::StorageMemorySnapshot::Flag::includes_resource_kinds)) {
 		using Kind = ::FlowUi::detail::storage::ResourceKind;
 		const auto kind = node == Node::GpuImages ? Kind::GpuImage : Kind::GpuBuffer;
 		const auto& resource = read.storage->resources[size_t(kind)];
@@ -295,6 +297,91 @@ void append_gpu(DevMemoryWorkbenchState& state, Node node, const MemoryLiveRead&
 		track.value.objectCount = resource.live;
 	}
 	state.tracks.emplace_back(std::move(track));
+}
+void append_renderer_objects(DevMemoryWorkbenchState& state, const MemoryLiveRead& read) {
+	using namespace ::FlowUi::detail::storage;
+	MemoryWorkbenchTrack summary;
+	summary.identity = uint64_t(Node::RendererObjects);
+	summary.parent_identity = uint64_t(Node::GpuResources);
+	summary.title = "Renderer objects and transfers";
+	summary.recipe = Recipe::Resource;
+	summary.value.value_fields = uint16_t(MemoryValueField::Objects);
+	if (!read.storage ||
+		!read.storage->flags.has_flag(StorageMemorySnapshot::Flag::includes_resource_kinds)) {
+		summary.note = "Registered renderer-resource observation unavailable";
+		state.tracks.emplace_back(std::move(summary));
+		return;
+	}
+	summary.available = true;
+	summary.value.objectCount =
+		uint64_t(read.storage->resources[size_t(ResourceKind::RendererObject)].live) +
+		read.storage->resources[size_t(ResourceKind::RendererTransfer)].live;
+	const bool detailed =
+		read.storage->flags.has_flag(StorageMemorySnapshot::Flag::includes_individual_resources);
+	size_t reported = 0, known = 0, unknown = 0;
+	const size_t summaryIndex = state.tracks.size();
+	state.tracks.emplace_back(summary);
+	if (detailed)
+		for (const auto& resource : read.storage->individualResources) {
+			if (resource.kind != ResourceKind::RendererObject &&
+				resource.kind != ResourceKind::RendererTransfer)
+				continue;
+			++reported;
+			MemoryWorkbenchTrack row;
+			row.identity = resource.lifetimeId ^ (uint64_t(resource.kind) << 56);
+			row.parent_identity = summary.identity;
+			row.title = (resource.kind == ResourceKind::RendererTransfer ? "Upload staging "
+																		 : "Object group ") +
+						std::to_string(resource.lifetimeId);
+			row.recipe = Recipe::Resource;
+			row.available = true;
+			row.included = true;
+			row.value.objectCount = 1;
+			row.value.value_fields = uint16_t(MemoryValueField::Objects);
+			if (resource.allocationBytesKnown) {
+				++known;
+				row.value.value_fields |= uint16_t(MemoryValueField::LogicalLive) |
+										  uint16_t(MemoryValueField::Backing) |
+										  uint16_t(MemoryValueField::Retired);
+				row.value.backingAllocatedBytes = resource.allocationBytes;
+				if (resource.state == ResourceState::Retiring)
+					row.value.retiredBytes = resource.allocationBytes;
+				else
+					row.value.logicalLiveBytes = resource.allocationBytes;
+				row.estimated = resource.allocationBytesEstimated;
+				row.note = row.estimated ? "Estimated native allocation cost"
+										 : "Measured native allocation cost";
+				if (row.estimated)
+					row.value.flags = row.value.flags | MemorySampleFlag::Estimate;
+				summary.value.logicalLiveBytes =
+					sum(summary.value.logicalLiveBytes, row.value.logicalLiveBytes);
+				summary.value.retiredBytes =
+					sum(summary.value.retiredBytes, row.value.retiredBytes);
+				summary.value.backingAllocatedBytes =
+					sum(summary.value.backingAllocatedBytes, row.value.backingAllocatedBytes);
+				summary.estimated |= row.estimated;
+			} else {
+				++unknown;
+				row.note = "Native allocation cost unavailable; object lifetime is tracked";
+				row.value.flags = MemorySampleFlag::Unsupported;
+			}
+			state.tracks.emplace_back(std::move(row));
+		}
+	if (known || summary.value.objectCount == 0)
+		summary.value.value_fields |= uint16_t(MemoryValueField::LogicalLive) |
+									  uint16_t(MemoryValueField::Backing) |
+									  uint16_t(MemoryValueField::Retired);
+	const bool incomplete = !detailed || reported < summary.value.objectCount || unknown != 0;
+	summary.note = "Allocation cost counts each registered owner once; dependency images/buffers "
+				   "appear in their own rows";
+	if (incomplete) {
+		summary.value.flags = summary.value.flags | MemorySampleFlag::Incomplete;
+		summary.note += detailed ? " · Unreported object costs are excluded from the subtotal"
+								 : " · Enable detailed lifetimes for cost observations";
+	}
+	if (summary.estimated)
+		summary.value.flags = summary.value.flags | MemorySampleFlag::Estimate;
+	state.tracks[summaryIndex] = std::move(summary);
 }
 void append_heaps(DevMemoryWorkbenchState& state, const MemoryLiveRead& read, uint64_t selected) {
 	if (!read.environment || !read.environment->gpu.available) {
@@ -312,7 +399,7 @@ void append_heaps(DevMemoryWorkbenchState& state, const MemoryLiveRead& read, ui
 		track.identity = memory_heap_node_base + heap.heapIndex;
 		track.parent_identity = uint64_t(Node::GpuHeaps);
 		track.recipe = Recipe::Budget;
-		track.available = read.environment->gpu.memoryBudgetExtensionEnabled;
+		track.available = read.environment->gpu.budgetAvailable;
 		track.value.logicalLiveBytes = heap.allocatorUsageBytes;
 		track.value.backingAllocatedBytes = heap.allocatorBudgetBytes;
 		track.reference_bytes = heap.heapSizeBytes;
@@ -380,11 +467,17 @@ void append_node(DevMemoryWorkbenchState& state, Node node, const DevMemorySelec
 				append_leaf(state, child.id, selection, read, true);
 		return;
 	}
+	if (node == Node::RendererObjects) {
+		append_renderer_objects(state, read);
+		return;
+	}
 	if (node == Node::GpuResources || node == Node::GpuBuffers || node == Node::GpuImages) {
 		if (node != Node::GpuImages)
 			append_gpu(state, Node::GpuBuffers, read);
 		if (node != Node::GpuBuffers)
 			append_gpu(state, Node::GpuImages, read);
+		if (node == Node::GpuResources)
+			append_renderer_objects(state, read);
 		return;
 	}
 
@@ -392,10 +485,10 @@ void append_node(DevMemoryWorkbenchState& state, Node node, const DevMemorySelec
 		MemoryWorkbenchTrack total;
 		total.identity = uint64_t(node);
 		total.title = "All heaps · allocator allocations / blocks";
-		total.history_sources = {memory_sources::kVulkanHeaps.id};
+		total.history_sources = {memory_sources::kGraphicsHeaps.id};
 		total.note = "Allocator byte totals; budgets are shown per heap, not summed";
 		for (const auto& source : read.sources)
-			if (source.key.source == memory_sources::kVulkanHeaps.id) {
+			if (source.key.source == memory_sources::kGraphicsHeaps.id) {
 				total.value = source.value;
 				total.available = read.environment && read.environment->gpu.available;
 				total.keys.emplace_back(source.key);
@@ -523,6 +616,8 @@ std::string memory_track_reading(const MemoryWorkbenchTrack& track, bool decimal
 				  ((track.value.value_fields & backing)
 					   ? " " + memory_bytes(track.value.backingAllocatedBytes, decimal)
 					   : " not reported");
+	if (uint16_t(track.value.flags) & uint16_t(MemorySampleFlag::Incomplete))
+		result = "Reported subtotal · " + result;
 	return result;
 }
 uint64_t memory_axis_max(uint64_t extent) noexcept {
@@ -581,9 +676,20 @@ void resolve_memory_tracks(DevMemoryWorkbenchState& state, const DevMemorySelect
 				summary.recipe = Recipe::Resource;
 				summary.estimated = true;
 				for (size_t index = begin + 1; index < state.tracks.size(); ++index) {
-					summary.available &= state.tracks[index].available;
-					accumulate(summary.value, state.tracks[index].value);
+					const auto& contributor = state.tracks[index];
+					if (contributor.included)
+						continue;
+					summary.available &= contributor.available;
+					if (contributor.identity == uint64_t(Node::RendererObjects) &&
+						!(contributor.value.value_fields & uint16_t(MemoryValueField::Backing))) {
+						summary.value.objectCount =
+							sum(summary.value.objectCount, contributor.value.objectCount);
+						summary.value.flags = summary.value.flags | MemorySampleFlag::Incomplete;
+					} else
+						accumulate(summary.value, contributor.value);
 				}
+				if (uint16_t(summary.value.flags) & uint16_t(MemorySampleFlag::Incomplete))
+					summary.note += " · Unreported renderer-object costs excluded";
 				summary.note += " · GPU resource byte view overlaps heap/process context";
 			}
 

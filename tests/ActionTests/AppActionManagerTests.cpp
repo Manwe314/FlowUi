@@ -19,7 +19,8 @@ constexpr auto kFailure = FlowUi::AppAction("tests.actions.failure_injection");
 class ActionStore {
 public:
 	explicit ActionStore(FlowUi::test::HeadlessVulkanFixture& vulkan)
-		: storage_(vulkan.context()) {
+		: storage_(vulkan.resourceOps()) {
+		vulkan.configureStorage(storage_);
 		FlowUi::detail::storage::StorageConfig config{};
 		config.initialPersistentCpuBytes = 4096;
 		config.expectedPersistentRecords = 32;

@@ -20,7 +20,8 @@ int main() {
 	config.window.title = "Performance CSV export interaction verification";
 	config.window.width = 1200;
 	config.dev.excludeInternalDevElementsFromCapture = false;
-	config.vk.enableValidation = true;
+	config.renderer.enableValidation = true;
+	config.renderer.presentMode = PresentMode::Immediate;
 	auto app = ::FlowUi::test::requireValue(makeApplication(config));
 	DevInterfaceState session;
 	session.activeTab = static_cast<uint64_t>(DevInterfaceTab::Performance);
@@ -58,10 +59,12 @@ int main() {
 		assert(app.endFrame());
 		assert(app.drawFrame());
 	};
+#if FLOW_UI_DEV_CAPTURE_CLAY
 	const auto has_export_content = [&](std::string_view label) {
 		const auto& tree = ::FlowUi::test::requireValue(app.ui()).get().devTreeSnapshot();
-		const auto control = std::ranges::find(tree.clay.nodes, ::FlowUi::test::requireValue(app.ui()).get().toClayEID(export_id).id,
-											   &tooling::DevClayNode::clayId);
+		const auto control = std::ranges::find(
+			tree.clay.nodes, ::FlowUi::test::requireValue(app.ui()).get().toClayEID(export_id).id,
+			&tooling::DevClayNode::clayId);
 		if (control == tree.clay.nodes.end() || control->bounds.width <= 0 ||
 			control->bounds.height <= 0)
 			return false;
@@ -79,6 +82,17 @@ int main() {
 		return !has_icon && has_caption;
 #endif
 	};
+	const auto hasExportableContent = [&] { return has_export_content("Export"); };
+	const auto hasExportedContent = [&] { return has_export_content("Exported"); };
+#else
+	// Capture is optional: use live control geometry and retain all CSV/state assertions below.
+	const auto hasExportableContent = [&] {
+		const auto element =
+			Clay_GetElementData(::FlowUi::test::requireValue(app.ui()).get().toClayEID(export_id));
+		return element.found && element.boundingBox.width > 0 && element.boundingBox.height > 0;
+	};
+	const auto hasExportedContent = hasExportableContent;
+#endif
 	const auto click = [&] {
 		draw(1);
 		draw(2);
@@ -86,7 +100,7 @@ int main() {
 	};
 	draw();
 	draw();
-	assert(has_export_content("Export"));
+	assert(hasExportableContent());
 	click();
 	assert(session.performance_export_generation == 0 && session.performance_export_path.empty());
 	auto& reporting = ::FlowUi::test::requireValue(app.devMonitoring()).get().timingReporting();
@@ -97,9 +111,9 @@ int main() {
 	reporting.seal_capture();
 	session.performance_timeline.capture_generation = 1;
 	draw();
-	assert(has_export_content("Export"));
+	assert(hasExportableContent());
 	click();
-	assert(session.performance_export_generation == 1 && has_export_content("Exported"));
+	assert(session.performance_export_generation == 1 && hasExportedContent());
 	const auto path = ::FlowUi::test::requireValue(path_from_utf8(session.performance_export_path));
 	assert(path.parent_path() == ::FlowUi::detail::executable_directory());
 	assert(path.filename().string().starts_with("performance-capture-1-") &&
@@ -114,7 +128,7 @@ int main() {
 	session.performance_selection.selected_scope = {99, DevPerformanceScopeKind::Window};
 	session.performance_timeline.zoom = 10;
 	draw();
-	assert(has_export_content("Exported"));
+	assert(hasExportedContent());
 	click();
 	assert(session.performance_export_path == saved_path);
 	assert(reporting.begin_capture(3) == 2);
@@ -124,9 +138,9 @@ int main() {
 	reporting.seal_capture();
 	session.performance_timeline.capture_generation = 2;
 	draw();
-	assert(has_export_content("Export"));
+	assert(hasExportableContent());
 	click();
-	assert(session.performance_export_generation == 2 && has_export_content("Exported"));
+	assert(session.performance_export_generation == 2 && hasExportedContent());
 	assert(session.performance_export_path != saved_path);
 	exported.close();
 	std::filesystem::remove(path);

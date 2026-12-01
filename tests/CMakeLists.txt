@@ -36,7 +36,10 @@ if(UNIX AND NOT APPLE AND flowui_library_type STREQUAL "STATIC_LIBRARY")
     target_link_libraries(flowui_window_recovery_tests PRIVATE FlowUi::FlowUi)
     target_link_options(flowui_window_recovery_tests PRIVATE
         "LINKER:--wrap=vkWaitForFences" "LINKER:--wrap=vkQueueSubmit"
-        "LINKER:--wrap=vkEndCommandBuffer")
+        "LINKER:--wrap=vkEndCommandBuffer" "LINKER:--wrap=vkResetFences"
+        "LINKER:--wrap=vkCreateShaderModule" "LINKER:--wrap=vkDestroyShaderModule"
+        "LINKER:--wrap=vkCreateCommandPool" "LINKER:--wrap=vkQueuePresentKHR")
+    target_link_options(flowui_window_recovery_tests PRIVATE "LINKER:--wrap=vkDeviceWaitIdle")
     flowui_package_resources(flowui_window_recovery_tests)
     add_test(NAME flowui.window.recovery COMMAND flowui_window_recovery_tests)
     set_tests_properties(flowui.window.recovery PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 RUN_SERIAL TRUE)
@@ -420,7 +423,8 @@ target_include_directories(flowui_text_layout_service_tests PRIVATE ${CMAKE_CURR
 target_compile_definitions(flowui_text_layout_service_tests PRIVATE
 	FLOWUI_UI_MANAGER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Public/managers/UiManager.cpp"
 	FLOWUI_INPUT_FIELD_MANAGER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Public/managers/InputFieldManager.cpp"
-	FLOWUI_UI_RENDERER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/Vk_UiRenderer.cpp"
+	FLOWUI_UI_RENDERER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_UiRenderer.cpp"
+	FLOWUI_UI_COMPILER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/UiRenderCompiler.cpp"
 )
 target_link_libraries(flowui_text_layout_service_tests PRIVATE FlowUi::FlowUi)
 add_test(NAME flowui.text.layout_service COMMAND flowui_text_layout_service_tests)
@@ -496,18 +500,58 @@ target_compile_features(flowui_ui_renderer_conversion_tests PRIVATE cxx_std_23)
 target_include_directories(flowui_ui_renderer_conversion_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(flowui_ui_renderer_conversion_tests
 	PRIVATE
-		FLOWUI_UI_RENDERER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/Vk_UiRenderer.cpp"
+		FLOWUI_UI_COMPILER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/UiRenderCompiler.cpp"
+		FLOWUI_UI_RENDERER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_UiRenderer.cpp"
 		FLOWUI_APP_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Private/AppRuntime.cpp"
 		FLOWUI_APP_FACADE_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Public/App.cpp"
 		FLOWUI_IMAGE_MANAGER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Public/managers/ImageManager.cpp"
 		FLOWUI_ICON_MANAGER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Public/managers/IconManager.cpp"
-		FLOWUI_VIEWPORT_MANAGER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Public/managers/ViewPortManager.cpp"
+		FLOWUI_VIEWPORT_MANAGER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/VulkanViewPortManager.cpp"
 )
 target_link_libraries(flowui_ui_renderer_conversion_tests PRIVATE FlowUi::FlowUi)
 add_test(NAME flowui.ui.renderer_conversion COMMAND flowui_ui_renderer_conversion_tests)
 set_tests_properties(flowui.ui.renderer_conversion PROPERTIES
     LABELS "flowui;ui;renderer;unit"
     TIMEOUT 30
+)
+
+add_executable(flowui_resource_ops_contract_tests RendererTests/ResourceOpsContractTests.cpp)
+target_compile_features(flowui_resource_ops_contract_tests PRIVATE cxx_std_23)
+target_include_directories(flowui_resource_ops_contract_tests PRIVATE
+    ${PROJECT_BINARY_DIR}/include ${PROJECT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME flowui.renderer.resource_allocation COMMAND flowui_resource_ops_contract_tests)
+set_tests_properties(flowui.renderer.resource_allocation PROPERTIES
+    LABELS "flowui;renderer;storage;concepts;unit"
+    TIMEOUT 30)
+
+add_executable(flowui_swapchain_present_completion_tests RendererTests/SwapchainPresentCompletionTests.cpp)
+target_compile_features(flowui_swapchain_present_completion_tests PRIVATE cxx_std_23)
+target_include_directories(flowui_swapchain_present_completion_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(flowui_swapchain_present_completion_tests PRIVATE FlowUi::FlowUi Vulkan::Vulkan)
+if(UNIX AND NOT APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_definitions(flowui_swapchain_present_completion_tests PRIVATE FLOWUI_TEST_WRAP_DEVICE_WAIT_IDLE=1)
+    target_link_options(flowui_swapchain_present_completion_tests PRIVATE "-Wl,--wrap=vkDeviceWaitIdle")
+endif()
+add_test(NAME flowui.renderer.present_completion COMMAND flowui_swapchain_present_completion_tests)
+set_tests_properties(flowui.renderer.present_completion PROPERTIES
+    LABELS "flowui;renderer;presentation;unit"
+    TIMEOUT 30)
+
+add_executable(flowui_graphics_storage_protocol_tests
+    RendererTests/GraphicsStorageProtocolTests.cpp
+    HeadlessVulkanFixture.cpp
+)
+target_compile_features(flowui_graphics_storage_protocol_tests PRIVATE cxx_std_23)
+target_include_directories(flowui_graphics_storage_protocol_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(flowui_graphics_storage_protocol_tests PRIVATE FlowUi::FlowUi Vulkan::Vulkan)
+if(FLOWUI_REQUIRE_VULKAN_TEST_DEVICE)
+    target_compile_definitions(flowui_graphics_storage_protocol_tests PRIVATE FLOWUI_TEST_REQUIRE_VULKAN_DEVICE=1)
+endif()
+add_test(NAME flowui.renderer.storage_protocol COMMAND flowui_graphics_storage_protocol_tests)
+set_tests_properties(flowui.renderer.storage_protocol PROPERTIES
+    LABELS "flowui;renderer;storage;protocol;integration;vulkan"
+    SKIP_RETURN_CODE 77
+    TIMEOUT 60
 )
 
 add_executable(flowui_ui_renderer_antialiasing_tests
@@ -536,9 +580,9 @@ target_compile_features(flowui_phase4_api_tests PRIVATE cxx_std_23)
 target_include_directories(flowui_phase4_api_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(flowui_phase4_api_tests PRIVATE
 	FLOWUI_APP_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Private/AppRuntime.cpp"
-	FLOWUI_VIEWPORT_MANAGER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Public/managers/ViewPortManager.cpp"
-	FLOWUI_SWAPCHAIN_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/vulkan/Vk_Swapchain.cpp"
-	FLOWUI_UI_RENDERER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/Vk_UiRenderer.cpp"
+	FLOWUI_VIEWPORT_MANAGER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/VulkanViewPortManager.cpp"
+	FLOWUI_SWAPCHAIN_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_Swapchain.cpp"
+	FLOWUI_UI_RENDERER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_UiRenderer.cpp"
 )
 target_link_libraries(flowui_phase4_api_tests PRIVATE FlowUi::FlowUi)
 add_test(NAME flowui.phase4.api COMMAND flowui_phase4_api_tests)
@@ -561,8 +605,8 @@ target_compile_definitions(flowui_phase5_manager_storage_tests PRIVATE
 	FLOWUI_IMAGE_MANAGER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Public/managers/ImageManager.cpp"
 	FLOWUI_ICON_MANAGER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Public/managers/IconManager.cpp"
 	FLOWUI_FONT_MANAGER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Public/managers/FontManager.cpp"
-	FLOWUI_VIEWPORT_MANAGER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Public/managers/ViewPortManager.cpp"
-	FLOWUI_UI_RENDERER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/Vk_UiRenderer.cpp"
+	FLOWUI_VIEWPORT_MANAGER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/VulkanViewPortManager.cpp"
+	FLOWUI_UI_RENDERER_SOURCE="${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_UiRenderer.cpp"
 	FLOWUI_STORAGE_INTERFACE_SOURCE="${PROJECT_SOURCE_DIR}/include/FlowUi/Private/storageSystem/StorageSystemConcept.hpp"
 	FLOWUI_STORAGE_TYPES_SOURCE="${PROJECT_SOURCE_DIR}/include/FlowUi/Private/storageSystem/StorageTypes.hpp"
 )
@@ -1197,11 +1241,13 @@ set_tests_properties(flowui.text.field_modes PROPERTIES
 	LABELS "flowui;text;integration;vulkan;window"
 	SKIP_RETURN_CODE 77
 	TIMEOUT 60
+	RUN_SERIAL TRUE
 )
 set_tests_properties(flowui.phase4.two_window PROPERTIES
 	LABELS "flowui;phase4;integration;vulkan;window"
 	SKIP_RETURN_CODE 77
 	TIMEOUT 60
+	RUN_SERIAL TRUE
 )
 
 add_executable(flowui_window_operation_backend_tests WindowTests/WindowOperationBackendTests.cpp)
@@ -1242,6 +1288,9 @@ if(AGENTIC_WORKFLOW)
 	target_compile_features(flowui_agentic_capture_tests PRIVATE cxx_std_23)
 	target_include_directories(flowui_agentic_capture_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 	target_link_libraries(flowui_agentic_capture_tests PRIVATE FlowUi::FlowUi Vulkan::Vulkan)
+	if(FLOWUI_REQUIRE_VULKAN_TEST_DEVICE)
+		target_compile_definitions(flowui_agentic_capture_tests PRIVATE FLOWUI_TEST_REQUIRE_VULKAN_DEVICE=1)
+	endif()
 	add_test(NAME flowui.agentic.capture COMMAND flowui_agentic_capture_tests)
 	set_tests_properties(flowui.agentic.capture PROPERTIES
 		LABELS "flowui;agentic;integration;vulkan"
@@ -1350,6 +1399,7 @@ if(FLOW_UI_DEV_MODE)
         DevMonitoringTests/DevErrorMonitoringTests.cpp
         DevSystemsTests/ErrorReportingStub.cpp
         ${PROJECT_SOURCE_DIR}/src/FlowUi/Private/storageSystem/FlowStorageSystem.cpp
+        ${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/VulkanResourceOps.cpp
         DevSystemsTests/DevMemoryVulkanSupport.cpp
         ${PROJECT_SOURCE_DIR}/src/devSystems/devMonitoringAndReporting/errors/DevError.cpp
         ${PROJECT_SOURCE_DIR}/src/devSystems/devMonitoringAndReporting/errors/DevErrorRecorder.cpp
@@ -1407,6 +1457,8 @@ if(FLOW_UI_DEV_MODE)
         HeadlessVulkanFixture.cpp
         DevSystemsTests/DevMemoryVulkanSupport.cpp
         ${PROJECT_SOURCE_DIR}/src/FlowUi/Private/storageSystem/FlowStorageSystem.cpp
+        ${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/VulkanResourceOps.cpp
+        ${PROJECT_SOURCE_DIR}/src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanGpuMemoryProbe.cpp
         ${PROJECT_SOURCE_DIR}/src/devSystems/devMonitoringAndReporting/memory/DevEnvironmentMemoryProbe.cpp
     )
     target_compile_features(flowui_storage_memory_dev_tests PRIVATE cxx_std_23)
@@ -1765,3 +1817,72 @@ foreach(domain IN ITEMS TEXT_LAYOUT FONT_MSDF ICON_RASTER)
         endforeach()
     endif()
 endforeach()
+
+if(Python3_Interpreter_FOUND AND NOT MSVC)
+add_test(NAME flowui.renderer.recording_storage_conformance
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/RendererTests/RecordingStorageConformance.py
+        --source ${PROJECT_SOURCE_DIR}
+        --build ${PROJECT_BINARY_DIR}/recording-storage-conformance
+        --compiler ${CMAKE_CXX_COMPILER})
+set_tests_properties(flowui.renderer.recording_storage_conformance PROPERTIES
+    LABELS "flowui;renderer;storage;recording;conformance" TIMEOUT 180)
+endif()
+
+set(FLOWUI_VIEWPORT_CONTRACT_TESTS CommonViewportCompiler)
+if(FLOWUI_VIEWPORT_INTEROP)
+    list(APPEND FLOWUI_VIEWPORT_CONTRACT_TESTS NativeViewportContract)
+endif()
+foreach(viewport_test IN LISTS FLOWUI_VIEWPORT_CONTRACT_TESTS)
+    string(REGEX REPLACE "([a-z])([A-Z])" "\\1_\\2" viewport_test_suffix "${viewport_test}")
+    string(TOLOWER "${viewport_test_suffix}" viewport_test_suffix)
+    add_executable(flowui_${viewport_test_suffix}_tests RendererTests/${viewport_test}Tests.cpp)
+    target_compile_features(flowui_${viewport_test_suffix}_tests PRIVATE cxx_std_23)
+    target_include_directories(flowui_${viewport_test_suffix}_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(flowui_${viewport_test_suffix}_tests PRIVATE FlowUi::FlowUi)
+    add_test(NAME flowui.renderer.${viewport_test_suffix} COMMAND flowui_${viewport_test_suffix}_tests)
+    set_tests_properties(flowui.renderer.${viewport_test_suffix} PROPERTIES LABELS "flowui;renderer;viewport;unit")
+endforeach()
+
+add_executable(flowui_common_viewport_vulkan_tests
+    RendererTests/CommonViewportVulkanTests.cpp HeadlessVulkanFixture.cpp)
+target_compile_features(flowui_common_viewport_vulkan_tests PRIVATE cxx_std_23)
+target_include_directories(flowui_common_viewport_vulkan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(flowui_common_viewport_vulkan_tests PRIVATE FlowUi::FlowUi Vulkan::Vulkan)
+if(FLOWUI_REQUIRE_VULKAN_TEST_DEVICE)
+    target_compile_definitions(flowui_common_viewport_vulkan_tests PRIVATE FLOWUI_TEST_REQUIRE_VULKAN_DEVICE=1)
+endif()
+flowui_package_resources(flowui_common_viewport_vulkan_tests)
+add_dependencies(flowui_common_viewport_vulkan_tests flowui_shaders)
+add_test(NAME flowui.renderer.common_viewport_vulkan COMMAND flowui_common_viewport_vulkan_tests)
+set_tests_properties(flowui.renderer.common_viewport_vulkan PROPERTIES
+    LABELS "flowui;renderer;viewport;vulkan;integration" SKIP_RETURN_CODE 77 TIMEOUT 60)
+if(Python3_Interpreter_FOUND AND NOT MSVC AND TARGET flowui-dev-generate)
+    add_test(NAME flowui.dev.element_codegen COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/DevSystemsTests/ElementCodegenTests.py
+        --generator $<TARGET_FILE:flowui-dev-generate> --compiler ${CMAKE_CXX_COMPILER}
+        --source ${PROJECT_SOURCE_DIR} --build ${PROJECT_BINARY_DIR})
+endif()
+
+add_executable(flowui_renderer_service_contract_tests RendererTests/RendererServiceContractTests.cpp)
+target_compile_features(flowui_renderer_service_contract_tests PRIVATE cxx_std_23)
+target_include_directories(flowui_renderer_service_contract_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(flowui_renderer_service_contract_tests PRIVATE FlowUi::FlowUi)
+add_test(NAME flowui.renderer.service_contract COMMAND flowui_renderer_service_contract_tests)
+set_tests_properties(flowui.renderer.service_contract PROPERTIES LABELS "flowui;renderer;contracts;unit")
+
+add_executable(flowui_common_viewport_demo demo/CommonViewportDemo.cpp)
+target_link_libraries(flowui_common_viewport_demo PRIVATE FlowUi::FlowUi)
+flowui_package_resources(flowui_common_viewport_demo)
+add_test(NAME flowui.viewport.common_demo_smoke COMMAND flowui_common_viewport_demo --smoke)
+set_tests_properties(flowui.viewport.common_demo_smoke PROPERTIES
+    LABELS "flowui;viewport;integration;window" TIMEOUT 60 RUN_SERIAL TRUE)
+
+if(NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
+    add_executable(flowui_renderer_readback_tests RendererTests/RendererReadbackTests.cpp)
+    target_include_directories(flowui_renderer_readback_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(flowui_renderer_readback_tests PRIVATE FlowUi::FlowUi Vulkan::Vulkan)
+    target_compile_definitions(flowui_renderer_readback_tests PRIVATE FLOWUI_TEST_REQUIRE_VULKAN_DEVICE=1)
+    add_test(NAME flowui.renderer.readback COMMAND flowui_renderer_readback_tests)
+    set_tests_properties(flowui.renderer.readback PROPERTIES
+        LABELS "flowui;renderer;readback;vulkan;integration" TIMEOUT 60)
+endif()

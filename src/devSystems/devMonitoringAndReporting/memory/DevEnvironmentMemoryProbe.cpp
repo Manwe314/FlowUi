@@ -1,4 +1,5 @@
 #include "devSystems/devMonitoringAndReporting/memory/DevEnvironmentMemoryProbe.hpp"
+#include "FlowUi/Public/errorManagement/Error.hpp"
 
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 1
 
@@ -9,8 +10,6 @@
 #include <limits>
 #include <mutex>
 
-#include "FlowUi/Private/renderer/vulkan/Vk_Context.hpp"
-#include "vk_mem_alloc.h"
 
 #if defined(__linux__)
 #include <sys/resource.h>
@@ -100,31 +99,13 @@ ProcessMemorySnapshot sampleProcessMemory(uint64_t capturedAtNs) noexcept {
 	return result;
 }
 
-GpuHeapClass classifyHeap(
-	uint32_t heapIndex,
-	const VkPhysicalDeviceMemoryProperties& properties) noexcept {
-	bool deviceLocal = (properties.memoryHeaps[heapIndex].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0;
-	bool hostVisible = false;
-	bool combinedType = false;
-	for (uint32_t type = 0; type < properties.memoryTypeCount; ++type) {
-		if (properties.memoryTypes[type].heapIndex != heapIndex) continue;
-		const VkMemoryPropertyFlags flags = properties.memoryTypes[type].propertyFlags;
-		hostVisible |= (flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0;
-		combinedType |= (flags & (VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) ==
-			(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
-	}
-	if (combinedType || (deviceLocal && hostVisible)) return GpuHeapClass::SharedLike;
-	if (deviceLocal) return GpuHeapClass::DedicatedLike;
-	if (hostVisible) return GpuHeapClass::HostLike;
-	return GpuHeapClass::Unknown;
-}
 
 } // namespace
 
 struct DevEnvironmentMemoryProbe::Impl {
 	std::mutex mutex{};
 	DevMemoryConfig config{};
-	const VulkanContext* vk = nullptr;
+	GpuMemoryProbeBinding gpuProbe{};
 	ProcessMemorySnapshot process{};
 	GpuMemorySnapshot gpu{};
 	uint64_t lastProcessNs = 0u;
@@ -135,14 +116,20 @@ struct DevEnvironmentMemoryProbe::Impl {
 DevEnvironmentMemoryProbe::DevEnvironmentMemoryProbe() : impl_(std::make_unique<Impl>()) {}
 DevEnvironmentMemoryProbe::~DevEnvironmentMemoryProbe() = default;
 
-void DevEnvironmentMemoryProbe::initializeVulkan(const VulkanContext& context) noexcept {
+Status DevEnvironmentMemoryProbe::bindGpuProbe(GpuMemoryProbeBinding binding) noexcept {
+	if (!binding.owner || !binding.sample)
+		return unexpectedError(
+			makeError(ErrorCode::RendererConfigurationInvalid, ErrorSite::StorageInitialize));
 	std::scoped_lock lock(impl_->mutex);
-	impl_->vk = &context;
+	impl_->gpuProbe = binding;
+	impl_->gpu = {};
+	impl_->lastGpuNs = 0;
+	impl_->gpuSampleCount = 0;
+	return {};
 }
-
-void DevEnvironmentMemoryProbe::detachVulkan() noexcept {
+void DevEnvironmentMemoryProbe::detachGpuProbe() noexcept {
 	std::scoped_lock lock(impl_->mutex);
-	impl_->vk = nullptr;
+	impl_->gpuProbe = {};
 	impl_->gpu = {};
 }
 
@@ -151,11 +138,10 @@ void DevEnvironmentMemoryProbe::setConfig(const DevMemoryConfig& config) noexcep
 	impl_->config = config;
 }
 
-void DevEnvironmentMemoryProbe::advanceVmaFrameIndex(uint32_t frameIndex) noexcept {
+void DevEnvironmentMemoryProbe::advanceGpuFrameIndex(uint32_t frameIndex) noexcept {
 	std::scoped_lock lock(impl_->mutex);
-	if (impl_->vk && impl_->vk->allocator && impl_->config.gpuMemory) {
-		vmaSetCurrentFrameIndex(impl_->vk->allocator, frameIndex);
-	}
+	if (impl_->config.gpuMemory && impl_->gpuProbe.owner && impl_->gpuProbe.advanceFrameIndex)
+		impl_->gpuProbe.advanceFrameIndex(impl_->gpuProbe.owner, frameIndex);
 }
 
 MemoryEnvironmentSnapshot DevEnvironmentMemoryProbe::sample(
@@ -168,53 +154,21 @@ MemoryEnvironmentSnapshot DevEnvironmentMemoryProbe::sample(
 		impl_->process = sampleProcessMemory(nowNs);
 		impl_->lastProcessNs = nowNs;
 	}
-	if (impl_->config.gpuMemory && impl_->vk && impl_->vk->allocator && impl_->vk->phys != VK_NULL_HANDLE &&
-		(force || impl_->lastGpuNs == 0u || nowNs - impl_->lastGpuNs >= impl_->config.gpuBudgetSampleIntervalNs)) {
-		const uint64_t begin = steadyNowNs();
-		VkPhysicalDeviceMemoryProperties properties{};
-		vkGetPhysicalDeviceMemoryProperties(impl_->vk->phys, &properties);
-		std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
-		vmaGetHeapBudgets(impl_->vk->allocator, budgets.data());
-		const bool detailed = impl_->config.detailedVmaStatistics ||
+	if (impl_->config.gpuMemory && impl_->gpuProbe.owner && impl_->gpuProbe.sample &&
+		(force || impl_->lastGpuNs == 0u ||
+		 nowNs - impl_->lastGpuNs >= impl_->config.gpuBudgetSampleIntervalNs)) {
+		const bool detailed =
+			impl_->config.detailedGpuStatistics ||
 			(impl_->config.detailedGpuStatsEverySamples != 0u &&
 			 impl_->gpuSampleCount % impl_->config.detailedGpuStatsEverySamples == 0u);
-		VmaTotalStatistics detailedStats{};
-		if (detailed) vmaCalculateStatistics(impl_->vk->allocator, &detailedStats);
-		impl_->gpu.heaps.clear();
-		impl_->gpu.heaps.reserve(properties.memoryHeapCount);
-		for (uint32_t heap = 0; heap < properties.memoryHeapCount; ++heap) {
-			const VmaStatistics& statistics = detailed
-				? detailedStats.memoryHeap[heap].statistics : budgets[heap].statistics;
-			const GpuHeapClass classification = classifyHeap(heap, properties);
-			MemorySampleFlag flags = MemorySampleFlag::None;
-			if (!impl_->vk->flags.has_flag(VulkanContext::Flag::memory_budget_enabled)) flags = flags | MemorySampleFlag::Estimate;
-			if (classification == GpuHeapClass::SharedLike) {
-				flags = flags | MemorySampleFlag::SharedPhysicalMemory |
-					MemorySampleFlag::OverlapsProcessResident;
-			}
-			impl_->gpu.heaps.push_back(GpuHeapMemorySample{
-				.heapIndex = heap,
-				.heapFlags = properties.memoryHeaps[heap].flags,
-				.heapSizeBytes = properties.memoryHeaps[heap].size,
-				.allocatorUsageBytes = budgets[heap].usage,
-				.allocatorBudgetBytes = budgets[heap].budget,
-				.allocationBytes = statistics.allocationBytes,
-				.blockBytes = statistics.blockBytes,
-				.allocationCount = statistics.allocationCount,
-				.blockCount = statistics.blockCount,
-				.classification = classification,
-				.flags = flags,
-			});
-		}
-		impl_->gpu.capturedAtNs = nowNs;
-		impl_->gpu.sampleDurationNs = steadyNowNs() - begin;
-		impl_->gpu.sampleSequence++;
-		impl_->gpu.memoryBudgetExtensionEnabled = impl_->vk->flags.has_flag(VulkanContext::Flag::memory_budget_enabled);
-		impl_->gpu.detailedStatisticsIncluded = detailed;
-		impl_->gpu.available = true;
+		const auto sampled = impl_->gpuProbe.sample(impl_->gpuProbe.owner, impl_->config, nowNs,
+													detailed, impl_->gpu);
+		if (!sampled)
+			impl_->gpu.available = false;
 		impl_->lastGpuNs = nowNs;
-		impl_->gpuSampleCount++;
+		++impl_->gpuSampleCount;
 	}
+
 	MemoryEnvironmentSnapshot result{};
 	result.process = impl_->process;
 	result.gpu = impl_->gpu;
