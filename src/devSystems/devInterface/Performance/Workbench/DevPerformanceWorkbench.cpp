@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Performance/Workbench/DevPerformanceWorkbench.hpp"
 #if FLOW_UI_DEV_MODE
 #include "FSEL/SplitterHandle.hpp"
@@ -159,7 +159,7 @@ void DevPerformanceWorkbench::buildElement(BuildContext& context) {
 				}
 				const auto control = [&](uint64_t control_key, std::string label,
 										 TimelineAction action, std::vector<size_t> members,
-										 std::string_view icon_key) {
+										 ResourceKey icon_key) {
 					context.uiManager
 						.createElement(kDevTimelineButton, Keyed("track-control", control_key))
 						.setParameters(DevTimelineButtonParameters{

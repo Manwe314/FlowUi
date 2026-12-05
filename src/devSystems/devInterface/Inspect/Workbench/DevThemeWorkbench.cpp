@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Inspect/Workbench/DevThemeWorkbench.hpp"
 #include "devSystems/devInterface/Inspect/DevThemeEditorData.hpp"
 #if FLOW_UI_DEV_MODE
@@ -214,7 +214,7 @@ void DevThemeWorkbench::buildElement(BuildContext& context) {
 			const bool filter_changed =
 				sandbox.filter_generation != model.generation() ||
 				sandbox.filter_type != selected->type ||
-				sandbox.filter_variant != selected->variant ||
+				sandbox.filter_variant != selected->variantKey.value ||
 				sandbox.filter_group != state->inspect_theme_group ||
 				sandbox.filter_query != state->searchQuery ||
 				sandbox.filter_token_query != sandbox.token_search ||
@@ -222,7 +222,7 @@ void DevThemeWorkbench::buildElement(BuildContext& context) {
 			if (filter_changed) {
 				const bool selection_changed =
 					sandbox.filter_type != selected->type ||
-					sandbox.filter_variant != selected->variant ||
+					sandbox.filter_variant != selected->variantKey.value ||
 					sandbox.filter_group != state->inspect_theme_group ||
 					sandbox.filter_query != state->searchQuery ||
 					sandbox.filter_token_query != sandbox.token_search ||
@@ -235,7 +235,8 @@ void DevThemeWorkbench::buildElement(BuildContext& context) {
 					 ++variant_index) {
 					const auto& variant = catalogue[variant_index];
 					if (variant.type == selected->type &&
-						(state->inspect_theme_all_variants || variant.variant == selected->variant))
+						(state->inspect_theme_all_variants ||
+						 variant.variantKey.value == selected->variantKey.value))
 						changed_capacity += variant_tokens[variant_index]->changed_indices.size();
 				}
 				sandbox.changed_fields.reserve(changed_capacity);
@@ -260,7 +261,7 @@ void DevThemeWorkbench::buildElement(BuildContext& context) {
 					 ++variant_index) {
 					const auto& variant = catalogue[variant_index];
 					if (variant.type != selected->type || (!state->inspect_theme_all_variants &&
-														   variant.variant != selected->variant))
+														   variant.variantKey.value != selected->variantKey.value))
 						continue;
 					const auto* presentation = variant_tokens[variant_index];
 					for (const auto leaf_index : presentation->changed_indices) {
@@ -275,7 +276,7 @@ void DevThemeWorkbench::buildElement(BuildContext& context) {
 				}
 				sandbox.filter_generation = model.generation();
 				sandbox.filter_type = selected->type;
-				sandbox.filter_variant = selected->variant;
+				sandbox.filter_variant = selected->variantKey.value;
 				sandbox.filter_group = state->inspect_theme_group;
 				sandbox.filter_query = state->searchQuery;
 				sandbox.filter_token_query = sandbox.token_search;
@@ -431,7 +432,8 @@ void DevThemeWorkbench::buildElement(BuildContext& context) {
 									continue;
 								const auto& other = presentation->fields[leaf_index];
 								value_row(
-									"compare-" + std::string(variant.variant) + "-" + leaf.path,
+									"compare-" + std::to_string(variant.variantKey.value) +
+											  "-" + leaf.path,
 									std::string(variant.variant) + (variant.active ? " *" : ""),
 									other, other.live, false,
 									presentation->values[leaf_index].live_display, true);
@@ -454,7 +456,7 @@ void DevThemeWorkbench::buildElement(BuildContext& context) {
 					text(context.uiManager, "This local theme type has no exportable C++ name.");
 				if (sandbox.code_generation != model.generation() ||
 					sandbox.code_type != selected->type ||
-					sandbox.code_variant != selected->variant ||
+					sandbox.code_variant != selected->variantKey.value ||
 					sandbox.code_all_variants != state->inspect_theme_all_variants) {
 					sandbox.code.clear();
 					sandbox.assignment_count = 0;
@@ -464,7 +466,7 @@ void DevThemeWorkbench::buildElement(BuildContext& context) {
 						const auto& variant = catalogue[variant_index];
 						if (variant.type != selected->type ||
 							(!state->inspect_theme_all_variants &&
-							 variant.variant != selected->variant))
+							 variant.variantKey.value != selected->variantKey.value))
 							continue;
 						const auto* presentation = variant_tokens[variant_index];
 						sandbox.code += presentation->code;
@@ -473,7 +475,7 @@ void DevThemeWorkbench::buildElement(BuildContext& context) {
 					}
 					sandbox.code_generation = model.generation();
 					sandbox.code_type = selected->type;
-					sandbox.code_variant = selected->variant;
+					sandbox.code_variant = selected->variantKey.value;
 					sandbox.code_all_variants = state->inspect_theme_all_variants;
 				}
 				const auto assignment_count = sandbox.assignment_count;
@@ -481,7 +483,10 @@ void DevThemeWorkbench::buildElement(BuildContext& context) {
 				CLAY(FlowUi::ValueOrThrow(context.clayID("code-actions")), row()) {
 					button(
 						context, "copy", "Copy C++",
-						ActionCall{FlowUi::ValueOrThrow(app->actions()).get().uiActions().make(kCopyThemeCode, *app, sandbox)},
+						ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app->actions())
+															.get()
+															.uiActions()
+															.make(kCopyThemeCode, *app, sandbox))},
 						!sandbox.code.empty(), action_icon(app, interface_icons::kCopyKey));
 					if (!sandbox.copy_feedback.empty())
 						text(context.uiManager, sandbox.copy_feedback, 10);
@@ -514,7 +519,7 @@ void DevThemeWorkbench::buildElement(BuildContext& context) {
 					const auto& leaf = presentation->fields[change.leaf_index];
 					const auto& value = presentation->values[change.leaf_index];
 					const std::string identity =
-						"change-" + std::string(variant.variant) + "-" + leaf.path;
+						"change-" + std::to_string(variant.variantKey.value) + "-" + leaf.path;
 					CLAY(FlowUi::ValueOrThrow(context.clayID(RuntimeName(identity))), section()) {
 						text(context.uiManager, std::string(variant.variant) + " / " + leaf.path,
 							 11, interface_theme::kTextCanvas);

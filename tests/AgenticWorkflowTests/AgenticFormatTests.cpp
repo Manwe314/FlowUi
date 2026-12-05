@@ -1,5 +1,6 @@
 #include "devSystems/devAgenticWorkflow/AgenticAnalysis.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticKnowledge.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ResourceKey.hpp"
 
 #include <algorithm>
 #include <array>
@@ -569,10 +570,19 @@ void theme_field_query_contract(const std::filesystem::path& root) {
 								   {"preview", Json{}},
 								   {"preview_observation", "effective_payload_only"}}));
 		}
+		const auto variantKey = ResourceKey::fromName(variant_index ? "ocean" : "default")
+									.withDomain(ResourceDomain::Theme);
 		variants.array.emplace_back(
 			Json::make_object({{"type_id", "77"},
 							   {"type_name", "TestTheme"},
 							   {"variant", variant_index ? "ocean" : "default"},
+							   {"variant_key",
+			  Json::make_object(
+				  {{"name", variant_index ? "ocean" : "default"},
+				   {"value", decimal(variantKey.value)},
+				   {"format_version", Json::number(ResourceKeyFormatVersion)},
+				   {"domain", Json::number(static_cast<std::uint8_t>(variantKey.domain))},
+				   {"window_id", "0"}})},
 							   {"active", variant_index == 0},
 							   {"revision", decimal(variant_index + 2)},
 							   {"schema_generation", "9"},
@@ -601,6 +611,11 @@ void theme_field_query_contract(const std::filesystem::path& root) {
 				first.find("variant")->string_or() == "default" &&
 				first.find("type_id")->string_or() == "18446744073709551615" &&
 				first.find("variant_type_id")->string_or() == "77" &&
+				first.find("variant_key") &&
+				first.find("variant_key")->find("value")->string_or() ==
+					decimal(ResourceKey{"default"}.value).string_or() &&
+				first.find("variant_key")->find("format_version")->uint64_or() ==
+					ResourceKeyFormatVersion &&
 				first.find("variant_revision")->string_or() == "2" &&
 				first.find("run_id")->string_or() == "run_themes" &&
 				first.find("schema_generation")->string_or() == "9" && !first.find("variants") &&

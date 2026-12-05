@@ -1,10 +1,10 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Memory/Analysis/DevMemoryContextControls.hpp"
-#include "FlowUi/Public/input/Key.hpp"
+#include "FlowUi/Public/Contracts/input/Key.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devInterface/Memory/Analysis/DevMemoryUi.hpp"
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include <utility>
 namespace FlowUi::devSystems::interface_elements {
 void DevMemoryContextControls::buildElement(BuildContext& context) {

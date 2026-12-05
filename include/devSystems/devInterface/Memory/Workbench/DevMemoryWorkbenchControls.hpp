@@ -6,7 +6,8 @@
 namespace FlowUi::devSystems::interface_elements {
 /* Cached conventional action artwork for memory transport and authoring controls. */
 struct DevMemoryControlResources {
-	static constexpr auto keys = std::to_array<std::string_view>(
+	static constexpr auto keys =
+		std::to_array<ResourceKey>(
 		{interface_icons::kFollowKey,	interface_icons::kFitKey,
 		 interface_icons::kRecordKey,	interface_icons::kStopKey,
 		 interface_icons::kCaptureKey,	interface_icons::kSaveKey,
@@ -21,7 +22,7 @@ struct DevMemoryControlResources {
 	std::array<TextureRef, keys.size()> textures{};
 	explicit DevMemoryControlResources(App& app);
 	/* Resolve a registered action without exposing the backing icon manager. */
-	[[nodiscard]] TextureRef texture(std::string_view key) const noexcept {
+	[[nodiscard]] TextureRef texture(ResourceKey key) const noexcept {
 		for (size_t key_index = 0; key_index < keys.size(); ++key_index)
 			if (keys[key_index] == key)
 				return textures[key_index];

@@ -6,7 +6,7 @@ FlowUi is a C++23 Vulkan-first UI runtime built around:
 - Build-selected rendering with a default Vulkan provider
 - A typed element system for reusable UI components
 
-The core API lives under [include/FlowUi/Public](include/FlowUi/Public/), with IDs and handles grouped in [identificationTypes](include/FlowUi/Public/identificationTypes/). Private declarations and template support live under [include/FlowUi/Private](include/FlowUi/Private/). Core source files are grouped under [src/FlowUi/Public](src/FlowUi/Public/) and [src/FlowUi/Private](src/FlowUi/Private/); FSEL and developer systems retain their own roots. See the [repository layout](docs/internals/architecture.md) for the current navigation map. Include `<FlowUi.hpp>` for the application surface or `<FlowUi/Public/Flow.hpp>` for complete authoring support.
+The core API lives under [include/FlowUi/Public](include/FlowUi/Public/), with IDs and handles grouped in [identificationTypes](include/FlowUi/Public/Core/identificationTypes/). Private declarations and template support live under [include/FlowUi/Private](include/FlowUi/Private/). Beneath each visibility boundary, `Core` holds application machinery, `Contracts` defines extension requirements, and `Providers` contains concrete implementations. Source files follow the same roles under [src/FlowUi/Public](src/FlowUi/Public/) and [src/FlowUi/Private](src/FlowUi/Private/); FSEL and developer systems retain their own roots. See the [repository layout](docs/internals/architecture.md) for the current navigation map. Include `<FlowUi.hpp>` for the application surface or `<FlowUi/Public/Core/application/Flow.hpp>` for complete authoring support.
 
 ## Overview
 
@@ -51,7 +51,7 @@ FlowUi uses:
 ## Minimal App Loop Example
 
 ```cpp
-#include <FlowUi/Public/Flow.hpp>
+#include <FlowUi/Public/Core/application/Flow.hpp>
 #include "backgroundElement.hpp"
 
 int main() {

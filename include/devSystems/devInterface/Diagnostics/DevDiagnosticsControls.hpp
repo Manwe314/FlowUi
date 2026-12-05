@@ -6,7 +6,7 @@
 
 #include "FSEL/ComboBox.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsIcons.hpp"
-#include "FlowUi/Public/elementAuthoring/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 

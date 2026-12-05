@@ -28,16 +28,16 @@ def main():
             "sourceHeader": str(args.source / "tests/demo/DemoElementSchemas.hpp"),
             "cppValue": "Clay_SizingAxis{.type=static_cast<Clay__SizingType>(2)}"}]}))
         subprocess.run([str(args.generator), "--manifest", str(manifest), "--output-dir", str(root)], check=True)
-        config = (args.build / "include/FlowUi/Public/BuildConfig.hpp").read_text()
+        config = (args.build / "include/FlowUi/Public/Core/configuration/BuildConfig.hpp").read_text()
         for flag in ("FLOW_UI_DEV_MODE", "FLOW_UI_AGENTIC_WORKFLOW"):
             config = re.sub(rf"(#define {flag} )\d+", r"\g<1>0", config)
         config = re.sub(r"(FLOW_UI_AGENTIC_WORKFLOW != )\d+", r"\g<1>0", config)
-        production_header = root / "production/FlowUi/Public/BuildConfig.hpp"
+        production_header = root / "production/FlowUi/Public/Core/configuration/BuildConfig.hpp"
         production_header.parent.mkdir(parents=True)
         production_header.write_text(config)
         driver = root / "main.cpp"
         driver.write_text('''#include "tests/demo/DemoElementSchemas.hpp"
-#include "FlowUi/Private/BakedChanges.hpp"
+#include "FlowUi/Private/Core/application/baking/BakedChanges.hpp"
 #include <cassert>
 int main() {
     static_assert(!FLOW_UI_DEV_MODE);
@@ -51,7 +51,7 @@ int main() {
                         "-I" + str(root / "production"), "-I" + str(args.build / "include"),
                         "-I" + str(args.source / "include"), "-I" + str(args.source),
                         "-I" + str(args.source / "external"),
-                        str(root / "src/FlowUi/Private/BakedChanges.cpp"), str(driver),
+                        str(root / "src/FlowUi/Private/Core/application/baking/BakedChanges.cpp"), str(driver),
                         "-o", str(executable)], check=True)
         subprocess.run([str(executable)], check=True)
     print("Saved FSEL element assignments compile and execute with development reflection disabled.")

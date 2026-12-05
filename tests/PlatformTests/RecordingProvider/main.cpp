@@ -1,6 +1,6 @@
 #include "../../TestHarness.hpp"
 #include "FlowUi.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include "FlowUiTestRecordingProvider.hpp"
 
 #include <cstdlib>

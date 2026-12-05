@@ -1,4 +1,4 @@
-#include "FlowUi/Private/renderer/ViewportManagerAccess.hpp"
+#include "FlowUi/Private/Core/managers/viewports/ViewportManagerAccess.hpp"
 #include "RecordingRendererService.hpp"
 #include "RecordingViewportController.hpp"
 
@@ -160,7 +160,7 @@ void RendererService::cancelViewportTraces(WindowId window, uint64_t epoch) noex
 		return trace && trace->window == window && trace->frameEpoch == epoch;
 	});
 }
-static_assert(renderer::RendererViewportConcept<RendererService>);
+static_assert(renderer::RendererViewportConcept<RendererService, storage::ActiveStorageSystem>);
 } // namespace FlowUi::test::recording_resources
 
 namespace FlowUi {

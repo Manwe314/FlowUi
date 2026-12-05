@@ -1,10 +1,12 @@
 #include "FlowUi.hpp"
-#include "FlowUi/Public/managers/FontManager.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
-#include "FlowUi/Public/managers/ViewPortManager.hpp"
+#include "FlowUi/Public/Core/managers/FontManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <string>
+#include <type_traits>
 
 #if defined(FLOWUI_CONSUMER_EXPECT_RECORDING_RENDERER) && \
 	FLOWUI_CONSUMER_EXPECT_RECORDING_RENDERER &&          \
@@ -17,6 +19,12 @@
 
 int main() {
 	using namespace FlowUi;
+    constexpr ResourceKey sourceName{"installed.source"};
+	static_assert(sourceName.value == ResourceKey::fromName("installed.source").value);
+	static_assert(sourceName.inWindow(7).withDomain(ResourceDomain::Viewport).value ==
+				  sourceName.value);
+	static_assert(std::is_trivially_copyable_v<ResourceKey>);
+	static_assert(ResourceKeyFormatVersion == 1);
 	AppConfig config;
 	config.window.width = 320;
 	config.window.height = 200;
@@ -56,7 +64,7 @@ int main() {
 	uint32_t preparedSourceCount = 0;
 	uint32_t preparedCanvasCount = 0;
 	const auto sourceCreated = viewports->get().create(
-		"installed.source",
+		ResourceKey::fromName(std::string{"installed.source"}),
 		{.logicalExtent = {64, 48},
 		 .pixelExtent = {64, 48},
 		 .sizingPolicy = ViewportSizingPolicy::FixedPixels},
@@ -68,9 +76,13 @@ int main() {
 		});
 	if (!sourceCreated)
 		return 8;
-	const auto source = viewports->get().getViewPort("installed.source");
+	const auto source = viewports->get().getViewPort(sourceName);
 	if (!source || !*source)
 		return 9;
+    if ((*source)->getKey().value != sourceName.value ||
+		(*source)->getKey().domain != ResourceDomain::Viewport ||
+		(*source)->getKey().window != app.mainWindowId())
+		return 21;
 	const auto producer = (*source)->imageSource();
 	const std::array<ViewportImageSource, 1> inputs{producer};
 	if (!viewports->get().create(

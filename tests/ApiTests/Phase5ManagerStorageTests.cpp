@@ -6,11 +6,11 @@
 #include <type_traits>
 
 #include "FlowUi.hpp"
-#include "FlowUi/Public/managers/FontManager.hpp"
-#include "FlowUi/Public/managers/ImageManager.hpp"
-#include "FlowUi/Public/managers/InputFieldManager.hpp"
+#include "FlowUi/Public/Core/managers/FontManager.hpp"
+#include "FlowUi/Public/Core/managers/ImageManager.hpp"
+#include "FlowUi/Public/Core/managers/InputFieldManager.hpp"
 #if FLOWUI_PUBLIC_VULKAN_INTEROP
-#include "FlowUi/Public/managers/ViewPortManager.hpp"
+#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 #endif
 
 namespace {
@@ -23,9 +23,9 @@ std::string readSource(const char* path) {
 
 void testResourceKeySurface() {
 	using FlowUi::ResourceKey;
-	static_assert(std::is_aggregate_v<ResourceKey>);
+	static_assert(!std::is_aggregate_v<ResourceKey>);
 	static_assert(std::is_trivially_copyable_v<ResourceKey>);
-	constexpr ResourceKey automatic{.name = "shared"};
+	constexpr ResourceKey automatic{"shared"};
 	static_assert(automatic.domain == FlowUi::ResourceDomain::Auto);
 	static_assert(automatic.window == FlowUi::InvalidWindowId);
 

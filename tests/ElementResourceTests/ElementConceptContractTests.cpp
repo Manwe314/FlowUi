@@ -1,4 +1,4 @@
-#include "FlowUi/Private/elementSystem/ElementRegistrationSupport.hpp"
+#include "FlowUi/Private/Core/elementSystem/ElementRegistrationSupport.hpp"
 #include "TestHarness.hpp"
 
 #include <concepts>
@@ -7,7 +7,7 @@
 #include <type_traits>
 #include <utility>
 
-#include <FlowUi/Public/Flow.hpp>
+#include <FlowUi/Public/Core/application/Flow.hpp>
 
 namespace {
 

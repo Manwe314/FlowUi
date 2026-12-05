@@ -15,7 +15,7 @@
 #include "devSystems/devTooling/bake/DevBakeValidation.hpp"
 #include "devSystems/devTooling/bake/DevBakedChanges.hpp"
 #include "devSystems/devTooling/schema/DevSchemaRegistry.hpp"
-#include "FlowUi/Public/managerStructs/ActionTypes.hpp"
+#include "FlowUi/Public/Core/managers/types/ActionTypes.hpp"
 
 namespace FlowUi::devSystems::tooling {
 
@@ -269,9 +269,17 @@ resolve_saved_field(const tooling::DevSchemaGeneration& schema, DevBakeEntry& en
 		 (!entry.definition ||
 		  (entry.targetScope == DevOverrideScope::ExactInstance && !entry.instanceKey))) ||
 		(entry.targetKind == DevBakeTargetKind::Theme &&
-		 (entry.themeType == 0 || entry.themeVariant.empty()))) {
+		 (entry.themeType == 0 || (!entry.wildcard() && !entry.selector())))) {
 		reason = "The persisted target identity or variant is incomplete and cannot be generated.";
 		return false;
+	}
+    if (entry.targetKind == DevBakeTargetKind::Theme && !entry.wildcard()) {
+		const auto selector = entry.selector();
+		if (selector.window != InvalidWindowId ||
+			(selector.domain != ResourceDomain::Auto && selector.domain != ResourceDomain::Theme)) {
+			reason = "The persisted theme selector has incompatible domain or window attribution.";
+			return false;
+		}
 	}
 	if (!generator_entry_metadata_valid(entry.ownerCppType, entry.fieldPath, entry.sourceHeader,
 										entry.cppValue)) {
@@ -346,8 +354,18 @@ void add_proposal(DevChangesReviewPlan& plan, DevBakeEntry entry, bool removes,
 	}
 }
 
-[[nodiscard]] DevBakeEntry compiled_entry(const FlowUi::baked::CompiledChangeEntry& compiled) {
-	return {.targetKind = compiled.theme ? DevBakeTargetKind::Theme : DevBakeTargetKind::Element,
+[[nodiscard]] std::optional<DevBakeEntry>
+compiled_entry(const FlowUi::baked::CompiledChangeEntry& compiled) {
+	ResourceKey numericVariant{};
+	if (compiled.theme && compiled.themeVariantValue != 0) {
+		numericVariant =
+			ResourceKey::fromValue(compiled.themeVariantValue, compiled.resourceKeyFormat)
+				.withDomain(ResourceDomain::Theme);
+		if (!numericVariant)
+			return std::nullopt;
+	}
+	return DevBakeEntry{
+		.targetKind = compiled.theme ? DevBakeTargetKind::Theme : DevBakeTargetKind::Element,
 			.targetScope = compiled.exact_instance ? DevOverrideScope::ExactInstance
 												   : DevOverrideScope::Definition,
 			.definition = FlowDefinitionID{compiled.definition_id},
@@ -361,7 +379,8 @@ void add_proposal(DevChangesReviewPlan& plan, DevBakeEntry entry, bool removes,
 			.ownerCppType = std::string(compiled.owner_cpp_type),
 			.sourceHeader = std::string(compiled.source_header),
 			.valueJson = std::string(compiled.value_json),
-			.cppValue = std::string(compiled.cpp_value)};
+			.cppValue = std::string(compiled.cpp_value),
+		.themeVariantKey = numericVariant};
 }
 
 void count_row(DevChangesReviewPlan& plan, const DevChangesReviewRow& row) {
@@ -413,7 +432,8 @@ std::string changes_entry_key(const DevBakeEntry& entry) noexcept {
 		};
 		return (entry.targetKind == DevBakeTargetKind::Theme
 					? "theme:" + std::to_string(entry.themeType) + ":" +
-						  component(entry.themeVariant)
+						  (entry.wildcard() ? "all-variants"
+											: "variant:" + std::to_string(entry.selector().value))
 					: "element:" + std::to_string(entry.definition.value) + ":" +
 						  (entry.targetScope == DevOverrideScope::ExactInstance
 							   ? "instance:" + std::to_string(entry.instanceKey.value)
@@ -572,7 +592,8 @@ DevBakePipeline::query_review(const DevChangesReviewRequest& request) const noex
 									 .themeVariant = record.target.variant,
 									 .fieldId = record.field.field,
 									 .fieldPath = field_path_for(schema, root_index, record.field),
-									 .valueType = record.value.type()};
+									 .valueType = record.value.type(),
+									 .themeVariantKey = record.target.variantKey};
 				if (diagnostic.message.empty())
 					diagnostic.message = "Live theme value cannot be resolved or serialized "
 										 "against the current schema.";
@@ -625,10 +646,29 @@ DevBakePipeline::query_review(const DevChangesReviewRequest& request) const noex
 		plan.proposal_revision = manifest_content_digest(proposal_identity);
 		for (const auto& compiled : FlowUi::baked::compiled_change_entries()) {
 			const auto entry = compiled_entry(compiled);
-			auto& row = find_or_add_row(plan, changes_entry_key(entry), entry_domain(entry));
+            if (!entry) {
+				const auto key =
+					"compiled-theme-invalid-format:" + std::to_string(compiled.theme_type) + ":" +
+					std::to_string(compiled.themeVariantValue) + ":" +
+					std::to_string(compiled.resourceKeyFormat) + ":" +
+					std::string(compiled.field_path);
+				auto& row = find_or_add_row(plan, key, DevChangesDomain::Themes);
+				row.validity = DevChangesValidity::Invalid;
+				row.origin = "Compiled executable";
+				row.target_name = compiled.owner_cpp_type;
+				row.field_path = compiled.field_path;
+				row.compiled_value =
+					compiled.value_json.empty() ? compiled.cpp_value : compiled.value_json;
+				row.reason = "Compiled theme target uses unsupported resource key format " +
+							 std::to_string(compiled.resourceKeyFormat) +
+							 "; rebuild its assignment using format " +
+							 std::to_string(ResourceKeyFormatVersion) + ".";
+				continue;
+			}
+			auto& row = find_or_add_row(plan, changes_entry_key(*entry), entry_domain(*entry));
 			if (row.target_name.empty())
-				describe_entry(row, entry, schema);
-			row.compiled_value = entry.valueJson.empty() ? entry.cppValue : entry.valueJson;
+				describe_entry(row, *entry, schema);
+			row.compiled_value = entry->valueJson.empty() ? entry->cppValue : entry->valueJson;
 			if (!row.has_disk && !row.has_proposal) {
 				row.origin = "Compiled executable";
 				row.reason =

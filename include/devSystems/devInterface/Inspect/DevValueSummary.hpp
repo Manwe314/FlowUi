@@ -1,11 +1,11 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
-#include "FlowUi/Public/TextureRef.hpp"
-#include "FlowUi/Public/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/graphics/TextureRef.hpp"
+#include "FlowUi/Public/Core/errorManagement/Result.hpp"
 #include "clay.h"
 #include "devSystems/devTooling/schema/DevSchemaTypes.hpp"
 #include <optional>

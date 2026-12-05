@@ -1,10 +1,10 @@
 #include "devSystems/devInterface/Performance/Workbench/DevTimelineViewport.hpp"
-#include "FlowUi/Public/Color.hpp"
-#include "FlowUi/Public/input/Key.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Contracts/input/Key.hpp"
 #if FLOW_UI_DEV_MODE
-#include "FlowUi/Private/resourceService/FontCatalogController.hpp"
-#include "FlowUi/Private/textLayoutService/TextLayoutService.hpp"
-#include "FlowUi/Public/managers/ViewPortManager.hpp"
+#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/text/TextLayoutService.hpp"
+#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 #include "devSystems/devInterface/CommonViewportDrawList.hpp"
 #include <algorithm>
 #include <bit>
@@ -485,9 +485,11 @@ void DevTimelineController::prepare(const ::FlowUi::detail::manager_storage::Fon
 	impl_->font_scale = font_scale;
 	for (auto& surface : impl_->surfaces) {
 		if (!surface->seen) {
-			if (auto* viewport = FlowUi::ValueOrThrow(impl_->viewports->getViewPort(surface->key)))
+			if (auto* viewport = FlowUi::ValueOrThrow(
+					impl_->viewports->getViewPort(FlowUi::ResourceKey::fromName(surface->key))))
 				FlowUi::ValueOrThrow(viewport->clearPrepareCallback());
-			const auto removed = impl_->viewports->remove(surface->key);
+			const auto removed =
+				impl_->viewports->remove(FlowUi::ResourceKey::fromName(surface->key));
 			if (!removed)
 				surface->available = false;
 			surface.reset();
@@ -543,7 +545,8 @@ void DevTimelineController::submitted() {
 void DevTimelineController::destroy_drained() {
 	if (impl_->viewports)
 		for (const auto& surface : impl_->surfaces)
-			if (auto* viewport = FlowUi::ValueOrThrow(impl_->viewports->getViewPort(surface->key)))
+			if (auto* viewport = FlowUi::ValueOrThrow(
+					impl_->viewports->getViewPort(FlowUi::ResourceKey::fromName(surface->key))))
 				FlowUi::ValueOrThrow(viewport->clearPrepareCallback());
 	impl_->surfaces.clear();
 }
@@ -593,7 +596,8 @@ void DevTimelineController::draw(UiManager& manager, Clay_ElementId id, Clay_Ele
 		surface->key = key;
 		surface->identity = impl_->next_identity++;
 		const auto created =
-			impl_->viewports->create(key, ViewPortCreateInfo{.clearColor = {0, 0, 0, 0}});
+			impl_->viewports->create(
+			FlowUi::ResourceKey::fromName(key), ViewPortCreateInfo{.clearColor = {0, 0, 0, 0}});
 		if (!created) {
 			Clay_TextElementConfig text{};
 			text.fontSize = 11;
@@ -603,7 +607,8 @@ void DevTimelineController::draw(UiManager& manager, Clay_ElementId id, Clay_Ele
 				CLAY_TEXT_CONFIG(text));
 			return;
 		}
-		if (auto* viewport = FlowUi::ValueOrThrow(impl_->viewports->getViewPort(key)))
+		if (auto* viewport = FlowUi::ValueOrThrow(
+				impl_->viewports->getViewPort(FlowUi::ResourceKey::fromName(key))))
 			FlowUi::ValueOrThrow(viewport->setPrepareCallback(
 				[controller = impl_.get(),
 				 identity = surface->identity](CommonViewportContext& context) noexcept -> Status {
@@ -710,7 +715,8 @@ void DevTimelineController::draw(UiManager& manager, Clay_ElementId id, Clay_Ele
 			image.floating.clipTo = CLAY_CLIP_TO_ATTACHED_PARENT;
 			image.floating.offset.y = offset;
 			image.floating.pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH;
-			auto texture = FlowUi::ValueOrThrow(impl_->viewports->getTexture(key));
+			auto texture = FlowUi::ValueOrThrow(
+				impl_->viewports->getTexture(FlowUi::ResourceKey::fromName(key)));
 			texture.fitMode = TextureFitMode::Stretch;
 			image.image.imageData = manager.imageData(texture);
 			CLAY(surface.image_id, image);

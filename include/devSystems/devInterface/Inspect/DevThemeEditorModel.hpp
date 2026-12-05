@@ -1,8 +1,8 @@
 #pragma once
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devTooling/override/DevOverrideTypes.hpp"
-#include "FlowUi/Public/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
 #include <span>
 #include <string>
 #include <vector>

@@ -1,5 +1,6 @@
 #pragma once
-#include "FlowUi/Private/storageSystem/capacity/MemoryCapacityManifest.hpp"
+#include "FlowUi/Private/Core/memory/capacity/MemoryCapacityManifest.hpp"
+#include "FlowUi/Private/Core/identificationTypes/IdentityHash.hpp"
 #include <optional>
 
 #include <cstdint>
@@ -19,6 +20,16 @@ struct Entry {
 	std::uint64_t definitionId = 0;
 	std::uint64_t themeType = 0;
 	std::string themeVariant{};
+    std::uint64_t themeVariantValue = 0;
+	[[nodiscard]] bool wildcard() const noexcept {
+		return themeVariantValue == 0 && themeVariant == "*";
+	}
+	[[nodiscard]] std::uint64_t variantValue() const noexcept {
+		return themeVariantValue != 0 ? themeVariantValue
+			   : themeVariant.empty() ? 0
+									  : FlowUi::detail::identity_hash::reserveZero(
+											FlowUi::detail::identity_hash::hashBytes(themeVariant));
+	}
 	std::uint64_t instanceKey = 0;
 	std::string instanceDebugLabel{};
 	std::uint64_t fieldId = 0;

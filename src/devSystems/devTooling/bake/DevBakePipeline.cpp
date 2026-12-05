@@ -23,7 +23,7 @@
 #include "devSystems/devTooling/bake/DevBakeInternals.hpp"
 #include "devSystems/devTooling/override/DevOverrideEngine.hpp"
 #include "devSystems/devTooling/schema/DevSchemaRegistry.hpp"
-#include "FlowUi/Public/managerStructs/ActionTypes.hpp"
+#include "FlowUi/Public/Core/managers/types/ActionTypes.hpp"
 
 namespace FlowUi::devSystems::tooling {
 namespace {
@@ -433,26 +433,28 @@ std::optional<SerializedValue> serializeValue(
 			action.stableReference();
 		if (action && reference.kind == ActionCallKind::None) return std::nullopt;
 		if (reference.kind == ActionCallKind::None || reference.id == 0u) {
-			return SerializedValue{"{\"kind\":0,\"id\":0}", "FlowUi::ActionCall{}"};
+			return SerializedValue{"{\"kind\":0,\"id\":0,\"resourceKeyFormat\":1}",
+								   "FlowUi::ActionCall{}"};
 		}
 		if (reference.kind != ActionCallKind::App &&
 			reference.kind != ActionCallKind::Ui) return std::nullopt;
 		const char* kindName = reference.kind == ActionCallKind::App ? "App" : "Ui";
 		return SerializedValue{
 			"{\"kind\":" + std::to_string(static_cast<unsigned>(reference.kind)) +
-				",\"id\":" + std::to_string(reference.id) + "}",
+				",\"id\":" + std::to_string(reference.id) + ",\"resourceKeyFormat\":1}",
 			"FlowUi::ActionCall::fromStable(FlowUi::ActionCallKind::" +
-				std::string(kindName) + "," + std::to_string(reference.id) + "ULL)"};
+				std::string(kindName) +
+				"," + std::to_string(reference.id) + "ULL,FlowUi::ResourceKeyFormatVersion)"};
 	}
 	if (type->id == ::FlowUi::detail::typeHash<TextureRef>()) {
 		const auto& texture = *static_cast<const TextureRef*>(value);
-		if (texture.sourceKey.empty() ||
+		if (!texture.sourceKey ||
 			(texture.sourceDomain != ResourceDomain::Image &&
 			 texture.sourceDomain != ResourceDomain::Icon) ||
 			static_cast<unsigned>(texture.fitMode) > static_cast<unsigned>(TextureFitMode::None))
 			return std::nullopt;
 		std::string keyLiteral;
-		appendEscaped(keyLiteral, texture.sourceKey);
+		appendEscaped(keyLiteral, texture.sourceKey.debugName);
 		const std::string domain = texture.sourceDomain == ResourceDomain::Image ? "Image" : "Icon";
 		return SerializedValue{
 			"{\"domain\":" + std::to_string(static_cast<unsigned>(texture.sourceDomain)) +
@@ -541,7 +543,8 @@ ResolvedPath resolvePath(
 bool sameIdentity(const DevBakeEntry& left, const DevBakeEntry& right) {
 	return left.targetKind == right.targetKind && left.targetScope == right.targetScope &&
 		left.definition == right.definition && left.themeType == right.themeType &&
-		left.themeVariant == right.themeVariant && left.instanceKey == right.instanceKey &&
+		left.wildcard() == right.wildcard() && left.selector().value == right.selector().value &&
+		   left.instanceKey == right.instanceKey &&
 		left.fieldId == right.fieldId && left.fieldPath == right.fieldPath;
 }
 
@@ -640,6 +643,7 @@ std::optional<DevBakeEntry> makeThemeEntry(
 		.valueJson = serialized->json,
 		.cppValue = serialized->cpp,
 		.provenance = {.timestamp = nowUtc()},
+        .themeVariantKey = record.target.variantKey,
 	};
 }
 
@@ -676,6 +680,18 @@ bool decodeEntry(const JsonValue& value, DevBakeEntry& entry) {
 		if (!parseHex(*id, entry.themeType)) return false;
 	}
 	if (const auto variant = stringMember(value, "themeVariant")) entry.themeVariant = *variant;
+    if (const auto numericVariant = stringMember(value, "themeVariantKey")) {
+		if (entry.targetKind != DevBakeTargetKind::Theme)
+			return false;
+		uint64_t token = 0;
+		const auto* format = value.find("resourceKeyFormat");
+		if (!parseHex(*numericVariant, token) || token == 0 || !format ||
+			format->kind != JsonValue::Kind::Number || format->text != "1")
+			return false;
+		entry.themeVariantKey = ResourceKey::fromValue(token, ResourceKeyFormatVersion)
+									.withDomain(ResourceDomain::Theme);
+	} else if (value.find("themeVariantKey") || value.find("resourceKeyFormat"))
+		return false;
 	if (const auto key = stringMember(value, "instanceKey")) {
 		if (!parseHex(*key, entry.instanceKey.value)) return false;
 	}
@@ -696,9 +712,10 @@ bool decodeEntry(const JsonValue& value, DevBakeEntry& entry) {
 	} else {
 		entry.provenance.author = "unknown";
 	}
-	constexpr std::array<std::string_view, 17> known_members{
+	constexpr std::array<std::string_view, 19> known_members{
 		"targetKind",	"targetScope",	"definitionId",		  "themeType",
-		"themeVariant", "instanceKey",	"instanceDebugLabel", "fieldId",
+		"themeVariant",		  "themeVariantKey", "resourceKeyFormat", "instanceKey",
+		"instanceDebugLabel", "fieldId",
 		"fieldPath",	"valueTypeId",	"valueType",		  "value",
 		"ownerCppType", "sourceHeader", "cppValue",			  "valueJson",
 		"provenance"};
@@ -792,6 +809,14 @@ std::string encodeManifest(const DevBakeManifest& manifest) {
 		} else {
 			output += ",\n      \"themeType\": "; appendEscaped(output, hex64(entry.themeType));
 			output += ",\n      \"themeVariant\": "; appendEscaped(output, entry.themeVariant);
+            if (entry.themeVariantKey &&
+				(entry.themeVariant.empty() || entry.themeVariant == "*" ||
+				 ResourceKey::fromName(entry.themeVariant).value != entry.themeVariantKey.value)) {
+				output += ",\n      \"themeVariantKey\": ";
+				appendEscaped(output, hex64(entry.themeVariantKey.value));
+				output +=
+					",\n      \"resourceKeyFormat\": " + std::to_string(ResourceKeyFormatVersion);
+			}
 		}
 		output += ",\n      \"fieldPath\": "; appendEscaped(output, entry.fieldPath);
 		output += ",\n      \"fieldId\": "; appendEscaped(output, hex64(entry.fieldId));
@@ -899,9 +924,11 @@ bool entry_cpp_value_consistent(const tooling::DevSchemaGeneration& schema,
 			return false;
 		const auto type_name = compactCpp(schema.string(type->cppTypeName));
 		if (type->id == ::FlowUi::detail::typeHash<ActionCall>()) {
-			long double kind = 0, identifier = 0;
+			long double kind = 0, identifier = 0, formatVersion = 0;
 			if (!json_number(candidate.find("kind"), kind) ||
-				!json_number(candidate.find("id"), identifier))
+				!json_number(candidate.find("id"), identifier) ||
+				!json_number(candidate.find("resourceKeyFormat"), formatVersion) ||
+				formatVersion != ResourceKeyFormatVersion)
 				return false;
 			if (kind == 0 && identifier == 0)
 				return cpp == "FlowUi::ActionCall{}";
@@ -912,7 +939,7 @@ bool entry_cpp_value_consistent(const tooling::DevSchemaGeneration& schema,
 			const auto arguments =
 				splitCppArguments(cpp.substr(prefix.size(), cpp.size() - prefix.size() - 1));
 			long double generated_id = 0;
-			return arguments.size() == 2 &&
+			return arguments.size() == 3 && arguments[2] == "FlowUi::ResourceKeyFormatVersion" &&
 				   arguments[0] ==
 					   (kind == 1 ? "FlowUi::ActionCallKind::App" : "FlowUi::ActionCallKind::Ui") &&
 				   parseCppNumber(arguments[1], generated_id) && generated_id == identifier;
@@ -1575,7 +1602,9 @@ std::vector<DevBakeDiffEntry> DevBakePipeline::queryDiff() const {
 			.instance = entry.instanceKey,
 			.fieldId = entry.fieldId,
 			.targetKind = entry.targetKind,
-			.isBaked = true,});
+			.isBaked = true,
+			.themeVariantKey = entry.themeVariantKey,
+		});
 	}
 	const tooling::DevSchemaView schema = schemas_.view();
 	if (!schema) return result;
@@ -1600,7 +1629,8 @@ std::vector<DevBakeDiffEntry> DevBakePipeline::queryDiff() const {
 			[&](const DevBakeEntry& entry) { return sameIdentity(entry, live); });
 		const auto diff = std::find_if(result.begin(), result.end(), [&](const DevBakeDiffEntry& entry) {
 			return entry.targetKind == live.targetKind && entry.definition == live.definition &&
-				entry.themeType == live.themeType && entry.themeVariant == live.themeVariant &&
+				entry.themeType == live.themeType && entry.wildcard() == live.wildcard() &&
+					   entry.selector().value == live.selector().value &&
 				entry.instance == live.instanceKey && entry.fieldId == live.fieldId &&
 				entry.fieldPath == live.fieldPath;
 		});
@@ -1621,6 +1651,7 @@ std::vector<DevBakeDiffEntry> DevBakePipeline::queryDiff() const {
 			.targetKind = live.targetKind,
 			.isOverridden = true,
 			.isBaked = baked != manifest_.entries.end(),
+            .themeVariantKey = live.themeVariantKey,
 		});
 	};
 	for (const auto& record : overrides_.appliedOverrides().records()) {
@@ -1668,7 +1699,8 @@ std::vector<DevBakeDiffEntry> DevBakePipeline::queryDiff() const {
 			for (auto& diff : result)
 				if (diff.targetKind == DevBakeTargetKind::Theme &&
 					diff.themeType == entry->themeType &&
-					diff.themeVariant == entry->themeVariant &&
+					diff.wildcard() == entry->wildcard() &&
+					diff.selector().value == entry->selector().value &&
 					diff.fieldPath == entry->fieldPath && original)
 					diff.authoredValueString = original->json;
 		}

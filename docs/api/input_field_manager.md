@@ -1,6 +1,6 @@
 # Input Field Manager API
 
-[Public declarations](include/FlowUi/Public/managers/InputFieldManager.hpp) · [Field values](include/FlowUi/Public/managerStructs/InputFieldTypes.hpp)
+[Public declarations](include/FlowUi/Public/Core/managers/InputFieldManager.hpp) · [Field values](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp)
 
 The window-owned manager retains editable text by strong Flow ID or window-local InputField `ResourceKey`. An element requests its snapshot once per UI build and draws its Clay text/content nodes. Initial text is copied only for a new field. Typed local/global/part IDs remain distinct identities; `ResourceKey` identities are normalized in the InputField domain.
 
@@ -20,7 +20,7 @@ if (!result) {
 FlowUi::UiManager& manager = result->get();
 ```
 
-Call `ui.inputFields()` on that `UiManager&` to obtain the direct manager reference. The reference is borrowed; the App must outlive it, and window-owned managers must also stay within their owning window lifetime. The examples use an already acquired manager reference and existing field/window identities where needed. Field acquisition and mutations return direct values, booleans or `EditResult`; operational failures throw and must leave the failed invocation. `frameStatus()` and `FieldTextView::copy()` retain checked results. Include the relevant manager/value headers and `FlowUi/Public/Color.hpp` for the public `ValueOrThrow` convenience.
+Call `ui.inputFields()` on that `UiManager&` to obtain the direct manager reference. The reference is borrowed; the App must outlive it, and window-owned managers must also stay within their owning window lifetime. The examples use an already acquired manager reference and existing field/window identities where needed. Field acquisition and mutations return direct values, booleans or `EditResult`; operational failures throw and must leave the failed invocation. `frameStatus()` and `FieldTextView::copy()` retain checked results. Include the relevant manager/value headers and `FlowUi/Public/Core/graphics/Color.hpp` for the public `ValueOrThrow` convenience.
 
 ResourceKey overloads infer the manager's resource domain when unspecified and require this manager's window-local scope; incompatible explicit domains/scopes are errors.
 
@@ -46,7 +46,7 @@ FlowUi::FieldTextView textView;
 const auto isEmpty = textView.empty();
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/InputFieldTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp).
 
 ### **sizeBytes**
 
@@ -65,7 +65,7 @@ Valid only while the underlying field view remains alive and unmodified.
 const auto byteCount = value.sizeBytes();
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/InputFieldTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp).
 
 ### **empty**
 
@@ -84,7 +84,7 @@ Valid only while the underlying field view remains alive and unmodified.
 const auto isEmpty = value.empty();
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/InputFieldTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp).
 
 ### **contiguous**
 
@@ -103,7 +103,7 @@ The borrowed bytes are invalidated by field mutation/removal or manager destruct
 const auto contiguousText = value.contiguous();
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/InputFieldTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp).
 
 ### **copy**
 
@@ -128,7 +128,7 @@ if (!result) {
 std::string text = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/InputFieldTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp).
 
 ### **copy**
 
@@ -153,7 +153,7 @@ if (!result) {
 std::string text = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/InputFieldTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp).
 
 ### **forEachChunk**
 
@@ -175,7 +175,7 @@ std::string ownedText;
 value.forEachChunk(FlowUi::TextRange{0, value.sizeBytes()}, [&ownedText](std::string_view chunk) { ownedText.append(chunk); });
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/InputFieldTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp).
 
 ## Value helpers: FieldHandle
 
@@ -196,7 +196,7 @@ Only submitTextSpan() checks whether a handle is acceptable for the current fram
 const auto valid = static_cast<bool>(value);
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/InputFieldTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp).
 
 ### **operator==**
 
@@ -215,7 +215,7 @@ Equality does not establish that either token is accepted by the current frame.
 const auto sameHandle = value == other;
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/InputFieldTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp).
 
 ## Public API
 
@@ -241,7 +241,7 @@ if (!result) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **requestField**
 
@@ -266,7 +266,7 @@ request.contentElementId = contentElementId;
 const FlowUi::FieldQueryResult field = manager.requestField(fieldId, request);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **requestField**
 
@@ -291,7 +291,7 @@ request.contentElementId = contentElementId;
 const FlowUi::FieldQueryResult field = manager.requestField(fieldId, request);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **requestField**
 
@@ -316,7 +316,7 @@ request.contentElementId = contentElementId;
 const FlowUi::FieldQueryResult field = manager.requestField(fieldId, request);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **requestField**
 
@@ -342,7 +342,7 @@ request.contentElementId = contentElementId;
 const FlowUi::FieldQueryResult field = manager.requestField(key, request);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **submitTextSpan**
 
@@ -368,7 +368,7 @@ const FlowUi::FieldTextSpanSubmission span{
 const auto accepted = manager.submitTextSpan(field, span);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **requestCaret**
 
@@ -389,7 +389,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 manager.requestCaret(fieldId, FlowUi::CaretRequestKind::SetPrimary);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **requestCaret**
 
@@ -410,7 +410,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 manager.requestCaret(fieldId, FlowUi::CaretRequestKind::SetPrimary);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **requestCaret**
 
@@ -431,7 +431,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 manager.requestCaret(fieldId, FlowUi::CaretRequestKind::SetPrimary);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **requestCaret**
 
@@ -453,7 +453,7 @@ const FlowUi::ResourceKey key{.name = "search"};
 manager.requestCaret(key, FlowUi::CaretRequestKind::SetPrimary);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **removeField**
 
@@ -474,7 +474,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 const auto removed = manager.removeField(fieldId);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **removeField**
 
@@ -495,7 +495,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 const auto removed = manager.removeField(fieldId);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **removeField**
 
@@ -516,7 +516,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 const auto removed = manager.removeField(fieldId);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **removeField**
 
@@ -538,7 +538,7 @@ const FlowUi::ResourceKey key{.name = "search"};
 const auto removed = manager.removeField(key);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **replaceText**
 
@@ -559,7 +559,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 const auto changed = manager.replaceText(fieldId, "Updated text", true);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **replaceText**
 
@@ -580,7 +580,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 const auto changed = manager.replaceText(fieldId, "Updated text", true);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **replaceText**
 
@@ -601,7 +601,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 const auto changed = manager.replaceText(fieldId, "Updated text", true);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **replaceText**
 
@@ -623,7 +623,7 @@ const FlowUi::ResourceKey key{.name = "search"};
 const auto changed = manager.replaceText(key, "Updated text", true);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **clear**
 
@@ -644,7 +644,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 manager.clear();
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **hasPrimaryFieldFocus**
 
@@ -663,7 +663,7 @@ This is a direct noexcept query; it does not report initialization errors.
 const auto hasFocus = manager.hasPrimaryFieldFocus();
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **canEditPrimaryField**
 
@@ -682,7 +682,7 @@ This is a direct noexcept query.
 const auto editable = manager.canEditPrimaryField();
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **getSelectedText**
 
@@ -704,7 +704,7 @@ auto result = manager.getSelectedText();
 const std::string selectedText{result};
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **insertTextAtPrimaryCaret**
 
@@ -725,7 +725,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 const auto changed = manager.insertTextAtPrimaryCaret("Pasted text");
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **enqueueCommand**
 
@@ -747,7 +747,7 @@ const FlowUi::TextCommand command = FlowUi::TextCommand::SelectAll;
 const auto queued = manager.enqueueCommand(command);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **applyEdits**
 
@@ -772,7 +772,7 @@ const std::array edits{FlowUi::TextReplacement{
 const auto edit = manager.applyEdits(fieldId, edits, FlowUi::EditOrigin::Programmatic);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **applyEdits**
 
@@ -797,7 +797,7 @@ const std::array edits{FlowUi::TextReplacement{
 const auto edit = manager.applyEdits(fieldId, edits, FlowUi::EditOrigin::Programmatic);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **applyEdits**
 
@@ -822,7 +822,7 @@ const std::array edits{FlowUi::TextReplacement{
 const auto edit = manager.applyEdits(fieldId, edits, FlowUi::EditOrigin::Programmatic);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 ### **applyEdits**
 
@@ -852,4 +852,4 @@ const auto edit = manager.applyEdits(key, edits, FlowUi::EditOrigin::Programmati
 
 `FLOW_UI_DEV_MODE` and the development memory-level macros expose additional inspection/recording hooks in the header. They are development infrastructure, not the application API described here. Their existing build gates and signatures are unchanged.
 
-See: [Owning header](include/FlowUi/Public/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).

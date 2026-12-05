@@ -7,7 +7,7 @@ Use application-owned values with FSEL text controls, and use `InputFieldManager
 A node's title belongs to the document model. `FSEL::TextInput` borrows it and synchronizes the manager's editable state without a separate static element-state pool.
 
 ```cpp
-#include <FlowUi/Public/Flow.hpp>
+#include <FlowUi/Public/Core/application/Flow.hpp>
 #include <FSEL/TextInput.hpp>
 
 #include <cstdint>
@@ -148,9 +148,9 @@ A callback returns `true` only when it handled the chord. Returning `false` allo
 Semantic application commands can be shared between a Button and a shortcut. Bind an app action once, check the result, and retain only its `AppActionCall`:
 
 ```cpp
-constexpr auto SaveDocument = FlowUi::AppAction("editor.save");
+constexpr FlowUi::ResourceKey saveDocument{"editor.save"};
 const auto save_binding = FlowUi::ValueOrThrow(application.actions()).get().appActions().bind(
-    SaveDocument, [](std::string* document) { document->append(" saved"); }, &document_text);
+    saveDocument, [](std::string* document) { document->append(" saved"); }, &document_text);
 if (!save_binding) {
     throw FlowUi::FlowUiException(save_binding.error());
 }

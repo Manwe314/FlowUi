@@ -1,16 +1,16 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevInspectOverlayMenu.hpp"
 #if FLOW_UI_DEV_MODE
 #include "FSEL/Button.hpp"
 #include "FSEL/Checkbox.hpp"
-#include "FlowUi/Public/App.hpp"
+#include "FlowUi/Public/Core/application/App.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceIcons.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevActionButton.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Public/managers/ActionManager.hpp"
-#include "FlowUi/Public/managers/PopupManager.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/ActionManager.hpp"
+#include "FlowUi/Public/Core/managers/PopupManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -213,7 +213,9 @@ void DevInspectOverlayMenu::buildElement(BuildContext& context) {
 	root.layout.childGap = 8;
 	CLAY(context.clayID(), root) {
 		auto trigger =
-			button_parameters("Overlay", ActionCall{actions.make(toggle_menu, state)}, state.open);
+			button_parameters(
+			"Overlay", ActionCall{FlowUi::ValueOrThrow(actions.make(toggle_menu, state))},
+			state.open);
 		trigger.icon = context.resources().dropdown_icon;
 		trigger.contentMode = trigger.icon.handle ? FSEL::ButtonContentMode::TextThenIcon
 												  : FSEL::ButtonContentMode::TextOnly;
@@ -224,7 +226,9 @@ void DevInspectOverlayMenu::buildElement(BuildContext& context) {
 								: controller.picking() ? "Picking Element · Esc"
 													   : "Pick Element";
 		auto pick =
-			button_parameters(pick_label, ActionCall{actions.make(toggle_pick, controller, state)},
+			button_parameters(
+			pick_label,
+			ActionCall{FlowUi::ValueOrThrow(actions.make(toggle_pick, controller, state))},
 							  controller.picking(), FLOW_UI_DEV_CAPTURE_CLAY);
 		action_button::set_icon(pick, context.resources().pick_icon);
 		context.uiManager.createElement(FSEL::kButton, pick_id)
@@ -280,7 +284,8 @@ void DevInspectOverlayMenu::buildElement(BuildContext& context) {
 			context.uiManager.createElement(FSEL::kButton, secondary_id)
 				.setParameters(button_parameters(
 					"Select Secondary Target",
-					ActionCall{actions.make(pick_secondary, controller, state)},
+					ActionCall{
+						FlowUi::ValueOrThrow(actions.make(pick_secondary, controller, state))},
 					state.keyboard_focus && state.focused_row == 0,
 					FLOW_UI_DEV_CAPTURE_CLAY && bool(controller.primary_target())))
 				.draw();
@@ -294,7 +299,8 @@ void DevInspectOverlayMenu::buildElement(BuildContext& context) {
 			text(context, "Follow cursor while picking", interface_theme::kTextSecondary, 11);
 			for (size_t index = 0; index < surfaces.size(); ++index) {
 				const auto& surface = surfaces[index];
-				const auto action = ActionCall{actions.make(toggle_surface, controller, surface)};
+				const auto action = ActionCall{
+					FlowUi::ValueOrThrow(actions.make(toggle_surface, controller, surface))};
 				const bool checked = tooling::hasFlag(controller.mode_flags(), surface.flag);
 				Clay_ElementDeclaration row{};
 				row.layout.sizing = {.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_FIXED(26)};
@@ -343,7 +349,9 @@ void DevInspectOverlayMenu::buildElement(BuildContext& context) {
 					controller.pick_domain() == tooling::DevInspectPickDomain::Clay;
 
 				auto flow_btn = button_parameters(
-					"Flow Element", ActionCall{actions.make(set_pick_domain_flow, controller)},
+					"Flow Element",
+												  ActionCall{FlowUi::ValueOrThrow(actions.make(
+													  set_pick_domain_flow, controller))},
 					flow_active, true);
 				flow_btn.sizing = {.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_FIXED(26)};
 				if (state.keyboard_focus && state.focused_row == 7) {
@@ -351,7 +359,9 @@ void DevInspectOverlayMenu::buildElement(BuildContext& context) {
 				}
 
 				auto clay_btn = button_parameters(
-					"Clay Element", ActionCall{actions.make(set_pick_domain_clay, controller)},
+					"Clay Element",
+												  ActionCall{FlowUi::ValueOrThrow(actions.make(
+													  set_pick_domain_clay, controller))},
 					clay_active, true);
 				clay_btn.sizing = {.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_FIXED(26)};
 				if (state.keyboard_focus && state.focused_row == 8) {
@@ -367,7 +377,7 @@ void DevInspectOverlayMenu::buildElement(BuildContext& context) {
 			}
 			separator(context, 3);
 			auto clear = button_parameters("Clear Selection",
-										   ActionCall{actions.make(clear_targets, controller)},
+										   ActionCall{FlowUi::ValueOrThrow(actions.make(clear_targets, controller))},
 										   state.keyboard_focus && state.focused_row == 9);
 			action_button::set_icon(clear, context.resources().clear_icon);
 			context.uiManager.createElement(FSEL::kButton, clear_id)
@@ -390,7 +400,7 @@ DevInspectOverlayMenuResources::DevInspectOverlayMenuResources([[maybe_unused]] 
 	if (FlowUi::ValueOrThrow(icons.contains(interface_icons::kTreeExpandedKey))) {
 		dropdown_icon = FlowUi::ValueOrThrow(icons.textureRef(interface_icons::kTreeExpandedKey));
 	}
-	constexpr std::string_view checked_key = "flowui/dev-interface/overlay/checked";
+	constexpr ResourceKey checked_key{"flowui/dev-interface/overlay/checked"};
 	if (!FlowUi::ValueOrThrow(icons.contains(checked_key))) {
 		const auto registered = icons.registerSvg(
 			checked_key,

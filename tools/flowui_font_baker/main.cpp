@@ -12,10 +12,10 @@
 #include <thread>
 #include <vector>
 
-#include "FlowUi/Private/resourceService/fontMSDFProvider/FontBakeProfiles.hpp"
-#include "FlowUi/Private/resourceService/fontMSDFProvider/FontCpuAssetValidation.hpp"
-#include "FlowUi/Private/resourceService/fontMSDFProvider/FontMSDFProviderSelection.hpp"
-#include "FlowUi/Public/errorManagement/Exception.hpp"
+#include "FlowUi/Private/Core/resources/fonts/FontBakeProfiles.hpp"
+#include "FlowUi/Private/Contracts/resources/fontMSDF/FontCpuAssetValidation.hpp"
+#include "FlowUi/Private/Core/providerSelection/resources/fontMSDF/FontMSDFProviderSelection.hpp"
+#include "FlowUi/Public/Core/errorManagement/Exception.hpp"
 #include <cstring>
 
 namespace {

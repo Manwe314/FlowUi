@@ -13,7 +13,7 @@
 #include <string>
 #include <type_traits>
 
-#include "FlowUi/Public/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
 #include "devSystems/devTooling/bake/DevBakePipeline.hpp"
 #include "devSystems/devTooling/bake/DevBakeInternals.hpp"

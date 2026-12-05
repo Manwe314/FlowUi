@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
@@ -19,13 +19,13 @@
 #include <utility>
 #include <vector>
 
-#include "FlowUi/Public/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
 #include "devSystems/DevConfig.hpp"
 #include "devSystems/devTooling/schema/DevSchemaDescriptor.hpp"
 #include "devSystems/devTooling/schema/DevClayTypeAdapters.hpp"
 #include "devSystems/devTooling/schema/DevFlowUiTypeAdapters.hpp"
-#include "FlowUi/Private/TypeOperations.hpp"
-#include "FlowUi/Public/elementAuthoring/ElementConcepts.hpp"
+#include "FlowUi/Private/Core/utility/TypeOperations.hpp"
+#include "FlowUi/Public/Contracts/elementSystem/ElementConcepts.hpp"
 
 namespace FlowUi {
 class UiManager;

@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Inspect/Selector/DevInspectSelector.hpp"
 
 #if FLOW_UI_DEV_MODE
@@ -12,7 +12,7 @@
 #include "devSystems/devInterface/Inspect/Selector/DevInspectSelectorElements.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 namespace {

@@ -1,8 +1,8 @@
 #pragma once
-#include "FlowUi/Private/storageSystem/capacity/MemoryCapacityManifest.hpp"
+#include "FlowUi/Private/Core/memory/capacity/MemoryCapacityManifest.hpp"
 #include <optional>
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
@@ -12,9 +12,9 @@
 #include <utility>
 #include <vector>
 
-#include "FlowUi/Public/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
 #include "devSystems/devTooling/override/DevOverrideTypes.hpp"
-#include "FlowUi/Private/elementSystem/ElementInstanceKey.hpp"
+#include "FlowUi/Private/Core/elementSystem/ElementInstanceKey.hpp"
 
 namespace FlowUi::devSystems::tooling {
 
@@ -72,6 +72,14 @@ struct DevBakeEntry {
 	tooling::DevTypeId themeType = 0;
 	/** @brief Owned name of the theme variant receiving this assignment. */
 	std::string themeVariant{};
+    /** Whether this target is the authored all-variants selector. */
+	[[nodiscard]] bool wildcard() const noexcept { return !themeVariantKey && themeVariant == "*"; }
+	/** Resolve a numeric selector without changing its name token. */
+	[[nodiscard]] ResourceKey selector() const noexcept {
+		return themeVariantKey
+				   ? themeVariantKey
+				   : ResourceKey::fromName(themeVariant).withDomain(ResourceDomain::Theme);
+	}
 	/** @brief Exact element instance key when targetScope selects an instance. */
 	::FlowUi::detail::element::ElementInstanceKey instanceKey{};
 	/** @brief Owned diagnostic instance label; does not replace numeric identity. */
@@ -96,6 +104,8 @@ struct DevBakeEntry {
 	DevBakeProvenance provenance{};
 	/** Compatible extension members retained verbatim as encoded JSON values. */
 	std::vector<std::pair<std::string, std::string>> preserved_metadata{};
+    /** Optional numeric target independent of its development display spelling. */
+	ResourceKey themeVariantKey{};
 };
 
 /** @brief Owned manifest envelope for reflected assignments and optional memory capacities. */
@@ -146,6 +156,14 @@ struct DevBakeStatusSnapshot {
 struct DevBakeDiffEntry {
 	/** @brief Named theme variant for a theme-target row. */
 	std::string themeVariant{};
+    /** Whether this target is the authored all-variants selector. */
+	[[nodiscard]] bool wildcard() const noexcept { return !themeVariantKey && themeVariant == "*"; }
+	/** Resolve a numeric selector without changing its name token. */
+	[[nodiscard]] ResourceKey selector() const noexcept {
+		return themeVariantKey
+				   ? themeVariantKey
+				   : ResourceKey::fromName(themeVariant).withDomain(ResourceDomain::Theme);
+	}
 	/** @brief Complete nested member path for this comparison. */
 	std::string fieldPath{};
 	/** @brief Formatted application-authored baseline. */
@@ -168,6 +186,8 @@ struct DevBakeDiffEntry {
 	bool isOverridden = false;
 	/** @brief Whether a compiled assignment exists for this destination. */
 	bool isBaked = false;
+    /** Optional numeric target independent of its development display spelling. */
+	ResourceKey themeVariantKey{};
 };
 
 } // namespace FlowUi::devSystems::tooling

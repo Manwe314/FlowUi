@@ -1,5 +1,5 @@
 #pragma once
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devTooling/bake/DevChangesReview.hpp"
 #include "devSystems/devTooling/override/DevOverrideEngine.hpp"

@@ -144,6 +144,12 @@ explicit checkpoints. Content flags default false for tree text, stacks, native
 messages, and interaction outcomes. A later request cannot reconstruct evidence
 omitted during execution.
 
+Viewport capture admission and recording match numeric resource names qualified by the
+owning window and Viewport domain. Captured image `viewport_key` text is an owned diagnostic
+label and can be empty for a raw numeric selector. Image artifacts reconstruct captured
+pixels and exact producer/frame/submission evidence; they do not resolve or recreate a live
+viewport through that label.
+
 The suite has separate snapshot, image-count, retained-byte, and report budgets.
 Cases publish sequentially and release heavy runtime payloads after publication.
 The default limits shown above permit at most 16 cases; the hard case ceiling is

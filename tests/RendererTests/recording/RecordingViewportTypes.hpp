@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Private/storageSystem/StorageTypes.hpp"
+#include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
 #include "RecordingGraphicsTypes.hpp"
 #include "RecordingRendererFwd.hpp"
 #include <memory>

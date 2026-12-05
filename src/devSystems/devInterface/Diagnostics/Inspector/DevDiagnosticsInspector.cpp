@@ -1,6 +1,6 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Diagnostics/Inspector/DevDiagnosticsInspector.hpp"
-#include "FlowUi/Public/input/Key.hpp"
+#include "FlowUi/Public/Contracts/input/Key.hpp"
 
 #if FLOW_UI_DEV_MODE
 
@@ -13,7 +13,7 @@
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsModel.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceIcons.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 namespace {
@@ -232,7 +232,10 @@ void disclosure(Context& context, uint64_t key, std::string_view label, bool& ex
 #endif
 	if (context.params.app)
 		parameters.onActivate =
-			ActionCall{FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(toggle_section, expanded)};
+			ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(context.params.app->actions())
+												.get()
+												.uiActions()
+												.make(toggle_section, expanded))};
 	context.uiManager.createElement(FSEL::kButton, Keyed("section-disclosure", key))
 		.setParameters(parameters)
 		.setDevInternalCapture(true)
@@ -396,6 +399,15 @@ void subject(Context& context, const DevErrorOccurrence& occurrence, const DevEr
 	property(context, 301, "Subject", identity(error.subject), narrow);
 	property(context, 302, "Auxiliary", identity(error.auxiliary), narrow);
 	property(context, 303, "Native code (decimal / hex)", identity(error.nativeCode), narrow);
+    uint32_t resourceRow = 340;
+	for (const auto& request : occurrence.resourceRequests) {
+		property(context, resourceRow++, "Requested resource name", request.requestedName, narrow);
+		property(context, resourceRow++, "Resource qualifiers", request.qualifiers, narrow);
+		number(context, resourceRow++, "Resource name token", request.key.value, narrow);
+		number(context, resourceRow++, "Resource domain", static_cast<uint64_t>(request.key.domain),
+			   narrow);
+		number(context, resourceRow++, "Resource window", request.key.window, narrow);
+	}
 	if (breadcrumb) {
 		number(context, 304, "Breadcrumb primary value", breadcrumb->primaryValue, narrow);
 		number(context, 305, "Breadcrumb secondary value", breadcrumb->secondaryValue, narrow);

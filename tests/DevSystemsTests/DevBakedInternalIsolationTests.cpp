@@ -3,7 +3,7 @@
 #undef NDEBUG
 #endif
 
-#include "FlowUi/Public/Flow.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
 
 #include <algorithm>

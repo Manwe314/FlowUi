@@ -1,3 +1,3 @@
 #pragma once
 
-#include "FlowUi/Public/defaults/FselIcons.hpp"
+#include "FlowUi/Public/Core/defaults/FselIcons.hpp"

@@ -7,12 +7,12 @@ import subprocess
 
 
 PREAMBLE = r'''
-#include "FlowUi/Private/textLayoutService/TextLayoutServiceConcept.hpp"
-#include "FlowUi/Private/resourceService/fontMSDFProvider/FontMSDFProvider.hpp"
-#include "FlowUi/Private/resourceService/iconRasterProvider/IconRasterProvider.hpp"
-#include "FlowUi/Private/textLayoutService/providers/basic/BasicTextLayoutProvider.hpp"
-#include "FlowUi/Private/resourceService/fontMSDFProvider/providers/msdfAtlas/MsdfAtlasFontProvider.hpp"
-#include "FlowUi/Private/resourceService/iconRasterProvider/providers/plutoSvg/PlutoSvgIconRasterProvider.hpp"
+#include "FlowUi/Private/Contracts/textLayout/TextLayoutServiceConcept.hpp"
+#include "FlowUi/Private/Contracts/resources/fontMSDF/FontMSDFProvider.hpp"
+#include "FlowUi/Private/Contracts/resources/iconRaster/IconRasterProvider.hpp"
+#include "FlowUi/Private/Providers/textLayout/basic/BasicTextLayoutProvider.hpp"
+#include "FlowUi/Private/Providers/resources/fontMSDF/msdfAtlas/MsdfAtlasFontProvider.hpp"
+#include "FlowUi/Private/Providers/resources/iconRaster/plutoSvg/PlutoSvgIconRasterProvider.hpp"
 using namespace FlowUi;
 namespace text = FlowUi::detail::text;
 namespace font = FlowUi::detail::font;

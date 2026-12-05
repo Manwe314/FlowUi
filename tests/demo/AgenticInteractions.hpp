@@ -39,7 +39,7 @@ struct DemoAgenticInteractionHarness {
 #endif
 };
 
-inline constexpr auto kAgenticResetDemo = AppAction("flowui.demo.agentic.reset");
+inline constexpr ResourceKey kAgenticResetDemo{"flowui.demo.agentic.reset"};
 
 [[nodiscard]] agentic::Json demo_agentic_state_result(App& application, const DemoState& state) {
 	return agentic::Json::make_object(
@@ -156,7 +156,10 @@ register_demo_agentic_interactions(App& application, DemoAgenticHarness& scenari
 			if (!state)
 				return unexpectedError(agentic::agentic_error(agentic::AgenticError::unavailable));
 			if (const auto* theme = arguments.find("theme")) {
-				const auto changed = ::FlowUi::test::requireValue(app.themes()).get().setActiveVariant<FSELTheme>(theme->string_or());
+				const auto changed =
+					::FlowUi::test::requireValue(app.themes())
+						.get()
+						.setActiveVariant<FSELTheme>(ResourceKey::fromName(theme->string_or()));
 				if (!changed)
 					return unexpectedError(changed.error());
 			}

@@ -8,7 +8,7 @@
 #include <optional>
 #include <type_traits>
 
-#include "FlowUi/Public/managerStructs/ActionTypes.hpp"
+#include "FlowUi/Public/Core/managers/types/ActionTypes.hpp"
 
 namespace FlowUi::FSEL {
 

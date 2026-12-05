@@ -1,17 +1,18 @@
 #pragma once
 
 #include "../RecordingResourceOps.hpp"
-#include "FlowUi/Private/ApiBoundary.hpp"
-#include "FlowUi/Private/renderer/RendererCompletionProof.hpp"
-#include "FlowUi/Private/renderer/RendererReadbackTypes.hpp"
-#include "FlowUi/Private/renderer/RendererRuntimeTypes.hpp"
-#include "FlowUi/Private/renderer/RendererStorageTypes.hpp"
-#include "FlowUi/Private/renderer/RendererTransferTypes.hpp"
-#include "FlowUi/Private/renderer/RendererViewportConcept.hpp"
-#include "FlowUi/Private/renderer/RendererWorkReports.hpp"
-#include "FlowUi/Private/storageSystem/StorageBinding.hpp"
-#include "FlowUi/Private/storageSystem/StorageSystemSelection.hpp"
-#include "FlowUi/Public/configurationStructs/AppConfig.hpp"
+#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererCompletionProof.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererReadbackTypes.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererRuntimeTypes.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererStorageTypes.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererTeardownAuthority.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererTransferTypes.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererViewportConcept.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererWorkReports.hpp"
+#include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
+#include "FlowUi/Private/Core/providerSelection/storage/StorageSystemSelection.hpp"
+#include "FlowUi/Public/Core/configuration/AppConfig.hpp"
 #include "RecordingPlatformBridge.hpp"
 #include "RecordingRendererFwd.hpp"
 #include "RecordingRendererTypes.hpp"
@@ -82,6 +83,7 @@ public:
 		bool pending = false;
 		bool acquired = false;
 		bool acquisitionReady = false;
+		bool acquisitionPending = false;
 		bool presentationPending = false;
 		bool presentationReady = false;
 	};
@@ -107,6 +109,7 @@ public:
 		uint64_t generation = 0;
 		uint64_t attemptEpoch = 0;
 		uint64_t acceptedFrameEpoch = 0;
+		uint64_t uncertainFrameEpoch = 0;
 		uint64_t canceledFrameEpoch = 0;
 		uint32_t currentFrame = 0;
 		PresentMode presentMode = PresentMode::Fifo;
@@ -124,6 +127,10 @@ public:
 		uint32_t pendingPresentations = 0;
 		uint32_t preparedOwners = 0;
 		bool registered = false;
+		bool referencesReleased = false;
+		bool acquisitionRetirementProven = false;
+		bool presentationRetirementProven = false;
+		renderer::RetirementAssurance retirementAssurance = renderer::RetirementAssurance::Exact;
 	};
 	/** Owns the one sealed attempt and cancels only proven unsubmitted interests on abandonment. */
 	class PreparedSubmission final : public RecordingPreparedFrame {
@@ -175,6 +182,45 @@ public:
 		PresentableOutput output{};
 		storage::SubmissionToken receipt{};
 	};
+	/** Faults are evaluated at real retirement/release boundaries without allocating. */
+	enum class TerminalBoundary : uint8_t {
+		Graphics,
+		Acquisition,
+		Presentation,
+		Cancellation,
+		WindowReferences,
+		ProviderChildren,
+		TargetRelease,
+		RootRelease,
+		WindowCreation,
+		Submission,
+		Count
+	};
+	void setTerminalFault(TerminalBoundary boundary, uint32_t failures = UINT32_MAX,
+						  WindowId window = InvalidWindowId, uint32_t successfulCalls = 0) noexcept;
+	void clearTerminalFaults() noexcept;
+	/** Set the existing attempt counter for overflow tests, invalidating any unconsumed permit. */
+	[[nodiscard]] Status setTerminalAttemptForTesting(uint64_t attempt) noexcept;
+	/** Observe actual deterministic retirement-boundary invocations, including failed attempts. */
+	[[nodiscard]] uint64_t terminalBoundaryCallCount(TerminalBoundary boundary) const noexcept {
+		const auto index = static_cast<size_t>(boundary);
+		return index < terminalBoundaryCalls_.size() ? terminalBoundaryCalls_[index] : 0;
+	}
+	/** Model negotiated resource-retirement assurance before closing admission. */
+	void setRetirementAssuranceForTesting(renderer::RetirementAssurance assurance) noexcept;
+	/** Model a compatibility fallback affecting one target among otherwise exact targets. */
+	[[nodiscard]] Status
+	setWindowRetirementAssuranceForTesting(WindowId window,
+										   renderer::RetirementAssurance assurance) noexcept;
+	/** Trusted deterministic native-loss observation, independent of logical domain stop. */
+	void observeNativeLossForTesting() noexcept;
+	[[nodiscard]] Result<renderer::TerminalReleasePermit> prepareTerminalRelease() noexcept;
+	[[nodiscard]] Status beginTerminalDisposal(renderer::TerminalReleasePermit&& permit) noexcept;
+	[[nodiscard]] renderer::TerminalReleaseSnapshot terminalReleaseSnapshot() const noexcept;
+	[[nodiscard]] Result<renderer::TerminalDisposalAccess> terminalDisposalAccess() const noexcept;
+	[[nodiscard]] Status releaseWindowReferences(WindowState&, WindowId,
+												 storage::SubmissionSerial) noexcept;
+	[[nodiscard]] Status releaseTerminalChildren() noexcept;
 
 	RendererService() noexcept;
 	~RendererService();
@@ -182,6 +228,16 @@ public:
 	RendererService& operator=(const RendererService&) = delete;
 	/** Observe the live fixture through the linked actual-library instance. */
 	[[nodiscard]] static RendererService* activeService() noexcept { return active_; }
+	/** Arm actual recording-native allocation checkpoints before App initialization. */
+	static void failNextServiceResourceCheckpoint(uint64_t countdown) noexcept {
+		nextResourceFailureCountdown_ = countdown;
+	}
+	/** Reject the next real storage-attachment boundary before acquiring its borrow. */
+	static void failNextStorageAttachmentForTesting() noexcept { nextStorageAttachFailure_ = true; }
+	/** Stop shared-resource startup after the initial upload has a committed native receipt. */
+	static void failNextInitialUploadAfterAcceptanceForTesting() noexcept {
+		nextInitialUploadFailure_ = true;
+	}
 	/** Manually reveal ordered CPU execution completion for deterministic conformance. */
 	void advanceCompletions(uint32_t maximum = UINT32_MAX) noexcept;
 	/** Exercise asynchronous host decisions without inventing acquired images or completion proof.
@@ -212,6 +268,9 @@ public:
 		if (!operations_.ready())
 			return unexpectedError(
 				makeError(ErrorCode::IdentitySpaceExhausted, ErrorSite::AppInitialize));
+		window.windowId = target.identity().window;
+		if (const auto owned = trackOwnedWindow(window); !owned)
+			return unexpectedError(owned.error());
 		auto lifecycle = workReports_.reserve(5);
 		if (!lifecycle)
 			return unexpectedError(lifecycle.error());
@@ -247,6 +306,9 @@ public:
 		if (snapshot_.state != renderer::RendererDomainState::Ready || window.attachment)
 			return unexpectedError(
 				makeError(ErrorCode::ObjectAlreadyInitialized, ErrorSite::AppCreateWindow));
+		window.windowId = target.identity().window;
+		if (const auto owned = trackOwnedWindow(window); !owned)
+			return owned;
 		typename Bridge::BootstrapContext bootstrap{context_.domainIdentity, context_.deviceEpoch};
 		auto attachment = bridge.attach(platform, target, bootstrap);
 		if (!attachment)
@@ -261,7 +323,15 @@ public:
 	[[nodiscard]] renderer::RendererRuntimeSnapshot runtimeSnapshot() const noexcept {
 		return snapshot_;
 	}
-	[[nodiscard]] ResourceOps& resourceOps() noexcept { return operations_; }
+	/** Observe the next App storage-construction argument boundary without instance state. */
+	static void observeNextStorageConstructionForTesting(void (*observer)() noexcept) noexcept {
+		nextStorageConstructionObserver_ = observer;
+	}
+	[[nodiscard]] ResourceOps& resourceOps() noexcept {
+		if (const auto observer = std::exchange(nextStorageConstructionObserver_, nullptr))
+			observer();
+		return operations_;
+	}
 	/** Accept the selected package's empty typed options before root initialization. */
 	[[nodiscard]] Status configureOptions(const Manifest::Options&) noexcept {
 		if (snapshot_.state != renderer::RendererDomainState::Uninitialized)
@@ -335,6 +405,13 @@ public:
 	[[nodiscard]] Result<renderer::FrameAcquisition> acquireFrame(WindowState&, WindowId) noexcept;
 	[[nodiscard]] Status cancelFrame(WindowState&, const storage::FrameToken&,
 									 ViewPortManager&) noexcept;
+	[[nodiscard]] bool frameWorkEscaped(const WindowState& window,
+										const storage::FrameToken& frame) const noexcept {
+		return frame && frame.window == window.windowId && storage_ &&
+			   frame.domainIdentity == storage_->storageDomainIdentity() &&
+			   (frame.epoch <= window.acceptedFrameEpoch ||
+				frame.epoch == window.uncertainFrameEpoch);
+	}
 	[[nodiscard]] Result<PreparedFrame> prepare(WindowState&, ViewPortManager&,
 												const storage::FrameToken&,
 												const render::PacketTarget&, render::RenderInput
@@ -430,6 +507,11 @@ public:
 	void cancelViewportTraces(WindowId window, uint64_t epoch) noexcept;
 
 private:
+	[[nodiscard]] Status trackOwnedWindow(WindowState& window) noexcept;
+	[[nodiscard]] Status terminalBoundary(TerminalBoundary boundary,
+										  WindowId window = InvalidWindowId) noexcept;
+	void traceLifecycle(LifecycleEventKind kind,
+						const WindowState* window = nullptr) const noexcept;
 	[[nodiscard]] Status applyBindings(WindowState&,
 									   const storage::PreparedTextureBindings&) noexcept;
 	void completePresentation(WindowState& window, FrameState& frame) noexcept;
@@ -446,6 +528,10 @@ private:
 	[[nodiscard]] static renderer::TransferExecutionResult
 	executeTransfer(void*, TransferPayload&, storage::SubmissionToken) noexcept;
 	inline static RendererService* active_ = nullptr;
+	inline static uint64_t nextResourceFailureCountdown_ = 0;
+	inline static bool nextStorageAttachFailure_ = false;
+	inline static void (*nextStorageConstructionObserver_)() noexcept = nullptr;
+	inline static bool nextInitialUploadFailure_ = false;
 	RecordingPlatformBridge::Attachment pendingAttachment_{};
 	RecordingPlatformProviderService* pendingPlatform_ = nullptr;
 	RecordingPlatformProviderService::PresentationTarget pendingTarget_{};
@@ -455,12 +541,33 @@ private:
 	renderer::RendererRuntimeSnapshot snapshot_{};
 	storage::ActiveStorageSystem* storage_ = nullptr;
 	std::vector<WindowState*> windows_;
+	std::vector<WindowState*> ownedWindows_;
+	renderer::TerminalReleaseState terminalState_{};
+	renderer::TerminalReleaseSnapshot terminalSnapshot_{};
+	struct TerminalFault {
+		WindowId window = InvalidWindowId;
+		uint32_t failures = 0;
+		uint32_t successfulCalls = 0;
+	};
+	std::array<TerminalFault, static_cast<size_t>(TerminalBoundary::Count)> terminalFaults_{};
+	std::array<uint64_t, static_cast<size_t>(TerminalBoundary::Count)> terminalBoundaryCalls_{};
+	uint64_t terminalAttempt_ = 0;
+	uint64_t storageAttachmentGeneration_ = 0;
+	uint64_t ownedWindowRevision_ = 0;
+	bool terminalPreparing_ = false;
+	bool terminalDisposing_ = false;
+	bool terminalChildrenReleased_ = false;
+	bool graphicsRetirementProven_ = false;
+	bool nativeLossObserved_ = false;
+	bool nativeWorkMayHaveEscaped_ = false;
+	renderer::RetirementAssurance retirementAssurance_ = renderer::RetirementAssurance::Exact;
 	std::vector<std::unique_ptr<CommandTrace>> traces_;
 	std::vector<std::unique_ptr<CommandTrace>> pendingViewportTraces_;
 	struct PendingTransfer {
 		renderer::WorkReportReservation reports{};
 		renderer::WorkReport report{};
 		storage::SubmissionToken receipt{};
+		bool terminalRetired = false;
 	};
 	renderer::WorkReportQueue workReports_{};
 	renderer::WorkReportReservation domainLifecycle_{};

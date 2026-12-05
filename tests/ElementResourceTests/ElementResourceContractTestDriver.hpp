@@ -5,8 +5,8 @@
 #include <memory>
 #include <string_view>
 
-#include "FlowUi/Public/App.hpp"
-#include "FlowUi/Public/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
 
 namespace FlowUi::test::element_resource {
 

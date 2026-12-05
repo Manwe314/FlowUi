@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Private/renderer/RenderPacket.hpp"
+#include "FlowUi/Private/Contracts/renderer/RenderPacket.hpp"
 #include <cstdint>
 #include <span>
 

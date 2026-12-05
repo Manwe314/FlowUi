@@ -40,7 +40,7 @@ set_property(CACHE FLOWUI_DEV_ERROR_LEVEL PROPERTY STRINGS 0 1 2 3 4)
 if(NOT FLOWUI_DEV_ERROR_LEVEL MATCHES "^[0-4]$")
     message(FATAL_ERROR "FLOWUI_DEV_ERROR_LEVEL must be 0, 1, 2, 3, or 4.")
 endif()
-option(COMPILE_FSELI "Include the Flow Standard Element Library in FlowUi/Public/Flow.hpp." ON)
+option(COMPILE_FSELI "Include the Flow Standard Element Library in FlowUi/Public/Core/application/Flow.hpp." ON)
 set(FLOWUI_COMPILE_FSELI_ENABLED ${COMPILE_FSELI})
 if(FLOW_UI_DEV_MODE AND NOT FLOWUI_COMPILE_FSELI_ENABLED)
     message(STATUS "FLOW_UI_DEV_MODE enables FSEL for this build.")
@@ -226,14 +226,14 @@ endif()
 
 # Link-time identity for construction across installed generated-header/library boundaries.
 string(SHA256 FLOWUI_RENDERER_ABI_HASH
-    "renderer2;storage9;packet3;common2;${FLOWUI_RENDERER_MANIFEST_HEADER};${FLOWUI_RENDERER_MANIFEST_TYPE};${FLOWUI_RENDERER_SERVICE_HEADER};${FLOWUI_RENDERER_RESOURCE_OPS_HEADER};${FLOWUI_RENDERER_FORWARD_HEADER};${FLOWUI_RENDERER_NATIVE_FORWARD_HEADER};${FLOWUI_RENDERER_PLATFORM_BRIDGE_HEADER};${FLOWUI_PLATFORM_PROVIDER_HEADER};${FLOWUI_PLATFORM_PROVIDER_TYPE};${FLOWUI_STORAGE_SYSTEM_HEADER};${FLOWUI_STORAGE_SYSTEM_TYPE};${FLOWUI_RENDERER_VULKAN_VALUE};${FLOWUI_PUBLIC_VULKAN_INTEROP_VALUE};${FLOW_UI_DEV_MODE_VALUE};${FLOW_UI_AGENTIC_WORKFLOW_VALUE};${FLOW_UI_DEV_CAPTURE_CLAY_VALUE};${FLOWUI_INCLUDE_ICON_MANAGER_VALUE};${COMPILE_FSELI_VALUE};${FLOWUI_DEV_MEMORY_LEVEL};${FLOWUI_DEV_TIMING_LEVEL};${FLOWUI_DEV_ERROR_LEVEL}")
+    "renderer4;storage-bridge2;storage-contract4;storage11;resource-key1;packet3;common2;${FLOWUI_RENDERER_MANIFEST_HEADER};${FLOWUI_RENDERER_MANIFEST_TYPE};${FLOWUI_RENDERER_SERVICE_HEADER};${FLOWUI_RENDERER_RESOURCE_OPS_HEADER};${FLOWUI_RENDERER_FORWARD_HEADER};${FLOWUI_RENDERER_NATIVE_FORWARD_HEADER};${FLOWUI_RENDERER_PLATFORM_BRIDGE_HEADER};${FLOWUI_PLATFORM_PROVIDER_HEADER};${FLOWUI_PLATFORM_PROVIDER_TYPE};${FLOWUI_STORAGE_SYSTEM_HEADER};${FLOWUI_STORAGE_SYSTEM_TYPE};${FLOWUI_RENDERER_VULKAN_VALUE};${FLOWUI_PUBLIC_VULKAN_INTEROP_VALUE};${FLOW_UI_DEV_MODE_VALUE};${FLOW_UI_HAS_BAKED_CHANGES_VALUE};${FLOW_UI_AGENTIC_WORKFLOW_VALUE};${FLOW_UI_DEV_CAPTURE_CLAY_VALUE};${FLOWUI_INCLUDE_ICON_MANAGER_VALUE};${COMPILE_FSELI_VALUE};${FLOWUI_DEV_MEMORY_LEVEL};${FLOWUI_DEV_TIMING_LEVEL};${FLOWUI_DEV_ERROR_LEVEL}")
 string(SUBSTRING "${FLOWUI_RENDERER_ABI_HASH}" 0 16 FLOWUI_RENDERER_ABI_ID)
 set(FLOWUI_RENDERER_ABI_SYMBOL "flowui_renderer_abi_${FLOWUI_RENDERER_ABI_ID}")
 
 set(FLOWUI_GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/include")
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/cmake/FlowUiBuildConfig.hpp.in
-    ${FLOWUI_GENERATED_INCLUDE_DIR}/FlowUi/Public/BuildConfig.hpp
+    ${FLOWUI_GENERATED_INCLUDE_DIR}/FlowUi/Public/Core/configuration/BuildConfig.hpp
     @ONLY
 )
 
@@ -477,21 +477,21 @@ if("glfw3" IN_LIST FLOWUI_PLATFORM_DEPENDENCY_PACKAGES)
     endif()
 endif()
 
-add_library(flowui_image_decode STATIC src/FlowUi/Private/resourceService/providerTypes/RgbaImageDecode.cpp)
+add_library(flowui_image_decode STATIC src/FlowUi/Private/Core/resources/images/RgbaImageDecode.cpp)
 set_target_properties(flowui_image_decode PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(flowui_image_decode PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/external")
 set_property(GLOBAL APPEND PROPERTY FLOWUI_CONTENT_PROVIDER_MODULES flowui_image_decode)
 
 flowui_add_content_module(flowui_text_provider TEXT_LAYOUT
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/FlowUi/Private/textLayoutService/providers/basic/BasicTextLayoutProvider.cpp")
-add_library(flowui_font_validation STATIC src/FlowUi/Private/resourceService/fontMSDFProvider/FontCpuAssetValidation.cpp)
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/FlowUi/Private/Providers/textLayout/basic/BasicTextLayoutProvider.cpp")
+add_library(flowui_font_validation STATIC src/FlowUi/Private/Contracts/resources/fontMSDF/FontCpuAssetValidation.cpp)
 set_target_properties(flowui_font_validation PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(flowui_font_validation PUBLIC cxx_std_23)
 target_include_directories(flowui_font_validation PRIVATE "${FLOWUI_GENERATED_INCLUDE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/include")
 set_property(GLOBAL APPEND PROPERTY FLOWUI_CONTENT_PROVIDER_MODULES flowui_font_validation)
 
 flowui_add_content_module(flowui_font_cpu FONT_MSDF
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/FlowUi/Private/resourceService/fontMSDFProvider/providers/msdfAtlas/ArteryFontCodec.cpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/FlowUi/Private/Providers/resources/fontMSDF/msdfAtlas/ArteryFontCodec.cpp")
 get_target_property(flowui_font_module_type flowui_font_cpu TYPE)
 if(flowui_font_module_type STREQUAL "INTERFACE_LIBRARY")
     target_link_libraries(flowui_font_cpu INTERFACE flowui_font_validation)
@@ -503,7 +503,7 @@ if(NOT FLOWUI_CONFIG_CUSTOM_FONT_MSDF_PROVIDER)
     if(FLOWUI_CONFIG_DEFAULT_FONT_BAKING)
         # Generation is one shared implementation. Runtime consumers without the
         # baking policy need only the codec, even when the standalone tool is built.
-        add_library(flowui_font_baking STATIC src/FlowUi/Private/resourceService/fontMSDFProvider/providers/msdfAtlas/MsdfAtlasFontBaker.cpp)
+        add_library(flowui_font_baking STATIC src/FlowUi/Private/Providers/resources/fontMSDF/msdfAtlas/MsdfAtlasFontBaker.cpp)
         set_target_properties(flowui_font_baking PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME font_baking)
         target_include_directories(flowui_font_baking PRIVATE "${FLOWUI_GENERATED_INCLUDE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/external")
         target_compile_features(flowui_font_baking PUBLIC cxx_std_23)
@@ -518,12 +518,12 @@ if(NOT FLOWUI_CONFIG_CUSTOM_FONT_MSDF_PROVIDER)
             set(FLOWUI_OPTIONAL_FONT_BAKING_EXPORT ON)
         endif()
     else()
-        target_sources(flowui_font_cpu PRIVATE src/FlowUi/Private/resourceService/fontMSDFProvider/providers/msdfAtlas/MsdfAtlasFontBaker.cpp)
+        target_sources(flowui_font_cpu PRIVATE src/FlowUi/Private/Providers/resources/fontMSDF/msdfAtlas/MsdfAtlasFontBaker.cpp)
     endif()
 endif()
 if(FLOWUI_INCLUDE_ICON_MANAGER)
     flowui_add_content_module(flowui_icon_provider ICON_RASTER
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/FlowUi/Private/resourceService/iconRasterProvider/providers/plutoSvg/PlutoSvgIconRasterProvider.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/FlowUi/Private/Providers/resources/iconRaster/plutoSvg/PlutoSvgIconRasterProvider.cpp")
     if(FLOWUI_NEEDS_DEFAULT_ICON)
         target_link_libraries(flowui_icon_provider PRIVATE plutosvg::plutosvg)
     endif()
@@ -561,46 +561,47 @@ add_dependencies(flowui flowui_shaders)
 
 target_sources(flowui
     PRIVATE
-        src/FlowUi/Private/layoutService/Clay.cpp
-        src/FlowUi/Public/App.cpp
-        src/FlowUi/Private/AppRuntime.cpp
-        src/FlowUi/Public/Color.cpp
-        src/FlowUi/Public/Resources.cpp
-        src/FlowUi/Public/defaults/FontDefaults.cpp
-        src/FlowUi/Public/defaults/InputDefaults.cpp
-        src/FlowUi/Public/defaults/ShortcutDefaults.cpp
-        src/FlowUi/Public/defaults/TextureDefaults.cpp
-        src/FlowUi/Public/defaults/ThemeDefaults.cpp
-        src/FlowUi/Private/resourceService/ResourceDiscovery.cpp
-        src/FlowUi/Public/managers/FontManager.cpp
-        src/FlowUi/Private/resourceService/FontCatalogController.cpp
-        src/FlowUi/Public/managers/ElementManager.cpp
-		src/FlowUi/Public/managers/ActionManager.cpp
-        src/FlowUi/Private/elementSystem/ElementStorageController.cpp
-        src/FlowUi/Public/managers/ImageManager.cpp
-        src/FlowUi/Public/managers/InputFieldManager.cpp
-		src/FlowUi/Public/managers/PopupManager.cpp
-        src/FlowUi/Public/managers/ShortcutManager.cpp
-        src/FlowUi/Public/managers/ThemeManager.cpp
-        src/FlowUi/Private/resourceService/ThemeStorageController.cpp
-        src/FlowUi/Public/managers/UiManager.cpp
-        src/FlowUi/Private/layoutService/UiManagerState.cpp
-        src/FlowUi/Private/elementSystem/FlowUiElementBridge.cpp
-		src/FlowUi/Private/textLayoutService/TextLayoutValidation.cpp
-		src/FlowUi/Private/textLayoutService/TextLineBreaker.cpp
-		src/FlowUi/Private/textLayoutService/TextLayoutService.cpp
-		src/FlowUi/Private/textLayoutService/TextStorage.cpp
-        src/FlowUi/Private/renderer/RendererBuildInfo.cpp
-        src/FlowUi/Private/renderer/UiRenderCompiler.cpp
-        src/FlowUi/Private/renderer/CommonViewportCompiler.cpp
-        src/FlowUi/Private/renderer/ViewportManager.cpp
-        src/FlowUi/Private/renderer/ViewportRegistry.cpp
-        src/FlowUi/Private/storageSystem/FlowStorageSystem.cpp
-        src/FlowUi/Private/storageSystem/StorageRecordAccess.cpp
-        src/FlowUi/Private/inputService/InputQueue.cpp
-        src/FlowUi/Private/inputService/InputState.cpp
-        src/FlowUi/Private/inputService/InputService.cpp
-        src/FlowUi/Private/platformProviderService/WindowPlatformServices.cpp
+        src/FlowUi/Private/Core/layout/clay/Clay.cpp
+        src/FlowUi/Public/Core/application/App.cpp
+        src/FlowUi/Private/Core/application/AppRuntime.cpp
+        src/FlowUi/Public/Core/graphics/Color.cpp
+        src/FlowUi/Public/Core/resources/Resources.cpp
+        src/FlowUi/Public/Core/defaults/FontDefaults.cpp
+        src/FlowUi/Public/Core/defaults/InputDefaults.cpp
+        src/FlowUi/Public/Core/defaults/ShortcutDefaults.cpp
+        src/FlowUi/Public/Core/defaults/TextureDefaults.cpp
+        src/FlowUi/Public/Core/defaults/ThemeDefaults.cpp
+        src/FlowUi/Private/Core/resources/discovery/ResourceDiscovery.cpp
+        src/FlowUi/Public/Core/managers/FontManager.cpp
+        src/FlowUi/Private/Core/managers/fonts/FontCatalogController.cpp
+        src/FlowUi/Public/Core/managers/ElementManager.cpp
+		src/FlowUi/Public/Core/managers/ActionManager.cpp
+        src/FlowUi/Private/Core/elementSystem/ElementStorageController.cpp
+        src/FlowUi/Public/Core/managers/ImageManager.cpp
+        src/FlowUi/Public/Core/managers/InputFieldManager.cpp
+		src/FlowUi/Public/Core/managers/PopupManager.cpp
+        src/FlowUi/Public/Core/managers/ShortcutManager.cpp
+        src/FlowUi/Public/Core/managers/ThemeManager.cpp
+        src/FlowUi/Private/Core/managers/themes/ThemeStorageController.cpp
+        src/FlowUi/Public/Core/managers/UiManager.cpp
+        src/FlowUi/Private/Core/managers/ui/UiManagerState.cpp
+        src/FlowUi/Private/Core/elementSystem/FlowUiElementBridge.cpp
+		src/FlowUi/Private/Core/text/TextLayoutValidation.cpp
+		src/FlowUi/Private/Core/text/TextLineBreaker.cpp
+		src/FlowUi/Private/Core/text/TextLayoutService.cpp
+		src/FlowUi/Private/Core/text/TextStorage.cpp
+        src/FlowUi/Private/Core/providerSelection/renderer/RendererBuildInfo.cpp
+        src/FlowUi/Private/Core/renderPreparation/UiRenderCompiler.cpp
+        src/FlowUi/Private/Core/renderPreparation/CommonViewportCompiler.cpp
+        src/FlowUi/Private/Core/managers/viewports/ViewportManager.cpp
+        src/FlowUi/Private/Core/managers/viewports/ViewportRegistry.cpp
+        src/FlowUi/Private/Providers/storage/flowStorage/FlowStorageSystem.cpp
+        src/FlowUi/Private/Core/managers/storage/ResourceKeyDiagnostics.cpp
+        src/FlowUi/Private/Core/managers/storage/StorageRecordAccess.cpp
+        src/FlowUi/Private/Core/input/InputQueue.cpp
+        src/FlowUi/Private/Core/input/InputState.cpp
+        src/FlowUi/Private/Core/input/InputService.cpp
+        src/FlowUi/Private/Core/windows/WindowPlatformServices.cpp
 
 )
 
@@ -609,26 +610,27 @@ if(FLOWUI_CONFIG_CUSTOM_RENDERER)
     target_sources(flowui PRIVATE ${FLOWUI_SELECTED_RENDERER_SOURCES})
 else()
     target_sources(flowui PRIVATE
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/ViewportStorageController.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/VulkanViewPortManager.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/VulkanRendererViewport.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/VulkanViewportResourceAccess.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/VulkanNativeViewportApi.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_UiRenderer.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/VulkanResourceOps.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanApplication.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanRendererService.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanRendererReadback.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanRendererWork.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanRendererWindow.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanRendererDiagnostics.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanGpuTiming.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanGpuMemoryProbe.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanFontAtlas.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanPlatformBridge/VulkanPlatformBridge.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_Context.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_Frames.cpp
-        src/FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_Swapchain.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/ViewportStorageController.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/VulkanViewPortManager.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/VulkanRendererViewport.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/VulkanViewportResourceAccess.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/VulkanNativeViewportApi.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_UiRenderer.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/VulkanResourceOps.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/Vma.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanApplication.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererService.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererReadback.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererWork.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererWindow.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererDiagnostics.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanGpuTiming.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanGpuMemoryProbe.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanFontAtlas.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanPlatformBridge/VulkanPlatformBridge.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Context.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Frames.cpp
+        src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Swapchain.cpp
     )
 endif()
 set(FLOWUI_RENDERER_HEADER_INSTALL_ARGUMENTS)
@@ -781,7 +783,7 @@ if(FLOW_UI_DEV_MODE)
 			$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/devSystems/devTooling/schema/DevSchemaTypes.hpp>
 			$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/devSystems/devTooling/tree/DevTreeCapture.hpp>
 			$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/devSystems/devTooling/tree/DevTreeTypes.hpp>
-			$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/FlowUi/Private/layoutService/ClayDevTreeBridge.hpp>
+			$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/FlowUi/Private/Core/layout/clay/ClayDevTreeBridge.hpp>
 			$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/devSystems/devSystems.hpp>
 			$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/devSystems/devInterface/Permanents/Backend/DevInterface.hpp>
 			$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/devSystems/devInterface/Permanents/Backend/DevInterfaceIcons.hpp>
@@ -926,7 +928,7 @@ if(FLOWUI_COMPILE_FSELI_ENABLED)
 endif()
 
 if(FLOWUI_INCLUDE_ICON_MANAGER)
-    target_sources(flowui PRIVATE src/FlowUi/Public/managers/IconManager.cpp src/FlowUi/Private/resourceService/IconCacheController.cpp src/FlowUi/Public/defaults/FselIcons.cpp)
+    target_sources(flowui PRIVATE src/FlowUi/Public/Core/managers/IconManager.cpp src/FlowUi/Private/Core/managers/icons/IconCacheController.cpp src/FlowUi/Public/Core/defaults/FselIcons.cpp)
 endif()
 
 target_include_directories(flowui
@@ -1036,7 +1038,7 @@ if(FLOWUI_INSTALL)
         if(NOT CMAKE_CROSSCOMPILING)
             install(TARGETS flowui-dev-generate RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
         endif()
-        install(FILES "${FLOWUI_BAKED_GENERATED_HPP}" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/FlowUi/Private")
+        install(FILES "${FLOWUI_BAKED_GENERATED_HPP}" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/FlowUi/Private/Core/application/baking")
     endif()
 
     install(FILES include/FlowUi.hpp include/FSEL.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
@@ -1050,8 +1052,8 @@ if(FLOWUI_INSTALL)
     install(FILES cmake/FlowUiResources.cmake cmake/FlowUiCopyResources.cmake cmake/FlowUiCopyRuntime.cmake cmake/FlowUiPlatformProvider.cmake cmake/FlowUiStorageSystem.cmake cmake/FlowUiContentProviders.cmake cmake/FlowUiRenderer.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/FlowUi)
     install(FILES external/clay.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/external)
     install(FILES
-        "${FLOWUI_GENERATED_INCLUDE_DIR}/FlowUi/Public/BuildConfig.hpp"
-        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/FlowUi/Public"
+        "${FLOWUI_GENERATED_INCLUDE_DIR}/FlowUi/Public/Core/configuration/BuildConfig.hpp"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/FlowUi/Public/Core/configuration"
     )
 
     install(EXPORT FlowUiTargets

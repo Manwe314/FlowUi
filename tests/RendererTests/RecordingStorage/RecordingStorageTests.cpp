@@ -1,16 +1,21 @@
-#include "FlowUi/Private/renderer/RendererCompletionProof.hpp"
-#include "FlowUi/Private/renderer/RendererStorageBridgeConcept.hpp"
-#include "FlowUi/Private/storageSystem/FlowStorageSystem.hpp"
-#include "FlowUi/Private/storageSystem/StorageSystemValidation.hpp"
+#include "../Teardown/H04StorageBridgeContractTests.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererCompletionProof.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererStorageBridgeConcept.hpp"
+#include "FlowUi/Private/Providers/storage/flowStorage/FlowStorageSystem.hpp"
+#include "FlowUi/Private/Contracts/storage/StorageSystemValidation.hpp"
 #include "RecordingResourceOps.hpp"
+#include "StorageTerminalCleanup.hpp"
 #include "TestHarness.hpp"
 
 #include <array>
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <memory>
 #include <new>
 #include <semaphore>
+#include <string_view>
 #include <thread>
 
 namespace admissionAllocationProbe {
@@ -68,14 +73,46 @@ void operator delete[](void* memory, size_t, std::align_val_t) noexcept {
 	std::free(memory);
 }
 
+namespace storageFatalHarness {
+const char* requestedCase = nullptr;
+std::atomic_bool observedFatal{false};
+void observe(const FlowUi::ErrorEventView& event) noexcept {
+	if (requestedCase && event.kind == FlowUi::ErrorEventKind::Fatal) {
+		observedFatal.store(true, std::memory_order_release);
+		std::fprintf(stderr, "H03_STORAGE_FATAL:%s\n", requestedCase);
+		std::fflush(stderr);
+	}
+}
+} // namespace storageFatalHarness
+
+namespace FlowUi::detail {
+#if FLOW_UI_DEV_MODE
+void reportErrorEvent(const ErrorEventView& event, const char*, const char*, std::uint32_t,
+					  std::uint32_t, std::uint64_t) noexcept {
+	storageFatalHarness::observe(event);
+}
+#else
+void reportErrorEvent(const ErrorEventView& event) noexcept {
+	storageFatalHarness::observe(event);
+}
+#endif
+} // namespace FlowUi::detail
+
 namespace {
 using namespace FlowUi;
 using namespace FlowUi::detail::storage;
 namespace recording = FlowUi::test::recording_resources;
 namespace renderer = FlowUi::detail::renderer;
 
-static_assert(
-	renderer::RendererStorageBridgeConcept<recording::ResourceOps, recording::GraphicsTypes>);
+/** Explicit storage-only test interface; application selection checks its actual service. */
+struct RecordingStorageRendererFixture {
+	using ResourceOps = recording::ResourceOps;
+	using GraphicsTypes = recording::GraphicsTypes;
+	[[nodiscard]] Status initializeSharedResources() noexcept;
+	void releaseSharedResources() noexcept;
+};
+static_assert(renderer::RendererStorageBridgeConcept<
+			  recording::ResourceOps, recording::GraphicsTypes, RecordingStorageRendererFixture>);
 static_assert(validateStorageSystem<FlowStorageSystem>());
 static_assert(!std::is_integral_v<renderer::ActiveGraphicsTypes::BufferHandle>);
 static_assert((requiredStorageCapabilities &
@@ -137,6 +174,7 @@ void testRealStorageOnNonintegerNativeFamily() {
 	recording::ResourceOps operations;
 	recording::ResourceOps foreignOperations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	FLOWUI_CHECK(storage.usesResourceOps(operations));
 	FLOWUI_CHECK(!storage.usesResourceOps(foreignOperations));
 	storage.setTransferExecutor({&operations, executeTransfer});
@@ -192,6 +230,7 @@ void testRealStorageOnNonintegerNativeFamily() {
 void testUnmappedCpuWriteUsesAccountedTransfer() {
 	recording::ResourceOps operations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	storage.setTransferExecutor({&operations, executeTransfer});
 	storage.initialize(configuration());
 	storage.registerWindow(1, {.framesInFlight = 1,
@@ -226,6 +265,7 @@ void testUnmappedCpuWriteUsesAccountedTransfer() {
 void testAsynchronousUploadAuthorityAndRetention() {
 	recording::ResourceOps operations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	storage.initialize(configuration());
 	const auto destination =
 		storage.createBuffer({.size = 32, .usage = BufferUsage::TransferDestination});
@@ -288,7 +328,7 @@ void testAsynchronousUploadAuthorityAndRetention() {
 	storage.collect();
 	FLOWUI_CHECK(storage.readBlob(abortSource).empty());
 	storage.releaseBuffer(anotherDestination);
-	storage.shutdown();
+	FLOWUI_CHECK(operations.shutdownStorage(storage));
 	for (const auto live : operations.counters().live)
 		FLOWUI_CHECK(live == 0);
 }
@@ -296,6 +336,7 @@ void testAsynchronousUploadAuthorityAndRetention() {
 void testUploadPreparationOrderingAndProofs() {
 	recording::ResourceOps operations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	storage.initialize(configuration());
 	storage.registerWindow(1, {.framesInFlight = 1,
 							   .initialTextureBindings = 1,
@@ -356,6 +397,7 @@ void testUploadFailureAndUncertainReceipt() {
 	for (const bool corruptReceipt : {false, true}) {
 		recording::ResourceOps operations;
 		FlowStorageSystem storage(operations);
+		FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 		storage.initialize(configuration());
 		const auto buffer =
 			storage.createBuffer({.size = 32, .usage = BufferUsage::TransferDestination});
@@ -382,12 +424,13 @@ void testUploadFailureAndUncertainReceipt() {
 		FLOWUI_CHECK(storage.readBlob(source).size() == bytes.size());
 		FLOWUI_CHECK_THROWS(
 			storage.noteCompleted(renderer::CompletionProofAuthority::observe(receipt)));
-		storage.shutdown();
+		FLOWUI_CHECK(operations.shutdownStorage(storage));
 		for (const auto live : operations.counters().live)
 			FLOWUI_CHECK(live == 0);
 	}
 	recording::ResourceOps operations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	storage.initialize(configuration());
 	const auto buffer =
 		storage.createBuffer({.size = 32, .usage = BufferUsage::TransferDestination});
@@ -419,6 +462,7 @@ void testUploadFailureAndUncertainReceipt() {
 void testTextureBindingsAndImageRegionTransfer() {
 	recording::ResourceOps operations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	storage.setTransferExecutor({&operations, executeTransfer});
 	storage.initialize(configuration());
 	storage.registerWindow(1, {.framesInFlight = 1,
@@ -475,7 +519,7 @@ void testTextureBindingsAndImageRegionTransfer() {
 	storage.releaseImageView(imageView);
 	storage.releaseSampler(sampler);
 	storage.releaseImage(image);
-	storage.shutdown();
+	FLOWUI_CHECK(operations.shutdownStorage(storage));
 	for (const auto live : operations.counters().live)
 		FLOWUI_CHECK(live == 0);
 }
@@ -485,6 +529,7 @@ void testTransferStagingBudgetAndObservation() {
 	const std::array<std::byte, 32> bytes{};
 	{
 		FlowStorageSystem storage(operations);
+		FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 		auto config = configuration();
 		config.gpuSoftBudgetBytes = 80;
 		storage.initialize(config);
@@ -508,6 +553,7 @@ void testTransferStagingBudgetAndObservation() {
 		FLOWUI_CHECK(storage.uploadState(ticket) == ResourceState::Failed);
 	}
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	auto config = configuration();
 	config.gpuSoftBudgetBytes = 128;
 	storage.initialize(config);
@@ -549,6 +595,7 @@ void testTransferStagingBudgetAndObservation() {
 void testIndependentEncoderBindingSinks() {
 	recording::ResourceOps operations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	storage.initialize(configuration());
 	storage.registerWindow(1, {.framesInFlight = 1,
 							   .initialTextureBindings = 1,
@@ -597,7 +644,7 @@ void testIndependentEncoderBindingSinks() {
 	storage.collect();
 	FLOWUI_CHECK(storage.nativeGroup(primaryGroup)->identity.get() == primaryIdentity);
 	storage.releaseRendererBinding(primary);
-	storage.shutdown();
+	FLOWUI_CHECK(operations.shutdownStorage(storage));
 	for (const auto live : operations.counters().live)
 		FLOWUI_CHECK(live == 0);
 }
@@ -617,8 +664,12 @@ struct DomainOwnedNativeGroup {
 void testNativeGroupHandleProvenance() {
 	recording::ResourceOps operations;
 	recording::ResourceOps foreignOperations;
-	FlowStorageSystem storage(operations), sameDeviceStorage(operations),
-		foreignStorage(foreignOperations);
+	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
+	FlowStorageSystem sameDeviceStorage(operations);
+	FlowUi::test::ScopedStorageCleanup sameDeviceStorageCleanup(sameDeviceStorage, operations);
+	FlowStorageSystem foreignStorage(foreignOperations);
+	FlowUi::test::ScopedStorageCleanup foreignStorageCleanup(foreignStorage, foreignOperations);
 	storage.initialize(configuration());
 	sameDeviceStorage.initialize(configuration());
 	foreignStorage.initialize(configuration());
@@ -667,6 +718,7 @@ void testNativeGroupHandleProvenance() {
 void testIndependentOffscreenAccountingScopes() {
 	recording::ResourceOps operations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	storage.initialize(configuration());
 	storage.registerWindow(1, {.framesInFlight = 1,
 							   .initialTextureBindings = 1,
@@ -706,12 +758,13 @@ void testIndependentOffscreenAccountingScopes() {
 	FLOWUI_CHECK(storage.completedSerial() == ordinaryReceipt.serial);
 	const auto nextOrdinary = storage.beginFrame(1, {.frameNumber = 12});
 	storage.cancelFrame(nextOrdinary);
-	storage.shutdown();
+	FLOWUI_CHECK(operations.shutdownStorage(storage));
 }
 
 void testIndependentResourceJobAndReadbackExclusion() {
 	recording::ResourceOps operations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	storage.initialize(configuration());
 	storage.registerWindow(1, {.framesInFlight = 1,
 							   .initialTextureBindings = 1,
@@ -781,6 +834,7 @@ void testIndependentResourceJobAndReadbackExclusion() {
 void testSnapshotTextureFreezesExactBacking() {
 	recording::ResourceOps operations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	storage.initialize(configuration());
 	storage.registerWindow(1, {.framesInFlight = 1,
 							   .initialTextureBindings = 1,
@@ -828,7 +882,7 @@ void testSnapshotTextureFreezesExactBacking() {
 				 binding.format == PixelFormat::Rgba8Srgb);
 	storage.cancelFrame(frame);
 	storage.releaseAnonymousTexture(frozen);
-	storage.shutdown();
+	FLOWUI_CHECK(operations.shutdownStorage(storage));
 	for (const auto live : operations.counters().live)
 		FLOWUI_CHECK(live == 0);
 }
@@ -837,6 +891,7 @@ void testNativeGroupDomainValidation() {
 	recording::ResourceOps operations;
 	recording::ResourceOps foreignOperations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	storage.initialize(configuration());
 	DomainOwnedNativeGroup candidate{std::make_unique<int>(42), foreignOperations.domainIdentity(),
 									 1};
@@ -866,6 +921,7 @@ struct CostedNativeGroup {
 void testNativeGroupBudgetAndUnknownCosts() {
 	recording::ResourceOps operations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	auto config = configuration();
 	config.gpuSoftBudgetBytes = 64;
 	storage.initialize(config);
@@ -905,6 +961,7 @@ void testNativeGroupBudgetAndUnknownCosts() {
 void testNativeTeardownRunsOutsideMetadataLock() {
 	recording::ResourceOps operations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	storage.initialize(configuration());
 	const auto buffer = storage.createBuffer({.size = 32, .usage = BufferUsage::Storage});
 	const auto image = storage.createImage({.width = 2, .height = 2});
@@ -926,7 +983,7 @@ void testNativeTeardownRunsOutsideMetadataLock() {
 	// Repeat through terminal shutdown rather than ordinary collection.
 	const auto terminalBuffer = storage.createBuffer({.size = 32, .usage = BufferUsage::Storage});
 	FLOWUI_CHECK(terminalBuffer);
-	storage.shutdown();
+	FLOWUI_CHECK(operations.shutdownStorage(storage));
 	for (const auto live : operations.counters().live)
 		FLOWUI_CHECK(live == 0);
 	operations.setDestructionObserver(nullptr, nullptr);
@@ -935,6 +992,7 @@ void testNativeTeardownRunsOutsideMetadataLock() {
 void testArbitraryTypedGroupOwnership() {
 	recording::ResourceOps operations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	storage.initialize(configuration());
 	const auto buffer = storage.createBuffer({.size = 32, .usage = BufferUsage::Storage});
 	CustomNativeGroup candidate{std::make_unique<int>(42)};
@@ -994,6 +1052,7 @@ void testAllAcceptedScopesReturnBeforeRegistryUnlock() {
 	for (const auto scope : {FrameScope::WindowFrame, FrameScope::OffscreenJob}) {
 		recording::ResourceOps operations;
 		FlowStorageSystem storage(operations);
+		FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 		storage.initialize(configuration());
 		storage.registerWindow(1, {.framesInFlight = 1,
 								   .initialTextureBindings = 1,
@@ -1028,6 +1087,7 @@ void testAllAcceptedScopesReturnBeforeRegistryUnlock() {
 	{
 		recording::ResourceOps operations;
 		FlowStorageSystem storage(operations);
+		FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 		storage.initialize(configuration());
 		const auto buffer =
 			storage.createBuffer({.size = 32, .usage = BufferUsage::TransferDestination});
@@ -1060,6 +1120,7 @@ void testAllAcceptedScopesReturnBeforeRegistryUnlock() {
 	{
 		recording::ResourceOps operations;
 		FlowStorageSystem storage(operations);
+		FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 		storage.initialize(configuration());
 		const auto buffer = storage.createBuffer({.size = 32, .usage = BufferUsage::Storage});
 		CustomNativeGroup candidate{std::make_unique<int>(42)};
@@ -1087,6 +1148,7 @@ void testAllAcceptedScopesReturnBeforeRegistryUnlock() {
 void testPooledAdmissionAndForgedAuthority() {
 	recording::ResourceOps operations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	storage.initialize(configuration());
 	storage.registerWindow(1, {.framesInFlight = 1,
 							   .initialTextureBindings = 1,
@@ -1132,7 +1194,10 @@ void testPooledAdmissionAndForgedAuthority() {
 
 void testImmediateProofAndForeignAdmission() {
 	recording::ResourceOps operations, otherOperations;
-	FlowStorageSystem storage(operations), foreign(otherOperations);
+	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
+	FlowStorageSystem foreign(otherOperations);
+	FlowUi::test::ScopedStorageCleanup foreignCleanup(foreign, otherOperations);
 	storage.initialize(configuration());
 	foreign.initialize(configuration());
 	storage.registerWindow(1, {.framesInFlight = 1,
@@ -1166,23 +1231,29 @@ void testImmediateProofAndForeignAdmission() {
 		FLOWUI_CHECK(committed && completed.load(std::memory_order_acquire));
 		FLOWUI_CHECK(storage.completedSerial() == receipt.serial);
 	}
-	// A post-shutdown owner remains harmless metadata: closed admission rejects before cell access.
+	// A live admission blocks disposal. Abandonment returns the CPU borrower but retains
+	// the uncertain record; metadata-only foreign capabilities still reject after shutdown.
 	const auto frame = storage.beginFrame(1, {.frameNumber = 65});
 	const auto lease = storage.sealFrame(frame);
 	auto prepared = FlowUi::test::requireValue(storage.reserveSubmission(lease));
 	const auto receipt = prepared.submission();
-	storage.shutdown();
-	FLOWUI_CHECK(!storage.commitSubmission(std::move(prepared), receipt));
-	FLOWUI_CHECK(!prepared);
+	FLOWUI_CHECK(!storage.quiesceForTerminalRelease());
+	prepared = {};
+	FLOWUI_CHECK(operations.shutdownStorage(storage));
+	SubmissionReservation closedAdmission{receipt, lease.leaseId};
+	FLOWUI_CHECK(!storage.commitSubmission(std::move(closedAdmission), receipt));
+	FLOWUI_CHECK(!closedAdmission);
 }
 
 void testForeignAcceptedAuthorityNeverAbortsOriginalWork() {
 	recording::ResourceOps receiverOperations;
 	FlowStorageSystem receiver(receiverOperations);
+	FlowUi::test::ScopedStorageCleanup receiverCleanup(receiver, receiverOperations);
 	receiver.initialize(configuration());
 	for (unsigned scopeIndex = 0; scopeIndex < 3; ++scopeIndex) {
 		recording::ResourceOps operations;
 		FlowStorageSystem owner(operations);
+		FlowUi::test::ScopedStorageCleanup ownerCleanup(owner, operations);
 		owner.initialize(configuration());
 		const auto buffer = owner.createBuffer(
 			{.size = 32, .usage = BufferUsage::Storage | BufferUsage::TransferDestination});
@@ -1231,7 +1302,7 @@ void testForeignAcceptedAuthorityNeverAbortsOriginalWork() {
 					 1);
 		FLOWUI_CHECK_THROWS(
 			owner.noteCompleted(renderer::CompletionProofAuthority::observe(receipt)));
-		owner.shutdown();
+		FLOWUI_CHECK(operations.shutdownStorage(owner));
 		for (const auto live : operations.counters().live)
 			FLOWUI_CHECK(live == 0);
 		auto independent = FlowUi::test::requireValue(receiver.reserveJob({}));
@@ -1243,6 +1314,7 @@ void testQuarantineAndStopReturnBeforeRegistryUnlock() {
 	for (unsigned scopeIndex = 0; scopeIndex < 3; ++scopeIndex) {
 		recording::ResourceOps operations;
 		FlowStorageSystem storage(operations);
+		FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 		storage.initialize(configuration());
 		const auto buffer = storage.createBuffer(
 			{.size = 32, .usage = BufferUsage::Storage | BufferUsage::TransferDestination});
@@ -1298,12 +1370,13 @@ void testQuarantineAndStopReturnBeforeRegistryUnlock() {
 		FLOWUI_CHECK_THROWS(
 			storage.noteCompleted(renderer::CompletionProofAuthority::observe(receipt)));
 		FLOWUI_CHECK(!storage.reserveJob({}));
-		storage.shutdown();
+		FLOWUI_CHECK(operations.shutdownStorage(storage));
 		for (const auto live : operations.counters().live)
 			FLOWUI_CHECK(live == 0);
 	}
 	recording::ResourceOps operations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	storage.initialize(configuration());
 	commitWhileRegistryHeld(storage, operations, [&]() noexcept -> Status {
 		storage.stopSubmissionAdmission();
@@ -1315,6 +1388,7 @@ void testQuarantineAndStopReturnBeforeRegistryUnlock() {
 void testImmutableSnapshotPinsOriginalPublicationUntilPhysicalRetirement() {
 	recording::ResourceOps operations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	storage.initialize(configuration());
 	storage.registerWindow(1, {.framesInFlight = 1,
 							   .initialTextureBindings = 1,
@@ -1385,6 +1459,7 @@ void testImmutableSnapshotPinsOriginalPublicationUntilPhysicalRetirement() {
 void testImmutableObservationSurvivesSourceWindowClosure() {
 	recording::ResourceOps operations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	storage.initialize(configuration());
 	const WindowStorageDesc windowConfiguration{.framesInFlight = 1,
 												.initialTextureBindings = 1,
@@ -1429,6 +1504,7 @@ void testImmutableObservationSurvivesSourceWindowClosure() {
 void testRendererProducedImagesAreReadyUntilAnUploadIsQueued() {
 	recording::ResourceOps operations;
 	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
 	storage.initialize(configuration());
 	storage.registerWindow(1, {.framesInFlight = 1,
 							   .initialTextureBindings = 1,
@@ -1495,10 +1571,440 @@ void testRendererProducedImagesAreReadyUntilAnUploadIsQueued() {
 		FLOWUI_CHECK(live == 0);
 }
 
+void testTerminalStorageAuthorizationAndBorrowers() {
+	recording::ResourceOps operations;
+	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
+	FlowStorageSystem foreign(operations);
+	FlowUi::test::ScopedStorageCleanup foreignCleanup(foreign, operations);
+	storage.initialize(configuration());
+	foreign.initialize(configuration());
+	FLOWUI_CHECK(!storage.terminalDisposalComplete());
+	const auto buffer = storage.createBuffer({.size = 32, .usage = BufferUsage::Storage});
+	storage.registerWindow(1, {.framesInFlight = 1,
+							   .initialTextureBindings = 1,
+							   .maxTextureBindings = 8,
+							   .transientBytesPerFrame = 256,
+							   .transientBytesPerWorker = 128});
+	const auto frame = storage.beginFrame(1, {});
+	storage.trackUse(frame, buffer);
+	const auto lease = storage.sealFrame(frame);
+	auto reservation = FlowUi::test::requireValue(storage.reserveSubmission(lease));
+	FLOWUI_CHECK(!storage.quiesceForTerminalRelease());
+	FLOWUI_CHECK(storage.terminalCpuBorrowerCount() == 1);
+	FLOWUI_CHECK(!storage.terminalReleaseQuiescent());
+	FLOWUI_CHECK_THROWS(storage.createBuffer({.size = 8, .usage = BufferUsage::Storage}));
+	FLOWUI_CHECK(!storage.reserveSubmission(lease));
+	reservation = {};
+	FLOWUI_CHECK(storage.quiesceForTerminalRelease());
+	FLOWUI_CHECK(storage.terminalCpuBorrowerCount() == 0);
+	FLOWUI_CHECK(storage.completedSerial() == 0);
+	FLOWUI_CHECK(!storage.terminalDisposalComplete());
+	FLOWUI_CHECK(storage.validateHandle(ResourceKind::GpuBuffer, buffer.index, buffer.generation));
+	FLOWUI_CHECK(!storage.shutdown(renderer::TerminalDisposalAccess{}));
+	renderer::TerminalReleaseState state;
+	const renderer::TerminalReleaseBinding binding{
+		.provider = &operations,
+		.graphicsDomainIdentity = storage.graphicsDomainIdentity(),
+		.deviceEpoch = storage.graphicsDeviceEpoch(),
+		.storageIdentity = foreign.storageDomainIdentity(),
+		.storageAttachmentGeneration = 1,
+		.attemptIdentity = 1};
+	auto permit = FlowUi::test::requireValue(renderer::TerminalReleaseAuthority::prepare(
+		state, binding, renderer::TerminalDisposition::Drained,
+		renderer::RetirementAssurance::NotApplicable));
+	FLOWUI_CHECK(
+		renderer::TerminalReleaseAuthority::beginDisposal(state, std::move(permit), binding));
+	auto access = FlowUi::test::requireValue(renderer::TerminalReleaseAuthority::access(state));
+	FLOWUI_CHECK(!storage.shutdown(access));
+	FLOWUI_CHECK(storage.validateHandle(ResourceKind::GpuBuffer, buffer.index, buffer.generation));
+	FLOWUI_CHECK(operations.shutdownStorage(storage));
+	FLOWUI_CHECK(storage.terminalDisposalComplete());
+	FLOWUI_CHECK_THROWS(storage.initialize(configuration()));
+	FLOWUI_CHECK(!storage.reserveSubmission(lease));
+}
+
+void testAuthorizedPartialStorageDisposal() {
+	recording::ResourceOps operations;
+	for (uint32_t initializationCase = 0; initializationCase < 2; ++initializationCase) {
+		FlowStorageSystem storage(operations);
+		FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
+		if (initializationCase == 1) {
+			auto invalid = configuration();
+			invalid.cpuSoftBudgetBytes = 0;
+			FLOWUI_CHECK_THROWS(storage.initialize(invalid));
+		}
+		FLOWUI_CHECK(!storage.terminalDisposalComplete());
+		FLOWUI_CHECK(operations.shutdownStorage(storage));
+		FLOWUI_CHECK(storage.terminalDisposalComplete());
+		FLOWUI_CHECK_THROWS(storage.initialize(configuration()));
+	}
+}
+
+void testEmptyNoArgumentShutdownIsIdempotent() {
+	for (const bool initialize : {false, true}) {
+		recording::ResourceOps operations;
+		{
+			FlowStorageSystem storage(operations);
+			if (initialize)
+				storage.initialize(configuration());
+			FLOWUI_CHECK(!storage.terminalDisposalComplete());
+			storage.shutdown();
+			FLOWUI_CHECK(storage.terminalDisposalComplete());
+			storage.shutdown();
+			FLOWUI_CHECK(storage.terminalDisposalComplete());
+		}
+		for (const auto created : operations.counters().created)
+			FLOWUI_CHECK(created == 0);
+		for (const auto destroyed : operations.counters().destroyed)
+			FLOWUI_CHECK(destroyed == 0);
+	}
+}
+
+void testTerminalUploadResolutionRetainsNativeStaging() {
+	for (const bool accepted : {false, true}) {
+		recording::ResourceOps operations;
+		FlowStorageSystem storage(operations);
+		FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
+		storage.initialize(configuration());
+		const auto destination =
+			storage.createBuffer({.size = 32, .usage = BufferUsage::TransferDestination});
+		const std::array bytes{std::byte{23}, std::byte{47}};
+		const auto source = storage.createBlob(bytes, 0);
+		const auto ticket = storage.enqueueUpload({.byteCount = bytes.size(),
+												   .source = source,
+												   .destinationBuffer = destination,
+												   .destination = UploadDestination::Buffer,
+												   .releaseSourceWhenComplete = true});
+		auto prepared = FlowUi::test::requireValue(storage.prepareUpload());
+		FLOWUI_CHECK(prepared);
+		const auto receipt = prepared->submission();
+		if (accepted) {
+			FLOWUI_CHECK(operations.executeTransfer(*prepared->payload()));
+			FLOWUI_CHECK(storage.commitUpload(std::move(*prepared), receipt));
+		}
+		const auto destroyed = operations.counters().destroyed;
+		const auto quiesced = storage.quiesceForTerminalRelease();
+		FLOWUI_CHECK(bool(quiesced) == accepted);
+		admissionAllocationProbe::allocations = 0;
+		admissionAllocationProbe::enabled = true;
+		Status cancellation{};
+		if (accepted)
+			storage.noteCompleted(renderer::CompletionProofAuthority::observe(receipt));
+		else
+			cancellation = storage.abortUpload(std::move(*prepared));
+		admissionAllocationProbe::enabled = false;
+		FLOWUI_CHECK(cancellation);
+		FLOWUI_CHECK(admissionAllocationProbe::allocations == 0);
+		FLOWUI_CHECK(storage.quiesceForTerminalRelease());
+		FLOWUI_CHECK(storage.uploadState(ticket) ==
+					 (accepted ? ResourceState::Ready : ResourceState::Failed));
+		FLOWUI_CHECK(storage.completedSerial() == receipt.serial);
+		FLOWUI_CHECK(!storage.hasPendingUploads());
+		FLOWUI_CHECK(operations.counters().destroyed == destroyed);
+		FLOWUI_CHECK(operations.shutdownStorage(storage));
+		FLOWUI_CHECK(operations.counters().created == operations.counters().destroyed);
+	}
+}
+
+void testTerminalQuiescenceRacesAcceptancePublication() {
+	recording::ResourceOps operations;
+	for (uint32_t iteration = 0; iteration < 128; ++iteration) {
+		FlowStorageSystem storage(operations);
+		FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
+		storage.initialize(configuration());
+		storage.registerWindow(1, {.framesInFlight = 1,
+								   .initialTextureBindings = 1,
+								   .maxTextureBindings = 8,
+								   .transientBytesPerFrame = 256,
+								   .transientBytesPerWorker = 128});
+		const auto frame = storage.beginFrame(1, {.frameNumber = iteration + 1});
+		const auto lease = storage.sealFrame(frame);
+		auto reservation = FlowUi::test::requireValue(storage.reserveSubmission(lease));
+		const auto receipt = reservation.submission();
+		std::binary_semaphore start{0};
+		std::atomic_bool published{false};
+		std::thread publisher([&] {
+			start.acquire();
+			published.store(bool(storage.commitSubmission(std::move(reservation), receipt)),
+							std::memory_order_release);
+		});
+		start.release();
+		const auto firstBarrier = storage.quiesceForTerminalRelease();
+		publisher.join();
+		FLOWUI_CHECK(published.load(std::memory_order_acquire));
+		if (firstBarrier)
+			FLOWUI_CHECK(storage.terminalReleaseQuiescent());
+		FLOWUI_CHECK(storage.quiesceForTerminalRelease());
+		FLOWUI_CHECK(storage.terminalCpuBorrowerCount() == 0);
+		FLOWUI_CHECK(storage.completedSerial() == 0);
+		FLOWUI_CHECK(!storage.reserveSubmission(lease));
+	}
+}
+
+void testTerminalPendingWritesReturnWithoutNewAdmission() {
+	recording::ResourceOps operations;
+	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
+	storage.initialize(configuration());
+	storage.registerWindow(1, {.framesInFlight = 1,
+							   .initialTextureBindings = 1,
+							   .maxTextureBindings = 8,
+							   .transientBytesPerFrame = 256,
+							   .transientBytesPerWorker = 128});
+	const auto buffer = storage.createBuffer(
+		{.size = 32,
+		 .usage = BufferUsage::Storage | BufferUsage::TransferDestination,
+		 .memory = MemoryPreference::HostVisible,
+		 .access = AccessMode::CpuWrite,
+		 .persistentlyMapped = renderer::ActiveGraphicsTypes::supportsDirectMappedWrites});
+	const auto frame = storage.beginFrame(1, {});
+	const auto write =
+		storage.beginBufferWrite(frame, buffer, 0, 4, BufferWriteMode::HostScratchThenCopy);
+	FLOWUI_CHECK(!storage.quiesceForTerminalRelease());
+	FLOWUI_CHECK(storage.terminalCpuBorrowerCount() == 1);
+	FLOWUI_CHECK_THROWS(storage.beginBufferWrite(frame, buffer, 4, 4));
+	std::fill_n(write.data, 4, std::byte{23});
+	storage.commitBufferWrite(frame, write, 4);
+	FLOWUI_CHECK(storage.quiesceForTerminalRelease());
+	FLOWUI_CHECK(storage.terminalReleaseQuiescent());
+	FLOWUI_CHECK(storage.terminalCpuBorrowerCount() == 0);
+	FLOWUI_CHECK(operations.shutdownStorage(storage));
+}
+
+struct BlockingTerminalTransfer {
+	recording::ResourceOps* operations = nullptr;
+	std::binary_semaphore entered{0};
+	std::binary_semaphore resume{0};
+};
+
+renderer::TransferExecutionResult
+executeBlockingTerminalTransfer(void* context, recording::TransferPayload& payload,
+								SubmissionToken) noexcept {
+	auto& blocking = *static_cast<BlockingTerminalTransfer*>(context);
+	blocking.entered.release();
+	blocking.resume.acquire();
+	const auto status = blocking.operations->executeTransfer(payload);
+	return status
+			   ? renderer::TransferExecutionResult{{}, renderer::TransferExecutionState::Completed}
+			   : renderer::TransferExecutionResult{
+					 status.error(), renderer::TransferExecutionState::RejectedNoWork};
+}
+
+void testTerminalQuiescenceJoinsExistingUploadPublication() {
+	recording::ResourceOps operations;
+	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
+	storage.initialize(configuration());
+	const auto buffer = storage.createBuffer(
+		{.size = 32, .usage = BufferUsage::Storage | BufferUsage::TransferDestination});
+	const std::array bytes{std::byte{31}};
+	const auto blob = storage.createBlob(bytes, 0);
+	const auto queued = storage.enqueueUpload({.byteCount = bytes.size(),
+											   .source = blob,
+											   .destinationBuffer = buffer,
+											   .destination = UploadDestination::Buffer,
+											   .releaseSourceWhenComplete = true});
+	BlockingTerminalTransfer blocking;
+	blocking.operations = &operations;
+	storage.setTransferExecutor({&blocking, executeBlockingTerminalTransfer});
+	std::atomic_bool flushSucceeded{false};
+	std::atomic_bool barrierFinished{false};
+	std::atomic_bool barrierSucceeded{false};
+	std::thread publisher([&] {
+		try {
+			storage.flushUploads();
+			flushSucceeded.store(true, std::memory_order_release);
+		} catch (const std::exception& error) {
+			std::fprintf(stderr, "terminal upload publisher failed: %s\n", error.what());
+		}
+	});
+	blocking.entered.acquire();
+	std::thread barrier([&] {
+		barrierSucceeded.store(bool(storage.quiesceForTerminalRelease()),
+							   std::memory_order_release);
+		barrierFinished.store(true, std::memory_order_release);
+	});
+	bool admissionClosed = false;
+	for (uint32_t attempt = 0; attempt < 100000 && !admissionClosed; ++attempt) {
+		try {
+			const auto temporary = storage.createBlob(bytes, 0);
+			storage.releaseBlob(temporary);
+		} catch (const FlowUiException&) {
+			admissionClosed = true;
+		}
+		std::this_thread::yield();
+	}
+	const bool waitedForPublisher = !barrierFinished.load(std::memory_order_acquire);
+	blocking.resume.release();
+	publisher.join();
+	barrier.join();
+	FLOWUI_CHECK(admissionClosed && waitedForPublisher);
+	FLOWUI_CHECK(flushSucceeded.load(std::memory_order_acquire));
+	FLOWUI_CHECK(barrierSucceeded.load(std::memory_order_acquire));
+	FLOWUI_CHECK(storage.terminalReleaseQuiescent());
+	FLOWUI_CHECK(storage.completedSerial() == 1);
+	FLOWUI_CHECK(storage.uploadState(queued) == ResourceState::Ready);
+}
+
+void testTerminalQuiescenceJoinsActiveBufferCommit() {
+	recording::ResourceOps operations;
+	FlowStorageSystem storage(operations);
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, operations);
+	storage.initialize(configuration());
+	storage.registerWindow(1, {.framesInFlight = 1,
+							   .initialTextureBindings = 1,
+							   .maxTextureBindings = 8,
+							   .transientBytesPerFrame = 256,
+							   .transientBytesPerWorker = 128});
+	const auto buffer = storage.createBuffer({.size = 32,
+											  .usage = BufferUsage::Storage,
+											  .memory = MemoryPreference::HostVisible,
+											  .access = AccessMode::CpuWrite,
+											  .persistentlyMapped = true});
+	const auto frame = storage.beginFrame(1, {});
+	const auto write =
+		storage.beginBufferWrite(frame, buffer, 0, 4, BufferWriteMode::HostScratchThenCopy);
+	std::fill_n(write.data, 4, std::byte{19});
+	BlockingTerminalTransfer blocking;
+	operations.setBufferFlushObserver(&blocking, [](void* context) noexcept {
+		auto& state = *static_cast<BlockingTerminalTransfer*>(context);
+		state.entered.release();
+		state.resume.acquire();
+	});
+	std::atomic_bool commitSucceeded{false};
+	std::atomic_bool barrierFinished{false};
+	std::atomic_bool barrierSucceeded{false};
+	std::thread publisher([&] {
+		try {
+			storage.commitBufferWrite(frame, write, 4);
+			commitSucceeded.store(true, std::memory_order_release);
+		} catch (const std::exception& error) {
+			std::fprintf(stderr, "terminal write publisher failed: %s\n", error.what());
+		}
+	});
+	blocking.entered.acquire();
+	std::thread barrier([&] {
+		barrierSucceeded.store(bool(storage.quiesceForTerminalRelease()),
+							   std::memory_order_release);
+		barrierFinished.store(true, std::memory_order_release);
+	});
+	bool admissionClosed = false;
+	for (uint32_t attempt = 0; attempt < 100000 && !admissionClosed; ++attempt) {
+		try {
+			const auto temporary = storage.createBlob({}, 0);
+			storage.releaseBlob(temporary);
+		} catch (const FlowUiException&) {
+			admissionClosed = true;
+		}
+		std::this_thread::yield();
+	}
+	const bool waitedForCommit = !barrierFinished.load(std::memory_order_acquire);
+	blocking.resume.release();
+	publisher.join();
+	barrier.join();
+	operations.setBufferFlushObserver(nullptr, nullptr);
+	FLOWUI_CHECK(admissionClosed && waitedForCommit);
+	FLOWUI_CHECK(commitSucceeded.load(std::memory_order_acquire));
+	FLOWUI_CHECK(barrierSucceeded.load(std::memory_order_acquire));
+	FLOWUI_CHECK(storage.terminalCpuBorrowerCount() == 0);
+}
+
+/** Inject the custom-storage contract's scoped failure after the real registry borrows access. */
+struct FailingScopedStorage {
+	FlowStorageSystem& storage;
+	[[nodiscard]] Status quiesceForTerminalRelease() noexcept {
+		return storage.quiesceForTerminalRelease();
+	}
+	[[nodiscard]] uint64_t graphicsDomainIdentity() const noexcept {
+		return storage.graphicsDomainIdentity();
+	}
+	[[nodiscard]] uint64_t graphicsDeviceEpoch() const noexcept {
+		return storage.graphicsDeviceEpoch();
+	}
+	[[nodiscard]] uint64_t storageDomainIdentity() const noexcept {
+		return storage.storageDomainIdentity();
+	}
+	[[nodiscard]] Status shutdown(const renderer::TerminalDisposalAccess& access) noexcept {
+		if (const auto begun = storage.beginTerminalDisposal(access); !begun)
+			return begun;
+		return unexpectedError(
+			makeError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageShutdown));
+	}
+};
+
+int runStorageFatalCase(const char* name) {
+	storageFatalHarness::requestedCase = name;
+	std::set_terminate([] {
+		std::_Exit(storageFatalHarness::observedFatal.load(std::memory_order_acquire) ? 86 : 87);
+	});
+	recording::ResourceOps operations;
+	operations.setDestructionObserver(nullptr, [](void*) noexcept {
+		std::fputs("H03_STORAGE_NATIVE_DESTROYED\n", stderr);
+		std::fflush(stderr);
+	});
+	{
+		FlowStorageSystem storage(operations);
+		storage.initialize(configuration());
+		const auto buffer = storage.createBuffer({.size = 32, .usage = BufferUsage::Storage});
+		if (!buffer)
+			return 2;
+		if (std::string_view{name} == "unauthorized-shutdown")
+			storage.shutdown();
+		else if (std::string_view{name} == "live-reservation") {
+			storage.registerWindow(1, {.framesInFlight = 1,
+									   .initialTextureBindings = 1,
+									   .maxTextureBindings = 8,
+									   .transientBytesPerFrame = 256,
+									   .transientBytesPerWorker = 128});
+			const auto frame = storage.beginFrame(1, {});
+			const auto lease = storage.sealFrame(frame);
+			auto reservation = FlowUi::test::requireValue(storage.reserveSubmission(lease));
+			storage.shutdown();
+		} else if (std::string_view{name} == "failed-scoped-fixture-shutdown") {
+			FailingScopedStorage facade{storage};
+			const auto disposed = FlowUi::test::disposeStorageAfterRetirement(
+				facade, &operations, []() noexcept -> Result<renderer::TerminalDisposition> {
+					return renderer::TerminalDisposition::NoNativeWork;
+				});
+			std::fputs("H03_STORAGE_SCOPED_SHUTDOWN_RETURNED\n", stderr);
+			std::fflush(stderr);
+			std::_Exit(disposed ? 89 : 88);
+		} else if (std::string_view{name} == "failed-recording-fixture-shutdown") {
+			FailingScopedStorage facade{storage};
+			const auto disposed = operations.shutdownStorage(facade);
+			std::fputs("H03_STORAGE_SCOPED_SHUTDOWN_RETURNED\n", stderr);
+			std::fflush(stderr);
+			std::_Exit(disposed ? 89 : 88);
+		} else if (std::string_view{name} != "unauthorized-destructor")
+			return 2;
+	}
+	return 3;
+}
+
 } // namespace
 
-int main() {
+int main(int argumentCount, char** arguments) {
+	if (argumentCount == 3 && std::string_view{arguments[1]} == "--fatal-case")
+		return runStorageFatalCase(arguments[2]);
 	FlowUi::test::Runner runner;
+	runner.run("H03 Q02: terminal barrier races lock-free acceptance publication",
+			   testTerminalQuiescenceRacesAcceptancePublication);
+	runner.run("H03 S02 I03: authorized storage disposal covers incomplete initialization",
+			   testAuthorizedPartialStorageDisposal);
+	runner.run("H03 S01: empty no-argument shutdown and repeated disposal are harmless",
+			   testEmptyNoArgumentShutdownIsIdempotent);
+	runner.run("H03 I04 S03: terminal upload completion retains native staging until disposal",
+			   testTerminalUploadResolutionRetainsNativeStaging);
+	if constexpr (renderer::ActiveGraphicsTypes::supportsDirectMappedWrites)
+		runner.run("H03 Q01: terminal barrier joins an unlocked mapped-buffer commit",
+				   testTerminalQuiescenceJoinsActiveBufferCommit);
+	runner.run("H03 S01-S03: terminal authority binds exact registry and live admissions",
+			   testTerminalStorageAuthorizationAndBorrowers);
+	runner.run("H03 Q01 Q04: pending write returns after terminal admission closes",
+			   testTerminalPendingWritesReturnWithoutNewAdmission);
+	runner.run("H03 Q02 S05: terminal barrier joins in-progress upload publication",
+			   testTerminalQuiescenceJoinsExistingUploadPublication);
 	runner.run("actual storage supports noninteger native families, uploads, writes and completion",
 			   testRealStorageOnNonintegerNativeFamily);
 	runner.run("unmapped CPU writes use the same admitted transfer and completion lane",

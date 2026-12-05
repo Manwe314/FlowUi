@@ -5,7 +5,7 @@ Use the [common viewport API](docs/api/viewport_manager.md) for renderer-indepen
 Build the library with `FLOWUI_VIEWPORT_INTEROP=ON`, link the installed `FlowUi::VulkanInterop` target, and include:
 
 ```cpp
-#include "FlowUi/Public/interop/vulkan/Viewport.hpp"
+#include "FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp"
 ```
 
 The explicit header diagnoses disabled interop or a different selected renderer before including the Vulkan SDK. Ordinary App/common viewport headers remain SDK-free.
@@ -38,7 +38,7 @@ registerRedPreview(FlowUi::ViewPortManager& manager) noexcept {
                    .sizingPolicy = FlowUi::ViewportSizingPolicy::FixedPixels},
         .mode = FlowUi::VulkanViewportMode::InPass};
     return manager.createNativeViewPort(
-        FlowUi::ResourceKey{.name = "scene/red"}, info, RedPreview{});
+        FlowUi::ResourceKey{"scene/red"}, info, RedPreview{});
 }
 ```
 
@@ -86,7 +86,7 @@ registerGreenPreview(FlowUi::ViewPortManager& manager) noexcept {
         .outputUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
     return manager.createNativeViewPort(
-        FlowUi::ResourceKey{.name = "scene/green"}, info, GreenPreview{});
+        FlowUi::ResourceKey{"scene/green"}, info, GreenPreview{});
 }
 ```
 
@@ -96,7 +96,7 @@ FlowUi transitions the successful result to its sampling boundary before UI comp
 
 `getVulkanInterop()` returns a checked borrowed reference to the selected device/queue/allocator roots. It also reports the actual enabled core features, dynamic rendering/nonuniform-indexing flags, queue flags, graphics domain identity and device epoch. Supported physical-device features alone do not imply that a feature was enabled on the logical device.
 
-Additional pipelines, descriptors, mesh buffers, scratch images or private command assets must belong to registered native object groups. Use the public [native resource authority](include/FlowUi/Public/interop/NativeViewportResources.hpp), unique ownership and `useOf(owner.handle())` identities resolved by argument-dependent lookup; never reconstruct a group identity from only its numeric registration. Direct and dependency uses are captured before sealing. Releasing the CPU package does not destroy graphics assets still referenced by accepted work.
+Additional pipelines, descriptors, mesh buffers, scratch images or private command assets must belong to registered native object groups. Use the public [native resource authority](include/FlowUi/Public/Contracts/renderer/NativeViewportResources.hpp), unique ownership and `useOf(owner.handle())` identities resolved by argument-dependent lookup; never reconstruct a group identity from only its numeric registration. Direct and dependency uses are captured before sealing. Releasing the CPU package does not destroy graphics assets still referenced by accepted work.
 
 A uniquely owned advanced producer implements the exact `prepare`, `describeUses`, `describeAccesses`, mode-specific `record`, and `release` contract. Preparation may allocate, adopt groups and borrow prepared handles. Recording uses frozen declarations and performs no registration/storage growth. Release reasons distinguish failed registration, removal and teardown; native destruction remains subject to storage completion proof.
 
@@ -117,7 +117,7 @@ With `clearEveryFrame=false`, each physical frame slot is cleared on its first u
 Native startup requirements are separate from viewport exposure:
 
 ```cpp
-#include "FlowUi/Public/interop/vulkan/Configuration.hpp"
+#include "FlowUi/Public/Providers/renderer/vulkan/Configuration.hpp"
 
 [[nodiscard]] FlowUi::Result<FlowUi::App>
 createNativeApplication(const FlowUi::AppConfig& configuration) noexcept {

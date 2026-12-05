@@ -1,6 +1,6 @@
 #include "TestHarness.hpp"
 
-#include <FlowUi/Public/Flow.hpp>
+#include <FlowUi/Public/Core/application/Flow.hpp>
 
 #include <concepts>
 #include <stdexcept>
@@ -64,7 +64,7 @@ void verifyDirectInvocationAndExceptionIdentity() {
 	bool toggled = false;
 	constexpr auto toggle = FlowUi::UiAction("tests.public-manager-contract/toggle",
 		[](bool& target) { target = !target; });
-	const auto call = actions.uiActions().make(toggle, toggled);
+	const auto call = FlowUi::ValueOrThrow(actions.uiActions().make(toggle, toggled));
 	FLOWUI_CHECK(actions.invoke(call) == FlowUi::ActionInvocationStatus::Invoked);
 	FLOWUI_CHECK(toggled);
 	FLOWUI_CHECK(actions.invoke({}) == FlowUi::ActionInvocationStatus::Empty);
@@ -78,7 +78,7 @@ void verifyDirectInvocationAndExceptionIdentity() {
 		});
 	bool originalCaught = false;
 	try {
-		(void)actions.invoke(actions.uiActions().make(fail, invocationCount));
+		(void)actions.invoke(FlowUi::ValueOrThrow(actions.uiActions().make(fail, invocationCount)));
 	} catch (const std::runtime_error& exception) {
 		originalCaught = std::string_view(exception.what()) == "original application failure";
 	}

@@ -1,4 +1,4 @@
-#include "FlowUi/Private/elementSystem/ElementRegistrationSupport.hpp"
+#include "FlowUi/Private/Core/elementSystem/ElementRegistrationSupport.hpp"
 #include "TestHarness.hpp"
 
 #include <cstddef>
@@ -7,8 +7,8 @@
 #include <string_view>
 #include <type_traits>
 
-#include "FlowUi/Private/elementSystem/ElementStorageController.hpp"
-#include "FlowUi/Public/elementAuthoring/ElementSet.hpp"
+#include "FlowUi/Private/Core/elementSystem/ElementStorageController.hpp"
+#include "FlowUi/Public/Core/elementSystem/ElementSet.hpp"
 
 namespace {
 

@@ -1,6 +1,6 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Changes/Selector/DevChangesSelector.hpp"
-#include "FlowUi/Public/input/Key.hpp"
+#include "FlowUi/Public/Contracts/input/Key.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devInterface/Changes/DevChangesUi.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevSelectorSearch.hpp"

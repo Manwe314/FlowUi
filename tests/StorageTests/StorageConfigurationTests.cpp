@@ -1,5 +1,5 @@
-#include "FlowUi/Private/storageSystem/StorageConfigurationValidation.hpp"
-#include "FlowUi/Public/errorManagement/Exception.hpp"
+#include "FlowUi/Private/Contracts/storage/StorageConfigurationValidation.hpp"
+#include "FlowUi/Public/Core/errorManagement/Exception.hpp"
 #include "RecordingProvider/RecordingStorageSystem.hpp"
 #include "TestHarness.hpp"
 

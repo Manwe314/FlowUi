@@ -1,13 +1,13 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
-#include "FlowUi/Public/FlowUiTheme.hpp"
-#include "FlowUi/Public/TextureRef.hpp"
+#include "FlowUi/Public/Core/defaults/FlowUiTheme.hpp"
+#include "FlowUi/Public/Core/graphics/TextureRef.hpp"
 #include "devSystems/devTooling/schema/DevSchemaDescriptor.hpp"
-#include "FlowUi/Public/managerStructs/ActionTypes.hpp"
+#include "FlowUi/Public/Core/managers/types/ActionTypes.hpp"
 
 namespace FlowUi::devSystems::tooling {
 

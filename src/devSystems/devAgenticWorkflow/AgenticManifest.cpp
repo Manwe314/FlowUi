@@ -1,4 +1,4 @@
-#include "FlowUi/Private/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticManifest.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticAnalysis.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticImage.hpp"
@@ -1986,6 +1986,7 @@ Result<AgenticPage> query_artifact(const AgenticManifest& manifest, std::string_
 								field.set(key, *value);
 						for (const auto& [source, destination] :
 							 {std::pair{"variant", "variant"},
+							  {"variant_key", "variant_key"},
 							  {"type_id", "variant_type_id"},
 							  {"type_name", "variant_type_name"},
 							  {"revision", "variant_revision"},

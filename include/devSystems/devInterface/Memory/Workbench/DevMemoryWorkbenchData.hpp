@@ -1,5 +1,5 @@
 #pragma once
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devInterface/Memory/Analysis/DevMemorySession.hpp"
 #include "devSystems/devInterface/Memory/Selector/DevMemorySelection.hpp"

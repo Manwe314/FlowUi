@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Performance/Selector/DevPerformanceSelector.hpp"
 #if FLOW_UI_DEV_MODE
 #include "FSEL/RadioChoice.hpp"
@@ -7,7 +7,7 @@
 #include "devSystems/devInterface/Permanents/Elements/DevSelectorSearch.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevSelectorStyle.hpp"
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include <algorithm>
 
 namespace FlowUi::devSystems::interface_elements {

@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Inspect/Selector/DevThemeSelector.hpp"
 #include "devSystems/devInterface/Inspect/DevThemeEditorData.hpp"
 #if FLOW_UI_DEV_MODE
@@ -112,7 +112,7 @@ void DevThemeSelector::buildElement(BuildContext& context) {
 						if (state->inspect_theme_key == key && cache.resolved_key != key) {
 							cache.resolved_key = key;
 							state->inspect_theme_type = theme.type;
-							state->inspect_theme_variant = std::string(theme.variant);
+							state->inspect_theme_variant = theme.variantKey;
 							state->inspect_theme_all_variants = true;
 							state->inspect_theme_group = 0;
 						}
@@ -121,7 +121,7 @@ void DevThemeSelector::buildElement(BuildContext& context) {
 					if (!type_expanded)
 						continue;
 					const auto key = stableNodeKey(
-						theme.type, ::FlowUi::detail::identity_hash::hashBytes(theme.variant));
+						theme.type, theme.variantKey.value);
 					bool expanded = true;
 					context.uiManager
 						.createElement(kDevNode, RuntimeName("variant-" + std::to_string(key)))
@@ -143,7 +143,7 @@ void DevThemeSelector::buildElement(BuildContext& context) {
 					if (state->inspect_theme_key == key && cache.resolved_key != key) {
 						cache.resolved_key = key;
 						state->inspect_theme_type = theme.type;
-						state->inspect_theme_variant = std::string(theme.variant);
+						state->inspect_theme_variant = theme.variantKey;
 						state->inspect_theme_all_variants = false;
 						state->inspect_theme_group = 0;
 					}
@@ -179,7 +179,7 @@ void DevThemeSelector::buildElement(BuildContext& context) {
 							cache.resolved_key != group_key) {
 							cache.resolved_key = group_key;
 							state->inspect_theme_type = theme.type;
-							state->inspect_theme_variant = std::string(theme.variant);
+							state->inspect_theme_variant = theme.variantKey;
 							state->inspect_theme_all_variants = false;
 							state->inspect_theme_group = field.id;
 						}

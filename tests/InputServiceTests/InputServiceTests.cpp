@@ -1,4 +1,4 @@
-#include "FlowUi/Private/inputService/InputService.hpp"
+#include "FlowUi/Private/Core/input/InputService.hpp"
 #include "TestHarness.hpp"
 #include <atomic>
 #include <limits>

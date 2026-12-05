@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "devSystems/devMonitoringAndReporting/errors/DevErrorTypes.hpp"
+#include "devSystems/devMonitoringAndReporting/errors/DevError.hpp"
 #include "devSystems/devMonitoringAndReporting/reporting/DevErrorAdvice.hpp"
 #include "devSystems/devMonitoringAndReporting/reporting/DevMemoryReporting.hpp"
 #include "devSystems/devMonitoringAndReporting/reporting/DevTimingReporting.hpp"
@@ -153,6 +154,8 @@ struct DevErrorOccurrence {
 	std::vector<DevErrorBreadcrumb> breadcrumbs{};
 	/** Owned retained deferred subsystem snapshots. */
 	std::vector<DevErrorSnapshot> snapshots{};
+	/** Owned exact resource request spellings associated with this occurrence. */
+	std::vector<DevResourceRequestEvidence> resourceRequests{};
 	/** Evaluated advice with references to retained supporting evidence. */
 	std::vector<DevErrorAdviceResult> advice{};
 };

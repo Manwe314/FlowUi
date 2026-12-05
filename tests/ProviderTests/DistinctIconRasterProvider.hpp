@@ -5,8 +5,8 @@
 #include <cstring>
 #include <utility>
 
-#include "FlowUi/Private/ApiBoundary.hpp"
-#include "FlowUi/Private/resourceService/iconRasterProvider/IconRasterProvider.hpp"
+#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Contracts/resources/iconRaster/IconRasterProvider.hpp"
 
 namespace FlowUi::test {
 

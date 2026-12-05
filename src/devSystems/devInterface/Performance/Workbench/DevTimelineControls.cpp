@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Performance/Workbench/DevTimelineControls.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsUi.hpp"
@@ -48,7 +48,7 @@ void DevTimelineButton::buildElement(BuildContext& context) {
 			CLAY(FlowUi::ValueOrThrow(context.clayID("action-icon")), image) {}
 		} else
 			timeline_ui::text(context, context.params.label, interface_theme::kTextCanvas);
-		if (!context.params.icon_key.empty() &&
+		if (context.params.icon_key.value != 0 &&
 			context.uiManager.getPreviousFramesInteraction().isHovered(context.clayID()))
 			diagnostics_ui::pointer_tooltip(context, LocalElementName{"action-tooltip"},
 											context.params.label);

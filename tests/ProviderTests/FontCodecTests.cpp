@@ -1,5 +1,5 @@
-#include "FlowUi/Private/resourceService/fontMSDFProvider/FontCpuAssetValidation.hpp"
-#include "FlowUi/Private/resourceService/fontMSDFProvider/providers/msdfAtlas/MsdfAtlasFontProvider.hpp"
+#include "FlowUi/Private/Contracts/resources/fontMSDF/FontCpuAssetValidation.hpp"
+#include "FlowUi/Private/Providers/resources/fontMSDF/msdfAtlas/MsdfAtlasFontProvider.hpp"
 #include "TestHarness.hpp"
 #include <artery-font/std-artery-font.h>
 #include <cstring>

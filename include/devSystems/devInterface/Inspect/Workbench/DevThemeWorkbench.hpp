@@ -1,9 +1,9 @@
 #pragma once
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_DEV_MODE
 #include "FSEL/ComboBox.hpp"
 #include "devSystems/devInterface/Inspect/DevInspectContentParameters.hpp"
-#include "FlowUi/Public/elementAuthoring/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
 namespace FlowUi::devSystems::interface_elements {
 /* Theme workbench surface. */
 struct DevThemeWorkbench {
@@ -19,13 +19,14 @@ struct DevThemeWorkbench {
 		};
 		std::vector<std::size_t> token_indices{};
 		std::vector<FilteredChange> changed_fields{};
-		std::string filter_query{}, filter_token_query{}, filter_variant{};
+		std::string filter_query{}, filter_token_query{};
+		uint64_t filter_variant = 0;
 		uint64_t filter_generation = 0, filter_type = 0;
 		tooling::DevFieldId filter_group = 0;
 		bool filter_all_variants = false;
 		std::size_t live_count = 0, startup_count = 0;
 		uint64_t code_generation = 0, code_type = 0;
-		std::string code_variant{};
+		uint64_t code_variant = 0;
 		bool code_all_variants = false;
 		std::size_t assignment_count = 0, omitted_count = 0;
 		std::size_t emitted_token_rows = 0;

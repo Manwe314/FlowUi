@@ -1,6 +1,6 @@
 #include "DeterministicTextLayoutProvider.hpp"
-#include "FlowUi/Private/resourceService/FontCatalogController.hpp"
-#include "FlowUi/Private/textLayoutService/TextLayoutService.hpp"
+#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/text/TextLayoutService.hpp"
 #include "TestHarness.hpp"
 
 #include <cmath>

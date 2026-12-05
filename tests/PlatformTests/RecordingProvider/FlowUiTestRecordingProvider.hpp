@@ -1,7 +1,7 @@
 #pragma once
 
-#include "FlowUi/Private/platformProviderService/providers/glfw/GlfwPlatformProviderService.hpp"
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanPlatformBridge/VulkanPlatformBridge.hpp"
+#include "FlowUi/Private/Providers/platform/glfw/GlfwPlatformProviderService.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanPlatformBridge/VulkanPlatformBridge.hpp"
 
 #include <cstdint>
 

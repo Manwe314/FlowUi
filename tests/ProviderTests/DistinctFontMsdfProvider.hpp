@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Private/resourceService/fontMSDFProvider/FontCpuAssetValidation.hpp"
-#include "FlowUi/Private/resourceService/fontMSDFProvider/FontCpuBoundary.hpp"
-#include "FlowUi/Private/resourceService/fontMSDFProvider/FontMSDFProvider.hpp"
+#include "FlowUi/Private/Contracts/resources/fontMSDF/FontCpuAssetValidation.hpp"
+#include "FlowUi/Private/Contracts/resources/fontMSDF/FontCpuBoundary.hpp"
+#include "FlowUi/Private/Contracts/resources/fontMSDF/FontMSDFProvider.hpp"
 #include <atomic>
 #include <bit>
 #include <cmath>

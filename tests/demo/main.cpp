@@ -4,14 +4,16 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
-#include <FlowUi/Public/Flow.hpp>
+#include <FlowUi/Public/Core/application/Flow.hpp>
 
 #include "DemoElementSchemas.hpp"
 #if FLOW_UI_DEV_MODE
@@ -187,33 +189,57 @@ struct DemoActions {
 DemoActions makeActions(UiManager& ui, DemoState& state) {
 	auto& actions = ui.actions().uiActions();
 	return {
-		.activateButton = ActionCall{actions.make(kIncrement, state.buttonActivations)},
-		.selectSurface = ActionCall{actions.make(kSelect, state.surfaceSelected)},
-		.clearSurface = ActionCall{actions.make(kClear, state.surfaceSelected)},
-		.toggleCheckbox = ActionCall{actions.make(kToggle, state.checkboxChecked)},
-		.toggleSwitch = ActionCall{actions.make(kToggle, state.switchOn)},
-		.sliderBegin = ActionCall{actions.make(kIncrement, state.sliderBegins)},
-		.sliderChange = ActionCall{actions.make(kIncrement, state.sliderChanges)},
-		.sliderCommit = ActionCall{actions.make(kIncrement, state.sliderCommits)},
-		.quickNoteChange = ActionCall{actions.make(kIncrement, state.quickNoteChanges)},
-		.quickNoteCommit = ActionCall{actions.make(kIncrement, state.quickNoteCommits)},
-		.quickNoteSubmit = ActionCall{actions.make(kIncrement, state.quickNoteSubmits)},
-		.documentChange = ActionCall{actions.make(kIncrement, state.documentChanges)},
-		.documentCommit = ActionCall{actions.make(kIncrement, state.documentCommits)},
-		.documentFocus = ActionCall{actions.make(kIncrement, state.documentFocuses)},
-		.undoRequested = ActionCall{actions.make(kIncrement, state.undoRequests)},
-		.redoRequested = ActionCall{actions.make(kIncrement, state.redoRequests)},
-		.toggleEditorWrap = ActionCall{actions.make(kToggle, state.editorSoftWrap)},
-		.showGallery = ActionCall{actions.make(kShowGallery, state)},
-		.showWritingStudio = ActionCall{actions.make(kShowWritingStudio, state)},
-		.openAnchoredPopup = ActionCall{actions.make(kSelect, state.anchoredPopupOpen)},
-		.closeAnchoredPopup = ActionCall{actions.make(kClear, state.anchoredPopupOpen)},
-		.openPointerPopup = ActionCall{actions.make(kSelect, state.pointerPopupOpen)},
-		.closePointerPopup = ActionCall{actions.make(kClear, state.pointerPopupOpen)},
-		.openHeadsUpPopup = ActionCall{actions.make(kSelect, state.headsUpPopupOpen)},
-		.closeHeadsUpPopup = ActionCall{actions.make(kClear, state.headsUpPopupOpen)},
-		.comboChanged = ActionCall{actions.make(kIncrement, state.comboChanges)},
-		.reset = ActionCall{actions.make(kReset, state)},
+		.activateButton =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kIncrement, state.buttonActivations))},
+		.selectSurface =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kSelect, state.surfaceSelected))},
+		.clearSurface =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kClear, state.surfaceSelected))},
+		.toggleCheckbox =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kToggle, state.checkboxChecked))},
+		.toggleSwitch = ActionCall{FlowUi::ValueOrThrow(actions.make(kToggle, state.switchOn))},
+		.sliderBegin =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kIncrement, state.sliderBegins))},
+		.sliderChange =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kIncrement, state.sliderChanges))},
+		.sliderCommit =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kIncrement, state.sliderCommits))},
+		.quickNoteChange =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kIncrement, state.quickNoteChanges))},
+		.quickNoteCommit =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kIncrement, state.quickNoteCommits))},
+		.quickNoteSubmit =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kIncrement, state.quickNoteSubmits))},
+		.documentChange =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kIncrement, state.documentChanges))},
+		.documentCommit =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kIncrement, state.documentCommits))},
+		.documentFocus =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kIncrement, state.documentFocuses))},
+		.undoRequested =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kIncrement, state.undoRequests))},
+		.redoRequested =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kIncrement, state.redoRequests))},
+		.toggleEditorWrap =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kToggle, state.editorSoftWrap))},
+		.showGallery = ActionCall{FlowUi::ValueOrThrow(actions.make(kShowGallery, state))},
+		.showWritingStudio =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kShowWritingStudio, state))},
+		.openAnchoredPopup =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kSelect, state.anchoredPopupOpen))},
+		.closeAnchoredPopup =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kClear, state.anchoredPopupOpen))},
+		.openPointerPopup =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kSelect, state.pointerPopupOpen))},
+		.closePointerPopup =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kClear, state.pointerPopupOpen))},
+		.openHeadsUpPopup =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kSelect, state.headsUpPopupOpen))},
+		.closeHeadsUpPopup =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kClear, state.headsUpPopupOpen))},
+		.comboChanged =
+			ActionCall{FlowUi::ValueOrThrow(actions.make(kIncrement, state.comboChanges))},
+		.reset = ActionCall{FlowUi::ValueOrThrow(actions.make(kReset, state))},
 	};
 }
 
@@ -1587,6 +1613,8 @@ int main(int argument_count, char** arguments) {
 #endif
 
 		DemoParameters parameters{};
+		bool smoke = false;
+		std::uint64_t smokeActionInvocations = 0;
 #if FLOW_UI_AGENTIC_WORKFLOW
 		DemoAgenticHarness agentic_harness;
 		DemoAgenticInteractionHarness interaction_harness;
@@ -1604,10 +1632,14 @@ int main(int argument_count, char** arguments) {
 		for (int argument_index = 1; argument_index < argument_count; ++argument_index) {
 			const std::string_view argument(arguments[argument_index]);
 			if (argument == "--help") {
-				std::cout << "flowui_fsel_demo [--agentic-store PATH] [--agentic-visual] "
+				std::cout << "flowui_fsel_demo [--smoke] [--agentic-store PATH] [--agentic-visual] "
 							 "[--agentic-input] [--agentic-actions] [--agentic-dev-interface] "
 							 "[--agentic-changes PATH]\n";
 				return 0;
+			}
+			if (argument == "--smoke") {
+				smoke = true;
+				continue;
 			}
 #if FLOW_UI_AGENTIC_WORKFLOW
 			if (argument == "--agentic-dev-interface") {
@@ -1664,6 +1696,22 @@ int main(int argument_count, char** arguments) {
 			config.renderer.presentMode = PresentMode::Immediate;
 #endif
 		App app = ::FlowUi::test::requireValue(makeApplication(config));
+		if (smoke) {
+			constexpr ResourceKey smokeActionKey{"fsel.demo.smoke.action"};
+			auto& appActions = ::FlowUi::test::requireValue(app.actions()).get().appActions();
+			const auto selected = ::FlowUi::test::requireValue(appActions.select(smokeActionKey));
+			const auto bound = ::FlowUi::test::requireValue(appActions.bind(
+				smokeActionKey, [](std::uint64_t& count) { ++count; },
+				std::ref(smokeActionInvocations)));
+			if (bound.id != selected.id ||
+				appActions.invoke(selected) != ActionInvocationStatus::Invoked ||
+				smokeActionInvocations != 1 ||
+				!::FlowUi::test::requireValue(appActions.isBound(
+					smokeActionKey.withDomain(ResourceDomain::AppAction))))
+				throw std::runtime_error("Resource-key action dispatch failed");
+			if (!::FlowUi::test::requireValue(appActions.unbind(smokeActionKey)))
+				throw std::runtime_error("Resource-key action cleanup failed");
+		}
 #if FLOW_UI_DEV_MODE
 		devSystems::tooling::register_element_catalogue(
 			::FlowUi::test::requireValue(app.devTooling()).get().schemas(), "FSEL",
@@ -1691,6 +1739,7 @@ int main(int argument_count, char** arguments) {
 		}
 #endif
 
+		std::uint32_t renderedFrames = 0;
 		while (!::FlowUi::test::requireValue(app.shouldClose())) {
 			requireStatus(app.beginFrame());
 			::FlowUi::test::requireValue(app.ui()).get().createElement(kDemo, "demo")
@@ -1701,6 +1750,9 @@ int main(int argument_count, char** arguments) {
 			interaction_harness.mainClayContext = Clay_GetCurrentContext();
 #endif
 			requireStatus(app.drawFrame());
+			++renderedFrames;
+			if (smoke && renderedFrames >= 3)
+				break;
 #if FLOW_UI_AGENTIC_WORKFLOW && FLOW_UI_DEV_MODE && !FLOW_UI_DEV_CAPTURE_CLAY
 			requireStatus(observe_demo_agentic_verification_window(app, verification_harness));
 #endif
@@ -1708,6 +1760,11 @@ int main(int argument_count, char** arguments) {
 			requireStatus(publish_demo_agentic_targets(app, agentic_harness, interaction_harness,
 													   config.ui.uiScale));
 #endif
+		}
+		if (smoke) {
+			if (renderedFrames != 3)
+				throw std::runtime_error("FSEL smoke run ended before three rendered frames");
+			std::cout << "FSEL smoke passed: resource-key action dispatch and three rendered frames\n";
 		}
 		return 0;
 	} catch (const std::exception& error) {

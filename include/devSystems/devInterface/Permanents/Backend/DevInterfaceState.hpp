@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
@@ -9,9 +9,9 @@
 #include <string>
 #include <vector>
 
-#include "FlowUi/Public/App.hpp"
-#include "FlowUi/Public/identificationTypes/ElementID.hpp"
-#include "FlowUi/Public/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsModel.hpp"
 #include "devSystems/devInterface/Changes/DevChangesModel.hpp"
 #include "devSystems/devInterface/Catalogue/DevCatalogueModel.hpp"
@@ -91,7 +91,7 @@ struct DevInterfaceState {
 	// Forest: 0 = Flow, 1 = Clay. Definition 0 means no filter.
 	uint64_t inspectForest = 0u;
 	tooling::DevTypeId inspect_theme_type = 0;
-	std::string inspect_theme_variant{};
+	ResourceKey inspect_theme_variant{};
 	uint64_t inspect_theme_key = 0;
 	uint64_t inspect_theme_filter = 0;
 	uint64_t inspect_theme_tab = 0;

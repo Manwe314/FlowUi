@@ -1,10 +1,10 @@
 #include "TestHarness.hpp"
 
-#include "FlowUi/Private/platformProviderService/providers/glfw/GlfwPlatformProviderService.hpp"
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanPlatformBridge/VulkanPlatformBridge.hpp"
+#include "FlowUi/Private/Providers/platform/glfw/GlfwPlatformProviderService.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanPlatformBridge/VulkanPlatformBridge.hpp"
 
-#include "FlowUi/Private/inputService/InputState.hpp"
-#include "FlowUi/Private/platformProviderService/WindowPlatformServices.hpp"
+#include "FlowUi/Private/Core/input/InputState.hpp"
+#include "FlowUi/Private/Core/windows/WindowPlatformServices.hpp"
 #include <chrono>
 #include <iostream>
 #include <memory>

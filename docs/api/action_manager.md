@@ -1,6 +1,6 @@
 # Action Manager API
 
-[ActionManager.hpp](include/FlowUi/Public/managers/ActionManager.hpp) dispatches retained app actions and compact local UI calls. Its App-owned facade is available through checked `App::actions()`; `UiManager::actions()` returns a direct borrowed reference and throws if detached.
+[ActionManager.hpp](include/FlowUi/Public/Core/managers/ActionManager.hpp) dispatches retained app actions and compact local UI calls. Its App-owned facade is available through checked `App::actions()`; `UiManager::actions()` returns a direct borrowed reference and throws if detached.
 
 ```cpp
 int saveCount = 0;
@@ -9,7 +9,7 @@ if (!managerResult) {
     throw FlowUi::FlowUiException(managerResult.error());
 }
 FlowUi::ActionManager& manager = managerResult->get();
-auto result = manager.appActions().bind(FlowUi::AppAction("editor.save"),
+auto result = manager.appActions().bind("editor.save",
     [](int& count) { ++count; }, std::ref(saveCount));
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
@@ -21,15 +21,19 @@ The referenced `saveCount` must outlive binding retirement and every active invo
 
 `bind()`/`rebind()` return checked `Result<AppActionCall>` while arbitrary callable construction exceptions can propagate. Ordinary invocation returns a direct `ActionInvocationStatus`; typed invocation uses the separate `ActionResult<T>` dispatch-error domain. Callback/result-movement exceptions propagate unchanged and side effects are not rolled back or automatically retried. See [result handling](docs/api/result_handling.md).
 
+Resource names use `ResourceKey`: literals hash at compile time, and runtime text uses `ResourceKey::fromName(text)`. App actions validate `AppAction` domain and app scope before resolving a binding. `select(ResourceKey)` returns `Result<AppActionCall>` and `isBound(ResourceKey)` returns `Result<bool>`; a valid unbound name selects successfully and its membership result is false. `bind`, `rebind`, `unbind` and `setAvailability` accept the same key boundary. `AppActionCall` retains the compact normalized token for invocation and call-based membership queries. A successful `Result<bool>` must be unwrapped to read membership; its boolean conversion reports whether the query succeeded. All names share the same versioned name hash; action domain and window attribution do not alter it.
+
+`UiActions::make()` returns `Result<UiActionCall>`. Invalid, wrong-domain and window-attributed named recipes return selector errors before packing. Anonymous recipes retain their direct callable-type path and cannot reconstruct through an authored-name reference.
+
 UI recipes must be stateless, trivial, concrete and return `void`. `UiActionCall::InlineBytes` is `2 * sizeof(void*)`: 16 bytes on a platform with 64-bit pointers. Reference arguments require matching lvalues; value arguments are stored in the fixed payload. Fallible argument conversion must happen before the `noexcept make()` call. Release-mode size assertions bound `UiActionCall` and `ActionCall` to 24 and 32 bytes respectively on supported 64-bit targets; development metadata can enlarge them.
 
 `ActionCall{}` is inert. Availability observers do not invoke anything. `AppActionAvailability{.enabled = false}` disables a live app binding; UI calls with an operation are enabled directly. Conditional developer observation methods do not alter these application contracts.
 
 ### **AppActions::bind**
 
-#### `template <typename Callable, typename... Resources> [[nodiscard]] Result<AppActionCall> bind(AppActionID id, Callable&& callable, Resources&&... resources);`
+#### `template <typename Callable, typename... Resources> [[nodiscard]] Result<AppActionCall> bind(ResourceKey key, Callable&& callable, Resources&&... resources);`
 
-Create a retained application binding and return its AppActionCall. The ID must be nonzero and unbound; the descriptor overload also copies its diagnostic name.
+Create a retained application binding and return its AppActionCall. The key must be valid and unbound; the descriptor overload also copies its diagnostic name.
 
 Hybrid contract: structured binding validation/publication failures are returned; arbitrary callable construction exceptions propagate unchanged. Resources supplied as pointers/std::ref/std::cref are borrowed and must outlive binding retirement and all in-progress calls. Callable objects must meet the bind restrictions: function/member pointer, stateless concrete callable, or explicitly borrowed callable.
 
@@ -37,20 +41,20 @@ Hybrid contract: structured binding validation/publication failures are returned
 
 ```cpp
 int saveCount = 0;
-auto result = actions.bind(FlowUi::AppAction("docs.save"), [](int& saveCount) { ++saveCount; }, std::ref(saveCount));
+auto result = actions.bind(FlowUi::ResourceKey{"docs.save"}, [](int& saveCount) { ++saveCount; }, std::ref(saveCount));
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
 }
 const FlowUi::AppActionCall save = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **AppActions::bind**
 
 #### `template <typename Callable, typename... Resources> [[nodiscard]] Result<AppActionCall> bind(AppActionDescriptor descriptor, Callable&& callable, Resources&&... resources);`
 
-Create a retained application binding and return its AppActionCall. The ID must be nonzero and unbound; the descriptor overload also copies its diagnostic name.
+Create a retained application binding and return its AppActionCall. The key must be valid and unbound; the descriptor overload also copies its diagnostic name.
 
 Hybrid contract: structured binding validation/publication failures are returned; arbitrary callable construction exceptions propagate unchanged. Resources supplied as pointers/std::ref/std::cref are borrowed and must outlive binding retirement and all in-progress calls. Callable objects must meet the bind restrictions: function/member pointer, stateless concrete callable, or explicitly borrowed callable.
 
@@ -58,58 +62,60 @@ Hybrid contract: structured binding validation/publication failures are returned
 
 ```cpp
 int saveCount = 0;
-auto result = actions.bind(FlowUi::AppActionDescriptor{.id = FlowUi::AppAction("docs.save"), .debugName = "Save"}, [](int& saveCount) { ++saveCount; }, std::ref(saveCount));
+auto result = actions.bind(FlowUi::AppActionDescriptor{.key = FlowUi::ResourceKey{"docs.save"}, .debugName = "Save"}, [](int& saveCount) { ++saveCount; }, std::ref(saveCount));
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
 }
 const FlowUi::AppActionCall save = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **AppActions::select**
 
-#### `[[nodiscard]] AppActionCall select(AppActionID id) const noexcept;`
+#### `[[nodiscard]] Result<AppActionCall> select(ResourceKey key) const noexcept;`
 
-Create a direct AppActionCall containing this identity without checking or creating its binding.
+Validate the selector domain and app scope, then return a compact logical call. A valid unbound key succeeds; binding membership and availability are resolved during invocation. `Auto` and explicit `AppAction` selectors reach the same binding.
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **AppActions::isBound**
 
-#### `[[nodiscard]] bool isBound(AppActionID id) const noexcept;`
+#### `[[nodiscard]] Result<bool> isBound(ResourceKey key) const noexcept;`
 
-Return whether the ID or call currently resolves to a live binding; an empty or unavailable binding is false.
+Validate the selector and return current binding membership. Invalid domain/window attribution returns an error. A valid unbound name returns successful `false`.
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **AppActions::isBound**
 
 #### `[[nodiscard]] bool isBound(AppActionCall call) const noexcept;`
 
-Return whether the ID or call currently resolves to a live binding; an empty or unavailable binding is false.
+Return whether the call currently resolves to a live binding; an empty or unavailable call is false.
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **AppActions::unbind**
 
-#### `[[nodiscard]] Result<bool> unbind(AppActionID id) noexcept;`
+#### `[[nodiscard]] Result<bool> unbind(ResourceKey key) noexcept;`
 
 Retire a binding and return whether one was removed. Successful false is ordinary absence; already active invocations may finish.
 
 **Example:**
 
 ```cpp
-auto result = actions.unbind(id);
+auto result = actions.unbind(key);
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
 }
 const bool removed = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **AppActions::rebind**
+
+#### `template <typename Callable, typename... Resources> [[nodiscard]] Result<AppActionCall> rebind(ResourceKey key, Callable&& callable, Resources&&... resources);`
 
 #### `template <typename Callable, typename... Resources> [[nodiscard]] Result<AppActionCall> rebind(AppActionDescriptor descriptor, Callable&& callable, Resources&&... resources);`
 
@@ -121,14 +127,14 @@ Hybrid contract: structured binding validation/publication failures are returned
 
 ```cpp
 int saveCount = 0;
-auto result = actions.rebind(FlowUi::AppActionDescriptor{.id = FlowUi::AppAction("docs.save"), .debugName = "Save"}, [](int& saveCount) { ++saveCount; }, std::ref(saveCount));
+auto result = actions.rebind(FlowUi::AppActionDescriptor{.key = FlowUi::ResourceKey{"docs.save"}, .debugName = "Save"}, [](int& saveCount) { ++saveCount; }, std::ref(saveCount));
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
 }
 const FlowUi::AppActionCall save = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **AppActions::invoke**
 
@@ -145,7 +151,7 @@ const FlowUi::ActionInvocationStatus outcome = actions.invoke(call);
 const bool invoked = outcome == FlowUi::ActionInvocationStatus::Invoked;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **AppActions::invokeFor**
 
@@ -166,7 +172,7 @@ if (!result) {
 const int displayedCount = result.value();
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **AppActions::availability**
 
@@ -174,29 +180,29 @@ See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
 
 Observe effective enabled state directly; empty, unavailable and unbound calls are disabled.
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **AppActions::setAvailability**
 
-#### `[[nodiscard]] Result<bool> setAvailability(AppActionID id, AppActionAvailability availability) noexcept;`
+#### `[[nodiscard]] Result<bool> setAvailability(ResourceKey key, AppActionAvailability availability) noexcept;`
 
 Update the enabled flag of a live binding. Successful false means that no live binding matched the identity.
 
 **Example:**
 
 ```cpp
-auto result = actions.setAvailability(id, {.enabled = false});
+auto result = actions.setAvailability(key, {.enabled = false});
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
 }
 const bool updated = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **UiActions::make**
 
-#### `template <typename Operation, typename... Resources> [[nodiscard]] UiActionCall make( UiActionRecipe<Operation> recipe, Resources&&... resources) const noexcept;`
+#### `template <typename Operation, typename... Resources> [[nodiscard]] Result<UiActionCall> make( UiActionRecipe<Operation> recipe, Resources&&... resources) const noexcept;`
 
 Pack a stateless, trivial, concrete void-returning UiAction recipe and its arguments into a direct UiActionCall with no retained app binding.
 
@@ -207,10 +213,12 @@ Arguments must match the recipe and fit UiActionCall::InlineBytes = 2 * sizeof(v
 ```cpp
 bool panelOpen = false;
 constexpr auto toggle = FlowUi::UiAction("docs.toggle", [](bool& open) { open = !open; });
-const FlowUi::UiActionCall call = actions.make(toggle, panelOpen);
+auto result = actions.make(toggle, panelOpen);
+if (!result) throw FlowUi::FlowUiException(result.error());
+const FlowUi::UiActionCall call = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **ActionManager::ActionManager**
 
@@ -218,7 +226,7 @@ See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
 
 Construct a detached manager; application code normally obtains the initialized App-owned manager.
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **ActionManager::~ActionManager**
 
@@ -226,7 +234,7 @@ See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
 
 Release owned service data. The App controls this manager lifetime.
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **ActionManager::ActionManager**
 
@@ -234,7 +242,7 @@ See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
 
 Copying and moving are disabled as declared; use the App-owned instance by reference.
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **ActionManager::operator =**
 
@@ -242,7 +250,7 @@ See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
 
 Copying and moving are disabled as declared; use the App-owned instance by reference.
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **ActionManager::ActionManager**
 
@@ -250,7 +258,7 @@ See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
 
 Copying and moving are disabled as declared; use the App-owned instance by reference.
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **ActionManager::operator =**
 
@@ -258,7 +266,7 @@ See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
 
 Copying and moving are disabled as declared; use the App-owned instance by reference.
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **ActionManager::appActions**
 
@@ -266,7 +274,7 @@ See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
 
 Borrow the mutable or const facade for retained application actions. The manager owns this facade.
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **ActionManager::appActions**
 
@@ -274,7 +282,7 @@ See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
 
 Borrow the mutable or const facade for retained application actions. The manager owns this facade.
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **ActionManager::uiActions**
 
@@ -282,7 +290,7 @@ See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
 
 Borrow the mutable or const facade for inline UI action creation. The manager owns this facade.
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **ActionManager::uiActions**
 
@@ -290,7 +298,7 @@ See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
 
 Borrow the mutable or const facade for inline UI action creation. The manager owns this facade.
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **ActionManager::invoke**
 
@@ -307,7 +315,7 @@ const FlowUi::ActionInvocationStatus outcome = actions.invoke(call);
 const bool invoked = outcome == FlowUi::ActionInvocationStatus::Invoked;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **ActionManager::availability**
 
@@ -315,7 +323,7 @@ See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
 
 Observe effective enabled state directly; empty, unavailable and unbound calls are disabled.
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ### **ActionManager::debugInfo**
 
@@ -323,11 +331,11 @@ See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
 
 Available only with FLOW_UI_DEV_MODE. Return a direct diagnostic snapshot of the call without invoking it.
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 ## Action value types and helpers
 
-`AppActionID` is authored with `AppAction("name")`; an ID being nonzero does not mean it is bound. `AppActionCall` stores that ID. `AppActionDescriptor` adds a diagnostic `debugName` copied at bind time. `UiActionRecipe<Fn>` stores its stateless operation and generated identity; use `UiAction()` rather than editing that identity. `ActionCall` wraps either kind and copying it never extends a borrowed resource lifetime. `ActionStableReference` stores a kind and numeric stable identity without a live binding.
+`ResourceKey` names application actions through the same resource API as images, fonts, and named UI recipes. A nonzero key does not prove a binding exists. `AppActionCall` stores the normalized numeric token, plus retained diagnostic spelling in developer builds, and remains 8 bytes in production. `AppActionDescriptor` carries a `key` and a diagnostic `debugName` copied at bind time. `UiActionRecipe<Fn>` stores its stateless operation and generated identity; use `UiAction()` rather than editing that identity. `ActionCall` wraps either kind and copying it never extends a borrowed resource lifetime. `ActionStableReference` stores a kind and numeric stable identity without a live binding. Numeric reconstruction requires the current `ResourceKeyFormatVersion`; saved JSON action values carry `resourceKeyFormat: 1`. Legacy salted values lacking this format are rejected, and must be reauthored from their names.
 
 `ActionInvocationStatus` contains `Invoked`, `Empty`, `Unbound` and `Disabled`. `ActionInvokeError` additionally describes `ResultTypeMismatch` for typed invocation. `ActionInvocationSource` carries `kind`, `window`, `element` and `sourceId` attribution; it does not own the invoking UI or element. `ActionInvocationSourceKind` identifies direct, UI manager, element-hook or shortcut sources, with additional agentic attribution when enabled. Developer builds also expose `ActionSourceLocation::current(...)` and `ActionDebugInfo` snapshots; their source/name text remains borrowed.
 
@@ -337,7 +345,7 @@ See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
 
 Return whether the call contains a nonempty operation identity. This does not resolve app binding, resource lifetime or enabled state.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **UiActionCall::operator bool**
 
@@ -345,7 +353,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Return whether the call contains a nonempty operation identity. This does not resolve app binding, resource lifetime or enabled state.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionCall::operator bool**
 
@@ -353,7 +361,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Return whether the call contains a nonempty operation identity. This does not resolve app binding, resource lifetime or enabled state.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **UiActionCall::UiActionCall**
 
@@ -361,7 +369,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Create an empty UI call. Obtain populated calls from UiActions::make().
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionCall::ActionCall**
 
@@ -369,7 +377,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Construct an empty type-erased call.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionCall::ActionCall**
 
@@ -377,7 +385,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Wrap an app call without creating a binding. An invalid ID becomes an empty call.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionCall::ActionCall**
 
@@ -385,7 +393,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Wrap an inline UI call without extending the lifetime of its borrowed resources.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionCall::kind**
 
@@ -393,7 +401,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Return the stored representation: None, App, Ui, or the unresolved UiRecipe representation. This is an observation, not dispatch.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionCall::stableReference**
 
@@ -401,11 +409,11 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Return a reproducible app identity or an unresolved UI recipe identity. A normal inline UI call only exposes its recipe identity in development builds when reconstructable; otherwise this returns an empty reference. It does not serialize borrowed UI argument values.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionCall::fromStable**
 
-#### `[[nodiscard]] static constexpr ActionCall fromStable( ActionCallKind kind, uint64_t stableId) noexcept;`
+#### `[[nodiscard]] static constexpr ActionCall fromStable( ActionCallKind kind, uint64_t stableId, uint32_t formatVersion) noexcept;`
 
 Create an app call or unresolved UI recipe reference. Zero/unsupported input yields an empty call. No binding is created; the receiving dispatcher must resolve a published recipe, and an unavailable recipe reports Unbound.
 
@@ -414,10 +422,10 @@ Create an app call or unresolved UI recipe reference. Zero/unsupported input yie
 ```cpp
 const FlowUi::ActionCall call{original};
 const auto stable = call.stableReference();
-const FlowUi::ActionCall restored = FlowUi::ActionCall::fromStable(stable.kind, stable.id);
+const FlowUi::ActionCall restored = FlowUi::ActionCall::fromStable(stable.kind, stable.id, FlowUi::ResourceKeyFormatVersion);
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionResult<Result>::ActionResult**
 
@@ -425,7 +433,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Own a successful result value; copying/moving that value may throw.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionResult<Result>::ActionResult**
 
@@ -433,7 +441,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Store a dispatch failure without running a callable.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionResult<Result>::hasValue**
 
@@ -441,7 +449,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Return whether invocation produced an owned result.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionResult<Result>::operator bool**
 
@@ -449,7 +457,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Return hasValue(); inspect this before value().
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionResult<Result>::value**
 
@@ -457,7 +465,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Borrow the successful value mutably; failure throws std::bad_optional_access.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionResult<Result>::value**
 
@@ -465,7 +473,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Borrow the successful value immutably; failure throws std::bad_optional_access.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionResult<Result>::value**
 
@@ -473,7 +481,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Move from the successful value; failure throws std::bad_optional_access. The returned reference must not outlive this ActionResult.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionResult<Result>::error**
 
@@ -481,7 +489,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Return the dispatch error; meaningful only on failure.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionResult<void>::success**
 
@@ -489,7 +497,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Create the successful no-value outcome.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionResult<void>::ActionResult**
 
@@ -497,7 +505,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Create a failed no-value outcome.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionResult<void>::hasValue**
 
@@ -505,7 +513,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Return whether the void action completed successfully.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionResult<void>::operator bool**
 
@@ -513,7 +521,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Return whether invocation succeeded. Check this before treating the void action as complete.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionResult<void>::value**
 
@@ -521,7 +529,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 No-value compatibility observer. This performs no success validation; always check bool/hasValue() first.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ActionResult<void>::error**
 
@@ -540,7 +548,7 @@ if (!result) {
 result.value(); // No payload; the invocation's success was checked above.
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **FlowUi::UiAction**
 
@@ -548,23 +556,25 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Create a recipe whose identity follows the concrete callable type. The operation must be empty, trivial, default constructible, non-generic and return void. Development builds append an optional ActionSourceLocation argument recording the definition location.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **FlowUi::UiAction**
 
-#### `template <std::size_t N, typename Fn> [[nodiscard]] consteval auto UiAction(const char (&name)[N], Fn fn) noexcept;`
+#### `template <typename Fn> [[nodiscard]] constexpr auto UiAction(ResourceKey key, Fn fn) noexcept;`
 
-Create a recipe with identity hashed from a nonempty literal name. Reusing that name denotes the same authored recipe identity; keep the operation signature consistent. Development builds append an optional ActionSourceLocation argument recording the definition location.
+Create a recipe with a shared resource name token. Literal keys hash during constant evaluation; runtime names use the explicit factory. Reusing that name denotes the same authored recipe identity; keep the operation signature consistent. Development builds append an optional ActionSourceLocation argument recording the definition location.
 
 **Example:**
 
 ```cpp
 bool open = false;
 constexpr auto recipe = FlowUi::UiAction([](bool& value) { value = !value; });
-const FlowUi::UiActionCall call = actions.make(recipe, open);
+auto result = actions.make(recipe, open);
+if (!result) throw FlowUi::FlowUiException(result.error());
+const FlowUi::UiActionCall call = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ## Checked development catalogue and preview hooks
 
@@ -594,4 +604,4 @@ const bool completed = *result;
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ActionManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).

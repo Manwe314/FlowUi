@@ -1,6 +1,6 @@
 # UI Manager API
 
-[UiManager.hpp](include/FlowUi/Public/managers/UiManager.hpp) is the frame-scoped application authoring surface. `App` owns its lifecycle. Obtain it from the checked `App::ui()` accessor; once acquired, `ui.actions()` and `ui.elements()` return direct borrowed references. The `App::actions()` and `App::elements()` accessors themselves return checked wrappers.
+[UiManager.hpp](include/FlowUi/Public/Core/managers/UiManager.hpp) is the frame-scoped application authoring surface. `App` owns its lifecycle. Obtain it from the checked `App::ui()` accessor; once acquired, `ui.actions()` and `ui.elements()` return direct borrowed references. The `App::actions()` and `App::elements()` accessors themselves return checked wrappers.
 
 ```cpp
 auto uiResult = app.ui();
@@ -16,7 +16,7 @@ if (!status) {
 
 Frame storage and bridge helpers return direct values and throw on operational failure. `resolveFont()` returns a direct `FontId` without throwing for an attached manager. Theme lookups, clipboard operations and frame status retain their declared checked results. Builder creation, drawing, manager borrowing and action invocation remain direct throwing APIs. In custom composition, retain the first failure with `recordFrameError()` and cancel a failed frame. Exceptions from application callbacks are allowed to reach the enclosing application frame boundary; output from that failed frame must not be submitted. See [result handling](docs/api/result_handling.md).
 
-`Clay_String`, image payload pointers and frame bridge data borrow current-frame storage. Input/interaction references borrow this manager; do not keep them as frozen snapshots across later frames. Font aliases are `FontId = uint16_t` and `FontFamilyId = uint32_t`; `CursorType` names platform cursor shapes. [UI types](include/FlowUi/Public/managerStructs/UiTypes.hpp) define `FrameInput`, `InteractionSnapshot` and `TextureRef`.
+`Clay_String`, image payload pointers and frame bridge data borrow current-frame storage. Input/interaction references borrow this manager; do not keep them as frozen snapshots across later frames. Font aliases are `FontId = uint16_t` and `FontFamilyId = uint32_t`; `CursorType` names platform cursor shapes. [UI types](include/FlowUi/Public/Core/managers/types/UiTypes.hpp) define `FrameInput`, `InteractionSnapshot` and `TextureRef`.
 
 The `createElement()` examples use the complete `Counter` definition in [the element API](docs/api/elements.md). Development builds append an optional `std::source_location` argument to every `createElement()` overload. `FLOW_UI_DEV_MODE` and `FLOW_UI_AGENTIC_WORKFLOW` also expose observation/configuration helpers for tooling; those conditional implementation-facing services are outside the application reference below.
 
@@ -35,7 +35,7 @@ if (!result) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::recordFrameError**
 
@@ -43,13 +43,13 @@ See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
 
 Latch the first error for this frame so partially built output cannot be submitted. Later calls preserve the earlier error.
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::toClayString**
 
 #### `[[nodiscard]] Clay_String toClayString(std::string_view s);`
 
-Copy text into current-frame storage and return a Clay_String borrowing that storage. ResourceKey supplies the name text and explicit resource attribution.
+Copy text into current-frame storage and return a Clay_String borrowing that storage.
 
 Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
 
@@ -60,26 +60,9 @@ const std::string_view text = "Save";
 const Clay_String clayText = ui.toClayString(text);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::toClayString**
-
-#### `[[nodiscard]] Clay_String toClayString(ResourceKey key);`
-
-Copy text into current-frame storage and return a Clay_String borrowing that storage. ResourceKey supplies the name text and explicit resource attribution.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
-
-**Example:**
-
-```cpp
-const FlowUi::ResourceKey text{.name = "Save"};
-const Clay_String clayText = ui.toClayString(text);
-```
-
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
-
-### **UiManager::imageData**
 
 #### `[[nodiscard]] TextureRef* imageData(TextureRef textureRef);`
 
@@ -95,7 +78,7 @@ Clay_ImageElementConfig image{};
 image.imageData = result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::inputContentElement**
 
@@ -111,13 +94,13 @@ Operational failures propagate as exceptions and latch the frame failure where m
 const Clay_ElementDeclaration content = ui.inputContentElement(textConfig);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::toClaySID**
 
 #### `[[nodiscard]] Clay_ElementId toClaySID(std::string_view s);`
 
-Copy the supplied string identity into current-frame storage and return its Clay string ID. ResourceKey carries explicit attribution.
+Copy the supplied string identity into current-frame storage and return its Clay string ID.
 
 Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
 
@@ -128,26 +111,9 @@ const std::string_view name = "toolbar/save";
 const Clay_ElementId clayId = ui.toClaySID(name);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::toClaySID**
-
-#### `[[nodiscard]] Clay_ElementId toClaySID(ResourceKey key);`
-
-Copy the supplied string identity into current-frame storage and return its Clay string ID. ResourceKey carries explicit attribution.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
-
-**Example:**
-
-```cpp
-const FlowUi::ResourceKey name{.name = "toolbar/save"};
-const Clay_ElementId clayId = ui.toClaySID(name);
-```
-
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
-
-### **UiManager::toClayEID**
 
 #### `[[nodiscard]] Clay_ElementId toClayEID(FlowElementID id);`
 
@@ -161,7 +127,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 const Clay_ElementId clayId = ui.toClayEID(id);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::toClayEID**
 
@@ -177,7 +143,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 const Clay_ElementId clayId = ui.toClayEID(id);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::toClayEID**
 
@@ -193,7 +159,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 const Clay_ElementId clayId = ui.toClayEID(id);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::createElement**
 
@@ -211,7 +177,7 @@ ui.createElement(counter, "counter")
     .draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::createElement**
 
@@ -229,7 +195,7 @@ ui.createElement(counter, FlowUi::RuntimeName("counter"))
     .draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::createElement**
 
@@ -247,7 +213,7 @@ ui.createElement(counter, FlowUi::Indexed("counter", 0))
     .draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::createElement**
 
@@ -265,7 +231,7 @@ ui.createElement(counter, FlowUi::AutoID())
     .draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::createElement**
 
@@ -283,7 +249,7 @@ ui.createElement(counter, id)
     .draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::createElement**
 
@@ -301,7 +267,7 @@ ui.createElement(counter, id)
     .draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::createElement**
 
@@ -319,7 +285,7 @@ ui.createElement(counter, id)
     .draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::drawConstructed**
 
@@ -337,7 +303,7 @@ ui.createElement(counter, "child").draw();
 ui.drawConstructed();
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::getPreviousFramesInteraction**
 
@@ -345,7 +311,7 @@ See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
 
 Borrow the previous completed frame interaction snapshot. It remains the stable source for current element pointer callbacks.
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::getCurrentFrameInput**
 
@@ -353,7 +319,7 @@ See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
 
 Borrow this frame input in scaled FlowUi layout coordinates; do not retain this reference as an immutable historical snapshot.
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::getPreviousFrameInput**
 
@@ -361,7 +327,7 @@ See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
 
 Borrow the previous layout-frame input, useful with current input for edge and drag calculations.
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::inputFields**
 
@@ -369,7 +335,7 @@ See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
 
 Borrow this window InputFieldManager directly; the const overload exposes read-only access.
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::inputFields**
 
@@ -377,7 +343,7 @@ See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
 
 Borrow this window InputFieldManager directly; the const overload exposes read-only access.
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::shortcuts**
 
@@ -385,7 +351,7 @@ See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
 
 Borrow this window ShortcutManager directly; the const overload exposes read-only access.
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::shortcuts**
 
@@ -393,7 +359,7 @@ See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
 
 Borrow this window ShortcutManager directly; the const overload exposes read-only access.
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::popups**
 
@@ -401,7 +367,7 @@ See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
 
 Borrow this window popup placement and dismissal manager directly; the const overload exposes read-only access.
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::popups**
 
@@ -409,7 +375,7 @@ See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
 
 Borrow this window popup placement and dismissal manager directly; the const overload exposes read-only access.
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::actions**
 
@@ -417,7 +383,7 @@ See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
 
 Borrow the attached app-wide action manager directly. A detached UiManager throws FlowUiException.
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::actions**
 
@@ -425,7 +391,7 @@ See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
 
 Borrow the attached app-wide action manager directly. A detached UiManager throws FlowUiException.
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::invoke**
 
@@ -440,7 +406,7 @@ const FlowUi::ActionInvocationStatus outcome = actions.invoke(call);
 const bool invoked = outcome == FlowUi::ActionInvocationStatus::Invoked;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::setClipboardText**
 
@@ -457,7 +423,7 @@ if (!result) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::clipboardText**
 
@@ -475,7 +441,7 @@ if (!result) {
 const std::string pasted = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::hasClipboardAccess**
 
@@ -483,7 +449,7 @@ See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
 
 Return whether the attached window currently supports immediate clipboard reads and writes; detached managers return false.
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::requestCursor**
 
@@ -491,7 +457,7 @@ See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
 
 Request this frame cursor shape. Highest priority wins; a later equal-priority request may replace the earlier one. Requests reset at frame start.
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::resolveFont**
 
@@ -505,11 +471,11 @@ Return the resolved concrete font ID from the attached frame font view. An unava
 const FlowUi::FontId font = ui.resolveFont(family, 400, FlowUi::FontStyle::Normal);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::resolveFont**
 
-#### `[[nodiscard]] FontId resolveFont(std::string_view familyName, uint32_t weight = 400, FontStyle style = FontStyle::Normal) const noexcept;`
+#### `[[nodiscard]] FontId resolveFont(ResourceKey familyKey, uint32_t weight = 400, FontStyle style = FontStyle::Normal) const noexcept;`
 
 Return the resolved concrete font ID from the attached frame font view. An unavailable family/style resolves to the documented zero/fallback ID without throwing; this does not load a new font.
 
@@ -519,7 +485,7 @@ Return the resolved concrete font ID from the attached frame font view. An unava
 const FlowUi::FontId font = ui.resolveFont(family, 400, FlowUi::FontStyle::Normal);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::theme**
 
@@ -540,7 +506,7 @@ const FlowUi::FlowUiTheme& theme = result->get();
 const float fontSize = theme.fontSizeMedium;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::theme**
 
@@ -561,7 +527,7 @@ const FlowUi::FlowUiTheme& theme = result->get();
 const float fontSize = theme.fontSizeMedium;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::flowTheme**
 
@@ -582,7 +548,7 @@ const FlowUi::FlowUiTheme& theme = result->get();
 const float fontSize = theme.fontSizeMedium;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::elements**
 
@@ -590,7 +556,7 @@ See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
 
 Borrow the attached app-wide element manager directly. A detached UiManager throws FlowUiException.
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::elements**
 
@@ -598,7 +564,7 @@ See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
 
 Borrow the attached app-wide element manager directly. A detached UiManager throws FlowUiException.
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ### **UiManager::windowId**
 
@@ -606,7 +572,7 @@ See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
 
 Return the window whose frame is built by this manager.
 
-See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/UiManager.hpp).
 
 ## Interaction snapshots and texture values
 
@@ -618,7 +584,7 @@ See: [Owning header](include/FlowUi/Public/managers/UiManager.hpp).
 
 Return whether this snapshot records the given element as hovered. The snapshot is read without modifying the current frame.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/UiTypes.hpp).
 
 ### **InteractionSnapshot::isHovered**
 
@@ -626,7 +592,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
 
 Return whether this snapshot records the given element as hovered. The snapshot is read without modifying the current frame.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/UiTypes.hpp).
 
 ### **InteractionSnapshot::isHovered**
 
@@ -634,7 +600,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
 
 Return whether this snapshot records the given element as hovered. The snapshot is read without modifying the current frame.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/UiTypes.hpp).
 
 ### **InteractionSnapshot::isHovered**
 
@@ -642,7 +608,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
 
 Return whether this snapshot records the given element as hovered. The snapshot is read without modifying the current frame.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/UiTypes.hpp).
 
 ### **InteractionSnapshot::isPressed**
 
@@ -650,7 +616,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
 
 Return whether this snapshot records the given element as pressed. The snapshot is read without modifying the current frame.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/UiTypes.hpp).
 
 ### **InteractionSnapshot::isPressed**
 
@@ -658,7 +624,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
 
 Return whether this snapshot records the given element as pressed. The snapshot is read without modifying the current frame.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/UiTypes.hpp).
 
 ### **InteractionSnapshot::isPressed**
 
@@ -666,7 +632,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
 
 Return whether this snapshot records the given element as pressed. The snapshot is read without modifying the current frame.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/UiTypes.hpp).
 
 ### **InteractionSnapshot::isPressed**
 
@@ -674,7 +640,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
 
 Return whether this snapshot records the given element as pressed. The snapshot is read without modifying the current frame.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/UiTypes.hpp).
 
 ### **InteractionSnapshot::isHeld**
 
@@ -682,7 +648,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
 
 Return whether this snapshot records the given element as held. The snapshot is read without modifying the current frame.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/UiTypes.hpp).
 
 ### **InteractionSnapshot::isHeld**
 
@@ -690,7 +656,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
 
 Return whether this snapshot records the given element as held. The snapshot is read without modifying the current frame.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/UiTypes.hpp).
 
 ### **InteractionSnapshot::isHeld**
 
@@ -698,7 +664,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
 
 Return whether this snapshot records the given element as held. The snapshot is read without modifying the current frame.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/UiTypes.hpp).
 
 ### **InteractionSnapshot::isHeld**
 
@@ -706,7 +672,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
 
 Return whether this snapshot records the given element as held. The snapshot is read without modifying the current frame.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/UiTypes.hpp).
 
 ### **InteractionSnapshot::isReleased**
 
@@ -714,7 +680,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
 
 Return whether this snapshot records the given element as released. The snapshot is read without modifying the current frame.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/UiTypes.hpp).
 
 ### **InteractionSnapshot::isReleased**
 
@@ -722,7 +688,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
 
 Return whether this snapshot records the given element as released. The snapshot is read without modifying the current frame.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/UiTypes.hpp).
 
 ### **InteractionSnapshot::isReleased**
 
@@ -730,7 +696,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
 
 Return whether this snapshot records the given element as released. The snapshot is read without modifying the current frame.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/UiTypes.hpp).
 
 ### **InteractionSnapshot::isReleased**
 
@@ -745,7 +711,7 @@ const FlowUi::InteractionSnapshot& snapshot = ui.getPreviousFramesInteraction();
 const bool invoked = snapshot.isPressed(counterId);
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/UiTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/UiTypes.hpp).
 
 ### **TextureRef::fromStable**
 
@@ -760,4 +726,4 @@ const FlowUi::TextureRef texture = FlowUi::TextureRef::fromStable(
     FlowUi::ResourceDomain::Image, "branding/logo", FlowUi::TextureFitMode::Contain, false);
 ```
 
-See: [Owning header](include/FlowUi/Public/TextureRef.hpp).
+See: [Owning header](include/FlowUi/Public/Core/graphics/TextureRef.hpp).

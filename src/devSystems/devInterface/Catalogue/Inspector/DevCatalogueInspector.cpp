@@ -1,9 +1,9 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Catalogue/Inspector/DevCatalogueInspector.hpp"
 
 #if FLOW_UI_DEV_MODE
-#include "FlowUi/Private/textLayoutService/TextLayoutService.hpp"
-#include "FlowUi/Public/managers/FontManager.hpp"
+#include "FlowUi/Private/Core/text/TextLayoutService.hpp"
+#include "FlowUi/Public/Core/managers/FontManager.hpp"
 #include "devSystems/devInterface/Catalogue/DevCatalogueFocus.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsUi.hpp"
 #include <algorithm>

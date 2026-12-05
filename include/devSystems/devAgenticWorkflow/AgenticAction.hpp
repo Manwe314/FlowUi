@@ -3,10 +3,10 @@
 /** @file
  * @brief Public AgenticAction declarations for optional development services.
  */
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/AgenticTypes.hpp"
-#include "FlowUi/Public/managerStructs/ActionTypes.hpp"
+#include "FlowUi/Public/Core/managers/types/ActionTypes.hpp"
 #include <functional>
 #include <vector>
 namespace FlowUi {

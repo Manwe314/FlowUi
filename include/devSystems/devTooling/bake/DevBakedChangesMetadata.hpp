@@ -35,6 +35,10 @@ struct CompiledChangeEntry {
 	bool theme = false;
 	/** @brief Whether an element assignment applies only to instance_key. */
 	bool exact_instance = false;
+    /** Numeric theme variant token, independent of the display spelling; zero is wildcard. */
+	std::uint64_t themeVariantValue = 0;
+	/** Token format for a nonzero numeric variant. */
+	std::uint32_t resourceKeyFormat = 0;
 };
 
 } // namespace FlowUi::baked

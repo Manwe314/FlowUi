@@ -4,6 +4,7 @@
 #include "FSEL/Theme.hpp"
 #include "TestHarness.hpp"
 #include "devSystems/devInterface/Inspect/DevThemeEditorModel.hpp"
+#include "devSystems/devInterface/Inspect/DevThemeEditorData.hpp"
 #include "devSystems/devTooling/schema/DevSchemaRegistry.hpp"
 #include <array>
 #include <limits>
@@ -26,6 +27,44 @@ FLOWUI_DEV_SCHEMA(ComparisonValues, FLOWUI_DEV_FIELD(ComparisonValues, labels),
 				  FLOWUI_DEV_FIELD(ComparisonValues, color),
 				  FLOWUI_DEV_FIELD(ComparisonValues, amount),
 				  FLOWUI_DEV_FIELD(ComparisonValues, unsupported))
+void testNumericThemeSelectionWithoutDisplayNames() {
+	constexpr auto firstKey =
+		ResourceKey::fromValue(0x9358d19bfe01a321ull, ResourceKeyFormatVersion);
+	constexpr auto secondKey =
+		ResourceKey::fromValue(0x9358d19bfe01a322ull, ResourceKeyFormatVersion);
+	const int firstPayload = 71;
+	const int secondPayload = 82;
+	const int otherTypePayload = 99;
+	const std::array<ThemeView, 3> catalogue{
+		ThemeView{.variantKey = firstKey.withDomain(ResourceDomain::Theme),
+				  .type = 42,
+				  .payload = &firstPayload,
+				  .active = false},
+		ThemeView{.variantKey = secondKey.withDomain(ResourceDomain::Theme),
+				  .type = 42,
+				  .payload = &secondPayload,
+				  .active = true},
+		ThemeView{.variantKey = secondKey.withDomain(ResourceDomain::Theme),
+				  .type = 43,
+				  .payload = &otherTypePayload,
+				  .active = true},
+	};
+	devSystems::DevInterfaceState state;
+	state.inspect_theme_type = 42;
+	state.inspect_theme_all_variants = false;
+	state.inspect_theme_variant = secondKey;
+	const auto* second = selected_theme(catalogue, state);
+	FLOWUI_CHECK(second && second->payload == &secondPayload && second->variant.empty());
+	state.inspect_theme_variant = firstKey;
+	const auto* first = selected_theme(catalogue, state);
+	FLOWUI_CHECK(first && first->payload == &firstPayload);
+	state.inspect_theme_all_variants = true;
+	FLOWUI_CHECK(selected_theme(catalogue, state)->payload == &secondPayload);
+	state.inspect_theme_all_variants = false;
+	state.inspect_theme_type = 43;
+	state.inspect_theme_variant = secondKey;
+	FLOWUI_CHECK(selected_theme(catalogue, state)->payload == &otherTypePayload);
+}
 void test_semantic_comparisons() {
 	devSystems::tooling::DevSchemaRegistry registry;
 	registry.ensureStruct<ComparisonValues>();
@@ -90,6 +129,8 @@ void test_fsel_compound_comparison() {
 } // namespace
 int main() {
 	FlowUi::test::Runner runner;
+    runner.run("theme UI selection retains numeric identity without display names",
+			   testNumericThemeSelectionWithoutDisplayNames);
 	runner.run("theme values use semantic comparisons with explicit unavailable results",
 			   test_semantic_comparisons);
 	runner.run("FSEL comparison walks compound fields", test_fsel_compound_comparison);

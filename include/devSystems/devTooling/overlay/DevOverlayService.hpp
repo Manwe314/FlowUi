@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
@@ -43,7 +43,18 @@ public:
 		DevOverlayCommandBuffer& outCommandBuffer,
 		const Clay_RenderCommandArray* renderCommands = nullptr) noexcept;
 
-	/** Compile overlay primitives into a semantic packet using the ordinary text service. */
+	/** Invalidate the prior packet and reserve visual backing; return the resource upper bound. */
+	[[nodiscard]] Result<size_t>
+	preparePacketBacking(DevOverlayCommandBuffer& commandBuffer) noexcept;
+	/** Emit sidecar visuals into a builder borrowing the ordinary frame resource context. */
+	[[nodiscard]] Status
+	emitPacket(DevOverlayCommandBuffer& commandBuffer,
+			   const ::FlowUi::detail::manager_storage::FontFrameView& fontView,
+			   float pointsToPixelsScale, float uiToFramebufferScaleX, float uiToFramebufferScaleY,
+			   ::FlowUi::detail::render::CheckedPacketBuilder& builder) noexcept;
+
+	/** Compile overlay primitives into a standalone semantic packet using the ordinary text
+	 * service. */
 	[[nodiscard]] Status
 	compilePacket(DevOverlayCommandBuffer& commandBuffer,
 				  const ::FlowUi::detail::manager_storage::FontFrameView& fontView,

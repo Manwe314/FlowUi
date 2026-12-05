@@ -1,9 +1,9 @@
-#include "FlowUi/Private/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevSelectorSearch.hpp"
 #if FLOW_UI_DEV_MODE
 #include "FSEL/TextInput.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 namespace FlowUi::devSystems::interface_elements {
 void DevSelectorSearch::buildElement(BuildContext& context) {
 	Clay_ElementDeclaration search{};

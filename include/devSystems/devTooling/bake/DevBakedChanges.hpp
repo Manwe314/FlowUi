@@ -1,15 +1,15 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
-#include "FlowUi/Public/configurationStructs/MemoryCapacityProfile.hpp"
+#include "FlowUi/Public/Core/configuration/MemoryCapacityProfile.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devTooling/bake/DevBakedChangesMetadata.hpp"
 #endif
 #include <span>
 #include <string_view>
 
-#if FLOW_UI_DEV_MODE && (!FLOW_UI_HAS_BAKED_CHANGES || !__has_include("FlowUi/Private/BakedChanges.hpp"))
+#if FLOW_UI_DEV_MODE && (!FLOW_UI_HAS_BAKED_CHANGES || !__has_include("FlowUi/Private/Core/application/baking/BakedChanges.hpp"))
 namespace FlowUi::baked {
 /* Exact manifest revision compiled into this executable, or zero without baked changes. */
 [[nodiscard]] constexpr std::uint64_t compiled_manifest_digest() noexcept {
@@ -26,7 +26,7 @@ namespace FlowUi::baked {
 } // namespace FlowUi::baked
 #endif
 
-#if !FLOW_UI_HAS_BAKED_CHANGES || !__has_include("FlowUi/Private/BakedChanges.hpp")
+#if !FLOW_UI_HAS_BAKED_CHANGES || !__has_include("FlowUi/Private/Core/application/baking/BakedChanges.hpp")
 namespace FlowUi::baked {
 /* No compiled capacity payload in this build. */
 [[nodiscard]] constexpr bool has_baked_memory_capacity() noexcept {
@@ -45,13 +45,14 @@ baked_memory_capacity_settings() noexcept {
 #include <string_view>
 #include <type_traits>
 
-#include "FlowUi/Private/TypeOperations.hpp"
+#include "FlowUi/Private/Core/utility/TypeOperations.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ResourceKey.hpp"
 
-#if __has_include("FlowUi/Private/BakedChanges.hpp")
-#include "FlowUi/Private/BakedChanges.hpp"
+#if __has_include("FlowUi/Private/Core/application/baking/BakedChanges.hpp")
+#include "FlowUi/Private/Core/application/baking/BakedChanges.hpp"
 #else
-#include "FlowUi/Public/identificationTypes/ElementID.hpp"
-#include "FlowUi/Private/elementSystem/ElementInstanceKey.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
+#include "FlowUi/Private/Core/elementSystem/ElementInstanceKey.hpp"
 
 namespace FlowUi::baked {
 
@@ -63,7 +64,7 @@ inline constexpr std::uint64_t schemaFingerprint = 0x0ull;
 
 inline void applyBakedParametersErased(FlowDefinitionID,
 	detail::element::ElementInstanceKey, void*) noexcept {}
-inline void applyBakedThemeErased(std::uint64_t, std::string_view,
+inline void applyBakedThemeErased(std::uint64_t, ResourceKey,
 	void*) noexcept {}
 
 } // namespace FlowUi::baked
@@ -85,7 +86,7 @@ inline void applyBakedElementDefaults(
 
 template <typename Theme>
 inline void applyBakedThemeDefaults(
-	std::string_view variant,
+	ResourceKey variant,
 	Theme& draft) noexcept {
 	using ThemeType = std::remove_cvref_t<Theme>;
 	if constexpr (hasBakedThemeChanges(::FlowUi::detail::typeHash<ThemeType>())) {

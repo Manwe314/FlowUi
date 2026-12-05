@@ -1,11 +1,11 @@
-#include "FlowUi/Private/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticProvenance.hpp"
 #include "devSystems/devAgenticWorkflow/detail/AgenticProvenanceState.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
-#include "FlowUi/Private/renderer/RendererTypesSelection.hpp"
-#include "FlowUi/Public/App.hpp"
-#include "FlowUi/Public/Resources.hpp"
-#include "FlowUi/Public/managers/ThemeManager.hpp"
+#include "FlowUi/Private/Core/providerSelection/renderer/RendererTypesSelection.hpp"
+#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/resources/Resources.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticAdapters.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticManifest.hpp"
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
@@ -406,7 +406,8 @@ Status detail::complete_provenance(AgenticCaptureSnapshot& snapshot, App& applic
 				if (const auto* active = variant.find("active");
 					active && active->bool_or() && active_themes.array.size() < 128)
 					active_themes.array.emplace_back(
-						selected_fields(variant, {"type_id", "type_name", "variant"}));
+						selected_fields(
+						variant, {"type_id", "type_name", "variant", "variant_key"}));
 		Json settings = Json::make_object(
 			{{"selected_windows", std::move(windows)},
 			 {"theme_values_digest",
@@ -505,7 +506,7 @@ Status detail::complete_provenance(AgenticCaptureSnapshot& snapshot, App& applic
 				std::error_code error;
 				if (!entry.isAnonymous && std::filesystem::is_regular_file(
 											  FlowUi::detail::requireApiValue(path_from_utf8(entry.sourcePathOrDebugName)), error))
-					add_file("image:" + std::string(entry.key.name),
+					add_file("image:" + std::string(entry.key.debugName),
 							 FlowUi::detail::requireApiValue(path_from_utf8(entry.sourcePathOrDebugName)), false);
 				else
 					++missing_custom_sources;

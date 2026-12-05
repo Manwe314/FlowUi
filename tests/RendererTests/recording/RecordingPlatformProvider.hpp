@@ -1,7 +1,8 @@
 #pragma once
 
-#include "FlowUi/Private/ApiBoundary.hpp"
-#include "FlowUi/Private/platformProviderService/PlatformProviderServiceConcept.hpp"
+#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Contracts/platform/PlatformProviderServiceConcept.hpp"
+#include "RecordingLifecycleTrace.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -462,6 +463,10 @@ public:
 	RecordingWindowState() noexcept = default;
 	RecordingWindowState(const RecordingWindowState&) = delete;
 	RecordingWindowState& operator=(const RecordingWindowState&) = delete;
+    /** Queue a native-independent input event through this host's real input pipeline. */
+	[[nodiscard]] Status queueInputForTest(InputEvent event) noexcept {
+		return input_.queue(std::move(event));
+	}
 	[[nodiscard]] size_t liveHostWindowCount() const noexcept {
 		return window_.owner() ? window_.owner()->liveWindowCount() : 0;
 	}
@@ -547,6 +552,7 @@ public:
 			return;
 		state.binding_.detach();
 		state.input_.shutdown();
+		recordLifecycleEvent({.window = state.id_, .kind = LifecycleEventKind::HostReleased});
 		state.window_.shutdown();
 		state.id_ = InvalidWindowId;
 		++state.generation_;

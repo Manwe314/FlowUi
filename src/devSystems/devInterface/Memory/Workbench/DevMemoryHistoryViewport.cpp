@@ -1,10 +1,10 @@
 #include "devSystems/devInterface/Memory/Workbench/DevMemoryHistoryViewport.hpp"
-#include "FlowUi/Public/Color.hpp"
-#include "FlowUi/Public/input/Key.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Contracts/input/Key.hpp"
 #if FLOW_UI_DEV_MODE
-#include "FlowUi/Private/resourceService/FontCatalogController.hpp"
-#include "FlowUi/Private/textLayoutService/TextLayoutService.hpp"
-#include "FlowUi/Public/managers/ViewPortManager.hpp"
+#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/text/TextLayoutService.hpp"
+#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 #include "devSystems/devInterface/CommonViewportDrawList.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
@@ -476,7 +476,7 @@ void DevMemoryHistoryController::draw(UiManager& manager, Clay_ElementId image,
 	}
 	if (!controller.created) {
 		const auto result = controller.viewports->create(
-			controller.key,
+			FlowUi::ResourceKey::fromName(controller.key),
 			ViewPortCreateInfo{
 				.clearColor = {0, 0, 0, 1},
 				// Three 2048-column lanes, retained event marks, overview and labels.
@@ -484,7 +484,8 @@ void DevMemoryHistoryController::draw(UiManager& manager, Clay_ElementId image,
 		controller.created = result.has_value();
 		if (controller.created)
 			FlowUi::ValueOrThrow(
-				FlowUi::ValueOrThrow(controller.viewports->getViewPort(controller.key))
+				FlowUi::ValueOrThrow(controller.viewports->getViewPort(
+										 FlowUi::ResourceKey::fromName(controller.key)))
 					->setPrepareCallback([this](CommonViewportContext& context) noexcept -> Status {
 						try {
 							return impl_->record(context);
@@ -504,7 +505,8 @@ void DevMemoryHistoryController::draw(UiManager& manager, Clay_ElementId image,
 	Clay_ElementDeclaration declaration{};
 	declaration.layout.sizing = {.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_GROW(0)};
 	declaration.image.imageData =
-		manager.imageData(FlowUi::ValueOrThrow(controller.viewports->getTexture(controller.key)));
+		manager.imageData(FlowUi::ValueOrThrow(
+		controller.viewports->getTexture(FlowUi::ResourceKey::fromName(controller.key))));
 	CLAY(image, declaration) {}
 }
 void DevMemoryHistoryController::prepare(
@@ -742,7 +744,8 @@ void DevMemoryHistoryController::submitted() {
 }
 void DevMemoryHistoryController::destroy_drained() {
 	if (impl_->created && impl_->viewports)
-		FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(impl_->viewports->getViewPort(impl_->key))
+		FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(impl_->viewports->getViewPort(
+													  FlowUi::ResourceKey::fromName(impl_->key)))
 								 ->clearPrepareCallback());
 	impl_->geometry.clear();
 	impl_->state = nullptr;

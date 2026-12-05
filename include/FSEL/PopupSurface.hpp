@@ -1,14 +1,14 @@
 #pragma once
 
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 
 #include <cstdint>
 #include <optional>
 #include <string_view>
 
 #include "FSEL/Theme.hpp"
-#include "FlowUi/Public/elementAuthoring/ElementBuilder.hpp"
-#include "FlowUi/Public/managers/PopupManager.hpp"
+#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/managers/PopupManager.hpp"
 
 namespace FlowUi::FSEL {
 

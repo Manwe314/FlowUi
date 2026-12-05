@@ -1,16 +1,16 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
 #include <memory>
 #include <utility>
-#include "FlowUi/Public/errorManagement/Error.hpp"
-#include "FlowUi/Public/configurationStructs/DevToolsConfig.hpp"
-#include "FlowUi/Public/errorManagement/Result.hpp"
-#include "FlowUi/Public/identificationTypes/WindowId.hpp"
-#include "FlowUi/Public/managerStructs/ShortcutTypes.hpp"
+#include "FlowUi/Public/Core/errorManagement/Error.hpp"
+#include "FlowUi/Public/Core/configuration/DevToolsConfig.hpp"
+#include "FlowUi/Public/Core/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/managers/types/ShortcutTypes.hpp"
 
 namespace FlowUi {
 class App;

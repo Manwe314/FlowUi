@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
@@ -11,7 +11,7 @@
 #include <string_view>
 #include <vector>
 
-#include "FlowUi/Public/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
 
 namespace FlowUi::devSystems::tooling {
 

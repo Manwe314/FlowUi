@@ -5,8 +5,8 @@
 #include <cstddef>
 #include <iostream>
 
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanGpuMemoryProbe.hpp"
-#include "FlowUi/Private/storageSystem/FlowStorageSystem.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanGpuMemoryProbe.hpp"
+#include "FlowUi/Private/Providers/storage/flowStorage/FlowStorageSystem.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevEnvironmentMemoryProbe.hpp"
 
 namespace {
@@ -29,6 +29,7 @@ storage::StorageConfig config() {
 
 void testConsolidatedStorageSnapshot(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	storage::FlowStorageSystem system(vulkan.resourceOps());
+	FlowUi::test::ScopedStorageCleanup systemCleanup(system, vulkan);
 	vulkan.configureStorage(system);
 	system.initialize(config());
 	system.registerWindow(7u, storage::WindowStorageDesc{
@@ -97,7 +98,7 @@ void testConsolidatedStorageSnapshot(FlowUi::test::HeadlessVulkanFixture& vulkan
 	system.appendMemorySnapshot(storage::StorageMemorySnapshotRequest{}, snapshot);
 	FLOWUI_CHECK(snapshot.mutationSequence > firstSequence);
 	system.unregisterWindow(7u, 0u);
-	system.shutdown();
+	FLOWUI_CHECK(vulkan.shutdownStorage(system));
 }
 
 void testGpuHeapSnapshot(FlowUi::test::HeadlessVulkanFixture& vulkan) {

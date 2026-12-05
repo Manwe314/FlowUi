@@ -1,9 +1,9 @@
-#include "FlowUi/Private/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticInteractionTargets.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
-#include "FlowUi/Public/App.hpp"
+#include "FlowUi/Public/Core/application/App.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>

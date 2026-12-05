@@ -4,14 +4,14 @@
 #include <string_view>
 #include <vector>
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
 #include "devSystems/devInterface/Changes/DevChangesContentParameters.hpp"
 #include "devSystems/devInterface/Changes/DevChangesViewportState.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsIcons.hpp"
-#include "FlowUi/Public/elementAuthoring/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 

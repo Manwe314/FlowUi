@@ -1,11 +1,11 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Catalogue/DevCatalogueModel.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceState.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Public/managers/IconManager.hpp"
-#include "FlowUi/Public/managers/ShortcutManager.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/IconManager.hpp"
+#include "FlowUi/Public/Core/managers/ShortcutManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -213,7 +213,7 @@ void collect(App& app, DevInterfaceState& interface_state) {
 		if (entry.atlasTexture) {
 			auto raster = entry;
 			raster.iconName = {};
-			raster.iconKey.name = {};
+			raster.iconKey.debugName = {};
 			asset.icons.emplace_back(raster);
 		}
 	}
@@ -259,10 +259,10 @@ void collect(App& app, DevInterfaceState& interface_state) {
 		fact(asset, "Atlas layer", std::to_string(entry.atlasLayer));
 	}
 	for (const auto& entry : catalogues.queryImages()) {
-		auto& asset = append(assets, Domain::Images, std::string(entry.key.name),
-							 namespace_group(entry.key.name, "Registered images"));
+		auto& asset = append(assets, Domain::Images, std::string(entry.key.debugName),
+							 namespace_group(entry.key.debugName, "Registered images"));
 		asset.image = entry;
-		asset.image.key.name = {};
+		asset.image.key = entry.key;
 		asset.image.sourcePathOrDebugName = {};
 		asset.source = entry.sourcePathOrDebugName;
 		asset.status = resource_status(entry.status);
@@ -343,11 +343,12 @@ void collect(App& app, DevInterfaceState& interface_state) {
 				"Shortcut manager observation unavailable";
 	}
 	for (const auto& entry : FlowUi::ValueOrThrow(app.devViewportSnapshot(window))) {
-		const auto stable = std::to_string(window) + "/" + entry.key;
+		const auto stable = std::to_string(window) + "/" + std::to_string(entry.selector.value);
 		auto& asset =
 			append(assets, Domain::Viewports, entry.key, "Selected application window", stable);
 		asset.generation = entry.generation;
 		asset.window = window;
+		asset.viewportSelector = entry.selector;
 		asset.viewport = {.texture = entry.capture_texture,
 						  .source_texture = entry.capture_texture,
 						  .frame = entry.captured_frame,
@@ -390,7 +391,7 @@ void collect(App& app, DevInterfaceState& interface_state) {
 							 icon ? "Icon pages" : "Font layers", stable);
 		asset.atlas = entry;
 		asset.generation = entry.atlasTexture.packed() ^ entry.atlasImageView.packed();
-		asset.atlas.atlasKey.name = {};
+		asset.atlas.atlasKey.debugName = {};
 		asset.atlas.debugName = {};
 		asset.status = icon ? "Storage observation"
 					   : entry.atlasTexture ? "Raw RGB MSDF storage" : "MSDF atlas preview unavailable";
@@ -486,7 +487,9 @@ void service_icon_command(App& app, DevCatalogueState& state) {
 		}
 		state.preview_rasters.reserve(state.preview_rasters.size() + 1);
 		DevCataloguePreviewRaster owned{.icon_name = found->name};
-		const auto result = FlowUi::ValueOrThrow(app.icons()).get().devRasterize(found->name, size, size);
+		const auto result = FlowUi::ValueOrThrow(app.icons())
+								.get()
+								.devRasterize(ResourceKey::fromName(found->name), size, size);
 		if (!result) {
 			state.message = "Could not rasterize the requested preview";
 			state.message_is_error = true;
@@ -583,7 +586,7 @@ void service_viewport_requests(App& app, DevCatalogueState& state, bool refresh)
 									   &DevCatalogueViewportRequest::identity);
 		if (owned == state.viewport_requests.end()) {
 			state.viewport_requests.emplace_back(DevCatalogueViewportRequest{
-				.key = found->name, .window = found->window, .identity = identity});
+				.key = found->viewportSelector, .window = found->window, .identity = identity});
 			owned = std::prev(state.viewport_requests.end());
 		}
 		bool can_replace = true;
@@ -604,7 +607,8 @@ void service_viewport_requests(App& app, DevCatalogueState& state, bool refresh)
 		const bool request_output =
 			explicit_request || (follow && refresh) || !backend.source_texture;
 		if (request_output && !backend.pending && (explicit_request || !backend.failed)) {
-			const auto requested = app.request_dev_viewport_capture(found->window, found->name);
+			const auto requested =
+				app.request_dev_viewport_capture(found->window, found->viewportSelector);
 			if (!requested) {
 				state.message = "Could not request a completed viewport capture";
 				state.message_is_error = true;
@@ -617,7 +621,8 @@ void service_viewport_requests(App& app, DevCatalogueState& state, bool refresh)
 		if (can_replace && backend.source_texture &&
 			(!owned->observation.texture || (new_output && (follow || refreshed_output)))) {
 			const auto retained =
-				app.retain_dev_viewport_capture(found->window, found->name, backend.source_texture);
+				app.retain_dev_viewport_capture(
+				found->window, found->viewportSelector, backend.source_texture);
 			if (retained) {
 				bool accepted = true;
 				if (owned->observation.texture) {

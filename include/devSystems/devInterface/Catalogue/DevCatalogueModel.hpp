@@ -1,10 +1,10 @@
 #pragma once
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devInterface/Inspect/DevThemeEditorModel.hpp"
 #include "devSystems/devTooling/catalogue/DevCatalogLease.hpp"
 #include "devSystems/devTooling/catalogue/DevCatalogTypes.hpp"
-#include "FlowUi/Public/managers/ShortcutManager.hpp"
+#include "FlowUi/Public/Core/managers/ShortcutManager.hpp"
 #include <array>
 #include <cstdint>
 #include <string>
@@ -49,7 +49,7 @@ struct DevCatalogueViewportObservation {
 
 /* Visible capture subscriptions are owned by DevInterface. */
 struct DevCatalogueViewportRequest {
-	std::string key{};
+	ResourceKey key{};
 	DevCatalogueViewportObservation observation{};
 	TextureHandle retiring_texture{};
 	WindowId window = InvalidWindowId;
@@ -72,6 +72,7 @@ struct DevCatalogueAsset {
 	tooling::DevElementCatalogEntry element{};
 	ShortcutManager::DevShortcutView shortcut{};
 	DevCatalogueViewportObservation viewport{};
+	ResourceKey viewportSelector{};
 	WindowId window = InvalidWindowId;
 	uint64_t identity = 0, generation = 0;
 	DevCatalogueDomain domain = DevCatalogueDomain::Elements;

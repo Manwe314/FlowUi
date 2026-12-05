@@ -1,8 +1,8 @@
 #pragma once
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_DEV_MODE
-#include "FlowUi/Public/elementAuthoring/ElementBuilder.hpp"
-#include "FlowUi/Public/elementAuthoring/ElementSet.hpp"
+#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/elementSystem/ElementSet.hpp"
 namespace FlowUi::devSystems::tooling {
 /** Declare a named typed set without preparing resources or executing element builders.
  * Admission is an author contract: effective defaults must build without app side effects

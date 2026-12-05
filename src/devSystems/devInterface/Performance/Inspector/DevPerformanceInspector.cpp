@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Performance/Inspector/DevPerformanceInspector.hpp"
 #if FLOW_UI_DEV_MODE
 #include "FSEL/Button.hpp"
@@ -104,7 +104,10 @@ void disclosure(Context& context, LocalElementName name, std::string_view label,
 	}
 	if (context.params.app)
 		parameters.onActivate =
-			ActionCall{FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(toggle_disclosure, expanded)};
+			ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(context.params.app->actions())
+												.get()
+												.uiActions()
+												.make(toggle_disclosure, expanded))};
 	context.uiManager.createElement(FSEL::kButton, name)
 		.setParameters(parameters)
 		.setDevInternalCapture(true)
@@ -992,7 +995,7 @@ void DevPerformanceInspectorAction::buildElement(BuildContext& context) {
 											 : interface_icons::kExpandKey)
 		: context.params.command.action == TimelineAction::Center ? interface_icons::kFitKey
 		: context.params.command.action != TimelineAction::None	  ? interface_icons::kInspectKey
-																  : std::string_view{};
+																  : ResourceKey{};
 	auto icon = context.resources().texture(icon_key);
 	auto declaration = column(0);
 	declaration.layout.sizing.width = icon.handle ? CLAY_SIZING_FIXED(28) : CLAY_SIZING_GROW(0);
@@ -1019,7 +1022,7 @@ void DevPerformanceInspectorAction::buildElement(BuildContext& context) {
 				 context.params.enabled ? interface_theme::kTextCanvas
 										: interface_theme::kTextSecondary,
 				 11, CLAY_TEXT_ALIGN_CENTER);
-		if (!icon_key.empty() &&
+		if (icon_key.value != 0 &&
 			context.uiManager.getPreviousFramesInteraction().isHovered(context.clayID()))
 			diagnostics_ui::pointer_tooltip(context, LocalElementName{"action-tooltip"},
 											context.params.label);

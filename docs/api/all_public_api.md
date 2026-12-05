@@ -4,24 +4,24 @@ These references describe the current application-facing API, including overload
 
 | Surface | Reference | Owning public header |
 | --- | --- | --- |
-| App ownership, windows, frames, manager access and optional developer facades | [App](docs/api/app.md) | [App.hpp](include/FlowUi/Public/App.hpp), [element windows](include/FlowUi/Public/AppElementWindows.hpp) |
-| Startup and operation configuration, capacities and build settings | [Configuration](docs/api/config.md), [field glossary](docs/api/configuration-glossary.md) | [configurationStructs](include/FlowUi/Public/configurationStructs/) |
-| Results, errors, identities, hashing and texture references | [Values and errors](docs/api/values.md), [handling results](docs/api/result_handling.md) | [errorManagement](include/FlowUi/Public/errorManagement/), [identificationTypes](include/FlowUi/Public/identificationTypes/), [TextureRef.hpp](include/FlowUi/Public/TextureRef.hpp) |
-| Filesystem resources and default helpers | [Resources](docs/api/resources.md) | [Resources.hpp](include/FlowUi/Public/Resources.hpp), [defaults](include/FlowUi/Public/defaults/) |
-| Color parsing, ValueOrThrow and shared configuration values | [Configuration](docs/api/config.md), [result propagation](docs/api/result_handling.md#propagate-a-checked-result-with-valueorthrow) | [Color.hpp](include/FlowUi/Public/Color.hpp), [FlowUiTheme.hpp](include/FlowUi/Public/FlowUiTheme.hpp) |
-| InputSink, translators, semantic events and key conversions | [Input translation](docs/api/input.md) | [InputTranslation.hpp](include/FlowUi/Public/input/InputTranslation.hpp) |
-| Clay data, IDs, frame data and interaction snapshots | [UI manager](docs/api/ui_manager.md) | [UiManager.hpp](include/FlowUi/Public/managers/UiManager.hpp) |
-| ElementManager, typed definitions, builders, contexts, state/resources and semantic parts | [Elements](docs/api/elements.md) | [ElementManager.hpp](include/FlowUi/Public/managers/ElementManager.hpp), [elementAuthoring](include/FlowUi/Public/elementAuthoring/) |
-| Actions, bindings, UI recipes, invocation, availability and typed results | [Actions](docs/api/action_manager.md) | [ActionManager.hpp](include/FlowUi/Public/managers/ActionManager.hpp), [ActionTypes.hpp](include/FlowUi/Public/managerStructs/ActionTypes.hpp) |
-| Theme registration, variants, staged changes and FlowUiTheme factories | [Themes](docs/api/theme_manager.md) | [ThemeManager.hpp](include/FlowUi/Public/managers/ThemeManager.hpp) |
+| App ownership, windows, frames, manager access and optional developer facades | [App](docs/api/app.md) | [App.hpp](include/FlowUi/Public/Core/application/App.hpp), [element windows](include/FlowUi/Public/Core/application/AppElementWindows.hpp) |
+| Startup and operation configuration, capacities and build settings | [Configuration](docs/api/config.md), [field glossary](docs/api/configuration-glossary.md) | [configuration](include/FlowUi/Public/Core/configuration/) |
+| Results, errors, identities, hashing and texture references | [Values and errors](docs/api/values.md), [handling results](docs/api/result_handling.md) | [errorManagement](include/FlowUi/Public/Core/errorManagement/), [identificationTypes](include/FlowUi/Public/Core/identificationTypes/), [TextureRef.hpp](include/FlowUi/Public/Core/graphics/TextureRef.hpp) |
+| Filesystem resources and default helpers | [Resources](docs/api/resources.md) | [Resources.hpp](include/FlowUi/Public/Core/resources/Resources.hpp), [defaults](include/FlowUi/Public/Core/defaults/) |
+| Color parsing, ValueOrThrow and shared configuration values | [Configuration](docs/api/config.md), [result propagation](docs/api/result_handling.md#propagate-a-checked-result-with-valueorthrow) | [Color.hpp](include/FlowUi/Public/Core/graphics/Color.hpp), [FlowUiTheme.hpp](include/FlowUi/Public/Core/defaults/FlowUiTheme.hpp) |
+| InputSink, translators, semantic events and key conversions | [Input translation](docs/api/input.md) | [InputTranslation.hpp](include/FlowUi/Public/Core/input/InputTranslation.hpp) |
+| Clay data, IDs, frame data and interaction snapshots | [UI manager](docs/api/ui_manager.md) | [UiManager.hpp](include/FlowUi/Public/Core/managers/UiManager.hpp) |
+| ElementManager, typed definitions, builders, contexts, state/resources and semantic parts | [Elements](docs/api/elements.md) | [ElementManager.hpp](include/FlowUi/Public/Core/managers/ElementManager.hpp), [element contracts](include/FlowUi/Public/Contracts/elementSystem/), [builders](include/FlowUi/Public/Core/elementSystem/) |
+| Actions, bindings, UI recipes, invocation, availability and typed results | [Actions](docs/api/action_manager.md) | [ActionManager.hpp](include/FlowUi/Public/Core/managers/ActionManager.hpp), [ActionTypes.hpp](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp) |
+| Theme registration, variants, staged changes and FlowUiTheme factories | [Themes](docs/api/theme_manager.md) | [ThemeManager.hpp](include/FlowUi/Public/Core/managers/ThemeManager.hpp) |
 | Standard element resource constructors and slider visibility helpers | [Standard elements](docs/api/standard_elements.md) | [FSEL.hpp](include/FSEL.hpp) |
-| Fonts, faces and Vulkan atlas views | [Fonts](docs/api/font_manager.md) | [FontManager.hpp](include/FlowUi/Public/managers/FontManager.hpp) |
-| Images and texture lookup | [Images](docs/api/image_manager.md) | [ImageManager.hpp](include/FlowUi/Public/managers/ImageManager.hpp) |
-| SVG resources and icon atlas variants | [Icons](docs/api/icon_manager.md) | [IconManager.hpp](include/FlowUi/Public/managers/IconManager.hpp) |
-| Text fields, transactions, views, focus, carets and selection | [Input fields](docs/api/input_field_manager.md) | [InputFieldManager.hpp](include/FlowUi/Public/managers/InputFieldManager.hpp) |
-| Shortcuts, scopes, dispatch and retained app actions | [Shortcuts](docs/api/shortcut_manager.md) | [ShortcutManager.hpp](include/FlowUi/Public/managers/ShortcutManager.hpp) |
-| Popup measurement, placement, dismissal and stacking | [Popups](docs/api/popup_manager.md) | [PopupManager.hpp](include/FlowUi/Public/managers/PopupManager.hpp) |
-| Offscreen targets, Vulkan callbacks and capture/target values | [Viewports](docs/api/viewport_manager.md) | [ViewPortManager.hpp](include/FlowUi/Public/managers/ViewPortManager.hpp) |
+| Fonts, faces and Vulkan atlas views | [Fonts](docs/api/font_manager.md) | [FontManager.hpp](include/FlowUi/Public/Core/managers/FontManager.hpp) |
+| Images and texture lookup | [Images](docs/api/image_manager.md) | [ImageManager.hpp](include/FlowUi/Public/Core/managers/ImageManager.hpp) |
+| SVG resources and icon atlas variants | [Icons](docs/api/icon_manager.md) | [IconManager.hpp](include/FlowUi/Public/Core/managers/IconManager.hpp) |
+| Text fields, transactions, views, focus, carets and selection | [Input fields](docs/api/input_field_manager.md) | [InputFieldManager.hpp](include/FlowUi/Public/Core/managers/InputFieldManager.hpp) |
+| Shortcuts, scopes, dispatch and retained app actions | [Shortcuts](docs/api/shortcut_manager.md) | [ShortcutManager.hpp](include/FlowUi/Public/Core/managers/ShortcutManager.hpp) |
+| Popup measurement, placement, dismissal and stacking | [Popups](docs/api/popup_manager.md) | [PopupManager.hpp](include/FlowUi/Public/Core/managers/PopupManager.hpp) |
+| Offscreen targets, Vulkan callbacks and capture/target values | [Viewports](docs/api/viewport_manager.md) | [ViewPortManager.hpp](include/FlowUi/Public/Core/managers/ViewPortManager.hpp) |
 
 ## Borrowing and frame boundaries
 

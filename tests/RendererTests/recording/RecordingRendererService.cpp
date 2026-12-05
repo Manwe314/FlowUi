@@ -1,10 +1,10 @@
 #include "RecordingRendererService.hpp"
-#include "FlowUi/Private/ErrorReporting.hpp"
-#include "FlowUi/Private/renderer/RendererConfigurationValidation.hpp"
-#include "FlowUi/Private/resourceService/FontCatalogController.hpp"
-#include "FlowUi/Private/storageSystem/StorageBinding.hpp"
-#include "FlowUi/Public/defaults/TextureDefaults.hpp"
-#include "FlowUi/Public/managers/ViewPortManager.hpp"
+#include "FlowUi/Private/Core/errorManagement/ErrorReporting.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererConfigurationValidation.hpp"
+#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
+#include "FlowUi/Public/Core/defaults/TextureDefaults.hpp"
+#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -86,18 +86,331 @@ namespace {
 } // namespace
 RendererService::RendererService() noexcept {
 	active_ = this;
+	operations_.setFailureCountdown(std::exchange(nextResourceFailureCountdown_, 0));
 }
 RendererService::~RendererService() {
+	if (snapshot_.state != renderer::RendererDomainState::Destroyed) {
+		const auto destroyed = destroyDrained();
+		if (!destroyed)
+			detail::terminateForFatalError(destroyed.error());
+	}
 	if (active_ == this)
 		active_ = nullptr;
+}
+
+void RendererService::traceLifecycle(LifecycleEventKind kind,
+									 const WindowState* window) const noexcept {
+	recordLifecycleEvent({.domainIdentity = operations_.domainIdentity(),
+						  .deviceEpoch = operations_.deviceEpoch(),
+						  .window = window ? window->windowId : InvalidWindowId,
+						  .generation = window ? window->generation : 0,
+						  .attempt = terminalAttempt_,
+						  .kind = kind});
+}
+void RendererService::setTerminalFault(TerminalBoundary boundary, uint32_t failures,
+									   WindowId window, uint32_t successfulCalls) noexcept {
+	const auto index = static_cast<size_t>(boundary);
+	if (index < terminalFaults_.size())
+		terminalFaults_[index] = {window, failures, successfulCalls};
+}
+void RendererService::clearTerminalFaults() noexcept {
+	terminalFaults_ = {};
+}
+Status RendererService::setTerminalAttemptForTesting(uint64_t attempt) noexcept {
+	if (attempt < terminalState_.binding().attemptIdentity)
+		return unexpectedError(
+			errorAt(ErrorCode::FramePhaseViolation, ErrorSite::AppDestroyWindow));
+	const auto invalidated = renderer::TerminalReleaseAuthority::beginPreparation(terminalState_);
+	if (!invalidated)
+		return invalidated;
+	terminalAttempt_ = attempt;
+	return {};
+}
+void RendererService::setRetirementAssuranceForTesting(
+	renderer::RetirementAssurance assurance) noexcept {
+	if (terminalPreparing_ || terminalDisposing_ ||
+		(assurance != renderer::RetirementAssurance::Exact &&
+		 assurance != renderer::RetirementAssurance::Compatibility))
+		return;
+	retirementAssurance_ = assurance;
+	for (auto* window : ownedWindows_)
+		window->retirementAssurance = assurance;
+}
+Status RendererService::setWindowRetirementAssuranceForTesting(
+	WindowId id, renderer::RetirementAssurance assurance) noexcept {
+	if (terminalPreparing_ || terminalDisposing_ ||
+		(assurance != renderer::RetirementAssurance::Exact &&
+		 assurance != renderer::RetirementAssurance::Compatibility))
+		return unexpectedError(
+			errorAt(ErrorCode::FramePhaseViolation, ErrorSite::AppDestroyWindow, id));
+	for (auto* window : ownedWindows_)
+		if (window->windowId == id) {
+			window->retirementAssurance = assurance;
+			return {};
+		}
+	return unexpectedError(
+		errorAt(ErrorCode::RendererGenerationStale, ErrorSite::AppDestroyWindow, id));
+}
+Status RendererService::terminalBoundary(TerminalBoundary boundary, WindowId window) noexcept {
+	auto& calls = terminalBoundaryCalls_[static_cast<size_t>(boundary)];
+	if (calls != UINT64_MAX)
+		++calls;
+	auto& fault = terminalFaults_[static_cast<size_t>(boundary)];
+	if (fault.failures == 0 || (fault.window != InvalidWindowId && fault.window != window))
+		return {};
+	if (fault.successfulCalls != 0) {
+		--fault.successfulCalls;
+		return {};
+	}
+	if (fault.failures != UINT32_MAX)
+		--fault.failures;
+	traceLifecycle(LifecycleEventKind::Fault);
+	return unexpectedError(errorAt(ErrorCode::ResourceInUse, ErrorSite::AppDestroyWindow, window));
+}
+Status RendererService::trackOwnedWindow(WindowState& window) noexcept try {
+	if (terminalPreparing_ || terminalDisposing_ || ownedWindowRevision_ == UINT64_MAX)
+		return unexpectedError(errorAt(ErrorCode::FramePhaseViolation, ErrorSite::AppCreateWindow));
+	if (std::find(ownedWindows_.begin(), ownedWindows_.end(), &window) != ownedWindows_.end())
+		return {};
+	ownedWindows_.reserve(ownedWindows_.size() + 1);
+	ownedWindows_.emplace_back(&window);
+	window.retirementAssurance = retirementAssurance_;
+	++ownedWindowRevision_;
+	traceLifecycle(LifecycleEventKind::WindowOwned, &window);
+	return {};
+} catch (...) {
+	return unexpectedError(detail::currentExceptionError(ErrorSite::AppCreateWindow));
+}
+void RendererService::observeNativeLossForTesting() noexcept {
+	nativeLossObserved_ = true;
+	markLost();
+}
+renderer::TerminalReleaseSnapshot RendererService::terminalReleaseSnapshot() const noexcept {
+	auto observed = terminalSnapshot_;
+	observed.phase = terminalState_.phase();
+	observed.authoritativeNativeLoss = nativeLossObserved_;
+	observed.ownedWindows = static_cast<uint32_t>(ownedWindows_.size());
+	observed.readyWindows = static_cast<uint32_t>(windows_.size());
+	observed.pendingPreparations = observed.pendingOutputs = observed.pendingAcquisitions = 0;
+	observed.pendingGenerations = 0;
+	for (const auto* window : ownedWindows_) {
+		observed.pendingPreparations += window->preparedOwners;
+		observed.pendingOutputs += window->pendingOutputs;
+		observed.pendingAcquisitions += window->acquisitionCapability != nullptr;
+		observed.pendingGenerations += window->pendingPresentations;
+		for (const auto& frame : window->frames)
+			observed.pendingAcquisitions += frame.acquisitionPending;
+	}
+	observed.pendingTransfers = static_cast<uint32_t>(
+		std::count_if(pendingTransfers_.begin(), pendingTransfers_.end(),
+					  [](const auto& transfer) { return !transfer.terminalRetired; }));
+	observed.pendingCpuPublishers = storage_ ? storage_->terminalCpuBorrowerCount() : 0;
+	return observed;
+}
+Result<renderer::TerminalReleasePermit> RendererService::prepareTerminalRelease() noexcept try {
+	if (const auto prepared = renderer::TerminalReleaseAuthority::beginPreparation(terminalState_);
+		!prepared)
+		return unexpectedError(prepared.error());
+	terminalPreparing_ = true;
+	beginShutdown();
+	if (terminalAttempt_ == UINT64_MAX) {
+		terminalSnapshot_.stage = renderer::TerminalReleaseStage::Authorization;
+		terminalSnapshot_.binding = {.provider = this,
+									 .graphicsDomainIdentity = operations_.domainIdentity(),
+									 .deviceEpoch = operations_.deviceEpoch(),
+									 .storageIdentity =
+										 storage_ ? storage_->storageDomainIdentity() : 0,
+									 .storageAttachmentGeneration = storageAttachmentGeneration_,
+									 .attemptIdentity = terminalAttempt_,
+									 .ownedWindowRevision = ownedWindowRevision_};
+		terminalSnapshot_.error =
+			errorAt(ErrorCode::IdentitySpaceExhausted, ErrorSite::AppDestroyWindow);
+		return unexpectedError(terminalSnapshot_.error);
+	}
+	++terminalAttempt_;
+	terminalSnapshot_.binding = {.provider = this,
+								 .graphicsDomainIdentity = operations_.domainIdentity(),
+								 .deviceEpoch = operations_.deviceEpoch(),
+								 .storageIdentity =
+									 storage_ ? storage_->storageDomainIdentity() : 0,
+								 .storageAttachmentGeneration = storageAttachmentGeneration_,
+								 .attemptIdentity = terminalAttempt_,
+								 .ownedWindowRevision = ownedWindowRevision_};
+	const auto fail = [&](FlowUiError error) -> Result<renderer::TerminalReleasePermit> {
+		terminalSnapshot_.error = error;
+		return unexpectedError(error);
+	};
+	terminalSnapshot_.stage = renderer::TerminalReleaseStage::CpuQuiescence;
+	if (storage_ && !storage_->terminalReleaseQuiescent())
+		return fail(errorAt(ErrorCode::ResourceInUse, ErrorSite::StorageShutdown));
+	terminalSnapshot_.stage = renderer::TerminalReleaseStage::CapabilityReturn;
+	for (const auto* window : ownedWindows_)
+		if (window->preparedOwners || window->pendingOutputs || window->acquisitionCapability) {
+			terminalSnapshot_.failingWindow = window->windowId;
+			terminalSnapshot_.failingGeneration = window->generation;
+			return fail(
+				errorAt(ErrorCode::ResourceInUse, ErrorSite::AppDestroyWindow, window->windowId));
+		}
+	if (!graphicsRetirementProven_) {
+		terminalSnapshot_.stage = renderer::TerminalReleaseStage::Graphics;
+		if (const auto retired = terminalBoundary(TerminalBoundary::Graphics); !retired)
+			return fail(retired.error());
+		const bool successfulWork =
+			!nativeLossObserved_ && snapshot_.state != renderer::RendererDomainState::Lost;
+		for (auto* window : ownedWindows_)
+			for (auto& frame : window->frames) {
+				if (!frame.pending)
+					continue;
+				if (successfulWork && storage_) {
+					storage_->noteCompleted(
+						renderer::CompletionProofAuthority::observe(frame.receipt));
+					for (auto& trace : traces_)
+						if (trace->receipt == frame.receipt)
+							trace->completed = true;
+					frame.report.outcome = renderer::WorkReportOutcome::Completed;
+					frame.report.stage = renderer::WorkReportStage::Completion;
+					frame.reports.publish(frame.report);
+				}
+				frame.reports.reset();
+				frame.pending = false;
+				--pendingFrameCount_;
+			}
+		for (auto& transfer : pendingTransfers_) {
+			if (transfer.terminalRetired)
+				continue;
+			if (successfulWork && storage_) {
+				storage_->noteCompleted(
+					renderer::CompletionProofAuthority::observe(transfer.receipt));
+				recordLifecycleEvent({.domainIdentity = operations_.domainIdentity(),
+									  .deviceEpoch = operations_.deviceEpoch(),
+									  .generation = transfer.receipt.serial,
+									  .kind = LifecycleEventKind::TransferCompleted});
+				transfer.report.outcome = renderer::WorkReportOutcome::Completed;
+				transfer.report.stage = renderer::WorkReportStage::Completion;
+				transfer.reports.publish(transfer.report);
+			}
+			transfer.reports.reset();
+			transfer.terminalRetired = true;
+		}
+		graphicsRetirementProven_ = true;
+		traceLifecycle(LifecycleEventKind::GraphicsRetired);
+	}
+	for (auto* window : ownedWindows_) {
+		terminalSnapshot_.failingWindow = window->windowId;
+		terminalSnapshot_.failingGeneration = window->generation;
+		terminalSnapshot_.stage = renderer::TerminalReleaseStage::Acquisition;
+		if (!window->acquisitionRetirementProven) {
+			if (const auto retired =
+					terminalBoundary(TerminalBoundary::Acquisition, window->windowId);
+				!retired)
+				return fail(retired.error());
+			for (auto& frame : window->frames) {
+				frame.acquisitionPending = false;
+				frame.acquired = false;
+			}
+			window->acquisitionRetirementProven = true;
+			traceLifecycle(LifecycleEventKind::AcquisitionRetired, window);
+		}
+		terminalSnapshot_.stage = renderer::TerminalReleaseStage::Presentation;
+		if (!window->presentationRetirementProven) {
+			if (const auto retired =
+					terminalBoundary(TerminalBoundary::Presentation, window->windowId);
+				!retired)
+				return fail(retired.error());
+			for (auto& frame : window->frames)
+				if (frame.presentationPending)
+					completePresentation(*window, frame);
+			window->retiredGeneration = 0;
+			window->presentationRetirementProven = true;
+			traceLifecycle(LifecycleEventKind::PresentationRetired, window);
+		}
+	}
+	terminalSnapshot_.stage = renderer::TerminalReleaseStage::Authorization;
+	terminalSnapshot_.disposition = nativeLossObserved_ ? renderer::TerminalDisposition::DeviceLost
+									: nativeWorkMayHaveEscaped_
+										? renderer::TerminalDisposition::Drained
+										: renderer::TerminalDisposition::NoNativeWork;
+	terminalSnapshot_.assurance = renderer::RetirementAssurance::NotApplicable;
+	for (const auto* window : ownedWindows_) {
+		if (!window->attachment)
+			continue;
+		if (window->retirementAssurance == renderer::RetirementAssurance::Compatibility)
+			terminalSnapshot_.assurance = renderer::RetirementAssurance::Compatibility;
+		else if (terminalSnapshot_.assurance == renderer::RetirementAssurance::NotApplicable)
+			terminalSnapshot_.assurance = renderer::RetirementAssurance::Exact;
+	}
+	auto permit = renderer::TerminalReleaseAuthority::prepare(
+		terminalState_, terminalSnapshot_.binding, terminalSnapshot_.disposition,
+		terminalSnapshot_.assurance);
+	if (!permit)
+		return fail(permit.error());
+	terminalSnapshot_.error = {};
+	terminalSnapshot_.failingWindow = InvalidWindowId;
+	terminalSnapshot_.failingGeneration = 0;
+	traceLifecycle(LifecycleEventKind::PermitIssued);
+	return permit;
+} catch (...) {
+	terminalSnapshot_.error = detail::currentExceptionError(ErrorSite::AppDestroyWindow);
+	return unexpectedError(terminalSnapshot_.error);
+}
+Status RendererService::beginTerminalDisposal(renderer::TerminalReleasePermit&& permit) noexcept {
+	auto binding = terminalSnapshot_.binding;
+	binding.ownedWindowRevision = ownedWindowRevision_;
+	binding.storageIdentity = storage_ ? storage_->storageDomainIdentity() : 0;
+	binding.storageAttachmentGeneration = storageAttachmentGeneration_;
+	const auto consumed = renderer::TerminalReleaseAuthority::beginDisposal(
+		terminalState_, std::move(permit), binding);
+	if (!consumed)
+		return consumed;
+	terminalDisposing_ = true;
+	traceLifecycle(LifecycleEventKind::PermitConsumed);
+	return {};
+}
+Result<renderer::TerminalDisposalAccess> RendererService::terminalDisposalAccess() const noexcept {
+	return renderer::TerminalReleaseAuthority::access(terminalState_);
+}
+Status RendererService::releaseWindowReferences(WindowState& window, WindowId id,
+												storage::SubmissionSerial lastUse) noexcept {
+	terminalSnapshot_.stage = renderer::TerminalReleaseStage::ProducerRelease;
+	const bool terminalUseCovered = terminalDisposing_ &&
+		terminalState_.disposition() != renderer::TerminalDisposition::NoNativeWork;
+	if (!terminalDisposing_ || window.preparedOwners || window.pendingOutputs ||
+		window.acquisitionCapability ||
+		(window.lastSubmissionSerial > lastUse && !terminalUseCovered))
+		return unexpectedError(errorAt(ErrorCode::ResourceInUse, ErrorSite::AppDestroyWindow, id));
+	if (window.referencesReleased)
+		return {};
+	if (const auto released = terminalBoundary(TerminalBoundary::WindowReferences, id); !released)
+		return released;
+	window.recorded.reset();
+	window.bindings.clear();
+	window.referencesReleased = true;
+	traceLifecycle(LifecycleEventKind::WindowReferencesReleased, &window);
+	return {};
+}
+Status RendererService::releaseTerminalChildren() noexcept {
+	terminalSnapshot_.stage = renderer::TerminalReleaseStage::ProducerRelease;
+	if (!terminalDisposing_)
+		return unexpectedError(errorAt(ErrorCode::ResourceInUse, ErrorSite::AppDestroyWindow));
+	if (terminalChildrenReleased_)
+		return {};
+	if (const auto released = terminalBoundary(TerminalBoundary::ProviderChildren); !released)
+		return released;
+	for (const auto& transfer : pendingTransfers_)
+		if (!transfer.terminalRetired)
+			return unexpectedError(errorAt(ErrorCode::ResourceInUse, ErrorSite::AppDestroyWindow));
+	pendingTransfers_.clear();
+	pendingViewportTraces_.clear();
+	terminalChildrenReleased_ = true;
+	traceLifecycle(LifecycleEventKind::ProviderChildrenReleased);
+	return {};
 }
 
 RendererService::PreparedSubmission::~PreparedSubmission() noexcept {
 	if (owner_) {
 		const auto canceled = owner_->cancelOwner(*this);
 		if (!canceled)
-			detail::reportErrorEvent(
-				ErrorEventView{.error = canceled.error(), .kind = ErrorEventKind::Reported});
+			detail::terminateForFatalError(canceled.error());
 	}
 }
 RendererService::PreparedSubmission::PreparedSubmission(PreparedSubmission&& other) noexcept
@@ -115,8 +428,7 @@ RendererService::PreparedSubmission::operator=(PreparedSubmission&& other) noexc
 		if (owner_) {
 			const auto canceled = owner_->cancelOwner(*this);
 			if (!canceled)
-				detail::reportErrorEvent(
-					ErrorEventView{.error = canceled.error(), .kind = ErrorEventKind::Reported});
+				detail::terminateForFatalError(canceled.error());
 		}
 		RecordingPreparedFrame::operator=(std::move(other));
 		owner_ = std::exchange(other.owner_, nullptr);
@@ -143,20 +455,22 @@ RendererService::recordingFailure(const PreparedFrame& prepared, FlowUiError err
 	return unexpectedError(error);
 }
 Status RendererService::cancelOwner(PreparedSubmission& owner) noexcept {
+	if (!owner.owner_)
+		return {};
+	if (owner.window_ && owner.viewports_ && owner.frame_ &&
+		owner.report_.outcome != renderer::WorkReportOutcome::Quarantined) {
+		const auto canceled = cancelFrame(*owner.window_, owner.frame_, *owner.viewports_);
+		if (!canceled)
+			return canceled;
+	}
 	owner.owner_ = nullptr;
 	if (owner.window_ && owner.window_->preparedOwners != 0)
 		--owner.window_->preparedOwners;
-	Status canceled;
-	if (owner.window_ && owner.viewports_ && owner.frame_ &&
-		snapshot_.state != renderer::RendererDomainState::Lost)
-		canceled = cancelFrame(*owner.window_, owner.frame_, *owner.viewports_);
 	if (snapshot_.state == renderer::RendererDomainState::Lost &&
 		owner.report_.outcome != renderer::WorkReportOutcome::Quarantined) {
 		owner.report_.outcome = renderer::WorkReportOutcome::Lost;
 		owner.report_.stage = renderer::WorkReportStage::Domain;
 	}
-	if (!canceled)
-		owner.report_.error = canceled.error();
 	owner.reports_.publish(owner.report_);
 	owner.reports_.reset();
 	owner.window_ = nullptr;
@@ -166,13 +480,10 @@ Status RendererService::cancelOwner(PreparedSubmission& owner) noexcept {
 	owner.epoch = 0;
 	owner.packet = {};
 	owner.layers_.clear();
-	return canceled;
+	return {};
 }
 Status RendererService::cancelPrepared(PreparedSubmission&& candidate) noexcept {
-	PreparedSubmission consumed(std::move(candidate));
-	if (!consumed.owner_)
-		return {};
-	return cancelOwner(consumed);
+	return cancelOwner(candidate);
 }
 
 void RendererService::PresentableOutput::reset() noexcept {
@@ -243,6 +554,8 @@ Status RendererService::cancelInitialization() noexcept {
 		return unexpectedError(errorAt(ErrorCode::ObjectNotInitialized, ErrorSite::AppInitialize));
 	RecordingPlatformBridge bridge;
 	bridge.release(pendingAttachment_, {context_.domainIdentity, context_.deviceEpoch, false});
+	if (pendingWindow_ && std::erase(ownedWindows_, pendingWindow_) != 0)
+		++ownedWindowRevision_;
 	pendingWindow_ = nullptr;
 	pendingPlatform_ = nullptr;
 	pendingTarget_ = {};
@@ -256,32 +569,39 @@ Status RendererService::attachStorage(storage::ActiveStorageSystem& storageSyste
 		!storageSystem.usesResourceOps(operations_))
 		return unexpectedError(
 			errorAt(ErrorCode::ObjectNotInitialized, ErrorSite::StorageInitialize));
+	if (std::exchange(nextStorageAttachFailure_, false))
+		return unexpectedError(errorAt(ErrorCode::AllocationFailed, ErrorSite::StorageInitialize));
+	if (storageAttachmentGeneration_ == UINT64_MAX)
+		return unexpectedError(
+			errorAt(ErrorCode::IdentitySpaceExhausted, ErrorSite::StorageInitialize));
+	++storageAttachmentGeneration_;
 	storage_ = &storageSystem;
 	storage_->setTransferExecutor({this, &executeTransfer});
 	snapshot_.storageAttached = true;
 	return {};
 }
 void RendererService::detachStorage() noexcept {
-	if (!windows_.empty() || fallbackImage_) {
-		detail::reportErrorEvent(
-			ErrorEventView{.error = errorAt(ErrorCode::ResourceInUse, ErrorSite::StorageShutdown),
-						   .kind = ErrorEventKind::Reported});
-		return;
-	}
+	if (!ownedWindows_.empty() || fallbackImage_ || !pendingTransfers_.empty() ||
+		(storage_ && !storage_->terminalDisposalComplete()))
+		detail::terminateForFatalError(
+			errorAt(ErrorCode::ResourceInUse, ErrorSite::StorageShutdown));
 	if (storage_)
 		storage_->setTransferExecutor({});
 	storage_ = nullptr;
 	snapshot_.storageAttached = false;
+	traceLifecycle(LifecycleEventKind::StorageDetached);
 }
 renderer::TransferExecutionResult
 RendererService::executeTransfer(void* owner, TransferPayload& payload,
 								 storage::SubmissionToken receipt) noexcept {
 	auto& service = *static_cast<RendererService*>(owner);
-	if (!receipt || (service.snapshot_.state != renderer::RendererDomainState::Ready &&
-					 service.snapshot_.state != renderer::RendererDomainState::Draining))
+	if (service.terminalPreparing_ || !receipt ||
+		(service.snapshot_.state != renderer::RendererDomainState::Ready &&
+		 service.snapshot_.state != renderer::RendererDomainState::Draining))
 		return {
 			errorAt(ErrorCode::StorageSubmissionProtocolViolation, ErrorSite::ResourceFlushUploads),
 			renderer::TransferExecutionState::RejectedNoWork};
+	service.nativeWorkMayHaveEscaped_ = true;
 	const auto executed = service.operations_.executeTransfer(payload);
 	return {executed ? FlowUiError{} : executed.error(),
 			executed ? renderer::TransferExecutionState::Completed
@@ -314,6 +634,15 @@ Status RendererService::initializeSharedResources() noexcept try {
 												 .destination = storage::UploadDestination::Image,
 												 .releaseSourceWhenComplete = true});
 	fallbackUploadBlob_ = {};
+	if (std::exchange(nextInitialUploadFailure_, false)) {
+		const auto admitted = progressTransfers({1});
+		if (!admitted)
+			return unexpectedError(admitted.error());
+		if (pendingTransfers_.empty())
+			return unexpectedError(errorAt(ErrorCode::StorageSubmissionProtocolViolation,
+										   ErrorSite::RendererInitialize));
+		return unexpectedError(errorAt(ErrorCode::AllocationFailed, ErrorSite::RendererInitialize));
+	}
 	if (const auto transferred = drainTransfers(); !transferred) {
 		releaseSharedResources();
 		return transferred;
@@ -374,6 +703,7 @@ void RendererService::beginShutdown() noexcept {
 		snapshot_.state = renderer::RendererDomainState::Draining;
 		publishDomainEvent();
 	}
+	traceLifecycle(LifecycleEventKind::AdmissionStopped);
 }
 void RendererService::markLost() noexcept {
 	if (snapshot_.state == renderer::RendererDomainState::Lost ||
@@ -402,19 +732,31 @@ void RendererService::markLost() noexcept {
 		}
 }
 Status RendererService::destroyDrained() noexcept {
-	if (pendingAttachment_ || storage_ || !windows_.empty())
+	terminalSnapshot_.stage = renderer::TerminalReleaseStage::Roots;
+	if (snapshot_.state == renderer::RendererDomainState::Destroyed)
+		return {};
+	if (pendingAttachment_ || storage_ || !ownedWindows_.empty() || !windows_.empty() ||
+		!pendingTransfers_.empty() || pendingFrameCount_ || pendingPresentationCount_ ||
+		operations_.privateObjectCount() != 0 ||
+		std::any_of(operations_.counters().live.begin(), operations_.counters().live.end(),
+					[](uint64_t count) { return count != 0; }) ||
+		(nativeWorkMayHaveEscaped_ && !terminalDisposing_))
 		return unexpectedError(errorAt(ErrorCode::ResourceInUse, ErrorSite::AppDestroyWindow));
+	if (const auto released = terminalBoundary(TerminalBoundary::RootRelease); !released)
+		return released;
 	snapshot_.state = renderer::RendererDomainState::Destroyed;
 	publishDomainEvent();
 	domainLifecycle_.reset();
-	pendingTransfers_.clear();
 	context_ = {};
+	renderer::TerminalReleaseAuthority::finish(terminalState_);
+	traceLifecycle(LifecycleEventKind::RootsDestroyed);
 #if FLOW_UI_DEV_MODE
 	monitoring_ = nullptr;
 	timingRecorder_ = nullptr;
 #endif
 	return {};
 }
+
 void RendererService::advanceCompletions(uint32_t maximum) noexcept {
 	uint32_t revealed = 0;
 	while (revealedTraceCount_ < traces_.size() && revealed < maximum) {
@@ -439,7 +781,6 @@ Status RendererService::drainDomain() noexcept {
 	if (lost) {
 		// Terminal teardown releases provider bookkeeping; storage retains accepted interests
 		// until its domain shutdown. No completion proof is manufactured after loss.
-		pendingTransfers_.clear();
 		return unexpectedError(
 			errorAt(ErrorCode::RendererGenerationStale, ErrorSite::RendererProgress));
 	}
@@ -450,8 +791,8 @@ Result<renderer::ProgressReport>
 RendererService::progressTransfers(renderer::ProgressBudget budget) noexcept try {
 	if (!storage_)
 		return renderer::ProgressReport{};
-	if (snapshot_.state != renderer::RendererDomainState::Ready &&
-		snapshot_.state != renderer::RendererDomainState::Draining)
+	if (terminalPreparing_ || (snapshot_.state != renderer::RendererDomainState::Ready &&
+							   snapshot_.state != renderer::RendererDomainState::Draining))
 		return unexpectedError(errorAt(ErrorCode::StorageSubmissionProtocolViolation,
 									   ErrorSite::ResourceFlushUploads));
 	renderer::ProgressReport result;
@@ -460,6 +801,10 @@ RendererService::progressTransfers(renderer::ProgressBudget budget) noexcept try
 		storage_->noteCompleted(
 			renderer::CompletionProofAuthority::observe(pendingTransfers_[index].receipt));
 		auto& transfer = pendingTransfers_[index];
+		recordLifecycleEvent({.domainIdentity = operations_.domainIdentity(),
+							  .deviceEpoch = operations_.deviceEpoch(),
+							  .generation = transfer.receipt.serial,
+							  .kind = LifecycleEventKind::TransferCompleted});
 		transfer.report.outcome = renderer::WorkReportOutcome::Completed;
 		transfer.report.stage = renderer::WorkReportStage::Completion;
 		transfer.reports.publish(transfer.report);
@@ -497,6 +842,7 @@ RendererService::progressTransfers(renderer::ProgressBudget budget) noexcept try
 			return unexpectedError(errorAt(ErrorCode::StorageSubmissionProtocolViolation,
 										   ErrorSite::ResourceFlushUploads));
 		}
+		nativeWorkMayHaveEscaped_ = true;
 		const auto executed = operations_.executeTransfer(*payload);
 		if (!executed) {
 			storage_->quarantineUpload(std::move(prepared));
@@ -517,6 +863,10 @@ RendererService::progressTransfers(renderer::ProgressBudget budget) noexcept try
 		report.outcome = renderer::WorkReportOutcome::Accepted;
 		reporting->publish(report);
 		pendingTransfers_.emplace_back(PendingTransfer{std::move(*reporting), report, receipt});
+		recordLifecycleEvent({.domainIdentity = operations_.domainIdentity(),
+							  .deviceEpoch = operations_.deviceEpoch(),
+							  .generation = receipt.serial,
+							  .kind = LifecycleEventKind::TransferAccepted});
 	}
 	result.remaining = !pendingTransfers_.empty() || storage_->hasPendingUploads();
 	return result;
@@ -590,6 +940,8 @@ Status RendererService::createWindow(WindowState& window, WindowId id,
 		uiConfig.primitive_antialiasing.coverage_width_scale <= 0)
 		return unexpectedError(
 			errorAt(ErrorCode::RendererConfigurationInvalid, ErrorSite::AppCreateWindow, id));
+	if (const auto fault = terminalBoundary(TerminalBoundary::WindowCreation, id); !fault)
+		return fault;
 	windows_.reserve(windows_.size() + 1);
 	auto lifecycle = workReports_.reserve(3);
 	if (!lifecycle)
@@ -639,8 +991,16 @@ Status RendererService::drainWindow(WindowState& window, WindowId id
 			errorAt(ErrorCode::RendererGenerationStale, ErrorSite::AppSubmitFrame, id));
 #endif
 	for (auto& frame : window.frames) {
-		if (frame.presentationPending)
+		if (frame.acquisitionPending) {
+			if (const auto retired = terminalBoundary(TerminalBoundary::Acquisition, id); !retired)
+				return retired;
+			frame.acquisitionPending = false;
+		}
+		if (frame.presentationPending) {
+			if (const auto retired = terminalBoundary(TerminalBoundary::Presentation, id); !retired)
+				return retired;
 			completePresentation(window, frame);
+		}
 		if (!window.acquisitionCapability && window.pendingOutputs == 0)
 			frame.acquired = false;
 		if (!frame.pending)
@@ -685,22 +1045,44 @@ Status RendererService::collectRetiredTargets(WindowState& window, WindowId id) 
 }
 Status RendererService::releaseWindow(WindowState& window, WindowId id,
 									  storage::SubmissionSerial lastUse) noexcept {
-	if (window.registered &&
-		(window.acquisitionCapability || window.pendingOutputs != 0 ||
-		 window.pendingPresentations != 0 || window.preparedOwners != 0 ||
-		 window.lastSubmissionSerial > lastUse ||
-		 std::any_of(window.frames.begin(), window.frames.end(),
-					 [](const auto& frame) { return frame.pending || frame.acquired; })))
+	terminalSnapshot_.stage = renderer::TerminalReleaseStage::TargetRelease;
+	const bool terminalUseCovered = terminalDisposing_ &&
+		terminalState_.disposition() != renderer::TerminalDisposition::NoNativeWork;
+	if (window.acquisitionCapability || window.pendingOutputs != 0 ||
+		window.pendingPresentations != 0 || window.preparedOwners != 0 ||
+		(window.lastSubmissionSerial > lastUse && !terminalUseCovered) ||
+		std::any_of(window.frames.begin(), window.frames.end(), [](const auto& frame) {
+			return frame.pending || frame.acquired || frame.acquisitionPending;
+		}))
 		return unexpectedError(errorAt(ErrorCode::ResourceInUse, ErrorSite::AppDestroyWindow, id));
-	if (const auto retired = collectRetiredTargets(window, id); !retired)
+	if (terminalDisposing_) {
+		if (!window.referencesReleased)
+			return unexpectedError(
+				errorAt(ErrorCode::ResourceInUse, ErrorSite::AppDestroyWindow, id));
+	} else if (const auto retired = collectRetiredTargets(window, id); !retired)
 		return retired;
+	if (const auto released = terminalBoundary(TerminalBoundary::TargetRelease, id); !released)
+		return released;
+	if (ownedWindowRevision_ == UINT64_MAX)
+		return unexpectedError(
+			errorAt(ErrorCode::IdentitySpaceExhausted, ErrorSite::AppDestroyWindow, id));
 	window.recorded.reset();
 	window.frames.clear();
 	window.bindings.clear();
 	RecordingPlatformBridge bridge;
-	bridge.release(window.attachment, {context_.domainIdentity, context_.deviceEpoch,
-									   snapshot_.state == renderer::RendererDomainState::Lost});
+	bridge.release(window.attachment,
+				   {context_.domainIdentity, context_.deviceEpoch, nativeLossObserved_});
 	std::erase(windows_, &window);
+	const auto removed = std::erase(ownedWindows_, &window);
+	if (removed) {
+		++ownedWindowRevision_;
+		if (terminalDisposing_) {
+			const auto advanced = renderer::TerminalReleaseAuthority::advanceOwnedWindowRevision(
+				terminalState_, ownedWindowRevision_);
+			if (!advanced)
+				return advanced;
+		}
+	}
 	window.registered = false;
 	publishWindowEvent(window, renderer::TargetAvailability::Unavailable);
 	window.lifecycleReports.reset();
@@ -710,6 +1092,7 @@ Status RendererService::releaseWindow(WindowState& window, WindowId id,
 	window.requestedExtent = {};
 	return {};
 }
+
 Result<bool> RendererService::requestTargetConfiguration(WindowState& window, WindowId id,
 														 const WindowConfig& nativeConfig,
 														 const RendererConfig& rendererConfig,
@@ -943,7 +1326,10 @@ Result<renderer::FrameAcquisition> RendererService::acquireFrame(WindowState& wi
 		state != renderer::FrameAcquisitionState::Pending)
 		return unexpectedError(
 			errorAt(ErrorCode::RendererConfigurationInvalid, ErrorSite::AppAcquireFrame, id));
+	nativeWorkMayHaveEscaped_ = true;
+	window.acquisitionRetirementProven = false;
 	frame.acquired = true;
+	frame.acquisitionPending = true;
 	frame.acquisitionReady = state != renderer::FrameAcquisitionState::Pending;
 	renderer::FrameAcquisition acquisition{window.currentFrame, 0, state};
 	window.acquisitionOwner = this;
@@ -987,8 +1373,10 @@ Status RendererService::cancelFrame(WindowState& window, const storage::FrameTok
 	}
 	if (frame.epoch == window.canceledFrameEpoch)
 		return {};
-	if (snapshot_.state == renderer::RendererDomainState::Lost ||
-		frame.epoch <= window.acceptedFrameEpoch || frame.epoch < window.canceledFrameEpoch ||
+	if (const auto fault = terminalBoundary(TerminalBoundary::Cancellation, window.windowId);
+		!fault)
+		return fault;
+	if (frameWorkEscaped(window, frame) || frame.epoch < window.canceledFrameEpoch ||
 		frame.frameSlot != window.currentFrame ||
 		(window.attemptEpoch != 0 && frame.epoch != window.attemptEpoch))
 		return unexpectedError(errorAt(ErrorCode::StorageSubmissionProtocolViolation,
@@ -1319,10 +1707,22 @@ Result<storage::SubmissionToken> RendererService::submitJobs(WindowState& window
 		return unexpectedError(reservation.error());
 	}
 	const auto receipt = reservation->submission();
+	nativeWorkMayHaveEscaped_ = true;
+	if (const auto submitted = terminalBoundary(TerminalBoundary::Submission, window.windowId);
+		!submitted) {
+		storage_->quarantineSubmission(std::move(*reservation));
+		window.uncertainFrameEpoch = lease.frame.epoch;
+		consumed.report_.receipt = receipt;
+		consumed.report_.error = submitted.error();
+		consumed.report_.outcome = renderer::WorkReportOutcome::Quarantined;
+		markLost();
+		return unexpectedError(submitted.error());
+	}
 	const auto committed = storage_->commitSubmission(std::move(*reservation), receipt);
 	if (!committed) {
 		consumed.report_.error = committed.error();
 		consumed.report_.outcome = renderer::WorkReportOutcome::Quarantined;
+		window.uncertainFrameEpoch = lease.frame.epoch;
 		markLost();
 		return unexpectedError(committed.error());
 	}
@@ -1387,10 +1787,22 @@ Result<RendererService::AcceptedSubmission> RendererService::submit(WindowState&
 		return unexpectedError(reservation.error());
 	}
 	const auto receipt = reservation->submission();
+	nativeWorkMayHaveEscaped_ = true;
+	if (const auto submitted = terminalBoundary(TerminalBoundary::Submission, window.windowId);
+		!submitted) {
+		storage_->quarantineSubmission(std::move(*reservation));
+		window.uncertainFrameEpoch = lease.frame.epoch;
+		consumed.report_.receipt = receipt;
+		consumed.report_.error = submitted.error();
+		consumed.report_.outcome = renderer::WorkReportOutcome::Quarantined;
+		markLost();
+		return unexpectedError(submitted.error());
+	}
 	const auto committed = storage_->commitSubmission(std::move(*reservation), receipt);
 	if (!committed) {
 		consumed.report_.error = committed.error();
 		consumed.report_.outcome = renderer::WorkReportOutcome::Quarantined;
+		window.uncertainFrameEpoch = lease.frame.epoch;
 		markLost();
 		return unexpectedError(committed.error());
 	}
@@ -1452,6 +1864,7 @@ Result<renderer::PresentationResult> RendererService::present(WindowState& windo
 		consumed.presented_ = true;
 		return renderer::PresentationResult{.state = renderer::PresentationState::OutOfDate};
 	}
+	window.presentationRetirementProven = false;
 	if (std::exchange(deferNextPresentation_, false)) {
 		auto reporting = workReports_.reserve(1);
 		if (!reporting)

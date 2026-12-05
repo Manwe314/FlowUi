@@ -1,10 +1,10 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Changes/Inspector/DevChangesInspector.hpp"
-#include "FlowUi/Public/input/Key.hpp"
+#include "FlowUi/Public/Contracts/input/Key.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devInterface/Changes/DevChangesUi.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Private/storageSystem/capacity/MemoryCapacityTargets.hpp"
+#include "FlowUi/Private/Core/memory/capacity/MemoryCapacityTargets.hpp"
 #include <array>
 
 namespace FlowUi::devSystems::interface_elements {

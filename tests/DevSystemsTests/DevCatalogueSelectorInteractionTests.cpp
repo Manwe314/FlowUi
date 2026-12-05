@@ -4,7 +4,7 @@
 #endif
 #include "FSEL/RadioChoice.hpp"
 #include "FSEL/SplitterHandle.hpp"
-#include "FlowUi/Public/Flow.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
 #include "devSystems/devInterface/Catalogue/Selector/DevCatalogueSelector.hpp"
 #include "devSystems/devInterface/Changes/Selector/DevChangesSelector.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsUi.hpp"

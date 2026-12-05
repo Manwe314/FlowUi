@@ -330,6 +330,9 @@ struct DevErrorMonitoring::Impl {
 		fatalCapsuleState.store(2u, std::memory_order_release);
 	}
 
+    std::vector<DevResourceRequestEvidence> resourceRequests{};
+	std::size_t resourceTextBytes = 0;
+	std::atomic<uint64_t> lostResourceRequests{0};
 	mutable std::mutex mutex{};
 	DevErrorFatalCapsule fatalCapsule{};
 	DevErrorConfig monitoringConfig{};
@@ -455,6 +458,55 @@ DevErrorProducerScope DevErrorMonitoring::producer_scope() const noexcept {
 
 void DevErrorMonitoring::detach(DevErrorRecorder& recorder) noexcept {
 	if (currentRecorder == &recorder) currentRecorder = nullptr;
+}
+
+DevErrorOccurrenceId
+DevErrorMonitoring::recordResourceRequest(FlowUiError error, ResourceKey key,
+										  std::string_view qualifiers) noexcept {
+	const auto occurrence = recordRaised(error, {});
+	if (occurrence == 0)
+		return 0;
+	try {
+		std::scoped_lock lock(impl_->mutex);
+		constexpr std::size_t textBudget = 1024u * 1024u;
+		constexpr std::size_t recordBudget = 256u;
+		if (key.debugName.size() > textBudget ||
+			qualifiers.size() > textBudget - key.debugName.size() ||
+			impl_->resourceTextBytes > textBudget - key.debugName.size() - qualifiers.size() ||
+			impl_->resourceRequests.size() >= recordBudget) {
+			impl_->lostResourceRequests.fetch_add(1, std::memory_order_relaxed);
+			return occurrence;
+		}
+		DevResourceRequestEvidence evidence{};
+		evidence.requestedName = key.debugName;
+		evidence.qualifiers = qualifiers;
+		evidence.error = error;
+		evidence.key = key;
+		evidence.key.debugName = {};
+		evidence.occurrence = occurrence;
+		impl_->resourceRequests.emplace_back(std::move(evidence));
+		impl_->resourceTextBytes += key.debugName.size() + qualifiers.size();
+	} catch (...) { impl_->lostResourceRequests.fetch_add(1, std::memory_order_relaxed); }
+	return occurrence;
+}
+std::vector<DevResourceRequestEvidence> DevErrorMonitoring::resourceRequestSnapshot() const {
+	std::scoped_lock lock(impl_->mutex);
+	return impl_->resourceRequests;
+}
+void DevErrorMonitoring::clearResourceRequests() noexcept {
+	std::scoped_lock lock(impl_->mutex);
+	impl_->resourceRequests.clear();
+	impl_->resourceTextBytes = 0;
+}
+void DevErrorMonitoring::drainResourceRequestsInto(
+	std::vector<DevResourceRequestEvidence>& output) noexcept {
+	output.clear();
+	std::scoped_lock lock(impl_->mutex);
+	output.swap(impl_->resourceRequests);
+	impl_->resourceTextBytes = 0;
+}
+uint64_t DevErrorMonitoring::droppedResourceRequests() const noexcept {
+	return impl_->lostResourceRequests.load(std::memory_order_relaxed);
 }
 
 void DevErrorMonitoring::observeProductionEvent(const ErrorEventView& event) noexcept {
@@ -1011,6 +1063,21 @@ void DevErrorMonitoring::publishFatalSafePoint(
 	impl_->safePointErrorRecorded.store(summary.errorRecordedEvents, std::memory_order_relaxed);
 	impl_->safePointErrorDropped.store(summary.errorDroppedEvents, std::memory_order_relaxed);
 	impl_->safePointSequence.fetch_add(1u, std::memory_order_release);
+}
+
+DevErrorOccurrenceId recordGlobalDevResourceRequest(FlowUiError error, ResourceKey key,
+													std::string_view qualifiers) noexcept {
+	if (auto* monitoring = activeMonitoring.load(std::memory_order_acquire))
+		return monitoring->recordResourceRequest(error, key, qualifiers);
+	return 0;
+}
+
+void recordGlobalDevResourceOutcome(DevErrorOccurrenceId occurrence, const ErrorEventView& event,
+									const DevErrorSourceDescriptor& source) noexcept {
+	if (occurrence == 0)
+		return;
+	if (auto* monitoring = activeMonitoring.load(std::memory_order_acquire))
+		monitoring->recordProductionEvent(occurrence, event, source);
 }
 
 void recordGlobalDevDiagnostic(

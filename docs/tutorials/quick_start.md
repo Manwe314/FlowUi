@@ -52,7 +52,7 @@ Create `include/application.hpp`:
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
-#include <FlowUi/Public/Flow.hpp>
+#include <FlowUi/Public/Core/application/Flow.hpp>
 #include <devSystems/devTooling/schema/DevSchemaDescriptor.hpp>
 
 namespace rainbow {

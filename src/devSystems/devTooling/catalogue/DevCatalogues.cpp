@@ -1,4 +1,4 @@
-#include "FlowUi/Private/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
 #include "devSystems/devTooling/catalogue/DevCatalogues.hpp"
 
 #if FLOW_UI_DEV_MODE
@@ -10,12 +10,12 @@
 #include <unordered_map>
 #include <utility>
 
-#include "FlowUi/Private/storageSystem/StorageBinding.hpp"
-#include "FlowUi/Public/managers/ActionManager.hpp"
-#include "FlowUi/Public/managers/FontManager.hpp"
-#include "FlowUi/Public/managers/IconManager.hpp"
-#include "FlowUi/Public/managers/ImageManager.hpp"
-#include "FlowUi/Public/managers/ThemeManager.hpp"
+#include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
+#include "FlowUi/Public/Core/managers/ActionManager.hpp"
+#include "FlowUi/Public/Core/managers/FontManager.hpp"
+#include "FlowUi/Public/Core/managers/IconManager.hpp"
+#include "FlowUi/Public/Core/managers/ImageManager.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
 #include "devSystems/devTooling/schema/DevSchemaRegistry.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
@@ -212,7 +212,7 @@ void DevCatalogues::rebuildImageCache() {
 	FlowUi::detail::requireApiValue(imageManager_->visitDevImages(&cachedImages_, [](void* context, const ImageManager::DevImageView& image) {
 		auto& entries = *static_cast<std::vector<DevImageCatalogEntry>*>(context);
 		entries.push_back(DevImageCatalogEntry{
-			.key = ResourceKey{.name = image.key, .domain = ResourceDomain::Image},
+			.key = image.key,
 			.sourcePathOrDebugName = image.sourcePath,
 			.textureHandle = image.texture,});
 		return true;
@@ -230,7 +230,7 @@ void DevCatalogues::rebuildImageCache() {
 			? resourceStatus(metadata.state) : DevResourceStatus::Retiring;
 		entry.isAnonymous = devMetadata.key.name == 0;
 	}
-	std::ranges::sort(cachedImages_, {}, [](const auto& entry) { return entry.key.name; });
+	std::ranges::sort(cachedImages_, {}, [](const auto& entry) { return entry.key.value; });
 }
 
 void DevCatalogues::rebuildIconCache() {
@@ -243,7 +243,7 @@ void DevCatalogues::rebuildIconCache() {
 	FlowUi::detail::requireApiValue(iconManager_->visitDevIcons(&cachedIcons_, [](void* context, const IconManager::DevIconView& icon) {
 		auto& entries = *static_cast<std::vector<DevIconCatalogEntry>*>(context);
 		entries.push_back(DevIconCatalogEntry{
-			.iconKey = ResourceKey{.name = icon.key, .domain = ResourceDomain::Icon},
+			.iconKey = ResourceKey::fromName(icon.key).withDomain(ResourceDomain::Icon),
 			.iconName = icon.key,
 			.targetWidth = icon.targetWidth,
 			.targetHeight = icon.targetHeight,
@@ -273,7 +273,8 @@ void DevCatalogues::rebuildAtlasCache() {
 		const FontManager::DevAtlasView atlas = fontManager_->devAtlas();
 		for (const auto& layer : font_layers) {
 			cachedAtlases_.push_back(DevAtlasCatalogEntry{
-				.atlasKey = ResourceKey{.name = "flowui.font.atlas", .domain = ResourceDomain::Font},
+				.atlasKey =
+					ResourceKey::fromName("flowui.font.atlas").withDomain(ResourceDomain::Font),
 				.debugName = "FlowUi font MSDF atlas",
 				.kind = DevAtlasKind::FontMsdfAtlas,
 				.atlasTexture = layer.texture,
@@ -295,7 +296,8 @@ void DevCatalogues::rebuildAtlasCache() {
 			auto& entries = *static_cast<std::vector<DevAtlasCatalogEntry>*>(context);
 			const std::uint64_t area = static_cast<std::uint64_t>(atlas.width) * atlas.height;
 			entries.push_back(DevAtlasCatalogEntry{
-				.atlasKey = ResourceKey{.name = "flowui.icon.atlas", .domain = ResourceDomain::Icon},
+				.atlasKey =
+					ResourceKey::fromName("flowui.icon.atlas").withDomain(ResourceDomain::Icon),
 				.debugName = "FlowUi icon vector atlas",
 				.kind = DevAtlasKind::IconVectorAtlas,
 				.atlasTexture = atlas.texture,
@@ -359,9 +361,9 @@ void DevCatalogues::rebuildActionCache() {
 	actionManager_->visitDevActions(&cachedActions_, [](void* context, const ActionManager::DevActionView& action) {
 		auto& entries = *static_cast<std::vector<DevActionCatalogEntry>*>(context);
 		entries.push_back(DevActionCatalogEntry{
-			.actionId = action.debug.appId,
+			.actionId = action.debug.appKey,
 			.stableId = action.debug.kind == ActionCallKind::Ui
-				? action.debug.uiRecipeId : action.debug.appId.value,
+				? action.debug.uiRecipeId : action.debug.appKey.value,
 			.debugName = action.debug.debugName,
 			.kind = action.debug.kind == ActionCallKind::Ui
 				? DevActionKind::UiActionRecipe : DevActionKind::AppActionBinding,
@@ -399,6 +401,7 @@ void DevCatalogues::rebuildThemeCache() {
 			if (const DevTypeSchema* type = context.schema->findType(theme.type)) fields = type->fields.count;
 		}
 		context.entries->push_back(DevThemeCatalogEntry{
+			.variantKey = theme.variantKey,
 			.themeTypeId = theme.type,
 			.typeName = theme.typeName,
 			.variantName = theme.variant,

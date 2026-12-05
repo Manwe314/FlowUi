@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Inspect/Workbench/DevInspectWorkbench.hpp"
 
 #if FLOW_UI_DEV_MODE
@@ -28,9 +28,9 @@
 #include "devSystems/devMonitoringAndReporting/reporting/DevTimingReporting.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include "devSystems/devInterface/Inspect/Workbench/DevPreviewViewPortRendering.hpp"
-#include "FlowUi/Public/managers/ViewPortManager.hpp"
+#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 namespace {
@@ -1432,7 +1432,7 @@ DevPreview::Resources::Resources(App& app) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	IconManager& icons = FlowUi::ValueOrThrow(app.icons()).get();
 	interface_icons::registerDevInterfaceIcons(icons);
-	auto resolve = [&icons](std::string_view key) -> TextureRef {
+	auto resolve = [&icons](ResourceKey key) -> TextureRef {
 		return FlowUi::ValueOrThrow(icons.contains(key)) ? FlowUi::ValueOrThrow(icons.textureRef(key)) : TextureRef{};
 	};
 	panIcon = resolve(interface_icons::kPreviewPanKey);
@@ -2035,7 +2035,8 @@ void DevPreviewCanvas::buildElement(BuildContext& context) {
 			ViewPortManager& viewPorts = FlowUi::ValueOrThrow(context.params.inspect.app->viewPorts(
 				context.uiManager.windowId())).get();
 			if (FlowUi::ValueOrThrow(ensureDevPreviewViewport(viewPorts, kPreviewViewportKey))) {
-				if (ViewPort* viewport = FlowUi::ValueOrThrow(viewPorts.getViewPort(kPreviewViewportKey))) {
+				if (ViewPort* viewport = FlowUi::ValueOrThrow(viewPorts.getViewPort(
+						FlowUi::ResourceKey::fromName(kPreviewViewportKey)))) {
 					FlowUi::ValueOrThrow(viewport->setPrepareCallback(
 						[renderer = context.params.viewportRenderer,
 						 inspect = context.params.inspect,
@@ -2050,8 +2051,10 @@ void DevPreviewCanvas::buildElement(BuildContext& context) {
 						}));
 				}
 			}
-			texture = FlowUi::ValueOrThrow(viewPorts.getTexture(kPreviewViewportKey));
-			if (const ViewPort* viewport = FlowUi::ValueOrThrow(viewPorts.getViewPort(kPreviewViewportKey));
+			texture = FlowUi::ValueOrThrow(
+				viewPorts.getTexture(FlowUi::ResourceKey::fromName(kPreviewViewportKey)));
+			if (const ViewPort* viewport = FlowUi::ValueOrThrow(
+					viewPorts.getViewPort(FlowUi::ResourceKey::fromName(kPreviewViewportKey)));
 				viewport && viewport->hasValidSize()) {
 				const PixelExtent activeSize = viewport->getSize();
 				state->canvasWidth = static_cast<float>(activeSize.width);

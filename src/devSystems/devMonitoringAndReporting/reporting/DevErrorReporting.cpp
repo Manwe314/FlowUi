@@ -23,7 +23,12 @@ uint64_t steadyNowNs() noexcept {
 }
 
 uint64_t retainedBytes(const DevErrorOccurrence& occurrence) noexcept {
-	return sizeof(DevErrorOccurrence) + occurrence.steps.size() * sizeof(DevErrorRecord) +
+	std::size_t resourceBytes =
+		occurrence.resourceRequests.size() * sizeof(DevResourceRequestEvidence);
+	for (const auto& request : occurrence.resourceRequests)
+		resourceBytes += request.requestedName.size() + request.qualifiers.size();
+	return resourceBytes + sizeof(DevErrorOccurrence) +
+		   occurrence.steps.size() * sizeof(DevErrorRecord) +
 		occurrence.breadcrumbs.size() * sizeof(DevErrorBreadcrumb) +
 		occurrence.snapshots.size() * sizeof(DevErrorSnapshot) +
 		occurrence.advice.size() * sizeof(DevErrorAdviceResult);
@@ -156,6 +161,7 @@ struct DevErrorReporting::Impl {
 			states.erase(found);
 		}
 		auto& occurrence = occurrences.front();
+        occurrence.resourceRequests.clear();
 		const auto reusable_budget = reportingConfig.retainedByteBudget / occurrences.capacity();
 		const auto buffer_bytes = occurrence.steps.capacity() * sizeof(DevErrorRecord) +
 								  occurrence.breadcrumbs.capacity() * sizeof(DevErrorBreadcrumb) +
@@ -667,6 +673,8 @@ void DevErrorReporting::consumeThrough(AppTickId appTick) noexcept {
 		impl_->monitoring->drain_breadcrumbs_into(breadcrumbs);
 		impl_->monitoring->drain_records_into(records);
 		impl_->monitoring->drain_snapshots_into(snapshots);
+        std::vector<DevResourceRequestEvidence> resourceRequests;
+		impl_->monitoring->drainResourceRequestsInto(resourceRequests);
 		const uint64_t drainElapsed = steadyNowNs() - drainStarted;
 		std::scoped_lock lock(impl_->mutex);
 		++impl_->reportingStatus.revision;
@@ -675,6 +683,11 @@ void DevErrorReporting::consumeThrough(AppTickId appTick) noexcept {
 			records.size() * sizeof(DevErrorRecord) +
 			breadcrumbs.size() * sizeof(DevErrorBreadcrumb) +
 			snapshots.size() * sizeof(DevErrorSnapshot);
+        for (const auto& request : resourceRequests) {
+			impl_->reportingStatus.overhead.drainedBytes += sizeof(DevResourceRequestEvidence) +
+															request.requestedName.size() +
+															request.qualifiers.size();
+		}
 
 		for (const auto& breadcrumb : breadcrumbs)
 			impl_->breadcrumbHistory.push_back(breadcrumb);
@@ -725,6 +738,34 @@ void DevErrorReporting::consumeThrough(AppTickId appTick) noexcept {
 			impl_->refresh_bytes(progress);
 		}
 
+        for (auto& request : resourceRequests) {
+			auto found = impl_->states.find(request.occurrence);
+			if (found == impl_->states.end()) {
+				// A successfully owned request can outlive a full producer record ring. Do not
+				// resurrect an occurrence deliberately evicted while consuming this batch.
+				if (std::any_of(records.begin(), records.end(), [&](const DevErrorRecord& record) {
+						return record.occurrence == request.occurrence;
+					}))
+					continue;
+				DevErrorRecord recovered{};
+				recovered.timestampNs = steadyNowNs();
+				recovered.occurrence = request.occurrence;
+				recovered.error = request.error;
+				recovered.context.appTick = appTick;
+				recovered.kind = DevErrorStepKind::Raised;
+				recovered.productionKind = ErrorEventKind::Reported;
+				recovered.flags = DevErrorRecordFlag::CausalHistoryUnavailable;
+				auto& occurrence = impl_->admit(recovered);
+				if (impl_->reportingConfig.maxStepsPerOccurrence != 0u)
+					occurrence.steps.emplace_back(recovered);
+				auto& progress = impl_->states.at(occurrence.id);
+				impl_->schedule(progress);
+				impl_->beginTriggeredCapture(occurrence);
+				found = impl_->states.find(request.occurrence);
+			}
+			found->second.occurrence->resourceRequests.emplace_back(std::move(request));
+			impl_->refresh_bytes(found->second);
+		}
 		for (const DevErrorSnapshot& snapshot : snapshots) {
 			const auto found = impl_->states.find(snapshot.occurrence);
 			if (found == impl_->states.end())

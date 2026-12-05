@@ -152,7 +152,7 @@ run_demo_scenario_step(Function&& function) noexcept {
 				parameters.backgroundColor =
 					matrix_state < 2u ? Flow_Color("#0c111bff") : Flow_Color("#081b26ff");
 				requireStatus(::FlowUi::test::requireValue(context.application->themes()).get().setActiveVariant<FSELTheme>(
-					matrix_state < 2u ? "agentic-default" : "agentic-ocean"));
+						matrix_state < 2u ? ResourceKey{"agentic-default"} : ResourceKey{"agentic-ocean"}));
 			}
             agentic::AgenticScenarioAction observed;
             observed.name = fixture == DemoAgenticFixture::theme_matrix ? "select_theme_state" : "observe_steady_fixture";
@@ -217,7 +217,7 @@ run_demo_scenario_step(Function&& function) noexcept {
 				parameters = harness.previous_parameters;
 				if (!harness.previous_variant.empty())
 					requireStatus(::FlowUi::test::requireValue(context.application->themes()).get().setActiveVariant<FSELTheme>(
-						harness.previous_variant));
+							ResourceKey::fromName(harness.previous_variant)));
 				harness.previous_state.reset();
 			}
 			return agentic::AgenticScenarioProgress::complete;

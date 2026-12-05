@@ -1,6 +1,6 @@
 # Viewport Manager API
 
-[Public manager](include/FlowUi/Public/managers/ViewPortManager.hpp) · [Common values and commands](include/FlowUi/Public/ViewportTypes.hpp) · [Runnable common example](tests/demo/CommonViewportDemo.cpp) · [Explicit Vulkan extension](include/FlowUi/Public/interop/vulkan/Viewport.hpp)
+[Public manager](include/FlowUi/Public/Core/managers/ViewPortManager.hpp) · [Common values and commands](include/FlowUi/Public/Contracts/renderer/ViewportTypes.hpp) · [Runnable common example](tests/demo/CommonViewportDemo.cpp) · [Explicit Vulkan extension](include/FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp)
 
 The common viewport API is available with every selected renderer, including builds with `FLOWUI_VIEWPORT_INTEROP=OFF`. It uses logical coordinates, `PixelExtent`, managed resource identities and owned preparation callbacks. Ordinary application headers do not require Vulkan, GLFW or VMA declarations.
 
@@ -13,7 +13,7 @@ A viewport is a window-local producer with one physical output per frame slot. R
 This complete helper registers a callback that draws a rounded rectangle:
 
 ```cpp
-#include "FlowUi/Public/managers/ViewPortManager.hpp"
+#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 #include <array>
 
 [[nodiscard]] FlowUi::Result<bool>
@@ -93,7 +93,7 @@ The default policy is `FollowLargestUiUse`: all references contribute their fram
 
 ## Native extension
 
-Native authoring is an explicit selected-provider extension. For Vulkan, enable `FLOWUI_VIEWPORT_INTEROP`, link `FlowUi::VulkanInterop`, and include `FlowUi/Public/interop/vulkan/Viewport.hpp`. See the [native tutorial](docs/tutorials/viewports_vulkan_interop.md) for both execution modes and registered resource ownership.
+Native authoring is an explicit selected-provider extension. For Vulkan, enable `FLOWUI_VIEWPORT_INTEROP`, link `FlowUi::VulkanInterop`, and include `FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp`. See the [native tutorial](docs/tutorials/viewports_vulkan_interop.md) for both execution modes and registered resource ownership.
 
 `ViewPortCreateInfo` is the common semantic configuration, stored in `VulkanViewportCreateInfo::common` for native producers. Native format/mode/usage settings belong to the native fields. Register native producers with `createNativeViewPort()`, supplying an exact nonthrowing native callback or a uniquely owned advanced producer. In-pass callbacks return `Status`; separate-pass callbacks return `Result<VulkanViewportPassResult>`. Public App methods report failures through `Status`.
 

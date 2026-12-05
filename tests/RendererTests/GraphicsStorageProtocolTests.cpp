@@ -1,6 +1,6 @@
-#include "FlowUi/Private/renderer/RendererCompletionProof.hpp"
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/Vma.hpp"
-#include "FlowUi/Private/storageSystem/FlowStorageSystem.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererCompletionProof.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/Vma.hpp"
+#include "FlowUi/Private/Providers/storage/flowStorage/FlowStorageSystem.hpp"
 #include "HeadlessVulkanFixture.hpp"
 #include "TestHarness.hpp"
 
@@ -177,8 +177,10 @@ void requireCompletionRejection(Function&& function) {
 
 void testStaleAndForeignLeases(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	FlowStorageSystem foreignStorage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup foreignStorageCleanup(foreignStorage, vulkan);
 	vulkan.configureStorage(foreignStorage);
 	storage.initialize(storageConfig());
 	foreignStorage.initialize(storageConfig());
@@ -216,6 +218,7 @@ void testStaleAndForeignLeases(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 
 void testMoveAndSingleUse(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	storage.initialize(storageConfig());
 	storage.registerWindow(1, windowDesc());
@@ -245,6 +248,7 @@ void testMoveAndSingleUse(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 
 void testAbortedHole(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	storage.initialize(storageConfig());
 	storage.registerWindow(1, windowDesc());
@@ -273,6 +277,7 @@ void testAbortedHole(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 
 void testOutOfOrderSlotReuse(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	storage.initialize(storageConfig());
 	storage.registerWindow(1, windowDesc(1));
@@ -294,6 +299,7 @@ void testOutOfOrderSlotReuse(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 void testReceiptQuarantine(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	for (uint32_t mismatch = 0; mismatch < 3; ++mismatch) {
 		FlowStorageSystem storage{vulkan.resourceOps()};
+		FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 		vulkan.configureStorage(storage);
 		storage.initialize(storageConfig());
 		storage.registerWindow(1, windowDesc());
@@ -321,7 +327,7 @@ void testReceiptQuarantine(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 		FLOWUI_CHECK(nativeAllocationCount(vulkan) == baselineAllocations + 1);
 		FLOWUI_CHECK_THROWS(storage.beginFrame(2, {.frameSlot = 0, .frameNumber = 1}));
 		FLOWUI_CHECK(storage.completedSerial() == 0);
-		storage.shutdown();
+		FLOWUI_CHECK(vulkan.shutdownStorage(storage));
 		FLOWUI_CHECK(
 			!storage.validateHandle(ResourceKind::GpuBuffer, buffer.index, buffer.generation));
 		FLOWUI_CHECK(nativeAllocationCount(vulkan) == baselineAllocations);
@@ -330,6 +336,7 @@ void testReceiptQuarantine(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 
 void testInvalidCompletionProofs(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	storage.initialize(storageConfig());
 	storage.registerWindow(1, windowDesc());
@@ -363,6 +370,7 @@ void testInvalidCompletionProofs(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 
 void testDroppedReservationRetainsResources(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	storage.initialize(storageConfig());
 	storage.registerWindow(1, windowDesc());
@@ -385,15 +393,16 @@ void testDroppedReservationRetainsResources(FlowUi::test::HeadlessVulkanFixture&
 	requireCompletionRejection([&] {
 		storage.noteCompleted(::FlowUi::detail::renderer::CompletionProofAuthority::observe(token));
 	});
-	storage.shutdown();
+	FLOWUI_CHECK(vulkan.shutdownStorage(storage));
 	FLOWUI_CHECK(!storage.validateHandle(ResourceKind::GpuBuffer, buffer.index, buffer.generation));
 	FLOWUI_CHECK(nativeAllocationCount(vulkan) == baselineAllocations);
-	storage.shutdown();
+	FLOWUI_CHECK(vulkan.shutdownStorage(storage));
 	FLOWUI_CHECK(nativeAllocationCount(vulkan) == baselineAllocations);
 }
 
 void testUncertainAcceptanceQuarantines(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	storage.initialize(storageConfig());
 	storage.registerWindow(1, windowDesc());
@@ -415,13 +424,14 @@ void testUncertainAcceptanceQuarantines(FlowUi::test::HeadlessVulkanFixture& vul
 		storage.noteCompleted(::FlowUi::detail::renderer::CompletionProofAuthority::observe(token));
 	});
 	FLOWUI_CHECK(storage.completedSerial() == 0);
-	storage.shutdown();
+	FLOWUI_CHECK(vulkan.shutdownStorage(storage));
 	FLOWUI_CHECK(!storage.validateHandle(ResourceKind::GpuBuffer, buffer.index, buffer.generation));
 	FLOWUI_CHECK(nativeAllocationCount(vulkan) == baselineAllocations);
 }
 
 void testAcceptedResourceRetirement(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	storage.initialize(storageConfig());
 	storage.registerWindow(1, windowDesc());
@@ -454,6 +464,7 @@ void testAcceptedResourceRetirement(FlowUi::test::HeadlessVulkanFixture& vulkan)
 
 void testCommitDoesNotAllocate(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	storage.initialize(storageConfig());
 	storage.registerWindow(1, windowDesc());
@@ -485,6 +496,7 @@ void testCommitDoesNotAllocate(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 
 void testConcurrentReservationCapacity(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	storage.initialize(storageConfig());
 	storage.registerWindow(1, windowDesc());
@@ -543,6 +555,7 @@ void testConcurrentReservationCapacity(FlowUi::test::HeadlessVulkanFixture& vulk
 
 void testMoveAssignmentRetainsAbandonedAttempt(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	storage.initialize(storageConfig());
 	storage.registerWindow(1, windowDesc());
@@ -583,12 +596,13 @@ void testMoveAssignmentRetainsAbandonedAttempt(FlowUi::test::HeadlessVulkanFixtu
 			::FlowUi::detail::renderer::CompletionProofAuthority::observe(abandonedToken));
 	});
 	FLOWUI_CHECK(storage.completedSerial() == 0);
-	storage.shutdown();
+	FLOWUI_CHECK(vulkan.shutdownStorage(storage));
 	FLOWUI_CHECK(nativeAllocationCount(vulkan) == baselineAllocations);
 }
 
 void testReservationAllocationFailure(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	auto configuration = storageConfig();
 	configuration.initial_capacities.values[static_cast<size_t>(
@@ -619,6 +633,7 @@ void testReservationAllocationFailure(FlowUi::test::HeadlessVulkanFixture& vulka
 
 void testTransferCompletionSharesLane(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	storage.initialize(storageConfig());
 	std::array<std::byte, 4> bytes{std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4}};
@@ -648,6 +663,7 @@ void testTransferCompletionSharesLane(FlowUi::test::HeadlessVulkanFixture& vulka
 void testTransferRejectionReleasesInterests(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	using namespace FlowUi::detail::renderer;
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	storage.initialize(storageConfig());
 	storage.setTransferExecutor(
 		{nullptr, +[](void*, VulkanTransferPayload&, SubmissionToken token) noexcept {
@@ -682,6 +698,7 @@ void testTransferUncertaintyRetainsInterests(FlowUi::test::HeadlessVulkanFixture
 	using namespace FlowUi::detail::renderer;
 	const auto baseline = nativeAllocationCount(vulkan);
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	storage.initialize(storageConfig());
 	storage.setTransferExecutor(
 		{nullptr, +[](void*, VulkanTransferPayload&, SubmissionToken token) noexcept {
@@ -709,12 +726,13 @@ void testTransferUncertaintyRetainsInterests(FlowUi::test::HeadlessVulkanFixture
 	FLOWUI_CHECK(storage.readBlob(source).size() == bytes.size());
 	FLOWUI_CHECK(
 		storage.validateHandle(ResourceKind::GpuBuffer, destination.index, destination.generation));
-	storage.shutdown();
+	FLOWUI_CHECK(vulkan.shutdownStorage(storage));
 	FLOWUI_CHECK(nativeAllocationCount(vulkan) == baseline);
 }
 
 void testAtlasAliasPhysicalUploadAdmission(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	storage.initialize(storageConfig());
 	storage.registerWindow(1u, windowDesc(2u));
 	const auto image = storage.createImage({.width = 1u,
@@ -869,6 +887,7 @@ struct DescriptorSetGroup {
 
 void testAlternateBindingPartialAcknowledgement(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	storage.initialize(storageConfig());
 	storage.registerWindow(1u, windowDesc(2u));
 	struct TextureResources {
@@ -977,6 +996,7 @@ void testAlternateBindingPartialAcknowledgement(FlowUi::test::HeadlessVulkanFixt
 
 void testTypedNativeGroups(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	storage.initialize(storageConfig());
 	storage.registerWindow(1, windowDesc());
@@ -1021,12 +1041,13 @@ void testTypedNativeGroups(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 		FlowUi::test::requireValue(storage.adoptNativeGroup(std::move(nextCandidate)));
 	FLOWUI_CHECK(next.registration.generation != child.registration.generation);
 	FLOWUI_CHECK(storage.nativeGroup(child) == nullptr);
-	storage.shutdown();
+	FLOWUI_CHECK(vulkan.shutdownStorage(storage));
 	FLOWUI_CHECK(destroyed == 3);
 }
 
 void testNativeGroupAdoptionFailurePreservesOwner(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowStorageSystem storage{vulkan.resourceOps()};
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	storage.initialize(storageConfig());
 	int destroyed = 0;

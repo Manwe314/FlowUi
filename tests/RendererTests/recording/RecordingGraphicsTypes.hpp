@@ -1,6 +1,7 @@
 #pragma once
 
-#include "FlowUi/Private/renderer/RendererResourceAllocationConcept.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererResourceAllocationConcept.hpp"
+#include "RecordingLifecycleTrace.hpp"
 
 #include <algorithm>
 #include <array>
@@ -55,8 +56,11 @@ struct Backing final {
 		: counters(observedCounters), identity(resourceIdentity), family(resourceFamily) {
 		++counters.created[static_cast<std::size_t>(family)];
 		++counters.live[static_cast<std::size_t>(family)];
+		recordLifecycleEvent(
+			{.generation = identity, .kind = LifecycleEventKind::NativePayloadCreated});
 	}
 	~Backing() noexcept {
+		recordLifecycleEvent({.generation = identity, .kind = LifecycleEventKind::NativePayloadDestroyed});
 		if (counters.onDestruction)
 			counters.onDestruction(counters.destructionContext);
 		++counters.destroyed[static_cast<std::size_t>(family)];

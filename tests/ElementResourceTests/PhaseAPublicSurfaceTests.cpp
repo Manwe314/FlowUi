@@ -1,8 +1,8 @@
 #include "ElementResourceContractTestDriver.hpp"
 #include "TestHarness.hpp"
 
-#include "FlowUi/Public/managers/ElementManager.hpp"
-#include "FlowUi/Public/elementAuthoring/ElementSet.hpp"
+#include "FlowUi/Public/Core/managers/ElementManager.hpp"
+#include "FlowUi/Public/Core/elementSystem/ElementSet.hpp"
 
 // Prospective Phase A compile-time API tests. The included headers are created
 // in later phases, so this file remains outside tests/CMakeLists.txt for now.

@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Inspect/Inspector/TypeEditorElements/DevTypeEditorElements.hpp"
 
 #if FLOW_UI_DEV_MODE
@@ -29,9 +29,9 @@
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevActionButton.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Public/managers/IconManager.hpp"
-#include "FlowUi/Public/managers/ImageManager.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/IconManager.hpp"
+#include "FlowUi/Public/Core/managers/ImageManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 namespace {
@@ -342,6 +342,7 @@ tooling::DevOverrideCommand resolvedOverrideCommand(
 	command.kind = kind;
 	if (binding.theme_type != 0) {
 		command.theme = {binding.theme_type, binding.theme_variant};
+		command.theme.variantKey = binding.themeVariantKey;
 		if (kind == tooling::DevOverrideCommandKind::SetElementField)
 			command.kind = tooling::DevOverrideCommandKind::SetThemeField;
 		if (kind == tooling::DevOverrideCommandKind::ClearElementField)
@@ -1057,7 +1058,7 @@ constexpr auto kChooseTextureResource = UiAction(
 		if (index >= editor.choiceKeys.size() || index >= editor.choiceResourceDomains.size()) return;
 		const auto& prior = *static_cast<const TextureRef*>(editor.currentValue.data());
 		TextureRef replacement{};
-		const ResourceKey key{.name = editor.choiceKeys[index]};
+		const auto key = editor.choiceResourceKeys[index];
 		if (editor.choiceResourceDomains[index] == 1u) {
 #if FLOWUI_INCLUDE_IMAGE_MANAGER
 			replacement = FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(editor.app->images()).get().getTexture(key));
@@ -1462,7 +1463,7 @@ constexpr auto kElevateAllChanges = UiAction(
 	});
 
 [[nodiscard]] TextureRef editor_action_icon([[maybe_unused]] App* app,
-											[[maybe_unused]] std::string_view key) {
+											[[maybe_unused]] ResourceKey key) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	if (app) {
 		auto& icons = FlowUi::ValueOrThrow(app->icons()).get();
@@ -1528,7 +1529,7 @@ void drawHeaderButton(DevEditorCardHeader::BuildContext& context, FlowElementPar
 
 void drawSmallEditorButton(DevTypeEditor::BuildContext& context, LocalElementName id,
 						   uint64_t index, std::string_view label, ActionCall action,
-						   std::string_view icon_key) {
+						   ResourceKey icon_key) {
 	FSEL::ButtonParameters parameters{};
 	parameters.onActivate = action;
 	parameters.enabled = static_cast<bool>(action);
@@ -1578,13 +1579,15 @@ void drawSequenceRows(
 			const uint64_t from = static_cast<uint64_t>(index) << 32u;
 			if (index > 0) {
 				const uint64_t move = from | static_cast<uint64_t>(index - 1);
-				up = ActionCall{actions.make(kMoveSequenceItem, state, move)};
+				up = ActionCall{FlowUi::ValueOrThrow(actions.make(kMoveSequenceItem, state, move))};
 			}
 			if (index + 1 < count) {
 				const uint64_t move = from | static_cast<uint64_t>(index + 1);
-				down = ActionCall{actions.make(kMoveSequenceItem, state, move)};
+				down =
+					ActionCall{FlowUi::ValueOrThrow(actions.make(kMoveSequenceItem, state, move))};
 			}
-			remove = ActionCall{actions.make(kRemoveSequenceItem, state, index)};
+			remove =
+				ActionCall{FlowUi::ValueOrThrow(actions.make(kRemoveSequenceItem, state, index))};
 		}
 		Clay_ElementDeclaration itemRow{};
 		itemRow.layout.sizing = {.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_FIXED(26)};
@@ -1622,7 +1625,10 @@ void drawSequenceRows(
 		return;
 	ActionCall add{};
 	if (state.app && state.interfaceState && state.editable && operations.sequenceAppendDefault) {
-		add = ActionCall{FlowUi::ValueOrThrow(state.app->actions()).get().uiActions().make(kAddSequenceItem, state)};
+		add = ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(state.app->actions())
+												  .get()
+												  .uiActions()
+												  .make(kAddSequenceItem, state))};
 	}
 	FSEL::ButtonParameters parameters{};
 	parameters.onActivate = add;
@@ -1701,7 +1707,7 @@ DevEditorCardHeaderResources::DevEditorCardHeaderResources(App& app) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	IconManager& icons = FlowUi::ValueOrThrow(app.icons()).get();
 	interface_icons::registerDevInterfaceIcons(icons);
-	auto resolve = [&icons](std::string_view key) -> TextureRef {
+	auto resolve = [&icons](ResourceKey key) -> TextureRef {
 		return FlowUi::ValueOrThrow(icons.contains(key)) ? FlowUi::ValueOrThrow(icons.textureRef(key)) : TextureRef{};
 	};
 	copyIcon = resolve(interface_icons::kCopyKey);
@@ -1861,8 +1867,11 @@ void DevEditorCard::buildElement(BuildContext& context) {
 			: DevQuickView{};
 	ActionCall collapseAction{};
 	if (context.params.app && context.params.interfaceState) {
-		collapseAction = ActionCall{FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(
-			kCollapseCard, state.collapsed)};
+		collapseAction =
+			ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(context.params.app->actions())
+												.get()
+												.uiActions()
+												.make(kCollapseCard, state.collapsed))};
 	}
 
 	Clay_ElementDeclaration card{};
@@ -1988,9 +1997,9 @@ void DevEditorCardHeader::buildElement(BuildContext& context) {
 	bool canReset = false;
 	if (app && interfaceState) {
 		auto& actions = FlowUi::ValueOrThrow(app->actions()).get().uiActions();
-		copyAction = ActionCall{actions.make(kCopyField, *card)};
-		pasteAction = ActionCall{actions.make(kPasteField, *card)};
-		resetAction = ActionCall{actions.make(kResetField, *card)};
+		copyAction = ActionCall{FlowUi::ValueOrThrow(actions.make(kCopyField, *card))};
+		pasteAction = ActionCall{FlowUi::ValueOrThrow(actions.make(kPasteField, *card))};
+		resetAction = ActionCall{FlowUi::ValueOrThrow(actions.make(kResetField, *card))};
 		canPaste = card->editable && interfaceState->editorClipboard &&
 			interfaceState->editorClipboard.type == card->fieldType;
 		const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(app->devTooling()).get().schemas().view();
@@ -2317,7 +2326,7 @@ void DevCatalogueChoice::buildElement(BuildContext& context) {
 
 DevNineSplitEditorResources::DevNineSplitEditorResources(App& app) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
-	constexpr std::string_view key = "flowui/dev-interface/nine-split/link";
+	constexpr ResourceKey key{"flowui/dev-interface/nine-split/link"};
 	(void)FlowUi::ValueOrThrow(app.icons()).get().registerSvg(key, kLinkIconSvg);
 	linkIcon = FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app.icons()).get().textureRef(key));
 #else
@@ -2522,14 +2531,17 @@ void DevColorTypeEditor::buildElement(BuildContext& context) {
 	ActionCall hexPreview{};
 	if (editor->app) {
 		auto& actions = FlowUi::ValueOrThrow(editor->app->actions()).get().uiActions();
-		openPopup = ActionCall{actions.make(kOpenColorPopup, state)};
-		closePopup = ActionCall{actions.make(kCloseColorPopup, state)};
+		openPopup = ActionCall{FlowUi::ValueOrThrow(actions.make(kOpenColorPopup, state))};
+		closePopup = ActionCall{FlowUi::ValueOrThrow(actions.make(kCloseColorPopup, state))};
 		if (editor->interfaceState && editor->editable) {
-			channelPreview = ActionCall{actions.make(kPreviewColorChannels, *editor)};
-			channelCommit = ActionCall{actions.make(kCommitColorChannels, *editor)};
-			channelCancel = ActionCall{actions.make(kCancelColorChannels, *editor)};
-			hexPreview = ActionCall{actions.make(kPreviewColorHex, *editor)};
-			hexCommit = ActionCall{actions.make(kCommitColorHex, *editor)};
+			channelPreview =
+				ActionCall{FlowUi::ValueOrThrow(actions.make(kPreviewColorChannels, *editor))};
+			channelCommit =
+				ActionCall{FlowUi::ValueOrThrow(actions.make(kCommitColorChannels, *editor))};
+			channelCancel =
+				ActionCall{FlowUi::ValueOrThrow(actions.make(kCancelColorChannels, *editor))};
+			hexPreview = ActionCall{FlowUi::ValueOrThrow(actions.make(kPreviewColorHex, *editor))};
+			hexCommit = ActionCall{FlowUi::ValueOrThrow(actions.make(kCommitColorHex, *editor))};
 		}
 	}
 
@@ -2671,8 +2683,11 @@ void drawSpatialTypeEditor(BuildContext& context, bool border) {
 	grid.centerSelected = editor->semanticLinked;
 	grid.centerLabel = editor->semanticLinked ? "Linked" : "Unlinked";
 	if (editor->app && editor->interfaceState && editor->editable) {
-		grid.centerAction = ActionCall{FlowUi::ValueOrThrow(editor->app->actions()).get().uiActions().make(
-			kToggleSpatialLink, *editor)};
+		grid.centerAction =
+			ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(editor->app->actions())
+												.get()
+												.uiActions()
+												.make(kToggleSpatialLink, *editor))};
 	}
 	const auto setCell = [&](std::size_t position, std::size_t valueIndex) {
 		auto& cell = grid.cells[position];
@@ -2680,12 +2695,12 @@ void drawSpatialTypeEditor(BuildContext& context, bool border) {
 		cell.numericValue = &editor->semanticUnsigned[valueIndex];
 		if (editor->app && editor->interfaceState && editor->editable) {
 			auto& actions = FlowUi::ValueOrThrow(editor->app->actions()).get().uiActions();
-			cell.onPreview = ActionCall{actions.make(
-				kPreviewSpatialValue, *editor, static_cast<uint64_t>(valueIndex))};
-			cell.onCommit = ActionCall{actions.make(
-				kCommitSpatialValue, *editor, static_cast<uint64_t>(valueIndex))};
-			cell.onCancel = ActionCall{actions.make(
-				kCancelSpatialValue, *editor, static_cast<uint64_t>(valueIndex))};
+			cell.onPreview = ActionCall{FlowUi::ValueOrThrow(
+				actions.make(kPreviewSpatialValue, *editor, static_cast<uint64_t>(valueIndex)))};
+			cell.onCommit = ActionCall{FlowUi::ValueOrThrow(
+				actions.make(kCommitSpatialValue, *editor, static_cast<uint64_t>(valueIndex)))};
+			cell.onCancel = ActionCall{FlowUi::ValueOrThrow(
+				actions.make(kCancelSpatialValue, *editor, static_cast<uint64_t>(valueIndex)))};
 		}
 	};
 	setCell(1u, 2u);
@@ -2713,9 +2728,12 @@ void drawSpatialTypeEditor(BuildContext& context, bool border) {
 		drag.readOnly = !editor->editable;
 		if (editor->app && editor->interfaceState && editor->editable) {
 			auto& actions = FlowUi::ValueOrThrow(editor->app->actions()).get().uiActions();
-			drag.edit.onChanged = ActionCall{actions.make(kPreviewSpatialValue, *editor, 4u)};
-			drag.edit.onCommit = ActionCall{actions.make(kCommitSpatialValue, *editor, 4u)};
-			drag.edit.onCancel = ActionCall{actions.make(kCancelSpatialValue, *editor, 4u)};
+			drag.edit.onChanged =
+				ActionCall{FlowUi::ValueOrThrow(actions.make(kPreviewSpatialValue, *editor, 4u))};
+			drag.edit.onCommit =
+				ActionCall{FlowUi::ValueOrThrow(actions.make(kCommitSpatialValue, *editor, 4u))};
+			drag.edit.onCancel =
+				ActionCall{FlowUi::ValueOrThrow(actions.make(kCancelSpatialValue, *editor, 4u))};
 		}
 		drag.sizing = {.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_FIXED(26)};
 		drag.fontSize = 9;
@@ -2748,8 +2766,11 @@ void DevCornerRadiusTypeEditor::buildElement(BuildContext& context) {
 	grid.centerSelected = editor->semanticLinked;
 	grid.centerLabel = editor->semanticLinked ? "Linked" : "Unlinked";
 	if (editor->app && editor->interfaceState && editor->editable) {
-		grid.centerAction = ActionCall{FlowUi::ValueOrThrow(editor->app->actions()).get().uiActions().make(
-			kToggleSpatialLink, *editor)};
+		grid.centerAction =
+			ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(editor->app->actions())
+												.get()
+												.uiActions()
+												.make(kToggleSpatialLink, *editor))};
 	}
 	const auto setCell = [&](std::size_t position, std::size_t valueIndex) {
 		auto& cell = grid.cells[position];
@@ -2757,12 +2778,12 @@ void DevCornerRadiusTypeEditor::buildElement(BuildContext& context) {
 		cell.floatingValue = &editor->semanticCorners[valueIndex];
 		if (editor->app && editor->interfaceState && editor->editable) {
 			auto& actions = FlowUi::ValueOrThrow(editor->app->actions()).get().uiActions();
-			cell.onPreview = ActionCall{actions.make(
-				kPreviewCornerValue, *editor, static_cast<uint64_t>(valueIndex))};
-			cell.onCommit = ActionCall{actions.make(
-				kCommitCornerValue, *editor, static_cast<uint64_t>(valueIndex))};
-			cell.onCancel = ActionCall{actions.make(
-				kCancelCornerValue, *editor, static_cast<uint64_t>(valueIndex))};
+			cell.onPreview = ActionCall{FlowUi::ValueOrThrow(
+				actions.make(kPreviewCornerValue, *editor, static_cast<uint64_t>(valueIndex)))};
+			cell.onCommit = ActionCall{FlowUi::ValueOrThrow(
+				actions.make(kCommitCornerValue, *editor, static_cast<uint64_t>(valueIndex)))};
+			cell.onCancel = ActionCall{FlowUi::ValueOrThrow(
+				actions.make(kCancelCornerValue, *editor, static_cast<uint64_t>(valueIndex)))};
 		}
 	};
 	setCell(0u, 0u);
@@ -2801,8 +2822,11 @@ void DevAttachmentPointsTypeEditor::buildElement(BuildContext& context) {
 		grid.enabled = editor->editable;
 		grid.selectedValue = &editor->semanticSelections[anchor];
 		if (editor->app && editor->interfaceState && editor->editable) {
-			grid.onSelected = ActionCall{FlowUi::ValueOrThrow(editor->app->actions()).get().uiActions().make(
-				kChooseAttachmentPoint, *editor, anchor)};
+			grid.onSelected = ActionCall{
+				FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(editor->app->actions())
+										 .get()
+										 .uiActions()
+										 .make(kChooseAttachmentPoint, *editor, anchor))};
 		}
 		for (std::size_t index = 0; index < grid.cells.size(); ++index) {
 			grid.cells[index] = DevNineSplitCell{
@@ -2826,8 +2850,10 @@ void DevBooleanTypeEditor::buildElement(BuildContext& context) {
 		operations->numericValue(editor->editValue, current) && current != 0.0L;
 	ActionCall toggle{};
 	if (editor->interfaceState && editor->editable) {
-		toggle = ActionCall{FlowUi::ValueOrThrow(editor->app->actions()).get().uiActions().make(
-			kToggleEditorValue, *editor)};
+		toggle = ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(editor->app->actions())
+													 .get()
+													 .uiActions()
+													 .make(kToggleEditorValue, *editor))};
 	}
 	Clay_ElementDeclaration row{};
 	row.layout.sizing = {
@@ -2880,9 +2906,9 @@ void DevNumericTypeEditor::buildElement(BuildContext& context) {
 	ActionCall commit{}, preview{}, cancel{};
 	if (editor->interfaceState && editor->editable) {
 		auto& actions = FlowUi::ValueOrThrow(editor->app->actions()).get().uiActions();
-		commit = ActionCall{actions.make(kCommitEditorDragValue, *editor)};
-		preview = ActionCall{actions.make(kPreviewEditorDragValue, *editor)};
-		cancel = ActionCall{actions.make(kCancelEditorDragValue, *editor)};
+		commit = ActionCall{FlowUi::ValueOrThrow(actions.make(kCommitEditorDragValue, *editor))};
+		preview = ActionCall{FlowUi::ValueOrThrow(actions.make(kPreviewEditorDragValue, *editor))};
+		cancel = ActionCall{FlowUi::ValueOrThrow(actions.make(kCancelEditorDragValue, *editor))};
 	}
 	const auto* constraint = field->constraint < schema->constraints.size()
 		? &schema->constraints[field->constraint].numeric : nullptr;
@@ -2974,8 +3000,8 @@ void DevTextTypeEditor::buildElement(BuildContext& context) {
 	ActionCall commit{}, preview{};
 	if (editor->interfaceState && editor->editable) {
 		auto& actions = FlowUi::ValueOrThrow(editor->app->actions()).get().uiActions();
-		commit = ActionCall{actions.make(kCommitEditorDraft, *editor)};
-		preview = ActionCall{actions.make(kPreviewEditorDraft, *editor)};
+		commit = ActionCall{FlowUi::ValueOrThrow(actions.make(kCommitEditorDraft, *editor))};
+		preview = ActionCall{FlowUi::ValueOrThrow(actions.make(kPreviewEditorDraft, *editor))};
 	}
 	FSEL::TextInputParameters input{};
 	input.value = &editor->draft;
@@ -3021,8 +3047,11 @@ void DevEnumTypeEditor::buildElement(BuildContext& context) {
 			const auto& option = schema->enumValues[type->enumeration.values.first + index];
 			ActionCall toggle{};
 			if (editor->interfaceState && editor->editable) {
-				toggle = ActionCall{FlowUi::ValueOrThrow(editor->app->actions()).get().uiActions().make(
-					kToggleEditorFlag, *editor, option.bits)};
+				toggle = ActionCall{
+					FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(editor->app->actions())
+											 .get()
+											 .uiActions()
+											 .make(kToggleEditorFlag, *editor, option.bits))};
 			}
 			FSEL::ButtonParameters button{};
 			button.onActivate = toggle;
@@ -3059,8 +3088,10 @@ void DevEnumTypeEditor::buildElement(BuildContext& context) {
 	}
 	ActionCall changed{};
 	if (editor->interfaceState && editor->editable) {
-		changed = ActionCall{FlowUi::ValueOrThrow(editor->app->actions()).get().uiActions().make(
-			kChooseEditorEnum, *editor)};
+		changed = ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(editor->app->actions())
+													  .get()
+													  .uiActions()
+													  .make(kChooseEditorEnum, *editor))};
 	}
 	FSEL::ComboBoxParameters combo{};
 	combo.options = editor->choiceOptions;
@@ -3093,7 +3124,8 @@ void DevTypeEditor::buildElement(BuildContext& context) {
 	DevTypeEditorState& state = context.state();
 	if (state.previewActive &&
 		(state.binding.theme_type != context.params.binding.theme_type ||
-		 state.binding.theme_variant != context.params.binding.theme_variant))
+		 state.binding.theme_variant != context.params.binding.theme_variant ||
+		 state.binding.themeVariantKey.value != context.params.binding.themeVariantKey.value))
 		cancelEditorPreview(state);
 	state.app = context.params.app;
 	state.interfaceState = context.params.interfaceState;
@@ -3186,7 +3218,10 @@ void DevTypeEditor::buildElement(BuildContext& context) {
 		if (declaredType->kind == tooling::DevTypeKind::Optional) {
 			ActionCall toggle{};
 			if (state.app && state.interfaceState) {
-				toggle = ActionCall{FlowUi::ValueOrThrow(state.app->actions()).get().uiActions().make(kToggleOptional, state)};
+				toggle = ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(state.app->actions())
+															 .get()
+															 .uiActions()
+															 .make(kToggleOptional, state))};
 			}
 			context.uiManager.createElement(kDevOptionalTypeEditor, "optional")
 				.setParameters(DevOptionalTypeEditorParameters{
@@ -3324,8 +3359,11 @@ void DevTypeEditor::buildElement(BuildContext& context) {
 			}
 			ActionCall changed{};
 			if (state.app && state.interfaceState && state.editable) {
-				changed = ActionCall{FlowUi::ValueOrThrow(state.app->actions()).get().uiActions().make(
-					kChooseCatalogueNumeric, state)};
+				changed =
+					ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(state.app->actions())
+														.get()
+														.uiActions()
+														.make(kChooseCatalogueNumeric, state))};
 			}
 			context.uiManager.createElement(kDevCatalogueChoice, "font-choice")
 				.setParameters(DevCatalogueChoiceParameters{
@@ -3350,7 +3388,7 @@ void DevTypeEditor::buildElement(BuildContext& context) {
 				if (const auto info = FlowUi::ValueOrThrow(state.app->actions()).get().debugInfo(action)) {
 					currentDomain = info->kind == ActionCallKind::App ? 1u : 2u;
 					currentStableId = info->kind == ActionCallKind::App
-						? info->appId.value : info->uiRecipeId;
+							? info->appKey.value : info->uiRecipeId;
 				}
 			}
 			const std::uint64_t currentIdentity = currentDomain == 0u ? 0u
@@ -3365,6 +3403,7 @@ void DevTypeEditor::buildElement(BuildContext& context) {
 				state.choiceOptions.clear();
 				state.choiceKeys.clear();
 				state.choiceResourceDomains.clear();
+				state.choiceResourceKeys.clear();
 				state.choiceIdentities.clear();
 				const std::size_t capacity = actions.size() + 2u;
 				state.choiceLabels.reserve(capacity);
@@ -3426,7 +3465,10 @@ void DevTypeEditor::buildElement(BuildContext& context) {
 			state.resourceSelection = currentIdentity;
 			ActionCall changed{};
 			if (state.app && state.interfaceState && state.editable) {
-				changed = ActionCall{FlowUi::ValueOrThrow(state.app->actions()).get().uiActions().make(kChooseActionCall, state)};
+				changed = ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(state.app->actions())
+															  .get()
+															  .uiActions()
+															  .make(kChooseActionCall, state))};
 			}
 			context.uiManager.createElement(kDevCatalogueChoice, "action-choice")
 				.setParameters(DevCatalogueChoiceParameters{
@@ -3458,20 +3500,25 @@ void DevTypeEditor::buildElement(BuildContext& context) {
 				state.choiceOptions.clear();
 				state.choiceKeys.clear();
 				state.choiceResourceDomains.clear();
+				state.choiceResourceKeys.clear();
 				state.choiceIdentities.clear();
 				const std::size_t count = images.size() + icons.size() + 1u;
 				state.choiceLabels.reserve(count);
 				state.choiceKeys.reserve(count);
 				state.choiceResourceDomains.reserve(count);
+				state.choiceResourceKeys.reserve(count);
 				state.choiceIdentities.reserve(count);
 				for (const tooling::DevImageCatalogEntry& image : images) {
-					state.choiceKeys.emplace_back(image.key.name);
+					state.choiceKeys.emplace_back(image.key.debugName);
+					state.choiceResourceKeys.emplace_back(image.key);
 					state.choiceResourceDomains.push_back(1u);
-					state.choiceIdentities.push_back(catalogueIdentity(1u, image.key.name));
-					state.choiceLabels.push_back(boundedText(std::string(image.key.name), 72u));
+					state.choiceIdentities.push_back(catalogueIdentity(1u, image.key.debugName));
+					state.choiceLabels.push_back(
+						boundedText(std::string(image.key.debugName), 72u));
 				}
 				for (const tooling::DevIconCatalogEntry& icon : icons) {
 					state.choiceKeys.emplace_back(icon.iconName);
+					state.choiceResourceKeys.emplace_back(icon.iconKey);
 					state.choiceResourceDomains.push_back(2u);
 					state.choiceIdentities.push_back(catalogueIdentity(2u, icon.iconName));
 					state.choiceLabels.push_back(boundedText(std::string(icon.iconName), 72u));
@@ -3498,14 +3545,14 @@ void DevTypeEditor::buildElement(BuildContext& context) {
 			state.resourceSelection = 0u;
 			for (std::size_t index = 0; index < images.size(); ++index) {
 				const bool stableMatch = texture.sourceDomain == ResourceDomain::Image &&
-					texture.sourceKey == images[index].key.name;
+					texture.sourceKey.value == images[index].key.value;
 				if (!stableMatch && images[index].textureHandle != texture.handle) continue;
-				state.resourceSelection = catalogueIdentity(1u, images[index].key.name);
+				state.resourceSelection = catalogueIdentity(1u, images[index].key.debugName);
 				break;
 			}
 			if (state.resourceSelection == 0u) for (const auto& icon : icons) {
 				const bool stableMatch = texture.sourceDomain == ResourceDomain::Icon &&
-					texture.sourceKey == icon.iconName;
+					texture.sourceKey.value == icon.iconKey.value;
 				if (!stableMatch && (icon.atlasTexture != texture.handle ||
 					std::abs(icon.atlasUv.x - texture.uv0x) > 0.00001f ||
 					std::abs(icon.atlasUv.y - texture.uv0y) > 0.00001f)) continue;
@@ -3536,7 +3583,10 @@ void DevTypeEditor::buildElement(BuildContext& context) {
 			}
 			ActionCall sourceChanged{};
 			if (state.app && state.interfaceState && state.editable) sourceChanged = ActionCall{
-				FlowUi::ValueOrThrow(state.app->actions()).get().uiActions().make(kChooseTextureResource, state)};
+				FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(state.app->actions())
+														.get()
+														.uiActions()
+														.make(kChooseTextureResource, state))};
 			context.uiManager.createElement(kDevCatalogueChoice, "resource-source")
 					.setParameters(DevCatalogueChoiceParameters{
 						.options = state.choiceOptions, .selectedValue = &state.resourceSelection,
@@ -3548,8 +3598,10 @@ void DevTypeEditor::buildElement(BuildContext& context) {
 			ActionCall fitChanged{}, tintChanged{};
 			if (state.app && state.interfaceState && state.editable) {
 				auto& actions = FlowUi::ValueOrThrow(state.app->actions()).get().uiActions();
-				fitChanged = ActionCall{actions.make(kChooseTextureFit, state)};
-				tintChanged = ActionCall{actions.make(kToggleTextureTint, state)};
+				fitChanged =
+					ActionCall{FlowUi::ValueOrThrow(actions.make(kChooseTextureFit, state))};
+				tintChanged =
+					ActionCall{FlowUi::ValueOrThrow(actions.make(kToggleTextureTint, state))};
 			}
 				context.uiManager.createElement(kDevCatalogueChoice, "fit-mode")
 					.setParameters(DevCatalogueChoiceParameters{.options = kTextureFitOptions,
@@ -3598,13 +3650,25 @@ void DevTypeEditor::buildElement(BuildContext& context) {
 			ActionCall valuesChanged{};
 			ActionCall valuesCancelled{};
 			if (state.app && state.interfaceState && state.editable) {
-				changed = ActionCall{FlowUi::ValueOrThrow(state.app->actions()).get().uiActions().make(kChooseSizingAxisMode, state)};
+				changed = ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(state.app->actions())
+															  .get()
+															  .uiActions()
+															  .make(kChooseSizingAxisMode, state))};
 				valuesPreview = ActionCall{
-					FlowUi::ValueOrThrow(state.app->actions()).get().uiActions().make(kPreviewSizingAxisValues, state)};
+					FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(state.app->actions())
+														.get()
+														.uiActions()
+														.make(kPreviewSizingAxisValues, state))};
 				valuesChanged = ActionCall{
-					FlowUi::ValueOrThrow(state.app->actions()).get().uiActions().make(kCommitSizingAxisValues, state)};
+					FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(state.app->actions())
+														.get()
+														.uiActions()
+														.make(kCommitSizingAxisValues, state))};
 				valuesCancelled = ActionCall{
-					FlowUi::ValueOrThrow(state.app->actions()).get().uiActions().make(kCancelSizingAxisValues, state)};
+					FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(state.app->actions())
+														.get()
+														.uiActions()
+														.make(kCancelSizingAxisValues, state))};
 			}
 			FSEL::ComboBoxParameters parameters{};
 			parameters.options = kSizingAxisOptions;
@@ -3726,8 +3790,14 @@ void DevTypeEditor::buildElement(BuildContext& context) {
 			ActionCall commit{};
 			ActionCall preview{};
 			if (state.app && state.interfaceState) {
-				commit = ActionCall{FlowUi::ValueOrThrow(state.app->actions()).get().uiActions().make(kCommitEditorDraft, state)};
-				preview = ActionCall{FlowUi::ValueOrThrow(state.app->actions()).get().uiActions().make(kPreviewEditorDraft, state)};
+				commit = ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(state.app->actions())
+															 .get()
+															 .uiActions()
+															 .make(kCommitEditorDraft, state))};
+				preview = ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(state.app->actions())
+															  .get()
+															  .uiActions()
+															  .make(kPreviewEditorDraft, state))};
 			}
 			FSEL::TextInputParameters parameters{};
 			parameters.value = &state.draft;
@@ -3858,8 +3928,8 @@ void DevChangesHeader::buildElement(BuildContext& context) {
 	ActionCall elevate{}, revert{};
 	if (state.app && state.interfaceState) {
 		auto& actions = FlowUi::ValueOrThrow(state.app->actions()).get().uiActions();
-		elevate = ActionCall{actions.make(kElevateAllChanges, state)};
-		revert = ActionCall{actions.make(kRevertAllChanges, state)};
+		elevate = ActionCall{FlowUi::ValueOrThrow(actions.make(kElevateAllChanges, state))};
+		revert = ActionCall{FlowUi::ValueOrThrow(actions.make(kRevertAllChanges, state))};
 	}
 	const float available_width = Clay_GetElementData(context.clayID()).boundingBox.width;
 	const bool compact_labels = available_width < 360.0f;
@@ -3972,8 +4042,8 @@ void DevChangeCard::buildElement(BuildContext& context) {
 	ActionCall elevate{}, revert{};
 	if (state.app && state.interfaceState) {
 		auto& actions = FlowUi::ValueOrThrow(state.app->actions()).get().uiActions();
-		elevate = ActionCall{actions.make(kElevateChange, state)};
-		revert = ActionCall{actions.make(kRevertChange, state)};
+		elevate = ActionCall{FlowUi::ValueOrThrow(actions.make(kElevateChange, state))};
+		revert = ActionCall{FlowUi::ValueOrThrow(actions.make(kRevertChange, state))};
 	}
 
 	auto liveSummary = [&](const tooling::DevOverrideApply::Record* record) {

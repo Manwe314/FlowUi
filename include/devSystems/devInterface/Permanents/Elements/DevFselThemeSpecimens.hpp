@@ -1,6 +1,6 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #pragma once
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_DEV_MODE
 #include "FSEL/Button.hpp"
 #include "FSEL/Checkbox.hpp"
@@ -44,7 +44,11 @@ void draw_fsel_theme_specimens(Context& context, App& app, SpecimenState& sandbo
 				parameters.contentMode = FSEL::ButtonContentMode::TextOnly;
 				parameters.enabled = specimen == 0;
 				parameters.onActivate = ActionCall{
-					FlowUi::ValueOrThrow(app.actions()).get().uiActions().make(kFselThemeToggleSample, sandbox.sample_checked)};
+					FlowUi::ValueOrThrow(
+					FlowUi::ValueOrThrow(app.actions())
+						.get()
+						.uiActions()
+						.make(kFselThemeToggleSample, sandbox.sample_checked))};
 				context.uiManager
 					.createElement(FSEL::kButton,
 								   RuntimeName("sample-button-" + std::to_string(specimen)))
@@ -59,7 +63,11 @@ void draw_fsel_theme_specimens(Context& context, App& app, SpecimenState& sandbo
 				FSEL::CheckboxParameters checkbox{};
 				checkbox.isChecked = sandbox.sample_checked;
 				checkbox.onToggle = ActionCall{
-					FlowUi::ValueOrThrow(app.actions()).get().uiActions().make(kFselThemeToggleSample, sandbox.sample_checked)};
+					FlowUi::ValueOrThrow(
+					FlowUi::ValueOrThrow(app.actions())
+						.get()
+						.uiActions()
+						.make(kFselThemeToggleSample, sandbox.sample_checked))};
 				context.uiManager.createElement(FSEL::kCheckbox, "sample-checkbox")
 					.setParameters(checkbox)
 					.setDevInternalCapture(true)
@@ -69,7 +77,10 @@ void draw_fsel_theme_specimens(Context& context, App& app, SpecimenState& sandbo
 				FSEL::SwitchParameters toggle{};
 				toggle.isOn = sandbox.sample_switch;
 				toggle.onToggle = ActionCall{
-					FlowUi::ValueOrThrow(app.actions()).get().uiActions().make(kFselThemeToggleSample, sandbox.sample_switch)};
+					FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app.actions())
+											 .get()
+											 .uiActions()
+											 .make(kFselThemeToggleSample, sandbox.sample_switch))};
 				context.uiManager.createElement(FSEL::kSwitch, "sample-switch")
 					.setParameters(toggle)
 					.setDevInternalCapture(true)

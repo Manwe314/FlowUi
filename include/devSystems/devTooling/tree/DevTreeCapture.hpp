@@ -1,21 +1,21 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
-#include "FlowUi/Private/storageSystem/capacity/MemoryDemandPeaks.hpp"
+#include "FlowUi/Private/Core/memory/capacity/MemoryDemandPeaks.hpp"
 #include <cstdint>
 #include <string_view>
 #include <vector>
 
-#include "FlowUi/Public/identificationTypes/ElementID.hpp"
-#include "FlowUi/Public/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
 #include "clay.h"
 #include "devSystems/DevConfig.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
 #if FLOW_UI_DEV_CAPTURE_CLAY
-#include "FlowUi/Private/layoutService/ClayDevTreeBridge.hpp"
+#include "FlowUi/Private/Core/layout/clay/ClayDevTreeBridge.hpp"
 #endif
 
 namespace FlowUi::devSystems {

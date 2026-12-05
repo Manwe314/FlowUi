@@ -2,10 +2,10 @@
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
-#include "FlowUi/Public/App.hpp"
-#include "FlowUi/Public/interop/vulkan/Viewport.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
-#include "FlowUi/Public/managers/ViewPortManager.hpp"
+#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
 #include <algorithm>
 #include <array>
@@ -30,7 +30,10 @@ void build(FlowUi::App& app, FlowUi::WindowId window, bool source,
 		if (source) {
 			Clay_ElementDeclaration image{};
 			image.layout.sizing = {CLAY_SIZING_FIXED(64), CLAY_SIZING_FIXED(48)};
-			image.image.imageData = ui.imageData(::FlowUi::test::requireValue(::FlowUi::test::requireValue(app.viewPorts(window)).get().getTexture(viewport_key)));
+			image.image.imageData = ui.imageData(::FlowUi::test::requireValue(
+				::FlowUi::test::requireValue(app.viewPorts(window))
+					.get()
+					.getTexture(FlowUi::ResourceKey::fromName(viewport_key))));
 			CLAY(ui.toClaySID("natural-source"), image) {}
 		}
 		if (immutable) {
@@ -85,19 +88,22 @@ void verify_natural_render_copy_and_retention() {
 	const auto source_window = *created_window;
 	assert(::FlowUi::test::requireValue(app.viewPorts(source_window))
 			   .get()
-			   .createNativeViewPort(ResourceKey{.name = viewport_key}, VulkanViewportCreateInfo{},
+			   .createNativeViewPort(ResourceKey::fromName(viewport_key),
+									 VulkanViewportCreateInfo{},
 									 [&](const ViewPortRenderContext&) noexcept -> Status {
 										 ++render_callbacks;
 										 return {};
 									 }));
 	auto* viewport = ::FlowUi::test::requireValue(
-		::FlowUi::test::requireValue(app.viewPorts(source_window)).get().getViewPort(viewport_key));
+		::FlowUi::test::requireValue(app.viewPorts(source_window))
+										 .get()
+										 .getViewPort(FlowUi::ResourceKey::fromName(viewport_key)));
 	assert(viewport);
 	assert(viewport->setClearColor(.9f, .1f, .1f, 1));
 	const auto registered = observation(app, source_window);
 	assert(registered.capture_supported && !registered.capture_texture);
-	assert(app.request_dev_viewport_capture(source_window, viewport_key));
-	assert(app.request_dev_viewport_capture(source_window, viewport_key));
+	assert(app.request_dev_viewport_capture(source_window, ResourceKey::fromName(viewport_key)));
+	assert(app.request_dev_viewport_capture(source_window, ResourceKey::fromName(viewport_key)));
 	for (unsigned frame = 0; frame < 3; ++frame) {
 		render(app, app.mainWindowId());
 		render(app, source_window);
@@ -120,7 +126,8 @@ void verify_natural_render_copy_and_retention() {
 	assert(frozen.captured_width == frozen.width && frozen.captured_height == frozen.height);
 	const auto frozen_backend_texture = frozen.capture_texture;
 	const auto retained =
-		app.retain_dev_viewport_capture(source_window, viewport_key, frozen_backend_texture);
+		app.retain_dev_viewport_capture(
+		source_window, ResourceKey::fromName(viewport_key), frozen_backend_texture);
 	assert(retained && *retained != frozen_backend_texture);
 	frozen.capture_texture = *retained;
 	const std::array frozen_textures{frozen.capture_texture};
@@ -132,7 +139,7 @@ void verify_natural_render_copy_and_retention() {
 		assert(render_callbacks == 1);
 		assert(observation(app, source_window).capture_texture == frozen_backend_texture);
 	}
-	assert(app.request_dev_viewport_capture(source_window, viewport_key));
+	assert(app.request_dev_viewport_capture(source_window, ResourceKey::fromName(viewport_key)));
 	viewport->setClearColor(.1f, .2f, .9f, 1);
 	render(app, app.mainWindowId(), false, &frozen);
 	render(app, source_window, true);
@@ -146,13 +153,13 @@ void verify_natural_render_copy_and_retention() {
 	assert(render_callbacks == 2);
 
 	// A release between preparation and submission must keep the recorded copy alive.
-	app.release_dev_viewport_capture(source_window, viewport_key);
-	assert(app.request_dev_viewport_capture(source_window, viewport_key));
+	app.release_dev_viewport_capture(source_window, ResourceKey::fromName(viewport_key));
+	assert(app.request_dev_viewport_capture(source_window, ResourceKey::fromName(viewport_key)));
 	render(app, app.mainWindowId(), false, &frozen);
 	assert(app.beginFrame(source_window));
 	build(app, source_window, true);
 	assert(app.endFrame(source_window));
-	app.release_dev_viewport_capture(source_window, viewport_key);
+	app.release_dev_viewport_capture(source_window, ResourceKey::fromName(viewport_key));
 	assert(app.drawFrame(source_window));
 	for (unsigned frame = 0; frame < 8; ++frame) {
 		render(app, app.mainWindowId(), false, &frozen);
@@ -160,15 +167,17 @@ void verify_natural_render_copy_and_retention() {
 	}
 	assert(render_callbacks == 3);
 	assert(!observation(app, source_window).capture_texture);
-	const auto removed = ::FlowUi::test::requireValue(app.viewPorts(source_window)).get().remove(viewport_key);
+	const auto removed = ::FlowUi::test::requireValue(app.viewPorts(source_window))
+							 .get()
+							 .remove(FlowUi::ResourceKey::fromName(viewport_key));
 	assert(removed && *removed);
 	assert(::FlowUi::test::requireValue(app.devViewportSnapshot(source_window)).empty());
 	render(app, app.mainWindowId(), false, &frozen);
 	assert(app.destroyWindow(source_window));
 	const auto destroyedSnapshot = app.devViewportSnapshot(source_window);
 	assert(!destroyedSnapshot && destroyedSnapshot.error().code == ErrorCode::InvalidWindowId);
-	assert(!app.request_dev_viewport_capture(source_window, viewport_key));
-	app.release_dev_viewport_capture(source_window, viewport_key);
+	assert(!app.request_dev_viewport_capture(source_window, ResourceKey::fromName(viewport_key)));
+	app.release_dev_viewport_capture(source_window, ResourceKey::fromName(viewport_key));
 	auto surviving_binding = ::FlowUi::test::requireValue(app.devTooling()).get().catalogues().acquireInspectionLease(frozen_textures);
 	assert(surviving_binding.resourceCount() == 1);
 	surviving_binding = {};

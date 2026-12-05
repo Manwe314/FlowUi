@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Diagnostics/Workbench/DevDiagnosticsWorkbench.hpp"
 
 #if FLOW_UI_DEV_MODE

@@ -1,6 +1,6 @@
 # App API
 
-[App.hpp](include/FlowUi/Public/App.hpp) declares the exact overloads; [AppElementWindows.hpp](include/FlowUi/Public/AppElementWindows.hpp) defines the managed-element templates. App owns the runtime, app-wide managers and window-owned UI/viewport managers. Use C++23 and keep platform operations on the creating thread.
+[App.hpp](include/FlowUi/Public/Core/application/App.hpp) declares the exact overloads; [AppElementWindows.hpp](include/FlowUi/Public/Core/application/AppElementWindows.hpp) defines the managed-element templates. App owns the runtime, app-wide managers and window-owned UI/viewport managers. Use C++23 and keep platform operations on the creating thread.
 
 ## Checked results and comfortable manager references
 
@@ -28,7 +28,7 @@ Runtime native requests are capability checked. Close sets a close flag; it does
 
 ## Public API
 
-Examples assume an existing live `application` and a valid `window` where needed. Each snippet uses the function's phase/thread prerequisites. Throwing `FlowUiException` is one caller-side error policy; include `FlowUi/Public/errorManagement/Exception.hpp` for it. Build gates shown in examples apply to the declarations too.
+Examples assume an existing live `application` and a valid `window` where needed. Each snippet uses the function's phase/thread prerequisites. Throwing `FlowUiException` is one caller-side error policy; include `FlowUi/Public/Core/errorManagement/Exception.hpp` for it. Build gates shown in examples apply to the declarations too.
 
 ### **App**
 
@@ -47,7 +47,7 @@ An empty handle can receive a later move assignment; makeApplication() creates a
 FlowUi::App emptyHandle{};
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **App**
 
@@ -66,7 +66,7 @@ Transfer the runtime and manager ownership; leave the source empty.
 FlowUi::App destination(std::move(source));
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **operator=**
 
@@ -85,7 +85,7 @@ Release the destination runtime and transfer ownership from the source.
 destination = std::move(source);
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **App**
 
@@ -98,7 +98,7 @@ Copying App owners is disabled; move the owner instead.
 
 Copy construction/assignment is deleted; transfer the owner by move instead.
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **operator=**
 
@@ -111,7 +111,7 @@ Copying App owners is disabled; move the owner instead.
 
 Copy construction/assignment is deleted; transfer the owner by move instead.
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **~App**
 
@@ -122,6 +122,17 @@ See: [Owning header](include/FlowUi/Public/App.hpp).
 
 Destroy the app and owned runtime resources.
 
+Destroy a nonempty App on its platform owner thread after returning borrowed work
+capabilities. Destruction synchronously retires native work and can block in driver
+waits. Confirmed device loss permits ordered terminal disposal without reporting
+unfinished work as successfully completed. If retirement or required ownership
+remains unresolved, FlowUi reports a fatal error and terminates before destroying
+the unresolved dependencies. Move assignment applies this policy to the runtime
+it replaces. Failed secondary-window close remains retryable.
+
+The provider protocol and executed verification are described in the
+[H03 implementation result](../../H03Result.md).
+
 **Example:**
 
 ```cpp
@@ -130,7 +141,7 @@ Destroy the app and owned runtime resources.
 } // The App destructor releases its runtime here.
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **mainWindowId**
 
@@ -149,7 +160,7 @@ No-argument window and frame functions operate on this window.
 const FlowUi::WindowId mainWindow = application.mainWindowId();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **reportError**
 
@@ -170,7 +181,7 @@ const auto error = FlowUi::makeError(
 application.reportError(error);
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **createWindow**
 
@@ -200,7 +211,7 @@ if (!result) {
 const FlowUi::WindowId createdWindow = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **createWindowLikeMain**
 
@@ -221,7 +232,7 @@ if (!result) {
 const FlowUi::WindowId createdWindow = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **createWindow**
 
@@ -246,7 +257,7 @@ if (!result) {
 const FlowUi::WindowId createdWindow = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **createWindow**
 
@@ -267,7 +278,7 @@ if (!result) {
 const FlowUi::WindowId createdWindow = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **createWindow**
 
@@ -297,7 +308,7 @@ if (!result) {
 const FlowUi::WindowId createdWindow = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **setWindowUiCallback**
 
@@ -325,7 +336,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **removeWindowUiCallback**
 
@@ -347,7 +358,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **dispatchManagedWindows**
 
@@ -370,7 +381,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **runFrame**
 
@@ -397,7 +408,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **runFrame**
 
@@ -424,7 +435,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **createWindow**
 
@@ -457,7 +468,7 @@ if (!result) {
 const FlowUi::WindowId createdWindow = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **setWindowUiCallback**
 
@@ -484,7 +495,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **runFrame**
 
@@ -512,7 +523,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **runFrame**
 
@@ -539,7 +550,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **createWindow**
 
@@ -566,7 +577,7 @@ if (!result) {
 const FlowUi::WindowId createdWindow = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **createWindow**
 
@@ -591,7 +602,7 @@ if (!result) {
 const FlowUi::WindowId createdWindow = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **createWindow**
 
@@ -622,7 +633,7 @@ if (!result) {
 const FlowUi::WindowId createdWindow = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **createWindow**
 
@@ -654,7 +665,7 @@ if (!result) {
 const FlowUi::WindowId createdWindow = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **createWindowWithState**
 
@@ -681,7 +692,7 @@ if (!result) {
 const FlowUi::WindowId createdWindow = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **destroyWindow**
 
@@ -706,7 +717,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **hasWindow**
 
@@ -727,7 +738,7 @@ Return whether an identity currently names a registered window.
 const bool windowExists = application.hasWindow(window);
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **pollEvents**
 
@@ -755,7 +766,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **shouldClose**
 
@@ -778,7 +789,7 @@ if (!result) {
 const bool closeRequested = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **shouldClose**
 
@@ -799,7 +810,7 @@ if (!result) {
 const bool closeRequested = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **setShouldClose**
 
@@ -824,7 +835,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **setShouldClose**
 
@@ -846,7 +857,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **window_operation_capabilities**
 
@@ -867,7 +878,7 @@ if (!result) {
 const FlowUi::WindowOperationCapabilities capabilities = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **request_window_close**
 
@@ -887,7 +898,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **minimize_window**
 
@@ -907,7 +918,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **toggle_window_maximized**
 
@@ -927,7 +938,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **toggle_window_fullscreen**
 
@@ -947,7 +958,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **beginFrame**
 
@@ -979,7 +990,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **beginFrame**
 
@@ -1008,7 +1019,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **endFrame**
 
@@ -1037,7 +1048,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **endFrame**
 
@@ -1057,7 +1068,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **drawFrame**
 
@@ -1090,7 +1101,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **drawFrame**
 
@@ -1110,7 +1121,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **fonts**
 
@@ -1131,7 +1142,7 @@ if (!result) {
 FlowUi::FontManager& fonts = result->get();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **fonts**
 
@@ -1153,7 +1164,7 @@ if (!result) {
 const FlowUi::FontManager& fonts = result->get();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **images**
 
@@ -1174,7 +1185,7 @@ if (!result) {
 FlowUi::ImageManager& images = result->get();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **images**
 
@@ -1196,7 +1207,7 @@ if (!result) {
 const FlowUi::ImageManager& images = result->get();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **themes**
 
@@ -1217,7 +1228,7 @@ if (!result) {
 FlowUi::ThemeManager& themes = result->get();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **themes**
 
@@ -1239,7 +1250,7 @@ if (!result) {
 const FlowUi::ThemeManager& themes = result->get();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **elements**
 
@@ -1260,7 +1271,7 @@ if (!result) {
 FlowUi::ElementManager& elements = result->get();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **elements**
 
@@ -1282,7 +1293,7 @@ if (!result) {
 const FlowUi::ElementManager& elements = result->get();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **agentic_workflow**
 
@@ -1307,7 +1318,7 @@ FlowUi::devSystems::agentic::AgenticWorkflowService& workflow = result->get();
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **agentic_workflow**
 
@@ -1333,7 +1344,7 @@ const FlowUi::devSystems::agentic::AgenticWorkflowService& workflow = result->ge
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **actions**
 
@@ -1354,7 +1365,7 @@ if (!result) {
 FlowUi::ActionManager& actions = result->get();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **actions**
 
@@ -1376,7 +1387,7 @@ if (!result) {
 const FlowUi::ActionManager& actions = result->get();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **request_dev_interface_toggle**
 
@@ -1397,7 +1408,7 @@ application.request_dev_interface_toggle();
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **request_dev_performance_capture**
 
@@ -1424,7 +1435,7 @@ if (!status) {
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **set_dev_window_suspended**
 
@@ -1448,7 +1459,7 @@ if (!status) {
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **dev_shortcut_down**
 
@@ -1474,7 +1485,7 @@ const bool chordDown = *result;
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **dev_shortcut_pressed**
 
@@ -1500,7 +1511,7 @@ const bool chordPressed = *result;
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **devMonitoring**
 
@@ -1525,7 +1536,7 @@ FlowUi::devSystems::DevMonitoringAndReporting& monitoring = result->get();
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **devMonitoring**
 
@@ -1551,7 +1562,7 @@ const FlowUi::devSystems::DevMonitoringAndReporting& monitoring = result->get();
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **devTooling**
 
@@ -1576,7 +1587,7 @@ FlowUi::devSystems::DevTooling& tooling = result->get();
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **devTooling**
 
@@ -1602,7 +1613,7 @@ const FlowUi::devSystems::DevTooling& tooling = result->get();
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **devWindowSnapshot**
 
@@ -1627,7 +1638,7 @@ auto windows = std::move(*result);
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **devViewportSnapshot**
 
@@ -1652,7 +1663,7 @@ auto viewports = std::move(*result);
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **request_dev_viewport_capture**
 
@@ -1677,7 +1688,7 @@ if (!status) {
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **release_dev_viewport_capture**
 
@@ -1699,7 +1710,7 @@ application.release_dev_viewport_capture(window, key);
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **retain_dev_viewport_capture**
 
@@ -1725,7 +1736,7 @@ const FlowUi::TextureHandle retainedCapture = *result;
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **release_dev_viewport_capture_texture**
 
@@ -1749,7 +1760,7 @@ if (!status) {
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **devUiReplaySource**
 
@@ -1770,7 +1781,7 @@ const auto replaySource = application.devUiReplaySource(window);
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **requestDevUiReplay**
 
@@ -1794,7 +1805,7 @@ if (!status) {
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **icons**
 
@@ -1821,7 +1832,7 @@ FlowUi::IconManager& icons = result->get();
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **icons**
 
@@ -1849,7 +1860,7 @@ const FlowUi::IconManager& icons = result->get();
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **viewPorts**
 
@@ -1874,7 +1885,7 @@ if (!result) {
 FlowUi::ViewPortManager& viewports = result->get();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **viewPorts**
 
@@ -1897,7 +1908,7 @@ if (!result) {
 FlowUi::ViewPortManager& viewports = result->get();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **viewPorts**
 
@@ -1923,7 +1934,7 @@ if (!result) {
 const FlowUi::ViewPortManager& viewports = result->get();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **viewPorts**
 
@@ -1947,7 +1958,7 @@ if (!result) {
 const FlowUi::ViewPortManager& viewports = result->get();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **ui**
 
@@ -1968,7 +1979,7 @@ if (!result) {
 FlowUi::UiManager& ui = result->get();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **ui**
 
@@ -1989,7 +2000,7 @@ if (!result) {
 FlowUi::UiManager& ui = result->get();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **ui**
 
@@ -2011,7 +2022,7 @@ if (!result) {
 const FlowUi::UiManager& ui = result->get();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **ui**
 
@@ -2033,7 +2044,7 @@ if (!result) {
 const FlowUi::UiManager& ui = result->get();
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **setWindowTitle**
 
@@ -2055,7 +2066,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **setWindowTitle**
 
@@ -2075,7 +2086,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **windowSize**
 
@@ -2096,7 +2107,7 @@ if (!result) {
 const auto [width, height] = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **windowSize**
 
@@ -2117,7 +2128,7 @@ if (!result) {
 const auto [width, height] = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **framebufferSize**
 
@@ -2138,7 +2149,7 @@ if (!result) {
 const auto [framebufferWidth, framebufferHeight] = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **framebufferSize**
 
@@ -2159,7 +2170,7 @@ if (!result) {
 const auto [framebufferWidth, framebufferHeight] = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **setWindowInputConfig**
 
@@ -2182,7 +2193,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **setWindowInputConfig**
 
@@ -2203,7 +2214,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **windowInputConfig**
 
@@ -2224,7 +2235,7 @@ if (!result) {
 const FlowUi::WindowInputConfig inputConfiguration = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **windowInputConfig**
 
@@ -2245,7 +2256,7 @@ if (!result) {
 const FlowUi::WindowInputConfig inputConfiguration = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **nativeWindowHandle**
 
@@ -2268,7 +2279,7 @@ if (!result) {
 void* nativeHandle = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **nativeWindowHandle**
 
@@ -2289,7 +2300,7 @@ if (!result) {
 void* nativeHandle = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **supportsRawMouseMotion**
 
@@ -2310,7 +2321,7 @@ if (!result) {
 const bool rawMotionSupported = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **supportsRawMouseMotion**
 
@@ -2331,7 +2342,7 @@ if (!result) {
 const bool rawMotionSupported = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **setClipboardText**
 
@@ -2351,7 +2362,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **setClipboardText**
 
@@ -2371,7 +2382,7 @@ if (!status) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **clipboardText**
 
@@ -2392,7 +2403,7 @@ if (!result) {
 std::string text = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **clipboardText**
 
@@ -2413,7 +2424,7 @@ if (!result) {
 std::string text = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).
 
 ### **makeApplication**
 
@@ -2440,4 +2451,4 @@ if (!result) {
 FlowUi::App application = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/App.hpp).
+See: [Owning header](include/FlowUi/Public/Core/application/App.hpp).

@@ -1,8 +1,8 @@
-#include "FlowUi/Public/Flow.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
 #if FLOWUI_VIEWPORT_INTEROP
-#include "FlowUi/Private/renderer/ViewportManagerAccess.hpp"
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/ViewportStorageController.hpp"
-#include "FlowUi/Public/interop/vulkan/Viewport.hpp"
+#include "FlowUi/Private/Core/managers/viewports/ViewportManagerAccess.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/ViewportStorageController.hpp"
+#include "FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp"
 #endif
 #include "TestHarness.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticLocalTransport.hpp"
@@ -496,7 +496,7 @@ void test_live_capture(const std::filesystem::path& store) {
 		::FlowUi::test::requireValue(application.viewPorts())
 			.get()
 			.createNativeViewPort(
-				ResourceKey{.name = "retained_agentic_viewport"},
+				ResourceKey{"retained_agentic_viewport"},
 				VulkanViewportCreateInfo{
 					.common = {.clearColor = {0.1f, 0.4f, 0.7f, 1.0f}, .clearEveryFrame = false}},
 				[](const ViewPortRenderContext&) noexcept -> Status { return {}; });
@@ -515,7 +515,8 @@ void test_live_capture(const std::filesystem::path& store) {
 	auto* viewportRegistry =
 		::FlowUi::detail::renderer::ViewportManagerAccess::registry(viewportManager);
 	FLOWUI_CHECK(viewportRegistry);
-	auto& retainedViewport = viewportRegistry->records.at("retained_agentic_viewport");
+	auto& retainedViewport =
+		viewportRegistry->records.at(FlowUi::ResourceKey{"retained_agentic_viewport"}.value);
 	FLOWUI_CHECK(retainedViewport.state.native && retainedViewport.state.nativeProducer);
 	FLOWUI_CHECK(!retainedViewport.active.images.empty());
 	for (const auto& retainedImage : retainedViewport.active.images)

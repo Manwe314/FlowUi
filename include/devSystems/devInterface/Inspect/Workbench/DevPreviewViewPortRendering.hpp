@@ -1,8 +1,8 @@
 #pragma once
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_DEV_MODE
-#include "FlowUi/Public/App.hpp"
-#include "FlowUi/Public/ViewportTypes.hpp"
+#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Contracts/renderer/ViewportTypes.hpp"
 #include "devSystems/DevAppIntegration.hpp"
 #include <memory>
 namespace FlowUi::devSystems {

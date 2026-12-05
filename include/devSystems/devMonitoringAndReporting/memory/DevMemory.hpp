@@ -1,7 +1,7 @@
 #pragma once
-#include "FlowUi/Private/storageSystem/capacity/MemoryDemandPeaks.hpp"
+#include "FlowUi/Private/Core/memory/capacity/MemoryDemandPeaks.hpp"
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
@@ -10,7 +10,7 @@
 
 #include "devSystems/devMonitoringAndReporting/memory/DevMemoryProbe.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemoryRecorder.hpp"
-#include "FlowUi/Private/storageSystem/StorageTypes.hpp"
+#include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
 
 namespace FlowUi::detail::storage {
 class StorageBinding;

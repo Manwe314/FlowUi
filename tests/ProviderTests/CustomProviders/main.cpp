@@ -1,9 +1,9 @@
 #include "../../TestHarness.hpp"
 #include "FlowUi.hpp"
-#include "FlowUi/Public/managers/FontManager.hpp"
-#include "FlowUi/Public/managers/IconManager.hpp"
-#include "FlowUi/Public/managers/InputFieldManager.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/FontManager.hpp"
+#include "FlowUi/Public/Core/managers/IconManager.hpp"
+#include "FlowUi/Public/Core/managers/InputFieldManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 #if FLOWUI_CONFIG_CUSTOM_TEXT_LAYOUT_PROVIDER
 #include "RegisteredTextProvider.hpp"
 #endif
@@ -39,7 +39,7 @@ int main(int argumentCount, char** arguments) {
 					 static_cast<std::streamsize>(ownedFont.size()));
 		return output ? 0 : 3;
 	}
-	configuration.ui.defaultFontFamily.name = "Independent fixture";
+	configuration.ui.defaultFontFamilyKey = "Independent fixture";
 	configuration.ui.defaultFontFamily.faces = {FontFaceCreateInfo{.baked_data = ownedFont}};
 #else
 	if (argumentCount == 3)
@@ -52,14 +52,12 @@ int main(int argumentCount, char** arguments) {
 #if FLOWUI_CONFIG_CUSTOM_FONT_MSDF_PROVIDER
 		FLOWUI_CHECK(fonts.getFontById(0)->defaultVariant()->lineHeight == 1.4f);
 		auto failedFace = configuration.ui.defaultFontFamily;
-		failedFace.name = "Rejected output";
 		test::DistinctFontMsdfProvider::invalidOutput = true;
-		FLOWUI_CHECK(!fonts.createFamily(failedFace));
+		FLOWUI_CHECK(!fonts.createFamily("Rejected output", failedFace));
 		test::DistinctFontMsdfProvider::invalidOutput = false;
 		FLOWUI_CHECK(!fonts.getFontById(1));
 		auto validFace = configuration.ui.defaultFontFamily;
-		validFace.name = "Accepted after rollback";
-		FLOWUI_CHECK(fonts.createFamily(validFace));
+		FLOWUI_CHECK(fonts.createFamily("Accepted after rollback", validFace));
 		FLOWUI_CHECK(fonts.getFontById(1));
 #endif
 		auto& icons = test::requireValue(application.icons()).get();

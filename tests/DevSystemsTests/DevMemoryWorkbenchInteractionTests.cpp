@@ -4,8 +4,8 @@
 #endif
 #include "FSEL/ComboBox.hpp"
 #include "FSEL/RadioChoice.hpp"
-#include "FlowUi/Public/Flow.hpp"
-#include "FlowUi/Public/input/Key.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
+#include "FlowUi/Public/Contracts/input/Key.hpp"
 #include "devSystems/devInterface/Memory/Workbench/DevMemoryWorkbench.hpp"
 #include "devSystems/devInterface/Memory/Workbench/DevMemoryWorkbenchControls.hpp"
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"

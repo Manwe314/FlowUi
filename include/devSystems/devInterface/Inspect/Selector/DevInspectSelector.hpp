@@ -4,13 +4,13 @@
 #include <string_view>
 #include <vector>
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
 #include "FSEL/ComboBox.hpp"
 #include "devSystems/devInterface/Inspect/DevInspectContentParameters.hpp"
-#include "FlowUi/Public/elementAuthoring/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 

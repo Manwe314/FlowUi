@@ -1,9 +1,9 @@
 #include "TestHarness.hpp"
 
-#include "FlowUi/Public/defaults/ShortcutDefaults.hpp"
-#include "FlowUi/Public/errorManagement/Error.hpp"
+#include "FlowUi/Public/Core/defaults/ShortcutDefaults.hpp"
+#include "FlowUi/Public/Core/errorManagement/Error.hpp"
 
-#include "FlowUi/Public/input/Key.hpp"
+#include "FlowUi/Public/Contracts/input/Key.hpp"
 
 #include <span>
 

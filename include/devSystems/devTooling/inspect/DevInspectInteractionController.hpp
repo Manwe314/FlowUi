@@ -1,11 +1,11 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devTooling/overlay/DevOverlayTypes.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
-#include "FlowUi/Public/managerStructs/InputTypes.hpp"
+#include "FlowUi/Public/Core/managers/types/InputTypes.hpp"
 
 namespace FlowUi::devSystems::tooling {
 

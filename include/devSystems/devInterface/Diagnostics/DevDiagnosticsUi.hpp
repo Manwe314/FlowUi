@@ -1,8 +1,8 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
-#include "FlowUi/Public/input/Key.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Contracts/input/Key.hpp"
 
 #if FLOW_UI_DEV_MODE
 
@@ -11,7 +11,7 @@
 #include "FSEL/internal/SelectableSurfaceBehavior.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsIcons.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include <algorithm>
 #include <string>
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
@@ -57,7 +57,7 @@ public:
 		bool (*isOverridden)(
 			const void* owner,
 			tooling::DevTypeId themeType,
-			std::string_view variant,
+			ResourceKey variant,
 			tooling::DevFieldId field,
 			DevOverrideLayer& layer) noexcept,
 		DevTimingRecorder* timing = nullptr) noexcept;

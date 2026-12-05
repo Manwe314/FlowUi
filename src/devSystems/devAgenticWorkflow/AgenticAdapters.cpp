@@ -2,8 +2,8 @@
 
 #include "devSystems/devTooling/DevTooling.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
-#include "FlowUi/Public/managers/ThemeManager.hpp"
-#include "FlowUi/Public/managerStructs/InputFieldTypes.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/managers/types/InputFieldTypes.hpp"
 
 #include <algorithm>
 #include <array>
@@ -51,7 +51,9 @@ namespace {
 }
 
 [[nodiscard]] Json resource_key(const ResourceKey& key) {
-	return Json::make_object({{"name", Json(key.name)},
+	return Json::make_object({{"name", Json(key.debugName)},
+							  {"value", decimal(key.value)},
+							  {"format_version", Json::number(ResourceKeyFormatVersion)},
 							  {"domain", Json::number(static_cast<std::uint8_t>(key.domain))},
 							  {"window_id", decimal(key.window)}});
 }
@@ -283,6 +285,7 @@ bool visit_theme(void* owner, const ThemeManager::DevThemePayloadView& view) noe
 			{{"type_id", decimal(view.type)},
 			 {"type_name", Json(view.typeName)},
 			 {"variant", Json(view.variant)},
+             {"variant_key", resource_key(view.variantKey)},
 			 {"active", view.active},
 			 {"revision", decimal(view.revision)},
 			 {"schema_generation", decimal(context.schema ? context.schema->generation : 0u)}});

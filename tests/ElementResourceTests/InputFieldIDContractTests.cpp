@@ -1,5 +1,5 @@
 #include "TestHarness.hpp"
-#include "FlowUi/Public/configurationStructs/ShortcutManagerConfig.hpp"
+#include "FlowUi/Public/Core/configuration/ShortcutManagerConfig.hpp"
 
 #include <concepts>
 #include <cstdint>
@@ -8,8 +8,8 @@
 #include <type_traits>
 #include <utility>
 
-#include "FlowUi/Private/inputService/InputFieldKey.hpp"
-#include "FlowUi/Public/managers/InputFieldManager.hpp"
+#include "FlowUi/Private/Core/managers/inputFields/InputFieldKey.hpp"
+#include "FlowUi/Public/Core/managers/InputFieldManager.hpp"
 
 namespace {
 

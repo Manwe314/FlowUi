@@ -1,12 +1,12 @@
 #pragma once
 
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 
 #include <optional>
 #include <string_view>
 
 #include "FSEL/Theme.hpp"
-#include "FlowUi/Public/elementAuthoring/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::FSEL {
 

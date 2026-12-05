@@ -34,7 +34,7 @@ The default toggle is Ctrl+Shift+D. `App` owns the modern `DevInterface`, its de
 Schema descriptors live in [DevSchemaDescriptor.hpp](include/devSystems/devTooling/schema/DevSchemaDescriptor.hpp), in `FlowUi::devSystems::tooling`. Put schema declarations in the same namespace as their C++ types so argument-dependent lookup can find them.
 
 ```cpp
-#include <FlowUi/Public/Flow.hpp>
+#include <FlowUi/Public/Core/application/Flow.hpp>
 #include <devSystems/devTooling/schema/DevSchemaDescriptor.hpp>
 
 #include <cstdint>

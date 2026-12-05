@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
@@ -9,9 +9,9 @@
 #include <string>
 #include <vector>
 
-#include "FlowUi/Private/renderer/RenderPacket.hpp"
-#include "FlowUi/Public/TextureRef.hpp"
-#include "FlowUi/Public/managerStructs/FontTypes.hpp"
+#include "FlowUi/Private/Contracts/renderer/RenderPacket.hpp"
+#include "FlowUi/Public/Core/graphics/TextureRef.hpp"
+#include "FlowUi/Public/Core/managers/types/FontTypes.hpp"
 
 namespace FlowUi::devSystems::tooling {
 
@@ -67,6 +67,9 @@ struct DevOverlayCommandBuffer {
 	/** @brief Logical texture references resolved by normal frame preparation. */
 	std::vector<::FlowUi::detail::render::PacketResource> resources{};
 
+	/** Standalone compilation scratch; live frame layers borrow their shared frame context. */
+	std::vector<uint32_t> canonicalIndices{};
+
 	/** Checked candidate, invalidated before any compiled backing mutation. */
 	std::optional<::FlowUi::detail::render::FinalizedRenderPacket> packet{};
 
@@ -78,6 +81,7 @@ struct DevOverlayCommandBuffer {
 		compiledPrimitives.clear();
 		clipIntervals.clear();
 		resources.clear();
+		canonicalIndices.clear();
 	}
 };
 

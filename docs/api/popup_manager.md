@@ -1,6 +1,6 @@
 # Popup Manager API
 
-[Public declarations](include/FlowUi/Public/managers/PopupManager.hpp) · [Popup values](include/FlowUi/Public/managerStructs/PopupTypes.hpp)
+[Public declarations](include/FlowUi/Public/Core/managers/PopupManager.hpp) · [Popup values](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp)
 
 Submit each open popup once during the active window UI build. `PopupRequest` defaults to parent anchoring, bottom-left to top-left placement, flip/shift overflow handling, hidden first-frame measurement, casual layer, pointer capture, anchor-blocking outside-press dismissal, and Escape dismissal. `expectedSize` supplies an optional positive finite layout-pixel estimate. Missing-anchor, duplicate, and capacity behavior follows the window error policy.
 
@@ -20,7 +20,7 @@ if (!result) {
 FlowUi::UiManager& manager = result->get();
 ```
 
-Call `ui.popups()` on that `UiManager&` to obtain the direct manager reference. The reference is borrowed; the App must outlive it, and window-owned managers must also stay within their owning window lifetime. The examples use an already acquired manager reference and existing field/window identities where needed. They choose an application policy of throwing `FlowUiException` after a failed Result; returning/reporting the error is equally possible. Include the relevant manager/value headers and `FlowUi/Public/errorManagement/Exception.hpp`.
+Call `ui.popups()` on that `UiManager&` to obtain the direct manager reference. The reference is borrowed; the App must outlive it, and window-owned managers must also stay within their owning window lifetime. The examples use an already acquired manager reference and existing field/window identities where needed. They choose an application policy of throwing `FlowUiException` after a failed Result; returning/reporting the error is equally possible. Include the relevant manager/value headers and `FlowUi/Public/Core/errorManagement/Exception.hpp`.
 
 `request()` retains `Result<PopupFrame>` because configured duplicate rejection can be handled locally. `dismiss()` returns void and `consumeDismissed()` returns bool directly; their operational failures throw and latch frame failure. A false dismissal notification is an ordinary answer.
 
@@ -43,7 +43,7 @@ This is a constexpr/noexcept value conversion.
 const auto attachment = FlowUi::toClayAttachment(FlowUi::PopupAttachmentPoint::BottomLeft);
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/PopupTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
 
 ## Value helpers: PopupAnchor
 
@@ -64,7 +64,7 @@ This constexpr/noexcept factory owns no UI object.
 const auto anchor = FlowUi::PopupAnchor::parent();
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/PopupTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
 
 ### **element**
 
@@ -83,7 +83,7 @@ Local, global, and semantic part IDs all resolve in the popup's current window; 
 const auto anchor = FlowUi::PopupAnchor::element(fieldId);
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/PopupTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
 
 ### **element**
 
@@ -102,7 +102,7 @@ Local, global, and semantic part IDs all resolve in the popup's current window; 
 const auto anchor = FlowUi::PopupAnchor::element(fieldId);
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/PopupTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
 
 ### **element**
 
@@ -121,7 +121,7 @@ Local, global, and semantic part IDs all resolve in the popup's current window; 
 const auto anchor = FlowUi::PopupAnchor::element(fieldId);
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/PopupTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
 
 ### **pointerSnapshot**
 
@@ -140,7 +140,7 @@ This constexpr/noexcept factory does not sample input immediately.
 const auto anchor = FlowUi::PopupAnchor::pointerSnapshot();
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/PopupTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
 
 ### **pointerFollow**
 
@@ -159,7 +159,7 @@ This constexpr/noexcept factory owns no pointer state.
 const auto anchor = FlowUi::PopupAnchor::pointerFollow();
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/PopupTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
 
 ### **position**
 
@@ -178,7 +178,7 @@ Coordinates use logical layout pixels, not framebuffer pixels.
 const auto anchor = FlowUi::PopupAnchor::position(Clay_Vector2{24.0f, 48.0f});
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/PopupTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
 
 ### **viewport**
 
@@ -197,7 +197,7 @@ This constexpr/noexcept factory owns no viewport object.
 const auto anchor = FlowUi::PopupAnchor::viewport();
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/PopupTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
 
 ## Public API
 
@@ -223,7 +223,7 @@ if (!result) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
 
 ### **request**
 
@@ -251,7 +251,7 @@ if (!result) {
 const auto popup = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
 
 ### **request**
 
@@ -279,7 +279,7 @@ if (!result) {
 const auto popup = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
 
 ### **request**
 
@@ -307,7 +307,7 @@ if (!result) {
 const auto popup = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
 
 ### **dismiss**
 
@@ -328,7 +328,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 manager.dismiss(fieldId);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
 
 ### **dismiss**
 
@@ -349,7 +349,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 manager.dismiss(fieldId);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
 
 ### **dismiss**
 
@@ -370,7 +370,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 manager.dismiss(fieldId);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
 
 ### **consumeDismissed**
 
@@ -391,7 +391,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 const auto dismissed = manager.consumeDismissed(fieldId);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
 
 ### **consumeDismissed**
 
@@ -412,7 +412,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 const auto dismissed = manager.consumeDismissed(fieldId);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
 
 ### **consumeDismissed**
 
@@ -437,4 +437,4 @@ const auto dismissed = manager.consumeDismissed(fieldId);
 
 `FLOW_UI_DEV_MODE` and the development memory-level macros expose additional inspection/recording hooks in the header. They are development infrastructure, not the application API described here. Their existing build gates and signatures are unchanged.
 
-See: [Owning header](include/FlowUi/Public/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).

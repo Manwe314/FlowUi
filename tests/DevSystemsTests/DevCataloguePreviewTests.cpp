@@ -5,7 +5,7 @@
 #include "devSystems/devInterface/Catalogue/Workbench/DevCatalogueWorkbench.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceState.hpp"
 #include "devSystems/devTooling/catalogue/DevElementPreviews.hpp"
-#include "FlowUi/Public/managers/IconManager.hpp"
+#include "FlowUi/Public/Core/managers/IconManager.hpp"
 #include <cassert>
 #include <memory>
 
@@ -128,12 +128,15 @@ void verify_live_preview_scopes() {
 	assert(!::FlowUi::test::requireValue(app.icons()).get().devRasterize("", 16, 16));
 	assert(!::FlowUi::test::requireValue(app.icons()).get().devRasterize("catalogue-test/unregistered", 16, 16));
 	constexpr std::string_view icon_name = "catalogue-test/logical-icon";
+	constexpr FlowUi::ResourceKey icon_key{"catalogue-test/logical-icon"};
 	assert(::FlowUi::test::requireValue(app.icons()).get().registerSvg(
-		icon_name,
+		icon_key,
 		R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#ef8530"/></svg>)"));
-	const auto existing = ::FlowUi::test::requireValue(app.icons()).get().devRasterize(icon_name, 16, 16);
+	const auto existing =
+		::FlowUi::test::requireValue(app.icons()).get().devRasterize(icon_key, 16, 16);
 	assert(existing && existing->newlyRasterized);
-	const auto reused = ::FlowUi::test::requireValue(app.icons()).get().devRasterize(icon_name, 16, 16);
+	const auto reused =
+		::FlowUi::test::requireValue(app.icons()).get().devRasterize(icon_key, 16, 16);
 	assert(reused && !reused->newlyRasterized && reused->texture == existing->texture);
 	FlowUi::devSystems::DevInterfaceState interface_state;
 	FlowUi::devSystems::service_catalogue(app, interface_state, true);
@@ -161,10 +164,12 @@ void verify_live_preview_scopes() {
 	FlowUi::devSystems::service_catalogue(app, interface_state, true);
 	assert(catalogue.preview_rasters.empty() && find_icon()->icons.size() == 1);
 	assert(find_icon()->icons.front().atlasTexture == existing->texture);
-	assert(::FlowUi::test::requireValue(::FlowUi::test::requireValue(app.icons()).get().contains(icon_name)));
+	assert(::FlowUi::test::requireValue(
+		::FlowUi::test::requireValue(app.icons()).get().contains(icon_key)));
 	const auto already_removed = ::FlowUi::test::requireValue(app.icons()).get().devRemoveRaster(preview);
 	assert(already_removed && !*already_removed);
-	const auto replacement = ::FlowUi::test::requireValue(app.icons()).get().devRasterize(icon_name, 24, 24);
+	const auto replacement =
+		::FlowUi::test::requireValue(app.icons()).get().devRasterize(icon_key, 24, 24);
 	assert(replacement && replacement->newlyRasterized && replacement->texture != preview);
 	const auto stale_removal = ::FlowUi::test::requireValue(app.icons()).get().devRemoveRaster(preview);
 	assert(stale_removal && !*stale_removal);
@@ -194,11 +199,12 @@ void verify_cached_raster_layout() {
 	configuration.window.height = 720;
 	auto app = ::FlowUi::test::requireValue(makeApplication(configuration));
 	constexpr std::string_view icon_name = "catalogue-test/responsive-cached-sizes";
+	constexpr ResourceKey icon_key{"catalogue-test/responsive-cached-sizes"};
 	assert(::FlowUi::test::requireValue(app.icons()).get().registerSvg(
-		icon_name,
+		icon_key,
 		R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#ef8530"/></svg>)"));
 	for (const uint32_t size : {12, 16, 20, 24, 32, 40, 48, 56, 64})
-		assert(::FlowUi::test::requireValue(app.icons()).get().devRasterize(icon_name, size, size));
+		assert(::FlowUi::test::requireValue(app.icons()).get().devRasterize(icon_key, size, size));
 	DevInterfaceState session{};
 	service_catalogue(app, session, true);
 	const auto selected =

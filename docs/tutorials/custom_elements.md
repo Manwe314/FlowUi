@@ -7,7 +7,7 @@ Build a small RGB picker from typed Flow elements and the modern Flow Standard E
 Keep the authoritative RGB value in application-owned contiguous data. Controls borrow a pointer only while their invocation and actions can use it; the model must outlive those uses.
 
 ```cpp
-#include <FlowUi/Public/Flow.hpp>
+#include <FlowUi/Public/Core/application/Flow.hpp>
 #include <devSystems/devTooling/schema/DevSchemaDescriptor.hpp>
 #include <FSEL/Slider.hpp>
 

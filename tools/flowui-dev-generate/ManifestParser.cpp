@@ -136,6 +136,36 @@ bool hex(std::string_view value, std::uint64_t& result) {
 	return true;
 }
 
+[[nodiscard]] bool stableActionInitializer(std::string_view expression) noexcept {
+	constexpr std::string_view prefix = "FlowUi::ActionCall::fromStable(";
+	for (const char expected : prefix) {
+		while (!expression.empty() && std::isspace(static_cast<unsigned char>(expression.front())))
+			expression.remove_prefix(1);
+		if (expression.empty() || expression.front() != expected)
+			return false;
+		expression.remove_prefix(1);
+	}
+	return true;
+}
+
+[[nodiscard]] bool actionMetadataValid(const JsonValue& value) noexcept {
+	if (value.kind != JsonValue::Kind::Object || value.object.size() != 3)
+		return false;
+	const auto* kind = value.find("kind");
+	const auto* identifier = value.find("id");
+	const auto* format = value.find("resourceKeyFormat");
+	if (!kind || kind->kind != JsonValue::Kind::Number ||
+		(kind->text != "1" && kind->text != "2") || !format ||
+		format->kind != JsonValue::Kind::Number || format->text != "1" || !identifier ||
+		identifier->kind != JsonValue::Kind::Number)
+		return false;
+	std::uint64_t token = 0;
+	const auto parsed = std::from_chars(identifier->text.data(),
+										identifier->text.data() + identifier->text.size(), token);
+	return parsed.ec == std::errc{} &&
+		   parsed.ptr == identifier->text.data() + identifier->text.size() && token != 0;
+}
+
 [[nodiscard]] bool texture_metadata_valid(const JsonValue& value) noexcept {
 	if (value.kind != JsonValue::Kind::Object || value.object.size() != 4)
 		return false;
@@ -284,11 +314,28 @@ bool parseManifest(const std::filesystem::path& path, Manifest& output, std::str
 									  "tintEnabled with valid values");
 			}
 		}
+		if (stableActionInitializer(entry.cppValue)) {
+			JsonValue actionMetadata;
+			if (!Parser(entry.value_json).parse(actionMetadata) ||
+				!actionMetadataValid(actionMetadata))
+				return fail_entry(
+					"numeric action valueJson requires kind, id and resourceKeyFormat 1; reauthor "
+					"legacy salted actions from their names");
+			std::string compactExpression = entry.cppValue;
+			std::erase_if(compactExpression,
+						  [](unsigned char character) { return std::isspace(character); });
+			if (std::count(compactExpression.begin(), compactExpression.end(), ',') != 2 ||
+				!compactExpression.ends_with(",FlowUi::ResourceKeyFormatVersion)"))
+				return fail_entry("numeric action reconstruction requires explicit "
+								  "FlowUi::ResourceKeyFormatVersion");
+		}
 		if (const auto value_type = member(item, "valueTypeId")) {
 			if (!hex(*value_type, entry.value_type))
 				return fail_entry("invalid valueTypeId");
 		}
 		if (entry.targetKind == TargetKind::Element) {
+            if (item.find("themeVariantKey") || item.find("resourceKeyFormat"))
+				return fail_entry("numeric theme target requires Theme type context");
 			const auto id = member(item, "definitionId");
 			if (!id || !hex(*id, entry.definitionId) || entry.definitionId == 0)
 				return fail_entry("invalid definitionId");
@@ -300,15 +347,27 @@ bool parseManifest(const std::filesystem::path& path, Manifest& output, std::str
 			if (const auto label = member(item, "instanceDebugLabel")) entry.instanceDebugLabel = *label;
 		} else {
 			const auto type = member(item, "themeType"); const auto variant = member(item, "themeVariant");
-			if (!type || !variant || !hex(*type, entry.themeType) || entry.themeType == 0 ||
-				variant->empty())
+            if (!type || !variant || !hex(*type, entry.themeType) || entry.themeType == 0)
 				return fail_entry("invalid theme target");
 			entry.themeVariant = *variant;
+			if (const auto rawValue = member(item, "themeVariantKey")) {
+				const auto* format = item.find("resourceKeyFormat");
+				if (!hex(*rawValue, entry.themeVariantValue) || entry.themeVariantValue == 0 ||
+					!format || format->kind != JsonValue::Kind::Number || format->text != "1")
+					return fail_entry("numeric theme target requires resourceKeyFormat 1 and a "
+									  "nonzero themeVariantKey");
+			} else if (item.find("themeVariantKey") || item.find("resourceKeyFormat") ||
+					   variant->empty()) {
+				return fail_entry(
+					"numeric theme target requires themeVariantKey and resourceKeyFormat 1");
+			}
 		}
 		for (const auto& previous : output.entries)
 			if (previous.targetKind == entry.targetKind && previous.targetScope == entry.targetScope &&
 				previous.definitionId == entry.definitionId && previous.themeType == entry.themeType &&
-				previous.instanceKey == entry.instanceKey && previous.themeVariant == entry.themeVariant &&
+				previous.instanceKey == entry.instanceKey &&
+				previous.wildcard() == entry.wildcard() &&
+				previous.variantValue() == entry.variantValue() &&
 				previous.fieldPath == entry.fieldPath)
 				return fail_entry("duplicate assignment destination");
 		output.entries.push_back(std::move(entry));

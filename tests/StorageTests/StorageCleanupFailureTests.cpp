@@ -1,5 +1,5 @@
 #include "HeadlessVulkanFixture.hpp"
-#include "FlowUi/Private/storageSystem/FlowStorageSystem.hpp"
+#include "FlowUi/Private/Providers/storage/flowStorage/FlowStorageSystem.hpp"
 
 #include <array>
 #include <cstdint>
@@ -35,6 +35,7 @@ int main() {
 	try {
 		FlowUi::test::HeadlessVulkanFixture vulkan;
 		FlowUi::detail::storage::FlowStorageSystem storage(vulkan.resourceOps());
+		FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 		vulkan.configureStorage(storage);
 		storage.initialize(FlowUi::detail::storage::StorageConfig{});
 		constexpr std::array<std::string_view, 8> names{

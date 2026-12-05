@@ -3,7 +3,7 @@
 #undef NDEBUG
 #endif
 
-#include "FlowUi/Public/Flow.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsModel.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceState.hpp"
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"

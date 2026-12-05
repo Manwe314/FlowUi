@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/errorManagement/Result.hpp"
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 

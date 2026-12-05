@@ -1,10 +1,10 @@
-#include "FlowUi/Public/input/InputEvents.hpp"
-#include "FlowUi/Public/input/InputSink.hpp"
-#include "FlowUi/Public/input/InputTranslation.hpp"
-#include "FlowUi/Public/input/InputTranslatorConcept.hpp"
-#include "FlowUi/Public/input/InputTranslatorContext.hpp"
-#include "FlowUi/Public/input/InputTranslatorPack.hpp"
-#include "FlowUi/Public/input/Key.hpp"
+#include "FlowUi/Public/Contracts/input/InputEvents.hpp"
+#include "FlowUi/Public/Contracts/input/InputSink.hpp"
+#include "FlowUi/Public/Core/input/InputTranslation.hpp"
+#include "FlowUi/Public/Contracts/input/InputTranslatorConcept.hpp"
+#include "FlowUi/Public/Contracts/input/InputTranslatorContext.hpp"
+#include "FlowUi/Public/Core/input/InputTranslatorPack.hpp"
+#include "FlowUi/Public/Contracts/input/Key.hpp"
 
 #ifdef GLFW_VERSION_MAJOR
 #error "Public input authoring headers must not include GLFW"

@@ -1,6 +1,6 @@
 #include "../TestHarness.hpp"
-#include "FlowUi/Public/Flow.hpp"
-#include "FlowUi/Public/managers/ElementManager.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
+#include "FlowUi/Public/Core/managers/ElementManager.hpp"
 #include "devSystems/devInterface/Performance/Inspector/DevPerformanceInspector.hpp"
 #include "devSystems/devInterface/Performance/Workbench/DevContiguousTimelineStrip.hpp"
 #include "devSystems/devInterface/Performance/Workbench/DevDrillDownTimelineCard.hpp"

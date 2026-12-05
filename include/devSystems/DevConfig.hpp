@@ -4,10 +4,10 @@
  * @brief Development monitoring and tooling configuration; available with FLOW_UI_DEV_MODE.
  */
 
-#include "FlowUi/Public/BuildConfig.hpp"
-#include "FlowUi/Public/errorManagement/ErrorCodeTypes.hpp"
-#include "FlowUi/Public/errorManagement/ErrorSites.hpp"
-#include "FlowUi/Public/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/errorManagement/ErrorCodeTypes.hpp"
+#include "FlowUi/Public/Core/errorManagement/ErrorSites.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <vector>

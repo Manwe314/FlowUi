@@ -1,9 +1,9 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Changes/Workbench/DevChangesWorkbench.hpp"
-#include "FlowUi/Public/input/Key.hpp"
+#include "FlowUi/Public/Contracts/input/Key.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devInterface/Changes/DevChangesUi.hpp"
-#include "FlowUi/Private/storageSystem/capacity/MemoryCapacityTargets.hpp"
+#include "FlowUi/Private/Core/memory/capacity/MemoryCapacityTargets.hpp"
 #include <cmath>
 
 namespace FlowUi::devSystems::interface_elements {
@@ -592,7 +592,10 @@ void decision_control(Context& context, DevChangesState& state, const ReviewRow&
 		parameters.optionHeight = 32;
 		if (context.params.app)
 			parameters.onChanged = ActionCall{
-				FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(change_decision, state, local)};
+				FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(context.params.app->actions())
+													.get()
+													.uiActions()
+													.make(change_decision, state, local))};
 		auto focus_outline = ui::column(0);
 		focus_outline.border = {.color =
 									FlowUi::ValueOrThrow(context.uiManager.shortcuts().focusedElement()).id == trigger.id

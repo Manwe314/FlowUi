@@ -9,10 +9,10 @@
 #include <utility>
 
 #include "TestHarness.hpp"
-#include "FlowUi/Private/inputService/InputFieldManagerState.hpp"
-#include "FlowUi/Private/textLayoutService/TextLineBreaker.hpp"
-#include "FlowUi/Private/textLayoutService/TextStorage.hpp"
-#include "FlowUi/Public/managers/InputFieldManager.hpp"
+#include "FlowUi/Private/Core/managers/inputFields/InputFieldManagerState.hpp"
+#include "FlowUi/Private/Core/text/TextLineBreaker.hpp"
+#include "FlowUi/Private/Core/text/TextStorage.hpp"
+#include "FlowUi/Public/Core/managers/InputFieldManager.hpp"
 
 namespace {
 thread_local std::ptrdiff_t allocationsBeforeFailure = -1;

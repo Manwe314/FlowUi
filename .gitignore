@@ -25,6 +25,7 @@
 .flowui/agentic/v1/.index.lock
 .flowui/agentic/v1/store.json
 .flowui_font_baker_build/
+.flowui/agentic/logs
 
 # -----------------------------
 # CMake / Ninja generated files

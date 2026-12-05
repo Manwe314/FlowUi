@@ -1,15 +1,15 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Changes/DevChangesModel.hpp"
 #if FLOW_UI_DEV_MODE
-#include "FlowUi/Public/App.hpp"
+#include "FlowUi/Public/Core/application/App.hpp"
 #include "devSystems/devInterface/Inspect/Selector/DevInspectSelectorElements.hpp"
 #include "devSystems/devInterface/Memory/Analysis/DevMemorySession.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceState.hpp"
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #include "devSystems/devMonitoringAndReporting/reporting/DevMemoryReporting.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Private/IdentityHash.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Private/Core/identificationTypes/IdentityHash.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include <algorithm>
 #include <bit>
 #include <cctype>
@@ -348,15 +348,15 @@ void navigate(App& app, DevInterfaceState& interface_state) {
 			interface_state.inspectForest = interface_elements::kDevInterfaceThemeForest;
 			interface_state.inspect_theme_type = entry->themeType;
 			interface_state.inspect_theme_variant =
-				entry->themeVariant == "*" ? "" : entry->themeVariant;
-			interface_state.inspect_theme_all_variants = entry->themeVariant == "*";
+				entry->wildcard() ? ResourceKey{} : entry->selector();
+			interface_state.inspect_theme_all_variants = entry->wildcard();
 			interface_state.inspect_theme_group = entry->fieldId;
 			interface_state.inspect_theme_tab = 1;
 			interface_state.inspect_theme_key = interface_elements::stableNodeKey(
 				entry->themeType,
-				entry->themeVariant == "*"
+				entry->wildcard()
 					? 0x5448454d45ull
-					: ::FlowUi::detail::identity_hash::hashBytes(entry->themeVariant));
+					: entry->selector().value);
 		} else {
 			interface_state.inspectForest = interface_elements::kDevInterfaceFlowForest;
 			interface_state.inspectDefinitionFilter = entry->definition.value;
@@ -490,15 +490,17 @@ void rebuild_changes_model(DevChangesState& state) {
 				(entry->instanceDebugLabel.empty() ? "Instance" : entry->instanceDebugLabel) +
 					" · " + instance,
 				false, row_index);
-		} else if (entry && row.domain == DevChangesDomain::Themes && entry->themeVariant != "*") {
-			parent = add_node(owner_key + ":variant:" + entry->themeVariant, parent,
-							  entry->themeVariant.empty() ? "Default variant" : entry->themeVariant,
+		} else if (entry && row.domain == DevChangesDomain::Themes && !entry->wildcard()) {
+			parent = add_node(
+				owner_key + ":variant:" + std::to_string(entry->selector().value), parent,
+				entry->themeVariant.empty() ? "Variant " + std::to_string(entry->selector().value)
+											: entry->themeVariant,
 							  false, row_index);
 		}
 		std::string label = row.field_path.empty() ? row.target_name : row.field_path;
 		if (row.domain == DevChangesDomain::Memory && label.starts_with("flowui.tuning."))
 			label.erase(0, 14);
-		if (entry && row.domain == DevChangesDomain::Themes && entry->themeVariant == "*")
+		if (entry && row.domain == DevChangesDomain::Themes && entry->wildcard())
 			label += " · All variants";
 		add_node(row.key, parent, std::move(label), true, row_index);
 	}

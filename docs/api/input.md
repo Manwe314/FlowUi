@@ -1,6 +1,6 @@
 # Input translation API
 
-Include [InputTranslation.hpp](include/FlowUi/Public/input/InputTranslation.hpp) to author optional device translators. Native keyboard and mouse remain enabled. Events contain semantic window IDs and no backend handles. App owns the sink passed to a translator; it is already initialized. A standalone sink must be initialized before producers attach. Stop all worker producers before the sink is destroyed.
+Include [InputTranslation.hpp](include/FlowUi/Public/Core/input/InputTranslation.hpp) to author optional device translators. Native keyboard and mouse remain enabled. Events contain semantic window IDs and no backend handles. App owns the sink passed to a translator; it is already initialized. A standalone sink must be initialized before producers attach. Stop all worker producers before the sink is destroyed.
 
 ## Public API
 
@@ -198,7 +198,7 @@ if (!status)
 
 `InputTranslatorContext` borrows `targets` only for the translator call and supplies `deltaTimeSeconds`, `tick` and `eventCapacity` (default 4096). Each `InputRoutingTarget` contains `window`, `focused` (default false) and `enabled` (default true). `focusedTarget() const noexcept` chooses the first enabled focused window or `InvalidWindowId`; test for an absent destination before emitting targeted input.
 
-`InputTranslatorConcept<T>` requires a nothrow default constructor/destructor; `Status initialize(const InputTranslatorContext&)`; `Status poll(const InputTranslatorContext&, InputSink&)`; and `void resetTarget(WindowId, InputSink&) noexcept` / `void shutdown() noexcept`. Initialize/poll may throw in a concrete translator: the pack contains those exceptions. A failing initializer must release its own partially acquired resources. Reset/shutdown must not throw across the host boundary. See [concept declaration](include/FlowUi/Public/input/InputTranslatorConcept.hpp).
+`InputTranslatorConcept<T>` requires a nothrow default constructor/destructor; `Status initialize(const InputTranslatorContext&)`; `Status poll(const InputTranslatorContext&, InputSink&)`; and `void resetTarget(WindowId, InputSink&) noexcept` / `void shutdown() noexcept`. Initialize/poll may throw in a concrete translator: the pack contains those exceptions. A failing initializer must release its own partially acquired resources. Reset/shutdown must not throw across the host boundary. See [concept declaration](include/FlowUi/Public/Contracts/input/InputTranslatorConcept.hpp).
 
 ## InputTranslatorPack<Translators...>
 
@@ -237,7 +237,7 @@ pack.shutdown();
 
 ## Key conversions
 
-[Key.hpp](include/FlowUi/Public/input/Key.hpp) defines semantic keys independent of SDK enums. All helpers are `constexpr`, `[[nodiscard]]` and `noexcept`.
+[Key.hpp](include/FlowUi/Public/Contracts/input/Key.hpp) defines semantic keys independent of SDK enums. All helpers are `constexpr`, `[[nodiscard]]` and `noexcept`.
 
 | Function | Contract |
 | --- | --- |
@@ -252,4 +252,4 @@ static_assert(enterKey && *enterKey == FlowUi::Key::Enter);
 static_assert(FlowUi::keySlot(FlowUi::Key::Enter).has_value());
 ```
 
-[InputEvents.hpp](include/FlowUi/Public/input/InputEvents.hpp) defines `InputEvent`, the variant of the nine event structs above. `InputDeviceId`, `InputSourceId` and `InputContactId` preserve independent device, producer and touch/pen contact identities. Keep an identity stable across the matching press, update, release and cancel events.
+[InputEvents.hpp](include/FlowUi/Public/Contracts/input/InputEvents.hpp) defines `InputEvent`, the variant of the nine event structs above. `InputDeviceId`, `InputSourceId` and `InputContactId` preserve independent device, producer and touch/pen contact identities. Keep an identity stable across the matching press, update, release and cancel events.

@@ -4,9 +4,9 @@
 #include <cassert>
 #include <iostream>
 
-#include "FlowUi/Private/storageSystem/capacity/MemoryCapacityProfile.hpp"
+#include "FlowUi/Private/Core/memory/capacity/MemoryCapacityProfile.hpp"
 #include "HeadlessVulkanFixture.hpp"
-#include "FlowUi/Private/storageSystem/FlowStorageSystem.hpp"
+#include "FlowUi/Private/Providers/storage/flowStorage/FlowStorageSystem.hpp"
 
 using namespace FlowUi;
 namespace storage = FlowUi::detail::storage;
@@ -22,6 +22,7 @@ run_string_workload(FlowUi::test::HeadlessVulkanFixture& vulkan, uint64_t hint) 
 	storage::StorageConfig config;
 	assert(storage::applyMemoryCapacityProfile(config, *resolved) >= 2);
 	storage::FlowStorageSystem system(vulkan.resourceOps());
+	FlowUi::test::ScopedStorageCleanup systemCleanup(system, vulkan);
 	vulkan.configureStorage(system);
 	system.initialize(config);
 	storage::StorageMemorySnapshot snapshot;
@@ -53,7 +54,7 @@ run_string_workload(FlowUi::test::HeadlessVulkanFixture& vulkan, uint64_t hint) 
 			++hash_growth;
 		previous = current;
 	}
-	system.shutdown();
+	assert(vulkan.shutdownStorage(system));
 	return {vector_growth, hash_growth};
 }
 } // namespace

@@ -1,11 +1,11 @@
 #pragma once
 
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-#include "FlowUi/Public/elementAuthoring/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::FSEL::detail::boolean_control {
 

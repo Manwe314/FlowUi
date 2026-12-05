@@ -1,6 +1,7 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ResourceKey.hpp"
 
 #if FLOW_UI_DEV_MODE
 
@@ -13,10 +14,10 @@
 #include <string_view>
 #include <vector>
 
-#include "FlowUi/Public/identificationTypes/ElementID.hpp"
-#include "FlowUi/Public/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
 #include "devSystems/devTooling/schema/DevSchemaTypes.hpp"
-#include "FlowUi/Private/elementSystem/ElementInstanceKey.hpp"
+#include "FlowUi/Private/Core/elementSystem/ElementInstanceKey.hpp"
 
 namespace FlowUi::devSystems::tooling {
 
@@ -78,11 +79,24 @@ struct DevThemeOverrideTarget {
 	tooling::DevTypeId themeType = 0;
 	/** @brief Owned target variant name. */
 	std::string variant{};
-
-	/** @brief Compare identity/range fields; diagnostic names and owned values are not inspected. */
-	friend bool operator==(
-		const DevThemeOverrideTarget&,
-		const DevThemeOverrideTarget&) = default;
+    /** Canonical numeric selector, independent of optional display/authoring spelling. */
+	ResourceKey variantKey{};
+	/** Select a wildcard only when no explicit numeric selector was supplied. */
+	[[nodiscard]] bool wildcard() const noexcept { return !variantKey && variant == "*"; }
+	/** Return the explicit selector or construct the legacy readable authoring target once. */
+	[[nodiscard]] ResourceKey selector() const noexcept {
+		return variantKey ? variantKey
+						  : ResourceKey::fromName(variant).withDomain(ResourceDomain::Theme);
+	}
+	/** Compare logical type/variant identity, excluding display text. */
+	[[nodiscard]] friend bool operator==(const DevThemeOverrideTarget& first,
+										 const DevThemeOverrideTarget& second) noexcept {
+		if (first.themeType != second.themeType)
+			return false;
+		if (first.wildcard() || second.wildcard())
+			return first.wildcard() && second.wildcard();
+		return first.selector().value == second.selector().value;
+	}
 };
 
 /** @brief Schema-qualified nested path ending at one reflected leaf field. */
@@ -373,6 +387,8 @@ struct DevElementCaptureSnapshot {
 
 /** @brief One named theme variant and its range in a theme capture publication. */
 struct DevCapturedTheme {
+    /** Canonical selector retained independently of the captured display spelling. */
+	ResourceKey variantKey{};
 	/** @brief Reflected theme type identity. */
 	tooling::DevTypeId themeType = 0;
 	/** @brief Theme revision observed during capture. */

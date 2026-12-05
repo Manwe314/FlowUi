@@ -1,9 +1,9 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Inspect/DevThemeEditorModel.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devInterface/Inspect/DevInspectContentParameters.hpp"
 #include "devSystems/devInterface/Inspect/DevThemeEditorData.hpp"
-#include "FlowUi/Public/managerStructs/InputFieldTypes.hpp"
+#include "FlowUi/Public/Core/managers/types/InputFieldTypes.hpp"
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -274,9 +274,15 @@ void refresh_code(ThemePresentation& presentation) {
 								 presentation.type_name.find('(') == std::string::npos;
 	if (!presentation.source_usable)
 		return;
+    const std::string selectorExpression =
+		presentation.variant.empty() ? "FlowUi::ResourceKey::fromValue(" +
+										   std::to_string(presentation.source.variantKey.value) +
+										   "ull, FlowUi::ResourceKeyFormatVersion)"
+									 : cpp_string(presentation.variant);
 	presentation.code = "{\n  auto themes = app.themes();\n  if (!themes) return;\n"
 						"  auto themeResult = themes->get().getTheme<" + presentation.type_name + ">(" +
-						cpp_string(presentation.variant) + ");\n  if (!themeResult) return;\n"
+						selectorExpression +
+						");\n  if (!themeResult) return;\n"
 						"  auto theme = themeResult->get();\n";
 	for (const auto leaf_index : presentation.changed_indices) {
 		const auto& leaf = presentation.fields[leaf_index];
@@ -290,7 +296,7 @@ void refresh_code(ThemePresentation& presentation) {
 		}
 	}
 	presentation.code += "  if (const auto registration_status = themes->get().registerTheme(" +
-						 cpp_string(presentation.variant) + ", theme, " +
+						 selectorExpression + ", theme, " +
 						 (presentation.source.active ? "true" : "false") +
 						 "); !registration_status) {\n"
 						 "    app.reportError(registration_status.error());\n"
@@ -304,7 +310,8 @@ ValueComparison compare_values(const tooling::DevSchemaGeneration& schema,
 }
 const ThemePresentation* ThemeEditorModel::find(const ThemeView& theme) const noexcept {
 	const auto found = std::ranges::find_if(presentations_, [&](const auto& presentation) {
-		return presentation.source.type == theme.type && presentation.variant == theme.variant;
+		return presentation.source.type == theme.type &&
+			   presentation.source.variantKey.value == theme.variantKey.value;
 	});
 	return found == presentations_.end() ? nullptr : &*found;
 }
@@ -353,14 +360,16 @@ Status ThemeEditorModel::refresh(App& app) noexcept {
 			presentations_.clear();
 		std::erase_if(presentations_, [&](const auto& entry) {
 			return std::ranges::none_of(catalogue, [&](const auto& theme) {
-				return theme.type == entry.source.type && theme.variant == entry.variant;
+				return theme.type == entry.source.type &&
+					   theme.variantKey.value == entry.source.variantKey.value;
 			});
 		});
 		presentations_.reserve(catalogue.size());
 		if (schema)
 			for (const auto& theme : catalogue) {
 				auto found = std::ranges::find_if(presentations_, [&](const auto& entry) {
-					return entry.source.type == theme.type && entry.variant == theme.variant;
+					return entry.source.type == theme.type &&
+						   entry.source.variantKey.value == theme.variantKey.value;
 				});
 				if (found == presentations_.end()) {
 					presentations_.emplace_back();

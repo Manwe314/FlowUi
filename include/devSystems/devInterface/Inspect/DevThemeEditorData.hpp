@@ -1,6 +1,6 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #pragma once
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_DEV_MODE
 #include "FSEL/Button.hpp"
 #include "devSystems/devInterface/Inspect/DevThemeEditorModel.hpp"
@@ -9,8 +9,8 @@
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevActionButton.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Public/managers/ThemeManager.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include <algorithm>
 #include <cctype>
 
@@ -46,7 +46,7 @@ namespace FlowUi::devSystems::interface_elements::theme_editor {
 	for (const auto& theme : catalogue)
 		if (theme.type == state.inspect_theme_type &&
 			(state.inspect_theme_all_variants ? theme.active
-											  : theme.variant == state.inspect_theme_variant))
+											  : theme.variantKey.value == state.inspect_theme_variant.value))
 			return &theme;
 	return nullptr;
 }
@@ -150,7 +150,7 @@ inline void text(UiManager& ui, std::string_view label, uint16_t size = 11,
 	CLAY_TEXT(ui.toClayString(label), CLAY_TEXT_CONFIG(style));
 }
 [[nodiscard]] inline TextureRef action_icon([[maybe_unused]] App* app,
-											[[maybe_unused]] std::string_view key) {
+											[[maybe_unused]] ResourceKey key) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	if (app) {
 		auto& icons = FlowUi::ValueOrThrow(app->icons()).get();

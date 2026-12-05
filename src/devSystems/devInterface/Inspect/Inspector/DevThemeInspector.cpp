@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Inspect/Inspector/DevThemeInspector.hpp"
 #include "devSystems/devInterface/Inspect/DevThemeEditorData.hpp"
 #if FLOW_UI_DEV_MODE
@@ -27,7 +27,8 @@ constexpr auto kCloneTheme =
 		if (!selected)
 			return;
 		const auto result = FlowUi::ValueOrThrow(target.app->themes()).get().clone_dev_variant(
-			state.inspect_theme_type, selected->variant, target.clone_name);
+			state.inspect_theme_type, selected->variantKey,
+												   ResourceKey::fromName(target.clone_name));
 		state.lastActionMessage = result ? "Cloned theme variant: " + target.clone_name
 										 : "Clone failed: enter a new, nonempty variant name";
 	});
@@ -36,7 +37,7 @@ constexpr auto kToggleScope =
 		if (state.inspect_theme_all_variants) {
 			const auto catalogue = themes(app);
 			if (const auto* selected = selected_theme(catalogue, state))
-				state.inspect_theme_variant = std::string(selected->variant);
+				state.inspect_theme_variant = selected->variantKey;
 		}
 		state.inspect_theme_all_variants = !state.inspect_theme_all_variants;
 		state.inspect_theme_group = 0;
@@ -68,6 +69,8 @@ constexpr auto kThemeFieldAction = UiAction(
 		command.theme = {selected->type, state.inspect_theme_all_variants || operation == 2
 											 ? "*"
 											 : std::string(selected->variant)};
+		if (!state.inspect_theme_all_variants && operation != 2)
+			command.theme.variantKey = selected->variantKey;
 		command.field = found->key;
 		if (operation != 0 &&
 			tooling::DevOwnedValue::copyFrom(
@@ -145,10 +148,16 @@ void DevThemeInspector::buildElement(BuildContext& context) {
 					button(context, "scope",
 						   state->inspect_theme_all_variants ? "Edit this variant"
 															 : "Edit all variants",
-						   ActionCall{FlowUi::ValueOrThrow(app->actions()).get().uiActions().make(kToggleScope, *app, *state)});
+						   ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app->actions())
+															   .get()
+															   .uiActions()
+															   .make(kToggleScope, *app, *state))});
 					button(
 						context, "activate", "Set Active",
-						ActionCall{FlowUi::ValueOrThrow(app->actions()).get().uiActions().make(kActivateTheme, *app, *state)},
+						ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app->actions())
+															.get()
+															.uiActions()
+															.make(kActivateTheme, *app, *state))},
 						!selected->active && !state->inspect_theme_all_variants);
 				}
 				CLAY(FlowUi::ValueOrThrow(context.clayID("clone")), row()) {
@@ -164,7 +173,10 @@ void DevThemeInspector::buildElement(BuildContext& context) {
 						.draw();
 					button(
 						context, "clone", "Clone Variant",
-						ActionCall{FlowUi::ValueOrThrow(app->actions()).get().uiActions().make(kCloneTheme, context.state())},
+						ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app->actions())
+															.get()
+															.uiActions()
+															.make(kCloneTheme, context.state()))},
 						true, action_icon(app, interface_icons::kCopyKey));
 				}
 			}
@@ -209,7 +221,10 @@ void DevThemeInspector::buildElement(BuildContext& context) {
 			if (state->inspect_theme_group) {
 				CLAY(FlowUi::ValueOrThrow(context.clayID("group-filter")), section()) {
 					button(context, "show-all", "Show all token groups",
-						   ActionCall{FlowUi::ValueOrThrow(app->actions()).get().uiActions().make(kClearGroup, *state)});
+						   ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app->actions())
+															   .get()
+															   .uiActions()
+															   .make(kClearGroup, *state))});
 				}
 			}
 			auto scroll = scroll_surface(FlowUi::ValueOrThrow(context.clayID("fields")));
@@ -250,6 +265,9 @@ void DevThemeInspector::buildElement(BuildContext& context) {
 											.theme_variant = state->inspect_theme_all_variants
 																 ? "*"
 																 : std::string(selected->variant),
+											.themeVariantKey = state->inspect_theme_all_variants
+																   ? ResourceKey{}
+																   : selected->variantKey,
 											.theme_type = selected->type,
 											.rootOwnerType = selected->type,
 											.field = field_index(*schema, field)},
@@ -283,18 +301,30 @@ void DevThemeInspector::buildElement(BuildContext& context) {
 								CLAY(FlowUi::ValueOrThrow(context.clayID(RuntimeName(leaf.path + "-actions"))), row()) {
 									button(
 										context, "revert-" + leaf.path, "Revert Live",
-										ActionCall{FlowUi::ValueOrThrow(app->actions()).get().uiActions().make(
-											kThemeFieldAction, context.state(), index, uint8_t{0})},
+										ActionCall{FlowUi::ValueOrThrow(
+											   FlowUi::ValueOrThrow(app->actions())
+												   .get()
+												   .uiActions()
+												   .make(kThemeFieldAction, context.state(), index,
+														 uint8_t{0}))},
 										true, action_icon(app, interface_icons::kRevertKey));
 									button(
 										context, "authored-" + leaf.path, "Authored",
-										ActionCall{FlowUi::ValueOrThrow(app->actions()).get().uiActions().make(
-											kThemeFieldAction, context.state(), index, uint8_t{1})},
+										ActionCall{FlowUi::ValueOrThrow(
+											   FlowUi::ValueOrThrow(app->actions())
+												   .get()
+												   .uiActions()
+												   .make(kThemeFieldAction, context.state(), index,
+														 uint8_t{1}))},
 										!state->inspect_theme_all_variants);
 									button(
 										context, "broadcast-" + leaf.path, "All Variants",
-										ActionCall{FlowUi::ValueOrThrow(app->actions()).get().uiActions().make(
-											kThemeFieldAction, context.state(), index, uint8_t{2})},
+										ActionCall{FlowUi::ValueOrThrow(
+											   FlowUi::ValueOrThrow(app->actions())
+												   .get()
+												   .uiActions()
+												   .make(kThemeFieldAction, context.state(), index,
+														 uint8_t{2}))},
 										!state->inspect_theme_all_variants);
 								}
 							}

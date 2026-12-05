@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Flow.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
 #include "TestHarness.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticAction.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticInteractionTargets.hpp"
@@ -190,7 +190,7 @@ void test_native_actions() {
 	config.agentic_workflow.enabled = false;
 	auto application = ::FlowUi::test::requireValue(makeApplication(config));
 	AgenticActionRegistry actions;
-	constexpr auto increment_id = AppAction("test.agentic.export.increment");
+	constexpr auto increment_id = ResourceKey{"test.agentic.export.increment"};
 	const auto bound = ::FlowUi::test::requireValue(application.actions()).get().appActions().bind(
 		increment_id, [](std::uint32_t* count) { ++*count; }, &side_effects);
 	FLOWUI_CHECK(bound);
@@ -282,7 +282,7 @@ void test_native_actions() {
 	FLOWUI_CHECK(timed && polls == pollsBeforeTimeoutRetry &&
 				 side_effects == effectsBeforeTimeoutRetry);
 	FLOWUI_CHECK(actions.cancel(application, *pending));
-	constexpr auto throw_id = AppAction("test.agentic.export.throw");
+	constexpr auto throw_id = ResourceKey{"test.agentic.export.throw"};
 	const auto throwing = ::FlowUi::test::requireValue(application.actions()).get().appActions().bind(
 		throw_id, [](std::uint32_t* count) {
 			++*count;

@@ -1,4 +1,4 @@
-#include "FlowUi/Public/interop/vulkan/Viewport.hpp"
+#include "FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp"
 #include "TestHarness.hpp"
 
 #include <memory>
@@ -15,12 +15,13 @@ static_assert(!VulkanInPassCallbackConcept<ThrowingCallback>);
 static_assert(!VulkanInPassCallbackConcept<WrongReturnCallback>);
 static_assert(!std::is_copy_constructible_v<VulkanViewportProducer>);
 static_assert(requires(ViewPortManager& manager) {
-	{ manager.create(std::string_view{"common"}, {}) } noexcept -> std::same_as<Result<bool>>;
+	{ manager.create(ResourceKey{"common"}, {}) }
+	noexcept->std::same_as<Result<bool>>;
 });
 template <typename Info>
 concept CommonCreateAccepts = requires(ViewPortManager& manager, Info info) {
-	manager.create(std::string_view{"native"}, info);
-	manager.create(ResourceKey{.name = "native"}, info);
+	manager.create(ResourceKey{"native"}, info);
+	manager.create(ResourceKey{"native"}, info);
 };
 static_assert(!CommonCreateAccepts<VulkanViewportCreateInfo>);
 template <typename Callback>
@@ -118,7 +119,7 @@ void declarationsCopiedAndDetachedRegistrationFails() {
 	FLOWUI_CHECK(owned->inputs[0].handle == TextureHandle(3, 7));
 	ViewPortManager detached{};
 	const auto result = detached.createNativeViewPort(
-		ResourceKey{.name = "native"}, {},
+		ResourceKey{"native"}, {},
 		[payload = std::make_unique<int>(11)](const ViewPortRenderContext&) noexcept -> Status {
 			return *payload == 11 ? Status{}
 								  : unexpectedError(makeError(ErrorCode::ViewportRecordingFailed,

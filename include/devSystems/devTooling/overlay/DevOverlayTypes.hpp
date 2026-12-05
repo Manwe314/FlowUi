@@ -1,13 +1,13 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
 #include <cstdint>
 
-#include "FlowUi/Public/identificationTypes/ElementID.hpp"
-#include "FlowUi/Private/elementSystem/ElementInstanceKey.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
+#include "FlowUi/Private/Core/elementSystem/ElementInstanceKey.hpp"
 
 namespace FlowUi::devSystems::tooling {
 

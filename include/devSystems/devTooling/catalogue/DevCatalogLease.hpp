@@ -1,12 +1,12 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
 #include <vector>
 
-#include "FlowUi/Public/identificationTypes/TextureHandle.hpp"
+#include "FlowUi/Public/Core/identificationTypes/TextureHandle.hpp"
 
 namespace FlowUi::detail::storage {
 class StorageBinding;

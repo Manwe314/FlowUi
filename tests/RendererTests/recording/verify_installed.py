@@ -14,6 +14,7 @@ parser.add_argument("--build", required=True, type=Path)
 parser.add_argument("--evidence", required=True, type=Path)
 parser.add_argument("--compiler", default="/usr/bin/g++-12")
 parser.add_argument("--keep-package", action="store_true")
+parser.add_argument("--temporary-root", type=Path, help="Dedicated disposable storage, including goinfre")
 parser.add_argument("--header-snapshot", type=Path)
 parser.add_argument("--mixed-headers", type=Path)
 parser.add_argument("--retire-build-archive", action="store_true",
@@ -26,14 +27,18 @@ verification_root = (repository / ".flowui/agentic/verification").resolve()
 if not evidence.is_relative_to(verification_root):
     parser.error("Evidence must be stored under .flowui/agentic/verification")
 evidence.mkdir(parents=True, exist_ok=True)
-original = evidence / "original-prefix"
-relocated = evidence / "relocated-prefix"
-consumer = evidence / "consumer-build"
+temporary = arguments.temporary_root.resolve() if arguments.temporary_root else evidence
+if temporary == Path(temporary.anchor) or temporary == repository or temporary == verification_root:
+    parser.error("Temporary root must be a dedicated task directory")
+temporary.mkdir(parents=True, exist_ok=True)
+original = temporary / "original-prefix"
+relocated = temporary / "relocated-prefix"
+consumer = temporary / "consumer-build"
 for generated in (original, relocated, consumer):
     if generated.exists():
         shutil.rmtree(generated)
 environment = dict(os.environ)
-environment["TMPDIR"] = str(verification_root / "phase4-final/tmp")
+environment["TMPDIR"] = str(temporary / "tmp")
 Path(environment["TMPDIR"]).mkdir(parents=True, exist_ok=True)
 environment.pop("FLOWUI_RESOURCE_ROOT", None)
 report = {"provider_build": str(arguments.build.resolve()), "results": [], "libraries": []}
@@ -91,11 +96,11 @@ run("build", ["cmake", "--build", str(consumer), "-j2"])
 run("test", ["ctest", "--test-dir", str(consumer), "--output-on-failure"])
 if arguments.mixed_headers:
     mixed_headers = arguments.mixed_headers.resolve()
-    configuration = (mixed_headers / "FlowUi/Public/BuildConfig.hpp").read_text()
+    configuration = (mixed_headers / "FlowUi/Public/Core/configuration/BuildConfig.hpp").read_text()
     expected_anchor = re.search(r"^#define FLOWUI_RENDERER_ABI_SYMBOL (\w+)$", configuration, re.M)
     if not expected_anchor:
         raise SystemExit("Mixed header fixture has no generated renderer ABI anchor")
-    mixed = evidence / "mixed-profile-build"
+    mixed = temporary / "mixed-profile-build"
     if mixed.exists():
         shutil.rmtree(mixed)
     run("mixed-configure", ["cmake", "-S", str(source), "-B", str(mixed), "-G", "Ninja",

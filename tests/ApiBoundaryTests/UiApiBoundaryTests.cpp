@@ -1,9 +1,9 @@
-#include "FlowUi/Public/elementAuthoring/ElementBuilder.hpp"
-#include "FlowUi/Public/managers/ActionManager.hpp"
-#include "FlowUi/Public/managers/ElementManager.hpp"
-#include "FlowUi/Public/managers/InputFieldManager.hpp"
-#include "FlowUi/Public/managers/PopupManager.hpp"
-#include "FlowUi/Public/managers/ShortcutManager.hpp"
+#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/managers/ActionManager.hpp"
+#include "FlowUi/Public/Core/managers/ElementManager.hpp"
+#include "FlowUi/Public/Core/managers/InputFieldManager.hpp"
+#include "FlowUi/Public/Core/managers/PopupManager.hpp"
+#include "FlowUi/Public/Core/managers/ShortcutManager.hpp"
 
 #include <cassert>
 #include <new>
@@ -91,7 +91,8 @@ void verifyActionCallbackFailures() {
 	});
 	bool caughtOriginal = false;
 	try {
-		(void)actions.invoke(actions.uiActions().make(preserveError, expected));
+		(void)actions.invoke(
+			FlowUi::ValueOrThrow(actions.uiActions().make(preserveError, expected)));
 	} catch (const FlowUiException& exception) {
 		const auto& preserved = exception.error();
 		caughtOriginal = preserved.code == expected.code && preserved.site == expected.site &&
@@ -105,7 +106,7 @@ void verifyActionCallbackFailures() {
 	});
 	caughtOriginal = false;
 	try {
-		(void)actions.invoke(actions.uiActions().make(allocationFailure));
+		(void)actions.invoke(FlowUi::ValueOrThrow(actions.uiActions().make(allocationFailure)));
 	} catch (const std::bad_alloc&) {
 		caughtOriginal = true;
 	}
@@ -116,7 +117,7 @@ void verifyActionCallbackFailures() {
 	});
 	caughtOriginal = false;
 	try {
-		(void)actions.invoke(actions.uiActions().make(foreignFailure));
+		(void)actions.invoke(FlowUi::ValueOrThrow(actions.uiActions().make(foreignFailure)));
 	} catch (const std::runtime_error& exception) {
 		caughtOriginal = std::string_view(exception.what()) == "callback failure";
 	}

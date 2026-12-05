@@ -1,10 +1,10 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Inspect/DevValueSummary.hpp"
 
 #if FLOW_UI_DEV_MODE
-#include "FlowUi/Public/App.hpp"
+#include "FlowUi/Public/Core/application/App.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Public/managers/ActionManager.hpp"
+#include "FlowUi/Public/Core/managers/ActionManager.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -298,9 +298,11 @@ DevQuickView summarize_value(const tooling::DevSchemaGeneration& schema,
 	}
 	if (name == "TextureRef") {
 		const auto& texture = *static_cast<const TextureRef*>(value);
-		if (!texture.handle && !texture.sourceKey.empty()) {
+		if (!texture.handle && static_cast<bool>(texture.sourceKey)) {
 			return DevQuickView{
-				.primary = std::string(texture.sourceKey),
+                .primary = texture.sourceKey.debugName.empty()
+							   ? "Resource " + std::to_string(texture.sourceKey.value)
+							   : std::string(texture.sourceKey.debugName),
 			};
 		}
 		if (!texture.handle)
@@ -315,7 +317,7 @@ DevQuickView summarize_value(const tooling::DevSchemaGeneration& schema,
 				if (image.textureHandle != texture.handle)
 					continue;
 				return DevQuickView{
-					.primary = std::string(image.key.name),
+					.primary = std::string(image.key.debugName),
 					.status = image.status == tooling::DevResourceStatus::Ready
 								  ? DevQuickStatus::Normal
 								  : DevQuickStatus::Warning,

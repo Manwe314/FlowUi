@@ -4,7 +4,7 @@
 
 #if FLOW_UI_DEV_MODE
 
-#include "FlowUi/Private/storageSystem/capacity/MemoryCapacityTargets.hpp"
+#include "FlowUi/Private/Core/memory/capacity/MemoryCapacityTargets.hpp"
 #include <utility>
 
 namespace FlowUi::devSystems::memory_sources {
@@ -146,10 +146,26 @@ inline constexpr auto kUiLayout = makeMemorySourceDescriptor(
 inline constexpr auto kRenderer = makeMemorySourceDescriptor(
 	"flowui.memory.managers.renderer", MemoryDomain::ManagerCpu, MemorySourceKind::Manager,
 	MemoryAccuracy::Estimate, kManagers.id, makeMemorySourceId("flowui.tuning.renderer"));
+/** Vulkan instance descriptor cache metadata; excludes registered native group backing. */
+inline constexpr auto kVulkanInstanceDescriptors = makeMemorySourceDescriptor(
+	"flowui.memory.renderer.vulkan.instance_descriptors", MemoryDomain::ManagerCpu,
+	MemorySourceKind::Container, MemoryAccuracy::AllocatorRequested, kRenderer.id);
+/** Vulkan sampled descriptor cache keys and native residency stamps. */
+inline constexpr auto kVulkanSampledDescriptors = makeMemorySourceDescriptor(
+	"flowui.memory.renderer.vulkan.sampled_descriptors", MemoryDomain::ManagerCpu,
+	MemorySourceKind::Container, MemoryAccuracy::AllocatorRequested, kRenderer.id);
 /** Core text preparation retained independently of the selected graphics encoder. */
 inline constexpr auto kRenderCompiler =
 	makeMemorySourceDescriptor("flowui.memory.managers.render_compiler", MemoryDomain::ManagerCpu,
 							   MemorySourceKind::Manager, MemoryAccuracy::Estimate, kManagers.id);
+/** Ordinary UI/sidecar shared resource demand within the storage-owned frame arena. */
+inline constexpr auto kRenderCompilerResources = makeMemorySourceDescriptor(
+	"flowui.memory.render_compiler.frame_resources", MemoryDomain::TransientCpu,
+	MemorySourceKind::Container, MemoryAccuracy::Exact, kStorageFrameTransient.id);
+/** Shared construction buckets within the same storage-owned frame arena. */
+inline constexpr auto kRenderCompilerResourceIndex = makeMemorySourceDescriptor(
+	"flowui.memory.render_compiler.resource_index", MemoryDomain::TransientCpu,
+	MemorySourceKind::Container, MemoryAccuracy::Exact, kStorageFrameTransient.id);
 /** Static source descriptor for per-frame renderer instance data. */
 inline constexpr auto kRendererFramePayload = makeMemorySourceDescriptor(
 	"flowui.memory.managers.renderer.frame_payload", MemoryDomain::ManagerCpu,
@@ -226,6 +242,8 @@ inline constexpr StaticMemorySourceDescriptor kAll[] = {
 	kTemporaries,
 	kRendererFramePayload,
 	kRenderCompiler,
+	kRenderCompilerResources,
+	kRenderCompilerResourceIndex,
 	kImageDecode,
 	kIconRaster,
 	kIconTightUpload,

@@ -1,6 +1,6 @@
 # Element API
 
-The application authoring surface is defined by [concepts](include/FlowUi/Public/elementAuthoring/ElementConcepts.hpp), [callback contexts](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp), [ElementBuilder](include/FlowUi/Public/elementAuthoring/ElementBuilder.hpp) and [ElementManager](include/FlowUi/Public/managers/ElementManager.hpp).
+The application authoring surface is defined by [concepts](include/FlowUi/Public/Contracts/elementSystem/ElementConcepts.hpp), [callback contexts](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp), [ElementBuilder](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp) and [ElementManager](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 `FlowElement<Element>` requires a complete, empty, trivially default-constructible and trivially copyable definition tag, nonzero constexpr `definitionId` and at least one output hook. Optional `Parameters` must be default constructible. `State` must be default constructible and nothrow destructible; `Resources` must be default constructible or constructible from `App&` and nothrow destructible. `DrawableFlowElement` enables `draw()` and `ConstructibleFlowElement` enables `construct()`. `ParametersOf` resolves to declared parameters or `NoElementParameters`; `HasState`/`StateOf`, `HasResources`/`ResourcesOf` and `HasParts` describe the corresponding optional capability. `Parts` must be a complete class type.
 
@@ -50,7 +50,7 @@ Both contexts expose borrowed `UiManager& uiManager`, strong `FlowElementID id` 
 | `Global<kElement>("name")` / `GlobalFlowID` | Explicit definition-scoped address reproducible outside a local branch. |
 | `Part("name")` / `context.part(...)` / `FlowElementPartID` | Semantic declaration and a concrete owner-bound part address. |
 
-Exact identity factories and overloads are documented in [the public API catalog](docs/api/all_public_api.md) and [ElementID.hpp](include/FlowUi/Public/identificationTypes/ElementID.hpp).
+Exact identity factories and overloads are documented in [the public API catalog](docs/api/all_public_api.md) and [ElementID.hpp](include/FlowUi/Public/Core/identificationTypes/ElementID.hpp).
 
 `App::elements()` returns a checked manager wrapper; `ui.elements()` returns a direct reference. Outside callbacks, check a state lookup error and then check the successful pointer for null. Queries never create state. Pointers are borrowed until erasure, successful-frame transient collection or window destruction. State erasures requested during a build commit only with that successful frame; canceled frames discard them. `ElementStatePolicy::transient(n)` tolerates n committed absent frames and expires on the next; canceled frames do not count. `windowLifetime()` retains until explicit erase or window closure.
 
@@ -84,7 +84,7 @@ Counter::Parameters parameters{.width = 160.0f};
 builder.setParameters(parameters).draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::setParameters**
 
@@ -102,7 +102,7 @@ Counter::Parameters parameters{.width = 160.0f};
 builder.setParameters(std::move(parameters)).draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::mergeParams**
 
@@ -119,7 +119,7 @@ auto builder = ui.createElement(counter, "counter");
 builder.mergeParams([](Counter::Parameters& parameters) { parameters.width = 160.0f; }).draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::withID**
 
@@ -136,7 +136,7 @@ auto builder = ui.createElement(counter, "counter");
 builder.withID("renamed").draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::withID**
 
@@ -153,7 +153,7 @@ auto builder = ui.createElement(counter, "counter");
 builder.withID(FlowUi::RuntimeName("renamed")).draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::withID**
 
@@ -170,7 +170,7 @@ auto builder = ui.createElement(counter, "counter");
 builder.withID(FlowUi::Indexed("row", 1)).draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::withID**
 
@@ -187,7 +187,7 @@ auto builder = ui.createElement(counter, "counter");
 builder.withID(FlowUi::AutoID()).draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::withID**
 
@@ -204,7 +204,7 @@ auto builder = ui.createElement(counter, "counter");
 builder.withID(id).draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::withID**
 
@@ -221,7 +221,7 @@ auto builder = ui.createElement(counter, "counter");
 builder.withID(id).draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::withID**
 
@@ -238,7 +238,7 @@ auto builder = ui.createElement(counter, "counter");
 builder.withID(id).draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::setDevInternalCapture**
 
@@ -246,7 +246,7 @@ See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementBuilder.hpp).
 
 Return this builder after selecting whether developer capture treats this invocation as internal UI. Without developer support this is a no-op setting.
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::construct**
 
@@ -265,7 +265,7 @@ ui.createElement(counter, "child").draw();
 ui.drawConstructed();
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::draw**
 
@@ -282,7 +282,7 @@ auto builder = ui.createElement(counter, "counter");
 builder.draw(FlowUi::ElementDrawOptions::SkipEventCallbacks);
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
 
 ### **FlowUi::validate_flow_element**
 
@@ -290,7 +290,7 @@ See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementBuilder.hpp).
 
 Validate the complete element definition at compile time with descriptive assertions; returns true when valid. Use static_assert after the complete definition.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ElementBuildContext::ElementBuildContext**
 
@@ -298,7 +298,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Framework-created callback context bound to an active invocation and its parameter draft. Application elements receive this by reference; do not retain it.
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementBuildContext::state**
 
@@ -308,7 +308,7 @@ Return a direct mutable or const state reference for this exact element type. Av
 
 The reference borrows manager-owned per-window state for this callback through the active invocation lease. State validation failures propagate and latch frame failure; cancel the failed frame.
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementBuildContext::state**
 
@@ -318,7 +318,7 @@ Return a direct mutable or const state reference for this exact element type. Av
 
 The reference borrows manager-owned per-window state for this callback through the active invocation lease. State validation failures propagate and latch frame failure; cancel the failed frame.
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementBuildContext::resources**
 
@@ -328,7 +328,7 @@ Lazily initialize and return this exact definition immutable app-wide resources 
 
 The reference borrows manager-owned app-wide data for this callback. Resource-constructor and allocation exceptions propagate and latch frame failure; cancel the failed frame. Resources are shared across all instances of this definition.
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementBuildContext::clayID**
 
@@ -344,7 +344,7 @@ The root ID returns directly. Operational bridge failures throw and leave the fa
 const Clay_ElementId id = context.clayID();
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementBuildContext::childID**
 
@@ -362,7 +362,7 @@ if (!result) {
 const FlowUi::FlowElementID id = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementBuildContext::childID**
 
@@ -380,7 +380,7 @@ if (!result) {
 const FlowUi::FlowElementID id = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementBuildContext::childID**
 
@@ -398,7 +398,7 @@ if (!result) {
 const FlowUi::FlowElementID id = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementBuildContext::clayID**
 
@@ -416,7 +416,7 @@ if (!result) {
 const Clay_ElementId id = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementBuildContext::clayID**
 
@@ -434,7 +434,7 @@ if (!result) {
 const Clay_ElementId id = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementBuildContext::clayID**
 
@@ -452,7 +452,7 @@ if (!result) {
 const Clay_ElementId id = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementBuildContext::part**
 
@@ -471,7 +471,7 @@ if (!result) {
 const FlowUi::FlowElementPartID id = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementBuildContext::createPart**
 
@@ -479,7 +479,7 @@ See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp)
 
 Create a direct child builder at a semantic part address. Validation and parameter-construction exceptions propagate and fail the frame.
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementBuildContext::indexedIDs**
 
@@ -487,7 +487,7 @@ See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp)
 
 Create a positional child-name sequence. Names follow position after reordering; use Keyed names for stable data identity.
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementInteractionContext::ElementInteractionContext**
 
@@ -495,7 +495,7 @@ See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp)
 
 Framework-created callback context with the previous completed interaction snapshot. Application hooks receive this by reference; do not retain it.
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementInteractionContext::state**
 
@@ -505,7 +505,7 @@ Return a direct mutable or const state reference for this exact element type. Av
 
 The reference borrows manager-owned per-window state for this callback through the active invocation lease. State validation failures propagate and latch frame failure; cancel the failed frame.
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementInteractionContext::state**
 
@@ -515,7 +515,7 @@ Return a direct mutable or const state reference for this exact element type. Av
 
 The reference borrows manager-owned per-window state for this callback through the active invocation lease. State validation failures propagate and latch frame failure; cancel the failed frame.
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementInteractionContext::resources**
 
@@ -525,7 +525,7 @@ Lazily initialize and return this exact definition immutable app-wide resources 
 
 The reference borrows manager-owned app-wide data for this callback. Resource-constructor and allocation exceptions propagate and latch frame failure; cancel the failed frame. Resources are shared across all instances of this definition.
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementInteractionContext::clayID**
 
@@ -541,7 +541,7 @@ The root ID returns directly. Operational bridge failures throw and leave the fa
 const Clay_ElementId id = context.clayID();
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementInteractionContext::childID**
 
@@ -559,7 +559,7 @@ if (!result) {
 const FlowUi::FlowElementID id = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementInteractionContext::childID**
 
@@ -577,7 +577,7 @@ if (!result) {
 const FlowUi::FlowElementID id = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementInteractionContext::childID**
 
@@ -595,7 +595,7 @@ if (!result) {
 const FlowUi::FlowElementID id = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementInteractionContext::clayID**
 
@@ -613,7 +613,7 @@ if (!result) {
 const Clay_ElementId id = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementInteractionContext::clayID**
 
@@ -631,7 +631,7 @@ if (!result) {
 const Clay_ElementId id = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementInteractionContext::clayID**
 
@@ -649,7 +649,7 @@ if (!result) {
 const Clay_ElementId id = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementInteractionContext::part**
 
@@ -668,7 +668,7 @@ if (!result) {
 const FlowUi::FlowElementPartID id = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementInteractionContext::createPart**
 
@@ -676,7 +676,7 @@ See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp)
 
 Create a direct child builder at a semantic part address. Validation and parameter-construction exceptions propagate and fail the frame.
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementInteractionContext::indexedIDs**
 
@@ -684,7 +684,7 @@ See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp)
 
 Create a positional child-name sequence. Names follow position after reordering; use Keyed names for stable data identity.
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementInteractionContext::invoke**
 
@@ -699,7 +699,7 @@ const FlowUi::ActionInvocationStatus outcome = actions.invoke(call);
 const bool invoked = outcome == FlowUi::ActionInvocationStatus::Invoked;
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **ElementInteractionContext::actionAvailability**
 
@@ -717,7 +717,7 @@ if (!result) {
 const bool enabled = result->enabled;
 ```
 
-See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp).
+See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **FlowUi::operator |**
 
@@ -725,7 +725,7 @@ See: [Owning header](include/FlowUi/Public/elementAuthoring/ElementContexts.hpp)
 
 Combine callback skip flags without throwing. SkipBuildCallback affects draw(), while construct() still calls constructElement().
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **FlowUi::elementDrawOptionsHas**
 
@@ -733,7 +733,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Return whether value and flag share any set bit; Default (zero) is never reported as set.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **FlowUi::elementSet**
 
@@ -741,7 +741,7 @@ See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
 
 Deduce a zero-data catalog of element definition types. Definition objects and their addresses are not retained.
 
-See: [Owning header](include/FlowUi/Public/managerStructs/ActionTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 ### **ElementStatePolicy::transient**
 
@@ -767,7 +767,7 @@ Compare retention mode and grace period by value.
 
 Construct a detached manager; application code normally obtains the initialized App-owned manager.
 
-See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 ### **ElementManager::~ElementManager**
 
@@ -775,7 +775,7 @@ See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
 
 Release owned service data. The App controls this manager lifetime.
 
-See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 ### **ElementManager::ElementManager**
 
@@ -783,7 +783,7 @@ See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
 
 Copying and moving are disabled as declared; use the App-owned instance by reference.
 
-See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 ### **ElementManager::operator =**
 
@@ -791,7 +791,7 @@ See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
 
 Copying and moving are disabled as declared; use the App-owned instance by reference.
 
-See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 ### **ElementManager::ElementManager**
 
@@ -799,7 +799,7 @@ See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
 
 Copying and moving are disabled as declared; use the App-owned instance by reference.
 
-See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 ### **ElementManager::operator =**
 
@@ -807,7 +807,7 @@ See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
 
 Copying and moving are disabled as declared; use the App-owned instance by reference.
 
-See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 ### **ElementManager::getStatePointerConst**
 
@@ -830,7 +830,7 @@ if (state) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 ### **ElementManager::getStatePointerConst**
 
@@ -853,7 +853,7 @@ if (state) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 ### **ElementManager::getStatePointerConst**
 
@@ -876,7 +876,7 @@ if (state) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 ### **ElementManager::getStatePointer**
 
@@ -899,7 +899,7 @@ if (state) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 ### **ElementManager::getStatePointer**
 
@@ -922,7 +922,7 @@ if (state) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 ### **ElementManager::getStatePointer**
 
@@ -945,7 +945,7 @@ if (state) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 ### **ElementManager::eraseState**
 
@@ -963,7 +963,7 @@ if (!result) {
 const bool erased = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 ### **ElementManager::eraseState**
 
@@ -981,7 +981,7 @@ if (!result) {
 const bool erased = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 ### **ElementManager::eraseState**
 
@@ -999,7 +999,7 @@ if (!result) {
 const bool erased = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 ### **ElementManager::collectStateGarbage**
 
@@ -1007,7 +1007,7 @@ See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
 
 Collect all currently expired transient state for one window and return the number removed. Successful frame completion normally handles retirement.
 
-See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 ### **ElementManager::prepare**
 
@@ -1026,7 +1026,7 @@ if (!result) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 ### **ElementManager::prepare**
 
@@ -1045,11 +1045,11 @@ if (!result) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 ## Standard Button callback API
 
-The [standard Button](include/FlowUi/Public/elements/Button.hpp) is a stateless definition exposed as `FlowUi::kButton`, with aliases `Parameters = ButtonParameters`, `BuildContext = ElementBuildContext<Button>` and `InteractionContext = ElementInteractionContext<Button>`. Application code normally configures it through `ui.createElement(FlowUi::kButton, "save").setParameters(...).draw()`. The builder creates and supplies borrowed callback contexts; these hooks operate on an active invocation and do not construct a standalone context or retain it.
+The [standard Button](include/FlowUi/Public/Providers/elementSystem/standard/Button.hpp) is a stateless definition exposed as `FlowUi::kButton`, with aliases `Parameters = ButtonParameters`, `BuildContext = ElementBuildContext<Button>` and `InteractionContext = ElementInteractionContext<Button>`. Application code normally configures it through `ui.createElement(FlowUi::kButton, "save").setParameters(...).draw()`. The builder creates and supplies borrowed callback contexts; these hooks operate on an active invocation and do not construct a standalone context or retain it.
 
 | Public hook signature | Current behavior |
 | --- | --- |

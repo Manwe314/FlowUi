@@ -1,83 +1,84 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #pragma once
 
 #include <string_view>
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ResourceKey.hpp"
 
 #if FLOW_UI_DEV_MODE
 
 #if FLOWUI_INCLUDE_ICON_MANAGER
-#include "FlowUi/Public/managers/IconManager.hpp"
+#include "FlowUi/Public/Core/managers/IconManager.hpp"
 #endif
 
 namespace FlowUi::devSystems::interface_icons {
 
-inline constexpr std::string_view kErrorReporterKey =
+inline constexpr ResourceKey kErrorReporterKey =
 	"flowui/dev-interface/reporter/error";
-inline constexpr std::string_view kUnbakedChangesReporterKey =
+inline constexpr ResourceKey kUnbakedChangesReporterKey =
 	"flowui/dev-interface/reporter/unbaked-changes";
-inline constexpr std::string_view kTreeExpandedKey =
+inline constexpr ResourceKey kTreeExpandedKey =
 	"flowui/dev-interface/tree/expanded";
-inline constexpr std::string_view kTreeCollapsedKey =
+inline constexpr ResourceKey kTreeCollapsedKey =
 	"flowui/dev-interface/tree/collapsed";
-inline constexpr std::string_view kCopyKey =
+inline constexpr ResourceKey kCopyKey =
 	"flowui/dev-interface/action/copy";
-inline constexpr std::string_view kPasteKey =
+inline constexpr ResourceKey kPasteKey =
 	"flowui/dev-interface/action/paste";
-inline constexpr std::string_view kUndoKey =
+inline constexpr ResourceKey kUndoKey =
 	"flowui/dev-interface/action/undo";
-inline constexpr std::string_view kRedoKey =
+inline constexpr ResourceKey kRedoKey =
 	"flowui/dev-interface/action/redo";
-inline constexpr std::string_view kRevertKey =
+inline constexpr ResourceKey kRevertKey =
 	"flowui/dev-interface/action/revert";
-inline constexpr std::string_view kExpandKey =
+inline constexpr ResourceKey kExpandKey =
 	"flowui/dev-interface/action/expand";
-inline constexpr std::string_view kCollapseKey =
+inline constexpr ResourceKey kCollapseKey =
 	"flowui/dev-interface/action/collapse";
-inline constexpr std::string_view kPreviewPanKey =
+inline constexpr ResourceKey kPreviewPanKey =
 	"flowui/dev-interface/preview/pan";
-inline constexpr std::string_view kPreviewResetKey =
+inline constexpr ResourceKey kPreviewResetKey =
 	"flowui/dev-interface/preview/reset-one-to-one";
-inline constexpr std::string_view kPreviewRulerKey =
+inline constexpr ResourceKey kPreviewRulerKey =
 	"flowui/dev-interface/preview/ruler";
 
-inline constexpr std::string_view kAddKey = "flowui/dev-interface/action/add";
-inline constexpr std::string_view kRemoveKey = "flowui/dev-interface/action/remove";
-inline constexpr std::string_view kUpKey = "flowui/dev-interface/action/up";
-inline constexpr std::string_view kDownKey = "flowui/dev-interface/action/down";
-inline constexpr std::string_view kBackKey = "flowui/dev-interface/action/back";
-inline constexpr std::string_view kForwardKey = "flowui/dev-interface/action/forward";
-inline constexpr std::string_view kZoomInKey = "flowui/dev-interface/action/zoom-in";
-inline constexpr std::string_view kZoomOutKey = "flowui/dev-interface/action/zoom-out";
-inline constexpr std::string_view kFitKey = "flowui/dev-interface/action/fit";
-inline constexpr std::string_view kClearKey = "flowui/dev-interface/action/clear";
-inline constexpr std::string_view kHistoryKey = "flowui/dev-interface/action/history";
-inline constexpr std::string_view kSettingsKey = "flowui/dev-interface/action/settings";
-inline constexpr std::string_view kRefreshKey = "flowui/dev-interface/action/refresh";
-inline constexpr std::string_view kExportKey = "flowui/dev-interface/action/export";
-inline constexpr std::string_view kSaveKey = "flowui/dev-interface/action/save";
-inline constexpr std::string_view kOpenKey = "flowui/dev-interface/action/open";
-inline constexpr std::string_view kPlayKey = "flowui/dev-interface/action/play";
-inline constexpr std::string_view kPauseKey = "flowui/dev-interface/action/pause";
-inline constexpr std::string_view kStopKey = "flowui/dev-interface/action/stop";
-inline constexpr std::string_view kRecordKey = "flowui/dev-interface/action/record";
-inline constexpr std::string_view kEditKey = "flowui/dev-interface/action/edit";
-inline constexpr std::string_view kCheckKey = "flowui/dev-interface/action/check";
-inline constexpr std::string_view kShowKey = "flowui/dev-interface/action/show";
-inline constexpr std::string_view kHideKey = "flowui/dev-interface/action/hide";
-inline constexpr std::string_view kPinKey = "flowui/dev-interface/action/pin";
-inline constexpr std::string_view kUnpinKey = "flowui/dev-interface/action/unpin";
-inline constexpr std::string_view kInspectKey = "flowui/dev-interface/action/inspect";
-inline constexpr std::string_view kLockKey = "flowui/dev-interface/action/lock";
-inline constexpr std::string_view kUnlockKey = "flowui/dev-interface/action/unlock";
-inline constexpr std::string_view kPreviousKey = kBackKey;
-inline constexpr std::string_view kNextKey = kForwardKey;
-inline constexpr std::string_view kMoveUpKey = kUpKey;
-inline constexpr std::string_view kMoveDownKey = kDownKey;
-inline constexpr std::string_view kCloseKey = kClearKey;
-inline constexpr std::string_view kFollowKey = "flowui/dev-interface/action/follow";
-inline constexpr std::string_view kCaptureKey = "flowui/dev-interface/action/capture";
+inline constexpr ResourceKey kAddKey = "flowui/dev-interface/action/add";
+inline constexpr ResourceKey kRemoveKey = "flowui/dev-interface/action/remove";
+inline constexpr ResourceKey kUpKey = "flowui/dev-interface/action/up";
+inline constexpr ResourceKey kDownKey = "flowui/dev-interface/action/down";
+inline constexpr ResourceKey kBackKey = "flowui/dev-interface/action/back";
+inline constexpr ResourceKey kForwardKey = "flowui/dev-interface/action/forward";
+inline constexpr ResourceKey kZoomInKey = "flowui/dev-interface/action/zoom-in";
+inline constexpr ResourceKey kZoomOutKey = "flowui/dev-interface/action/zoom-out";
+inline constexpr ResourceKey kFitKey = "flowui/dev-interface/action/fit";
+inline constexpr ResourceKey kClearKey = "flowui/dev-interface/action/clear";
+inline constexpr ResourceKey kHistoryKey = "flowui/dev-interface/action/history";
+inline constexpr ResourceKey kSettingsKey = "flowui/dev-interface/action/settings";
+inline constexpr ResourceKey kRefreshKey = "flowui/dev-interface/action/refresh";
+inline constexpr ResourceKey kExportKey = "flowui/dev-interface/action/export";
+inline constexpr ResourceKey kSaveKey = "flowui/dev-interface/action/save";
+inline constexpr ResourceKey kOpenKey = "flowui/dev-interface/action/open";
+inline constexpr ResourceKey kPlayKey = "flowui/dev-interface/action/play";
+inline constexpr ResourceKey kPauseKey = "flowui/dev-interface/action/pause";
+inline constexpr ResourceKey kStopKey = "flowui/dev-interface/action/stop";
+inline constexpr ResourceKey kRecordKey = "flowui/dev-interface/action/record";
+inline constexpr ResourceKey kEditKey = "flowui/dev-interface/action/edit";
+inline constexpr ResourceKey kCheckKey = "flowui/dev-interface/action/check";
+inline constexpr ResourceKey kShowKey = "flowui/dev-interface/action/show";
+inline constexpr ResourceKey kHideKey = "flowui/dev-interface/action/hide";
+inline constexpr ResourceKey kPinKey = "flowui/dev-interface/action/pin";
+inline constexpr ResourceKey kUnpinKey = "flowui/dev-interface/action/unpin";
+inline constexpr ResourceKey kInspectKey = "flowui/dev-interface/action/inspect";
+inline constexpr ResourceKey kLockKey = "flowui/dev-interface/action/lock";
+inline constexpr ResourceKey kUnlockKey = "flowui/dev-interface/action/unlock";
+inline constexpr ResourceKey kPreviousKey = kBackKey;
+inline constexpr ResourceKey kNextKey = kForwardKey;
+inline constexpr ResourceKey kMoveUpKey = kUpKey;
+inline constexpr ResourceKey kMoveDownKey = kDownKey;
+inline constexpr ResourceKey kCloseKey = kClearKey;
+inline constexpr ResourceKey kFollowKey = "flowui/dev-interface/action/follow";
+inline constexpr ResourceKey kCaptureKey = "flowui/dev-interface/action/capture";
 
 // Semantic artwork shared by conventional developer-interface actions.
 inline constexpr std::string_view kErrorReporterSvg = R"svg(

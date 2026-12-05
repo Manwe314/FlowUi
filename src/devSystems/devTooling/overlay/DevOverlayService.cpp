@@ -1,7 +1,7 @@
 #include "devSystems/devTooling/overlay/DevOverlayService.hpp"
-#include "FlowUi/Private/ErrorSupport.hpp"
-#include "FlowUi/Private/resourceService/FontCatalogController.hpp"
-#include "FlowUi/Private/textLayoutService/TextLayoutService.hpp"
+#include "FlowUi/Private/Core/errorManagement/ErrorSupport.hpp"
+#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/text/TextLayoutService.hpp"
 
 #if FLOW_UI_DEV_MODE
 
@@ -647,6 +647,136 @@ void DevOverlayService::generateOverlayCommands(
 #endif
 }
 
+Result<size_t>
+DevOverlayService::preparePacketBacking(DevOverlayCommandBuffer& commandBuffer) noexcept try {
+	commandBuffer.packet.reset();
+	commandBuffer.compiledPrimitives.clear();
+	commandBuffer.clipIntervals.clear();
+	commandBuffer.resources.clear();
+	commandBuffer.canonicalIndices.clear();
+	size_t capacity = commandBuffer.primitives.size();
+	for (const auto& primitive : commandBuffer.primitives) {
+		if (primitive.textLabel.size() > UINT32_MAX - std::min<size_t>(capacity, UINT32_MAX))
+			return unexpectedError(
+				makeError(ErrorCode::RendererCapacityExceeded, ErrorSite::RendererConvertCommands));
+		capacity += primitive.textLabel.size();
+	}
+	if (capacity > UINT32_MAX || commandBuffer.primitives.size() >= UINT32_MAX)
+		return unexpectedError(
+			makeError(ErrorCode::RendererCapacityExceeded, ErrorSite::RendererConvertCommands));
+	commandBuffer.compiledPrimitives.resize(capacity);
+	commandBuffer.clipIntervals.resize(capacity == 0 ? 0 : 1);
+	return commandBuffer.primitives.size() + 1u;
+} catch (...) {
+	return unexpectedError(
+		::FlowUi::detail::currentExceptionError(ErrorSite::RendererConvertCommands));
+}
+
+Status DevOverlayService::emitPacket(
+	DevOverlayCommandBuffer& commandBuffer,
+	const ::FlowUi::detail::manager_storage::FontFrameView& fontView, float pointsToPixelsScale,
+	float uiToFramebufferScaleX, float uiToFramebufferScaleY,
+	::FlowUi::detail::render::CheckedPacketBuilder& builder) noexcept try {
+	namespace render = ::FlowUi::detail::render;
+	const auto& target = builder.target();
+	if (fontView.publicationRevision != target.publicationRevision)
+		return unexpectedError(
+			makeError(ErrorCode::RendererGenerationStale, ErrorSite::RendererConvertCommands));
+	if (!std::isfinite(pointsToPixelsScale) || pointsToPixelsScale <= 0 ||
+		!std::isfinite(uiToFramebufferScaleX) || uiToFramebufferScaleX <= 0 ||
+		!std::isfinite(uiToFramebufferScaleY) || uiToFramebufferScaleY <= 0)
+		return unexpectedError(
+			makeError(ErrorCode::RendererConfigurationInvalid, ErrorSite::RendererConvertCommands));
+	const render::RenderRect fullClip{0, 0, static_cast<float>(target.extent.width),
+									  static_cast<float>(target.extent.height)};
+	for (const auto& primitive : commandBuffer.primitives) {
+		if (primitive.kind != DevOverlayPrimitiveKind::TextLabel &&
+			primitive.kind != DevOverlayPrimitiveKind::TextureQuad) {
+			if (static_cast<uint8_t>(primitive.kind) >
+				static_cast<uint8_t>(DevOverlayPrimitiveKind::TextureQuad))
+				return unexpectedError(makeError(ErrorCode::RendererConfigurationInvalid,
+												 ErrorSite::RendererConvertCommands));
+			const auto emitted = builder.append(
+				shapePrimitive(primitive, uiToFramebufferScaleX, uiToFramebufferScaleY), fullClip);
+			if (!emitted)
+				return unexpectedError(emitted.error());
+		}
+	}
+	uint32_t atlasResource = render::noPacketResource;
+	for (const auto& primitive : commandBuffer.primitives) {
+		if (primitive.kind != DevOverlayPrimitiveKind::TextLabel || primitive.textLabel.empty())
+			continue;
+		if (!std::isfinite(primitive.textSizePoints))
+			return unexpectedError(makeError(ErrorCode::RendererConfigurationInvalid,
+											 ErrorSite::RendererConvertCommands));
+		if (!textLayoutService_)
+			textLayoutService_ = std::make_unique<::FlowUi::detail::text::TextLayoutService>();
+		const auto& layout = textLayoutService_->layout(::FlowUi::detail::text::TextLayoutRequest{
+			.text = primitive.textLabel,
+			.fontView = &fontView,
+			.fontId = primitive.fontId,
+			.pointsToPixelsScale = pointsToPixelsScale,
+			.fontSize = static_cast<uint16_t>(
+				std::lround(std::clamp(primitive.textSizePoints, 1.0f, 65535.0f))),
+			.letterSpacing = primitive.letterSpacing,
+			.tabWidth = 4,
+			.includeGlyphGeometry = true});
+		if (!layout.success)
+			return unexpectedError(
+				makeError(ErrorCode::RendererGenerationStale, ErrorSite::RendererConvertCommands));
+		if (!layout.glyphs.empty() && atlasResource == render::noPacketResource) {
+			const auto atlas = builder.internResource(
+				{.texture = fontView.atlasTexture,
+				 .logicalLayerCount = std::max(1u, fontView.atlas.layersUsed),
+				 .role = render::PacketResourceRole::GlyphDistanceFieldAtlas});
+			if (!atlas)
+				return unexpectedError(atlas.error());
+			atlasResource = *atlas;
+		}
+		for (const auto& glyph : layout.glyphs) {
+			const auto emitted = builder.append(
+				render::RenderPrimitive{
+					.bounds = {(primitive.bounds.x + glyph.x) * uiToFramebufferScaleX,
+							   (primitive.bounds.y + glyph.y) * uiToFramebufferScaleY,
+							   glyph.width * uiToFramebufferScaleX,
+							   glyph.height * uiToFramebufferScaleY},
+					.uv = {glyph.u0, glyph.v0, glyph.u1, glyph.v1},
+					.colorRgba8 = packetColor(primitive.colorRGBA),
+					.resourceIndex = atlasResource,
+					.atlasLayer = layout.atlasLayer,
+					.distanceRange = layout.distanceRangePx,
+					.kind = render::PrimitiveKind::Glyph},
+				fullClip);
+			if (!emitted)
+				return unexpectedError(emitted.error());
+		}
+	}
+	for (const auto& primitive : commandBuffer.primitives) {
+		if (primitive.kind != DevOverlayPrimitiveKind::TextureQuad)
+			continue;
+		if (!primitive.texture.handle ||
+			primitive.texture.storageDomainIdentity != target.domainIdentity)
+			return unexpectedError(
+				makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::RendererConvertCommands));
+		const auto resource = builder.internResource({.texture = primitive.texture.handle});
+		if (!resource)
+			return unexpectedError(resource.error());
+		auto visual = shapePrimitive(primitive, uiToFramebufferScaleX, uiToFramebufferScaleY);
+		visual.kind = render::PrimitiveKind::Image;
+		visual.resourceIndex = *resource;
+		visual.uv = {primitive.texture.uv0x, primitive.texture.uv0y, primitive.texture.uv1x,
+					 primitive.texture.uv1y};
+		const auto emitted = builder.append(visual, fullClip);
+		if (!emitted)
+			return unexpectedError(emitted.error());
+	}
+
+	return {};
+} catch (...) {
+	return unexpectedError(
+		::FlowUi::detail::currentExceptionError(ErrorSite::RendererConvertCommands));
+}
+
 Status
 DevOverlayService::compilePacket(DevOverlayCommandBuffer& commandBuffer,
 								 const ::FlowUi::detail::manager_storage::FontFrameView& fontView,
@@ -654,140 +784,48 @@ DevOverlayService::compilePacket(DevOverlayCommandBuffer& commandBuffer,
 								 float uiToFramebufferScaleY,
 								 const ::FlowUi::detail::render::PacketTarget& target) noexcept {
 	namespace render = ::FlowUi::detail::render;
-	commandBuffer.packet.reset();
-	if (fontView.publicationRevision != target.publicationRevision)
-		return unexpectedError(
-			makeError(ErrorCode::RendererGenerationStale, ErrorSite::RendererConvertCommands));
-	commandBuffer.compiledPrimitives.clear();
-	commandBuffer.clipIntervals.clear();
-	commandBuffer.resources.clear();
-	try {
-		const auto compile = [&]() -> Result<render::FinalizedRenderPacket> {
-			if (!std::isfinite(pointsToPixelsScale) || pointsToPixelsScale <= 0 ||
-				!std::isfinite(uiToFramebufferScaleX) || uiToFramebufferScaleX <= 0 ||
-				!std::isfinite(uiToFramebufferScaleY) || uiToFramebufferScaleY <= 0)
-				return unexpectedError(makeError(ErrorCode::RendererConfigurationInvalid,
-												 ErrorSite::RendererConvertCommands));
-			size_t capacity = commandBuffer.primitives.size();
-			for (const auto& primitive : commandBuffer.primitives) {
-				if (primitive.textLabel.size() >
-					UINT32_MAX - std::min<size_t>(capacity, UINT32_MAX))
-					return unexpectedError(makeError(ErrorCode::RendererCapacityExceeded,
-													 ErrorSite::RendererConvertCommands));
-				capacity += primitive.textLabel.size();
-			}
-			if (capacity > UINT32_MAX || commandBuffer.primitives.size() >= UINT32_MAX)
-				return unexpectedError(makeError(ErrorCode::RendererCapacityExceeded,
-												 ErrorSite::RendererConvertCommands));
-			commandBuffer.compiledPrimitives.resize(capacity);
-			commandBuffer.clipIntervals.resize(capacity == 0 ? 0 : 1);
-			commandBuffer.resources.resize(commandBuffer.primitives.size() + 1);
-			render::CheckedPacketBuilder builder(target, commandBuffer.compiledPrimitives,
-												 commandBuffer.clipIntervals,
-												 commandBuffer.resources);
-			const render::RenderRect fullClip{0, 0, static_cast<float>(target.extent.width),
-											  static_cast<float>(target.extent.height)};
-			for (const auto& primitive : commandBuffer.primitives) {
-				if (primitive.kind != DevOverlayPrimitiveKind::TextLabel &&
-					primitive.kind != DevOverlayPrimitiveKind::TextureQuad) {
-					if (static_cast<uint8_t>(primitive.kind) >
-						static_cast<uint8_t>(DevOverlayPrimitiveKind::TextureQuad))
-						return unexpectedError(makeError(ErrorCode::RendererConfigurationInvalid,
-														 ErrorSite::RendererConvertCommands));
-					const auto emitted = builder.append(
-						shapePrimitive(primitive, uiToFramebufferScaleX, uiToFramebufferScaleY),
-						fullClip);
-					if (!emitted)
-						return unexpectedError(emitted.error());
-				}
-			}
-			uint32_t atlasResource = render::noPacketResource;
-			for (const auto& primitive : commandBuffer.primitives) {
-				if (primitive.kind != DevOverlayPrimitiveKind::TextLabel ||
-					primitive.textLabel.empty())
-					continue;
-				if (!std::isfinite(primitive.textSizePoints))
-					return unexpectedError(makeError(ErrorCode::RendererConfigurationInvalid,
-													 ErrorSite::RendererConvertCommands));
-				if (!textLayoutService_)
-					textLayoutService_ =
-						std::make_unique<::FlowUi::detail::text::TextLayoutService>();
-				const auto& layout =
-					textLayoutService_->layout(::FlowUi::detail::text::TextLayoutRequest{
-						.text = primitive.textLabel,
-						.fontView = &fontView,
-						.fontId = primitive.fontId,
-						.pointsToPixelsScale = pointsToPixelsScale,
-						.fontSize = static_cast<uint16_t>(
-							std::lround(std::clamp(primitive.textSizePoints, 1.0f, 65535.0f))),
-						.letterSpacing = primitive.letterSpacing,
-						.tabWidth = 4,
-						.includeGlyphGeometry = true});
-				if (!layout.success)
-					return unexpectedError(makeError(ErrorCode::RendererGenerationStale,
-													 ErrorSite::RendererConvertCommands));
-				if (!layout.glyphs.empty() && atlasResource == render::noPacketResource) {
-					const auto atlas = builder.appendResource(
-						{.texture = fontView.atlasTexture,
-						 .logicalLayerCount = std::max(1u, fontView.atlas.layersUsed),
-						 .role = render::PacketResourceRole::GlyphDistanceFieldAtlas});
-					if (!atlas)
-						return unexpectedError(atlas.error());
-					atlasResource = *atlas;
-				}
-				for (const auto& glyph : layout.glyphs) {
-					const auto emitted = builder.append(
-						render::RenderPrimitive{
-							.bounds = {(primitive.bounds.x + glyph.x) * uiToFramebufferScaleX,
-									   (primitive.bounds.y + glyph.y) * uiToFramebufferScaleY,
-									   glyph.width * uiToFramebufferScaleX,
-									   glyph.height * uiToFramebufferScaleY},
-							.uv = {glyph.u0, glyph.v0, glyph.u1, glyph.v1},
-							.colorRgba8 = packetColor(primitive.colorRGBA),
-							.resourceIndex = atlasResource,
-							.atlasLayer = layout.atlasLayer,
-							.distanceRange = layout.distanceRangePx,
-							.kind = render::PrimitiveKind::Glyph},
-						fullClip);
-					if (!emitted)
-						return unexpectedError(emitted.error());
-				}
-			}
-			for (const auto& primitive : commandBuffer.primitives) {
-				if (primitive.kind != DevOverlayPrimitiveKind::TextureQuad)
-					continue;
-				if (!primitive.texture.handle ||
-					primitive.texture.storageDomainIdentity != target.domainIdentity)
-					return unexpectedError(makeError(ErrorCode::ResourceHandleInvalid,
-													 ErrorSite::RendererConvertCommands));
-				const auto resource = builder.appendResource({.texture = primitive.texture.handle});
-				if (!resource)
-					return unexpectedError(resource.error());
-				auto visual =
-					shapePrimitive(primitive, uiToFramebufferScaleX, uiToFramebufferScaleY);
-				visual.kind = render::PrimitiveKind::Image;
-				visual.resourceIndex = *resource;
-				visual.uv = {primitive.texture.uv0x, primitive.texture.uv0y, primitive.texture.uv1x,
-							 primitive.texture.uv1y};
-				const auto emitted = builder.append(visual, fullClip);
-				if (!emitted)
-					return unexpectedError(emitted.error());
-			}
-			return builder.finish();
-		};
-		auto finalized = compile();
-		if (!finalized) {
-			commandBuffer.compiledPrimitives.clear();
-			commandBuffer.clipIntervals.clear();
-			commandBuffer.resources.clear();
+	const auto compile = [&]() -> Status {
+		const auto capacity = preparePacketBacking(commandBuffer);
+		if (!capacity)
+			return unexpectedError(capacity.error());
+		const auto buckets = render::packetResourceBucketCount(*capacity);
+		if (!buckets)
+			return unexpectedError(buckets.error());
+		commandBuffer.resources.resize(*capacity);
+		commandBuffer.canonicalIndices.resize(*buckets);
+		render::CheckedPacketResources resources(target, commandBuffer.resources,
+												 commandBuffer.canonicalIndices);
+		render::CheckedPacketBuilder builder(resources, commandBuffer.compiledPrimitives,
+											 commandBuffer.clipIntervals);
+		const auto emitted = emitPacket(commandBuffer, fontView, pointsToPixelsScale,
+										uiToFramebufferScaleX, uiToFramebufferScaleY, builder);
+		if (!emitted)
+			return emitted;
+		const auto sealed = resources.seal();
+		if (!sealed)
+			return sealed;
+		const auto finalized = builder.finish();
+		if (!finalized)
 			return unexpectedError(finalized.error());
-		}
 		commandBuffer.packet = *finalized;
 		return {};
-	} catch (...) {
+	};
+	try {
+		const auto status = compile();
+		if (status)
+			return status;
+		commandBuffer.packet.reset();
 		commandBuffer.compiledPrimitives.clear();
 		commandBuffer.clipIntervals.clear();
 		commandBuffer.resources.clear();
+		commandBuffer.canonicalIndices.clear();
+		return status;
+	} catch (...) {
+		commandBuffer.packet.reset();
+		commandBuffer.compiledPrimitives.clear();
+		commandBuffer.clipIntervals.clear();
+		commandBuffer.resources.clear();
+		commandBuffer.canonicalIndices.clear();
 		return unexpectedError(
 			::FlowUi::detail::currentExceptionError(ErrorSite::RendererConvertCommands));
 	}

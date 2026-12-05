@@ -1,10 +1,10 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
-#include "FlowUi/Private/storageSystem/capacity/MemoryDemandPeaks.hpp"
+#include "FlowUi/Private/Core/memory/capacity/MemoryDemandPeaks.hpp"
 #include <cstdint>
 #include <string>
 #include <type_traits>

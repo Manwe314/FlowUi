@@ -1,7 +1,7 @@
 #include "devSystems/devTooling/bake/DevChangesRuntime.hpp"
 #include "devSystems/devTooling/bake/DevBakePipeline.hpp"
 #if FLOW_UI_DEV_MODE
-#include "FlowUi/Public/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -193,9 +193,10 @@ private:
 			fit > static_cast<std::uint64_t>(TextureFitMode::None))
 			return false;
 		auto& texture = *static_cast<TextureRef*>(destination);
-		texture = TextureRef::fromStable(static_cast<ResourceDomain>(domain), {},
+		texture =
+			TextureRef::fromStable(static_cast<ResourceDomain>(domain), ResourceKey::fromName(key),
 										 static_cast<TextureFitMode>(fit), tint);
-		return owner_.retain_text_reference(texture.sourceKey, std::move(key));
+		return true;
 	}
 	[[nodiscard]] bool unsigned_value(std::uint64_t& output) noexcept {
 		space();
@@ -210,8 +211,8 @@ private:
 	[[nodiscard]] bool action_value(void* destination) noexcept {
 		if (!consume('{'))
 			return false;
-		std::uint64_t kind = 0, identifier = 0;
-		bool has_kind = false, has_identifier = false;
+		std::uint64_t kind = 0, identifier = 0, formatVersion = 0;
+		bool has_kind = false, has_identifier = false, hasFormatVersion = false;
 		for (;;) {
 			std::string_view member;
 			if (!name(member) || !consume(':'))
@@ -224,6 +225,10 @@ private:
 				if (!unsigned_value(identifier))
 					return false;
 				has_identifier = true;
+			} else if (member == "resourceKeyFormat" && !hasFormatVersion) {
+				if (!unsigned_value(formatVersion))
+					return false;
+				hasFormatVersion = true;
 			} else {
 				return false;
 			}
@@ -232,14 +237,16 @@ private:
 			if (!consume(','))
 				return false;
 		}
-		if (!has_kind || !has_identifier ||
+		if (!has_kind || !has_identifier || !hasFormatVersion ||
+			formatVersion != ResourceKeyFormatVersion ||
 			!((kind == 0 && identifier == 0) ||
 			  ((kind == static_cast<std::uint64_t>(ActionCallKind::App) ||
 				kind == static_cast<std::uint64_t>(ActionCallKind::Ui)) &&
 			   identifier != 0)))
 			return false;
 		*static_cast<ActionCall*>(destination) =
-			ActionCall::fromStable(static_cast<ActionCallKind>(kind), identifier);
+			ActionCall::fromStable(
+			static_cast<ActionCallKind>(kind), identifier, static_cast<uint32_t>(formatVersion));
 		return true;
 	}
 	void space() noexcept {
@@ -438,7 +445,9 @@ DevChangesRuntimeEdit prepare_changes_runtime_edit(const tooling::DevSchemaGener
 				}
 		} else {
 			command.kind = DevOverrideCommandKind::SetThemeField;
-			command.theme = {.themeType = entry->themeType, .variant = entry->themeVariant};
+			command.theme = {.themeType = entry->themeType,
+							 .variant = entry->themeVariant,
+							 .variantKey = entry->themeVariantKey};
 			for (const auto& record : engine.themeBakeRecords())
 				if (record.target == command.theme && record.field == field.key) {
 					previous = record.value;
@@ -451,14 +460,17 @@ DevChangesRuntimeEdit prepare_changes_runtime_edit(const tooling::DevSchemaGener
 				const DevThemeOverrideTarget* target;
 				DevOwnedValue* observed;
 				DevOwnedValue* authored;
-			} context{&schema, &field, &command.theme, &observed, &authored};
+                uint64_t variantValue;
+			} context{&schema,	 &field,	&command.theme,
+					  &observed, &authored, command.theme.selector().value};
 			(void)themes.visitDevCatalogueThemes(
 				&context,
 				[](void* pointer, const ThemeManager::DevThemePayloadView& view) noexcept {
 					auto& context = *static_cast<ThemeContext*>(pointer);
 					if (view.type != context.target->themeType ||
-						(context.target->variant == "*" ? !view.active
-														: view.variant != context.target->variant))
+						(context.target->wildcard()
+							 ? !view.active
+							 : view.variantKey.value != context.variantValue))
 						return true;
 					const auto* live = field_address(*context.schema, *context.field, view.payload);
 					const auto* original =
@@ -489,7 +501,7 @@ DevChangesRuntimeEdit prepare_changes_runtime_edit(const tooling::DevSchemaGener
 							   ? DevOverrideCommandKind::ClearElementField
 							   : DevOverrideCommandKind::ClearThemeField;
 		} else if (action == DevChangesRuntimeAction::ResetAuthored) {
-			if (!authored || entry->themeVariant == "*") {
+			if (!authored || entry->wildcard()) {
 				result.error = "Authored baseline unavailable for this scope; open the authoring "
 							   "surface for per-variant reset.";
 				return result;

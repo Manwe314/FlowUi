@@ -7,9 +7,9 @@ import tempfile
 
 
 PREAMBLE = r'''
-#include "FlowUi/Private/platformProviderService/PlatformProviderServiceConcept.hpp"
-#include "FlowUi/Private/platformProviderService/providers/glfw/GlfwPlatformProviderService.hpp"
-#include "FlowUi/Public/input/InputTranslatorConcept.hpp"
+#include "FlowUi/Private/Contracts/platform/PlatformProviderServiceConcept.hpp"
+#include "FlowUi/Private/Providers/platform/glfw/GlfwPlatformProviderService.hpp"
+#include "FlowUi/Public/Contracts/input/InputTranslatorConcept.hpp"
 using namespace FlowUi;
 using namespace FlowUi::detail::platform;
 using Default = GlfwPlatformProviderService;
@@ -60,7 +60,7 @@ struct TranslatorWrongReset : ValidTranslator { void resetTarget(WindowId, Input
 
 
 BRIDGE_PREAMBLE = r'''
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanPlatformBridge/VulkanPlatformBridge.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanPlatformBridge/VulkanPlatformBridge.hpp"
 using namespace FlowUi;
 using namespace FlowUi::detail::renderer;
 using namespace FlowUi::detail::platform;

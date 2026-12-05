@@ -1,6 +1,7 @@
 #pragma once
 
-#include "FlowUi/Private/renderer/RendererPlatformBridgeConcept.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererPlatformBridgeConcept.hpp"
+#include "RecordingLifecycleTrace.hpp"
 #include "RecordingPlatformProvider.hpp"
 #include "RecordingRendererTypes.hpp"
 
@@ -33,6 +34,8 @@ private:
 /** Maintained CPU-host/recording-renderer pair; every result names a real retained state. */
 class RecordingPlatformBridge final {
 public:
+	/** Fail one actual attachment factory before native ownership is acquired. */
+	static void failNextAttachmentForTesting() noexcept { attachmentFailurePending_ = true; }
 	using RendererManifest = RecordingRendererManifest;
 	using PlatformService = RecordingPlatformProviderService;
 	using PresentationTarget = PlatformService::PresentationTarget;
@@ -72,6 +75,9 @@ public:
 		if (bootstrap.graphicsDomainIdentity == 0 || bootstrap.deviceEpoch == 0)
 			return unexpectedError(
 				makeError(ErrorCode::ObjectNotInitialized, ErrorSite::WindowSurfaceCreate));
+		if (std::exchange(attachmentFailurePending_, false))
+			return unexpectedError(
+				makeError(ErrorCode::AllocationFailed, ErrorSite::WindowSurfaceCreate));
 		try {
 			Attachment attachment;
 			attachment.state_ = std::make_unique<RecordingAttachmentState>(RecordingAttachmentState{
@@ -113,8 +119,15 @@ public:
 		// Lost-domain cleanup still consumes the real attachment owner; no GPU API is involved.
 		if (context.lost)
 			attachment.state_->extent = {};
+		recordLifecycleEvent({.domainIdentity = context.graphicsDomainIdentity,
+							  .deviceEpoch = context.deviceEpoch,
+							  .window = attachment.state_->identity.window,
+							  .kind = LifecycleEventKind::AttachmentReleased});
 		attachment.state_.reset();
 	}
+
+private:
+	inline static bool attachmentFailurePending_ = false;
 };
 
 static_assert(

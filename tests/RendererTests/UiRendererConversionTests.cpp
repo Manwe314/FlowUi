@@ -1,6 +1,7 @@
-#include "FlowUi/Public/TextureRef.hpp"
+#include "FlowUi/Public/Core/graphics/TextureRef.hpp"
 #include "TestHarness.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <fstream>
@@ -8,80 +9,21 @@
 #include <limits>
 #include <string>
 
-#include "FlowUi/Private/inputService/InputFieldRenderOverrides.hpp"
-#include "FlowUi/Private/inputService/InputQueue.hpp"
-#include "FlowUi/Private/renderer/UiRenderCompiler.hpp"
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_UiRenderer.hpp"
-#include "FlowUi/Private/resourceService/FontCatalogController.hpp"
-#include "FlowUi/Private/textLayoutService/TextLayoutService.hpp"
-#include "FlowUi/Public/errorManagement/Exception.hpp"
-#include <cmath>
-#include <cstring>
+#include "FlowUi/Private/Core/managers/inputFields/InputFieldRenderOverrides.hpp"
+#include "FlowUi/Private/Core/input/InputQueue.hpp"
+#include "FlowUi/Private/Core/renderPreparation/UiRenderCompiler.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_UiRenderer.hpp"
+#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/text/TextLayoutService.hpp"
+#include "FlowUi/Public/Core/errorManagement/Exception.hpp"
 #include <vector>
 
 namespace {
 
 using FlowUi::detail::growUiInstanceCapacity;
 using FlowUi::detail::InputFieldFrameOverrides;
-using FlowUi::detail::InputFieldRectOverride;
 
 namespace render = FlowUi::detail::render;
-
-struct ConversionCapacity {
-	size_t instances = 0u;
-	size_t runs = 0u;
-	size_t scissorDepth = 0u;
-};
-
-ConversionCapacity measureUiConversionCapacity(const Clay_RenderCommandArray& commands,
-											   const InputFieldFrameOverrides& overrides) {
-	const auto capacity = render::measureUiPacketCapacity(commands, overrides);
-	if (!capacity)
-		throw FlowUi::FlowUiException(capacity.error());
-	return {capacity->primitives, capacity->primitives, capacity->scissorDepth};
-}
-
-struct ConversionResult {
-	uint32_t instanceCount = 0u;
-	uint32_t runCount = 0u;
-	uint32_t textGlyphCount = 0u;
-	uint32_t imageCommandCount = 0u;
-};
-
-// The old conversion assertions now exercise two independent boundaries: semantic
-// compilation and Vulkan packing. This test fixture owns their temporary backing.
-ConversionResult buildUiInstancesDirect(
-	const Clay_RenderCommandArray& commands, const InputFieldFrameOverrides& overrides,
-	VkExtent2D extent, const FlowUi::detail::manager_storage::FontFrameView* fontView,
-	float pointsScale, float scaleX, float scaleY, std::span<UiInstance> instances,
-	std::span<UiRun> runs, std::span<RectF> scissors,
-	std::span<const FlowUi::detail::storage::BindingHotRecord> bindings = {}) {
-	const auto capacity = render::measureUiPacketCapacity(commands, overrides);
-	if (!capacity)
-		throw FlowUi::FlowUiException(capacity.error());
-	FlowUi::detail::manager_storage::FontFrameView fallbackFontView{};
-	fallbackFontView.atlasTexture = {1u, 1u};
-	if (!fontView)
-		fontView = &fallbackFontView;
-	std::vector<render::RenderPrimitive> primitives(capacity->primitives);
-	std::vector<render::ClipInterval> clipIntervals(capacity->clipIntervals);
-	std::vector<render::PacketResource> resources(capacity->resources);
-	std::vector<render::RenderRect> clipStack(scissors.size());
-	FlowUi::detail::text::TextLayoutService textService;
-	const auto compiled = render::compileUiPacket(
-		commands, overrides, fontView, textService, {extent.width, extent.height}, pointsScale,
-		scaleX, scaleY, {primitives, clipIntervals, resources, clipStack}, 1u, 0u, 1u,
-		FlowUi::MainWindowId);
-	if (!compiled)
-		throw FlowUi::FlowUiException(compiled.error());
-	uint32_t nativeRunCount = 0u;
-	const auto encoded = FlowUi::detail::encodeUiPacket(compiled->packet.view(), bindings,
-														instances, runs, &nativeRunCount);
-	if (!encoded)
-		throw FlowUi::FlowUiException(encoded.error());
-	return {static_cast<uint32_t>(compiled->packet.view().primitives.size()), nativeRunCount,
-			compiled->textGlyphCount, compiled->imageCommandCount};
-}
 
 Clay_RenderCommandArray commandArray(std::span<Clay_RenderCommand> commands) {
 	return Clay_RenderCommandArray{
@@ -91,93 +33,7 @@ Clay_RenderCommandArray commandArray(std::span<Clay_RenderCommand> commands) {
 	};
 }
 
-void testBoundedDirectConversion() {
-	std::array<Clay_RenderCommand, 4> commands{};
-	commands[0].commandType = CLAY_RENDER_COMMAND_TYPE_RECTANGLE;
-	commands[0].id = 11u;
-	commands[0].boundingBox = Clay_BoundingBox{10.0f, 20.0f, 30.0f, 40.0f};
-	commands[0].renderData.rectangle.backgroundColor = Clay_Color{255.0f, 0.0f, 0.0f, 255.0f};
-	commands[1].commandType = CLAY_RENDER_COMMAND_TYPE_SCISSOR_START;
-	commands[1].boundingBox = Clay_BoundingBox{5.0f, 6.0f, 70.0f, 80.0f};
-	commands[2].commandType = CLAY_RENDER_COMMAND_TYPE_BORDER;
-	commands[2].id = 22u;
-	commands[2].boundingBox = Clay_BoundingBox{12.0f, 22.0f, 32.0f, 42.0f};
-	commands[2].renderData.border.color = Clay_Color{0.0f, 255.0f, 0.0f, 255.0f};
-	commands[3].commandType = CLAY_RENDER_COMMAND_TYPE_SCISSOR_END;
-
-	InputFieldFrameOverrides overrides{};
-	overrides.rects.push_back(InputFieldRectOverride{
-		.insertBeforeCommandIndex = 0,
-		.boundingBox = Clay_BoundingBox{1.0f, 2.0f, 3.0f, 4.0f},
-		.color = Clay_Color{0.0f, 0.0f, 255.0f, 255.0f},
-	});
-	Clay_RenderCommandArray clayCommands = commandArray(commands);
-	const auto capacity = measureUiConversionCapacity(clayCommands, overrides);
-	FLOWUI_CHECK(capacity.instances == 3);
-	FLOWUI_CHECK(capacity.runs == 3);
-	FLOWUI_CHECK(capacity.scissorDepth == 5);
-
-	std::array<UiInstance, 3> instances{};
-	std::array<UiRun, 3> runs{};
-	std::array<RectF, 5> scissors{};
-	const auto built = buildUiInstancesDirect(
-		clayCommands, overrides, VkExtent2D{200, 100}, nullptr, 1.0f, 2.0f, 3.0f,
-		instances, runs, scissors);
-	FLOWUI_CHECK(built.instanceCount == 3);
-	FLOWUI_CHECK(built.runCount == 2);
-	FLOWUI_CHECK(runs[0].type == UiType::Solid);
-	FLOWUI_CHECK(runs[0].firstInstance == 0);
-	FLOWUI_CHECK(runs[0].instanceCount == 2);
-	FLOWUI_CHECK(runs[1].firstInstance == 2);
-	FLOWUI_CHECK(runs[1].instanceCount == 1);
-	FLOWUI_CHECK(runs[1].scissor.x == 10.0f);
-	FLOWUI_CHECK(runs[1].scissor.y == 18.0f);
-	FLOWUI_CHECK(instances[1].x == 20.0f);
-	FLOWUI_CHECK(instances[1].y == 60.0f);
-
-	std::array<UiInstance, 2> tooSmall{};
-	FLOWUI_CHECK_THROWS(buildUiInstancesDirect(
-		clayCommands, overrides, VkExtent2D{200, 100}, nullptr, 1.0f, 1.0f, 1.0f,
-		tooSmall, runs, scissors));
-}
-
-void testTextFallbackAndEmptyImage() {
-	Clay_RenderCommand text{};
-	text.commandType = CLAY_RENDER_COMMAND_TYPE_TEXT;
-	text.boundingBox = Clay_BoundingBox{2.0f, 3.0f, 20.0f, 10.0f};
-	constexpr char bytes[] = "abc";
-	text.renderData.text.stringContents = Clay_StringSlice{3, bytes};
-	text.renderData.text.textColor = Clay_Color{255.0f, 255.0f, 255.0f, 255.0f};
-	std::array textCommands{text};
-	Clay_RenderCommandArray textArray = commandArray(textCommands);
-	InputFieldFrameOverrides overrides{};
-	const auto textCapacity = measureUiConversionCapacity(textArray, overrides);
-	std::array<UiInstance, 3> instances{};
-	std::array<UiRun, 1> runs{};
-	std::array<RectF, 2> scissors{};
-	const auto textBuilt = buildUiInstancesDirect(
-		textArray, overrides, VkExtent2D{64, 64}, nullptr, 1.0f, 1.0f, 1.0f,
-		instances, runs, scissors);
-	FLOWUI_CHECK(textCapacity.instances == 3);
-	FLOWUI_CHECK(textBuilt.instanceCount == 1);
-	FLOWUI_CHECK(textBuilt.runCount == 1);
-	FLOWUI_CHECK(textBuilt.textGlyphCount == 1);
-	FLOWUI_CHECK(instances[0].type == static_cast<uint32_t>(UiType::Msdf));
-
-	Clay_RenderCommand image{};
-	image.commandType = CLAY_RENDER_COMMAND_TYPE_IMAGE;
-	image.boundingBox = Clay_BoundingBox{0.0f, 0.0f, 0.0f, 10.0f};
-	std::array imageCommands{image};
-	Clay_RenderCommandArray imageArray = commandArray(imageCommands);
-	const auto imageBuilt = buildUiInstancesDirect(
-		imageArray, overrides, VkExtent2D{64, 64}, nullptr, 1.0f, 1.0f, 1.0f,
-		instances, runs, scissors);
-	FLOWUI_CHECK(imageBuilt.instanceCount == 0);
-	FLOWUI_CHECK(imageBuilt.runCount == 0);
-	FLOWUI_CHECK(imageBuilt.imageCommandCount == 1);
-}
-
-void testCapacityGrowthAndInvalidInput() {
+void testInstanceCapacityGrowth() {
 	constexpr uint64_t oneMiB = 1024ull * 1024ull;
 	FLOWUI_CHECK(growUiInstanceCapacity(0, 1, oneMiB) == oneMiB);
 	FLOWUI_CHECK(growUiInstanceCapacity(oneMiB, oneMiB, oneMiB) == oneMiB);
@@ -187,66 +43,6 @@ void testCapacityGrowthAndInvalidInput() {
 		std::numeric_limits<uint64_t>::max() - 1u,
 		std::numeric_limits<uint64_t>::max(),
 		oneMiB));
-
-	InputFieldFrameOverrides overrides{};
-	Clay_RenderCommandArray invalid{.capacity = 0, .length = -1, .internalArray = nullptr};
-	FLOWUI_CHECK_THROWS(measureUiConversionCapacity(invalid, overrides));
-
-	Clay_RenderCommand overlay{};
-	overlay.commandType = CLAY_RENDER_COMMAND_TYPE_OVERLAY_COLOR_START;
-	std::array overlayCommands{overlay};
-	Clay_RenderCommandArray overlayArray = commandArray(overlayCommands);
-	const auto overlayCapacity = measureUiConversionCapacity(overlayArray, overrides);
-	FLOWUI_CHECK(overlayCapacity.instances == 0);
-	FLOWUI_CHECK(overlayCapacity.runs == 0);
-	std::array<RectF, 2> scissors{};
-	const auto overlayBuilt = buildUiInstancesDirect(
-		overlayArray, overrides, VkExtent2D{64, 64}, nullptr, 1.0f, 1.0f, 1.0f,
-		std::span<UiInstance>{}, std::span<UiRun>{}, scissors);
-	FLOWUI_CHECK(overlayBuilt.instanceCount == 0);
-	FLOWUI_CHECK(overlayBuilt.runCount == 0);
-}
-
-void testLogicalTextureBindingConversion() {
-	static_assert(std::is_trivially_copyable_v<FlowUi::TextureRef>);
-	FlowUi::TextureRef texture{};
-	texture.handle = FlowUi::TextureHandle{1u, 7u};
-	texture.sourceWidth = 16;
-	texture.sourceHeight = 16;
-	Clay_RenderCommand image{};
-	image.commandType = CLAY_RENDER_COMMAND_TYPE_IMAGE;
-	image.boundingBox = Clay_BoundingBox{1.0f, 2.0f, 16.0f, 16.0f};
-	image.renderData.image.imageData = &texture;
-	std::array commands{image};
-	InputFieldFrameOverrides overrides{};
-	std::array<UiInstance, 1> instances{};
-	std::array<UiRun, 1> runs{};
-	std::array<RectF, 1> scissors{};
-	std::array<FlowUi::detail::storage::BindingHotRecord, 2> bindings{};
-	bindings[1] = FlowUi::detail::storage::BindingHotRecord{
-		.textureGeneration = 7u,
-		.descriptorIndex = 23u,
-	};
-	const auto built = buildUiInstancesDirect(
-		commandArray(commands), overrides, VkExtent2D{64, 64}, nullptr,
-		1.0f, 1.0f, 1.0f, instances, runs, scissors, bindings);
-	FLOWUI_CHECK(built.instanceCount == 1u);
-	FLOWUI_CHECK(instances[0].texIndex == 23u);
-
-	bindings[1].textureGeneration = 8u;
-	const auto stale = buildUiInstancesDirect(
-		commandArray(commands), overrides, VkExtent2D{64, 64}, nullptr,
-		1.0f, 1.0f, 1.0f, instances, runs, scissors, bindings);
-	FLOWUI_CHECK(stale.instanceCount == 1u);
-	FLOWUI_CHECK(instances[0].texIndex == 0u);
-
-	texture.handle = {};
-	texture.skipIfUnavailable = true;
-	const auto skipped = buildUiInstancesDirect(
-		commandArray(commands), overrides, VkExtent2D{64, 64}, nullptr,
-		1.0f, 1.0f, 1.0f, instances, runs, scissors, bindings);
-	FLOWUI_CHECK(skipped.instanceCount == 0u);
-	FLOWUI_CHECK(skipped.imageCommandCount == 1u);
 }
 
 void testBoundedTextInputPolicies() {
@@ -277,6 +73,7 @@ struct PacketFixture {
 	std::array<render::ClipInterval, 32> ranges{};
 	std::array<render::PacketResource, 32> resources{};
 	std::array<render::RenderRect, 32> clips{};
+	std::array<uint32_t, 64> canonicalIndices{};
 	FlowUi::detail::text::TextLayoutService textService;
 
 	FlowUi::Result<render::CompiledUiPacket> compile(std::span<Clay_RenderCommand> commands,
@@ -285,9 +82,10 @@ struct PacketFixture {
 		FlowUi::detail::manager_storage::FontFrameView fontView{};
 		fontView.atlasTexture = {1u, 1u};
 		fontView.publicationRevision = 31u;
-		return render::compileUiPacket(
-			commandArray(commands), overrides, &fontView, textService, {320u, 240u}, 1.0f, scaleX,
-			scaleY, {primitives, ranges, resources, clips}, 12u, 31u, 7u, FlowUi::MainWindowId);
+		return render::compileUiPacket(commandArray(commands), overrides, &fontView, textService,
+									   {320u, 240u}, 1.0f, scaleX, scaleY,
+									   {primitives, ranges, resources, clips, canonicalIndices},
+									   12u, 31u, 7u, FlowUi::MainWindowId);
 	}
 };
 
@@ -335,65 +133,7 @@ void testNeutralPacketPainterOrderAndLogicalResources() {
 	texture.handle = {99u, 99u};
 	FLOWUI_CHECK(packet.resources[0].texture.index == 9u);
 	FLOWUI_CHECK(packet.resources[0].texture.generation == 17u);
-	FLOWUI_CHECK(render::validateRenderPacket(packet).has_value());
-}
-
-void testMalformedPacketRejectedBeforeVulkanWrites() {
-	PacketFixture fixture;
-	FlowUi::TextureRef texture{.handle = {3u, 2u}};
-	std::array<Clay_RenderCommand, 1> commands{};
-	commands[0].commandType = CLAY_RENDER_COMMAND_TYPE_IMAGE;
-	commands[0].boundingBox = {0.0f, 0.0f, 20.0f, 20.0f};
-	commands[0].renderData.image.imageData = &texture;
-	texture.storageDomainIdentity = 999u;
-	FLOWUI_CHECK(!fixture.compile(commands));
-	texture.storageDomainIdentity = 7u;
-	auto compiled = fixture.compile(commands);
-	FLOWUI_CHECK(compiled.has_value());
-	std::array<UiInstance, 1> native{};
-	native[0].x = 123.0f;
-	std::array<UiRun, 1> nativeRuns{};
-	const auto rejects = [&](const render::RenderPacket& packet) {
-		FLOWUI_CHECK(!FlowUi::detail::encodeUiPacket(packet, {}, native, nativeRuns));
-		FLOWUI_CHECK(native[0].x == 123.0f);
-	};
-	auto packet = compiled->packet.view();
-	packet.revision += 1u;
-	rejects(packet);
-	packet = compiled->packet.view();
-	packet.frameEpoch = 0u;
-	rejects(packet);
-	packet = compiled->packet.view();
-	packet.targetExtent.width = 0u;
-	rejects(packet);
-	packet = compiled->packet.view();
-	const auto original = fixture.primitives[0];
-	fixture.primitives[0].bounds.x = std::numeric_limits<float>::quiet_NaN();
-	rejects(packet);
-	fixture.primitives[0] = original;
-	fixture.primitives[0].uv.left = std::numeric_limits<float>::infinity();
-	rejects(packet);
-	fixture.primitives[0] = original;
-	fixture.primitives[0].cornerRadii[0] = -1.0f;
-	rejects(packet);
-	fixture.primitives[0] = original;
-	fixture.primitives[0].resourceIndex = 1u;
-	rejects(packet);
-	fixture.primitives[0] = original;
-	fixture.ranges[0].firstPrimitive = 1u;
-	rejects(packet);
-	fixture.ranges[0].firstPrimitive = 0u;
-	fixture.ranges[0].primitiveCount = std::numeric_limits<uint32_t>::max();
-	rejects(packet);
-	fixture.ranges[0].primitiveCount = 1u;
-	fixture.resources[0].role = render::PacketResourceRole::GlyphDistanceFieldAtlas;
-	rejects(packet);
-	fixture.resources[0].role = render::PacketResourceRole::ColorTexture;
-	fixture.primitives[0].colorRgba8 = 0x100000ffu;
-	FLOWUI_CHECK(render::validateRenderPacket(packet));
-	fixture.primitives[0] = original;
-	fixture.resources[0].texture = {1u, 0u};
-	rejects(packet);
+	FLOWUI_CHECK(render::validateRenderPacket(packet, fixture.canonicalIndices).has_value());
 }
 
 void testPacketTargetAndGlyphPublicationValidation() {
@@ -424,101 +164,17 @@ void testPacketTargetAndGlyphPublicationValidation() {
 	foreign.extent.width += 1u;
 	FLOWUI_CHECK(!render::validatePacketTarget(packet, foreign));
 	fixture.primitives[0].atlasLayer = std::numeric_limits<uint32_t>::max();
-	FLOWUI_CHECK(!render::validateRenderPacket(packet));
+	FLOWUI_CHECK(!render::validateRenderPacket(packet, fixture.canonicalIndices));
 	fixture.primitives[0].atlasLayer = 0u;
 	FlowUi::detail::manager_storage::FontFrameView fontView{};
 	fontView.publicationRevision = 77u;
 	const auto mislabeled = render::compileUiPacket(
 		commandArray(commands), {}, &fontView, fixture.textService, {320u, 240u}, 1.0f, 1.0f, 1.0f,
-		{fixture.primitives, fixture.ranges, fixture.resources, fixture.clips}, 12u, 31u, 7u,
-		FlowUi::MainWindowId);
+		{fixture.primitives, fixture.ranges, fixture.resources, fixture.clips,
+		 fixture.canonicalIndices},
+		12u, 31u, 7u, FlowUi::MainWindowId);
 	FLOWUI_CHECK(!mislabeled);
 	FLOWUI_CHECK(mislabeled.error().code == FlowUi::ErrorCode::RendererGenerationStale);
-}
-
-void testRangePackingPreservesAllAcceptedFields() {
-	std::array<render::RenderPrimitive, 3> primitives{};
-	for (auto& primitive : primitives) {
-		primitive.bounds = {1.25f, 2.5f, 30.0f, 40.0f};
-		primitive.cornerRadii = {1.0f, 2.0f, 3.0f, 4.0f};
-		primitive.borderWidths = {5.0f, 6.0f, 7.0f, 8.0f};
-		primitive.uv = {0.125f, 0.25f, 0.75f, 0.875f};
-		primitive.colorRgba8 = 0x80402010u;
-		primitive.border = true;
-		primitive.tintEnabled = true;
-		primitive.atlasLayer = 1u;
-		primitive.distanceRange = 9.0f;
-	}
-	primitives[0].kind = render::PrimitiveKind::Shape;
-	primitives[1].kind = render::PrimitiveKind::Glyph;
-	primitives[1].resourceIndex = 1u;
-	primitives[2].kind = render::PrimitiveKind::Image;
-	primitives[2].resourceIndex = 0u;
-	const std::array<render::ClipInterval, 3> ranges{{
-		{{0.0f, 0.0f, 64.0f, 64.0f}, 0u, 1u},
-		{{1.0f, 2.0f, 30.0f, 40.0f}, 1u, 1u},
-		{{3.0f, 4.0f, 20.0f, 30.0f}, 2u, 1u},
-	}};
-	const std::array<render::PacketResource, 2> resources{{
-		{.texture = {2u, 3u}},
-		{.texture = {4u, 5u},
-		 .logicalLayerCount = 4u,
-		 .role = render::PacketResourceRole::GlyphDistanceFieldAtlas},
-	}};
-	const render::RenderPacket packet{
-		.primitives = primitives,
-		.clipIntervals = ranges,
-		.resources = resources,
-		.domainIdentity = 1u,
-		.window = FlowUi::MainWindowId,
-		.frameEpoch = 3u,
-		.targetExtent = {64u, 64u},
-	};
-	std::array<FlowUi::detail::storage::BindingHotRecord, 3> bindings{};
-	bindings[2] = {.textureGeneration = 3u, .descriptorIndex = 17u};
-	std::array<UiInstance, 3> encoded{};
-	// Native packing must overwrite the entire admitted row, including padding and
-	// fallback binding fields; it cannot rely on freshly zeroed destination storage.
-	const auto destinationBytes = std::as_writable_bytes(std::span{encoded});
-	for (std::byte& byte : destinationBytes)
-		byte = std::byte{0xa5};
-	std::array<UiRun, 3> encodedRuns{};
-	FLOWUI_CHECK(FlowUi::detail::encodeUiPacket(packet, bindings, encoded, encodedRuns));
-	UiInstance expectedShape{
-		.type = 0u,
-		.x = 1.25f,
-		.y = 2.5f,
-		.w = 30.0f,
-		.h = 40.0f,
-		.colorRGBA = 0x80402010u,
-		.r0 = 1.0f,
-		.r1 = 2.0f,
-		.r2 = 3.0f,
-		.r3 = 4.0f,
-		.borderL = 5.0f,
-		.borderT = 6.0f,
-		.borderR = 7.0f,
-		.borderB = 8.0f,
-		.solidMode = 1u,
-		.uv0x = 0.125f,
-		.uv0y = 0.25f,
-		.uv1x = 0.75f,
-		.uv1y = 0.875f,
-		.atlasLayer = 1u,
-	};
-	auto expectedGlyph = expectedShape;
-	expectedGlyph.type = 1u;
-	expectedGlyph.r0 = 9.0f;
-	auto expectedImage = expectedShape;
-	expectedImage.type = 2u;
-	expectedImage.texIndex = 17u;
-	const std::array expected{expectedShape, expectedGlyph, expectedImage};
-	FLOWUI_CHECK(std::memcmp(encoded.data(), expected.data(), sizeof(expected)) == 0);
-	FLOWUI_CHECK(encodedRuns[0].firstInstance == 0u);
-	FLOWUI_CHECK(encodedRuns[1].firstInstance == 1u);
-	FLOWUI_CHECK(encodedRuns[2].firstInstance == 2u);
-	FLOWUI_CHECK(encodedRuns[1].scissor.x == 1.0f);
-	FLOWUI_CHECK(encodedRuns[2].scissor.h == 30.0f);
 }
 
 void testCompilerConstructsIndependentlyValidPackets() {
@@ -548,7 +204,7 @@ void testCompilerConstructsIndependentlyValidPackets() {
 		texture.fitMode = static_cast<FlowUi::TextureFitMode>(sample % 4u);
 		const auto compiled = fixture.compile(commands, {}, 1.0f + sample * 0.125f, 1.5f);
 		FLOWUI_CHECK(compiled.has_value());
-		FLOWUI_CHECK(render::validateRenderPacket(compiled->packet.view()));
+		FLOWUI_CHECK(render::validateRenderPacket(compiled->packet.view(), fixture.canonicalIndices));
 		FLOWUI_CHECK(compiled->packet.view().primitives.size() == 4u);
 	}
 	commands[1].renderData.rectangle.cornerRadius.topLeft = std::numeric_limits<float>::infinity();
@@ -585,59 +241,229 @@ void testCompilerRejectsNonfiniteAndBoundedFailures() {
 	commands[0].boundingBox.x = 0.0f;
 	auto result = render::compileUiPacket(
 		commandArray(commands), {}, nullptr, fixture.textService, {320u, 240u}, 1.0f, 1.0f, 1.0f,
-		{{}, fixture.ranges, fixture.resources, fixture.clips}, 1u, 0u, 1u, FlowUi::MainWindowId);
+		{{}, fixture.ranges, fixture.resources, fixture.clips, fixture.canonicalIndices}, 1u, 0u,
+		1u, FlowUi::MainWindowId);
 	FLOWUI_CHECK(!result);
 	FLOWUI_CHECK(result.error().code == FlowUi::ErrorCode::RendererCapacityExceeded);
 }
 
-void testCheckedAuthorityAndRawAdmission() {
-	static_assert(!std::is_default_constructible_v<render::FinalizedRenderPacket>);
-	static_assert(!std::is_constructible_v<render::FinalizedRenderPacket, render::RenderPacket>);
-	static_assert(std::is_same_v<decltype(std::declval<render::FinalizedRenderPacket&>().view()),
-								 const render::RenderPacket&>);
-	std::array<render::RenderPrimitive, 4> primitives{};
-	std::array<render::ClipInterval, 1> intervals{};
-	std::array<render::PacketResource, 3> resources{};
+void testExactResourceIndexAndCompatibility() {
 	const render::PacketTarget target{7u, FlowUi::MainWindowId, 9u, 11u, {64u, 64u}};
-	const render::RenderRect clip{0.25f, 0.5f, 63.0f, 62.0f};
-#ifndef NDEBUG
-	const uint64_t beforeConstruction = render::renderPacketValidationScanCount();
-#endif
-	render::CheckedPacketBuilder builder(target, primitives, intervals, resources);
-	const auto color = builder.appendResource({.texture = {4u, 3u}});
-	const auto duplicate = builder.appendResource({.texture = {4u, 3u}});
-	const auto atlas =
-		builder.appendResource({.texture = {5u, 2u},
-								.logicalLayerCount = 2u,
-								.role = render::PacketResourceRole::GlyphDistanceFieldAtlas});
-	FLOWUI_CHECK(color && duplicate && atlas);
-	FLOWUI_CHECK(*color == 0u && *duplicate == 1u && *atlas == 2u);
-	render::RenderPrimitive primitive{};
-	primitive.bounds = {1.0f, 2.0f, 3.0f, 4.0f};
-	FLOWUI_CHECK(builder.append(primitive, clip));
-	primitive.kind = render::PrimitiveKind::Image;
-	primitive.resourceIndex = *duplicate;
-	FLOWUI_CHECK(builder.append(primitive, clip));
+	std::array<render::PacketResource, 128> records{};
+	std::array<uint32_t, 256> buckets{};
+	render::CheckedPacketResources indexed(target, records, buckets);
+	for (uint32_t resourceIndex = 0u; resourceIndex < records.size(); ++resourceIndex) {
+		const auto inserted = indexed.internResource({.texture = {resourceIndex + 1u, 3u}});
+		FLOWUI_CHECK(inserted && *inserted == resourceIndex);
+	}
+	FLOWUI_CHECK(indexed.stats().inserts == 128u);
+	FLOWUI_CHECK(indexed.stats().maxProbeLength > 1u);
+	const render::RenderPacket distinctPacket{.resources = indexed.resources(),
+											  .domainIdentity = target.domainIdentity,
+											  .window = target.window,
+											  .frameEpoch = target.frameEpoch,
+											  .publicationRevision = target.publicationRevision,
+											  .targetExtent = target.extent};
+	std::array<uint32_t, 256> distinctValidationScratch{};
+	FLOWUI_CHECK(render::admitRenderPacket(distinctPacket, distinctValidationScratch));
+	const auto fullHit = indexed.internResource({.texture = {128u, 3u}});
+	FLOWUI_CHECK(fullHit && *fullHit == 127u);
+	FLOWUI_CHECK(indexed.resourceCount() == 128u);
+	FLOWUI_CHECK(!indexed.internResource({.texture = {129u, 3u}}));
+	FLOWUI_CHECK(!indexed.seal());
+	render::CheckedPacketResources collisionConflict(target, records, buckets);
+	FlowUi::TextureHandle collidedHandle{};
+	for (uint32_t resourceIndex = 0u; resourceIndex < records.size(); ++resourceIndex) {
+		const uint64_t beforeProbes = collisionConflict.stats().probes;
+		const FlowUi::TextureHandle handle{resourceIndex + 1u, 3u};
+		FLOWUI_CHECK(collisionConflict.internResource({.texture = handle}));
+		if (collisionConflict.stats().probes - beforeProbes > 1u)
+			collidedHandle = handle;
+	}
+	FLOWUI_CHECK(static_cast<bool>(collidedHandle));
+	const auto conflictingAppend = collisionConflict.appendResource(
+		{.texture = collidedHandle, .role = render::PacketResourceRole::GlyphDistanceFieldAtlas});
+	FLOWUI_CHECK(!conflictingAppend);
+	FLOWUI_CHECK(conflictingAppend.error().code == FlowUi::ErrorCode::RenderCommandInvalid);
+	FLOWUI_CHECK(!collisionConflict.seal());
+
+	render::CheckedPacketResources mixed(target, records, buckets);
+	const auto first = mixed.appendResource({.texture = {2u, 3u}});
+	const auto duplicate = mixed.appendResource({.texture = {2u, 3u}});
+	const auto interned = mixed.internResource({.texture = {2u, 3u}});
+	const auto generation = mixed.internResource({.texture = {2u, 4u}});
+	const auto fallback = mixed.internResource({.texture = {}});
+	const auto fallbackHit = mixed.internResource({.texture = {}});
+	FLOWUI_CHECK(first && duplicate && interned && generation && fallback && fallbackHit);
+	FLOWUI_CHECK(*first == 0u && *duplicate == 1u && *interned == 0u);
+	FLOWUI_CHECK(*generation == 2u && *fallback == 3u && *fallbackHit == 3u);
+	FLOWUI_CHECK(mixed.seal());
+	render::RenderPacket packet{.resources = mixed.resources(),
+								.domainIdentity = target.domainIdentity,
+								.window = target.window,
+								.frameEpoch = target.frameEpoch,
+								.publicationRevision = target.publicationRevision,
+								.targetExtent = target.extent};
+	std::array<uint32_t, 256> validationScratch{};
+	FLOWUI_CHECK(render::admitRenderPacket(packet, validationScratch));
+	records[1].role = render::PacketResourceRole::GlyphDistanceFieldAtlas;
+	FLOWUI_CHECK(!render::admitRenderPacket(packet, validationScratch));
+	FLOWUI_CHECK(!mixed.internResource({.texture = {2u, 3u}}));
+
+	render::CheckedPacketResources conflict(target, records, buckets);
+	FLOWUI_CHECK(
+		conflict.internResource({.texture = {4u, 2u},
+								 .logicalLayerCount = 2u,
+								 .role = render::PacketResourceRole::GlyphDistanceFieldAtlas}));
+	FLOWUI_CHECK(
+		!conflict.internResource({.texture = {4u, 2u},
+								  .logicalLayerCount = 3u,
+								  .role = render::PacketResourceRole::GlyphDistanceFieldAtlas}));
+	FLOWUI_CHECK(!conflict.seal());
+	render::CheckedPacketResources undersized(target, records, std::span(buckets).first(255u));
+	FLOWUI_CHECK(!undersized.status());
+	FLOWUI_CHECK(!render::packetResourceBucketCount(std::numeric_limits<size_t>::max()));
+	FLOWUI_CHECK(!render::validateRenderPacket(packet, std::span(validationScratch).first(1u)));
+
+	render::CheckedPacketResources malformed(target, records, buckets);
+	FLOWUI_CHECK(!malformed.internResource({.texture = {0u, 1u}}));
+	render::CheckedPacketResources empty(target, {}, {});
+	FLOWUI_CHECK(empty.seal());
+}
+
+void testSharedResourceLayersAndSealing() {
+	const render::PacketTarget target{7u, FlowUi::MainWindowId, 9u, 11u, {64u, 64u}};
+	const render::RenderRect clip{0.0f, 0.0f, 64.0f, 64.0f};
+	std::array<render::PacketResource, 3> records{};
+	std::array<uint32_t, 6> buckets{};
+	std::array<render::RenderPrimitive, 2> uiPrimitives{}, sidecarPrimitives{};
+	std::array<render::ClipInterval, 1> uiIntervals{}, sidecarIntervals{};
+	render::CheckedPacketResources resources(target, records, buckets);
+	render::CheckedPacketBuilder ui(resources, uiPrimitives, uiIntervals);
+	render::CheckedPacketBuilder sidecar(resources, sidecarPrimitives, sidecarIntervals);
+	const auto image = ui.internResource({.texture = {2u, 3u}});
+	const render::PacketResource atlas{.texture = {3u, 4u},
+									   .logicalLayerCount = 2u,
+									   .role = render::PacketResourceRole::GlyphDistanceFieldAtlas};
+	const auto uiAtlas = ui.internResource(atlas);
+	const auto sidecarAtlas = sidecar.internResource(atlas);
+	FLOWUI_CHECK(image && uiAtlas && sidecarAtlas && *uiAtlas == *sidecarAtlas);
+	render::RenderPrimitive primitive{.resourceIndex = *image,
+									  .kind = render::PrimitiveKind::Image};
+	FLOWUI_CHECK(ui.append(primitive, clip));
+	primitive.resourceIndex = *uiAtlas;
 	primitive.kind = render::PrimitiveKind::Glyph;
-	primitive.resourceIndex = *atlas;
 	primitive.distanceRange = 2.0f;
-	FLOWUI_CHECK(builder.append(primitive, clip));
 	primitive.atlasLayer = 1u;
-	FLOWUI_CHECK(builder.append(primitive, clip));
-	const auto finalized = builder.finish();
-	FLOWUI_CHECK(finalized);
-#ifndef NDEBUG
-	FLOWUI_CHECK(render::renderPacketValidationScanCount() == beforeConstruction);
-#endif
-	FLOWUI_CHECK(finalized->view().clipIntervals.size() == 1u);
-	FLOWUI_CHECK(finalized->view().clipIntervals[0].primitiveCount == 4u);
-	FLOWUI_CHECK(finalized->view().resources.size() == 3u);
-	const auto admitted = render::admitRenderPacket(finalized->view());
-	FLOWUI_CHECK(admitted);
-#ifndef NDEBUG
-	FLOWUI_CHECK(render::renderPacketValidationScanCount() == beforeConstruction + 1u);
-#endif
-	FLOWUI_CHECK(!builder.append(primitive, clip));
+	FLOWUI_CHECK(ui.append(primitive, clip));
+	FLOWUI_CHECK(sidecar.append(primitive, clip));
+	FLOWUI_CHECK(sidecar.internResource({.texture = {4u, 5u}}));
+	FLOWUI_CHECK(resources.resourceCount() == 3u);
+	FLOWUI_CHECK(resources.stats().reuseHits == 1u);
+	FLOWUI_CHECK(resources.seal());
+	const auto uiPacket = ui.finish();
+	const auto sidecarPacket = sidecar.finish();
+	FLOWUI_CHECK(uiPacket && sidecarPacket);
+	FLOWUI_CHECK(uiPacket->view().resources.data() == sidecarPacket->view().resources.data());
+	FLOWUI_CHECK(uiPacket->view().resources.size() == 3u);
+	FLOWUI_CHECK(sidecarPacket->view().resources.size() == 3u);
+	FLOWUI_CHECK(render::validateRenderPacket(uiPacket->view(), buckets));
+	FLOWUI_CHECK(render::validateRenderPacket(sidecarPacket->view(), buckets));
+	FLOWUI_CHECK(!ui.append(primitive, clip));
+
+	render::CheckedPacketResources fresh(target, records, buckets);
+	render::CheckedPacketBuilder premature(fresh, uiPrimitives, uiIntervals);
+	FLOWUI_CHECK(!premature.finish());
+	FLOWUI_CHECK(fresh.seal());
+	FLOWUI_CHECK(!premature.finish());
+	FLOWUI_CHECK(!fresh.internResource(atlas));
+}
+
+void testCompilerInternsRepeatedImagesAndEmptyText() {
+	PacketFixture fixture;
+	std::array<FlowUi::TextureRef, 5> textures{};
+	std::array<Clay_RenderCommand, 5> commands{};
+	for (size_t commandIndex = 0u; commandIndex < commands.size(); ++commandIndex) {
+		textures[commandIndex].handle = {9u, 3u};
+		textures[commandIndex].sourceWidth = 20u;
+		textures[commandIndex].sourceHeight = 10u;
+		textures[commandIndex].fitMode =
+			commandIndex == 4u ? FlowUi::TextureFitMode::None : FlowUi::TextureFitMode::Stretch;
+		textures[commandIndex].tintEnabled = commandIndex % 2u == 0u;
+		commands[commandIndex].commandType = CLAY_RENDER_COMMAND_TYPE_IMAGE;
+		commands[commandIndex].boundingBox = {float(commandIndex * 10u), 0.0f, 100.0f, 50.0f};
+		commands[commandIndex].renderData.image.imageData = &textures[commandIndex];
+		commands[commandIndex].renderData.image.backgroundColor = {float(commandIndex * 20u), 50.0f,
+																   100.0f, 255.0f};
+	}
+	const auto compiled = fixture.compile(commands);
+	FLOWUI_CHECK(compiled);
+	const auto& packet = compiled->packet.view();
+	FLOWUI_CHECK(packet.resources.size() == 1u);
+	FLOWUI_CHECK(packet.primitives.size() == 5u);
+	for (size_t primitiveIndex = 0u; primitiveIndex < packet.primitives.size(); ++primitiveIndex) {
+		FLOWUI_CHECK(packet.primitives[primitiveIndex].resourceIndex == 0u);
+		FLOWUI_CHECK(packet.primitives[primitiveIndex].tintEnabled == (primitiveIndex % 2u == 0u));
+	}
+	FLOWUI_CHECK(packet.primitives[0].bounds.width == 100.0f);
+	FLOWUI_CHECK(packet.primitives[4].bounds.width == 20.0f);
+	FLOWUI_CHECK(packet.primitives[0].colorRgba8 != packet.primitives[4].colorRgba8);
+	textures[4].storageDomainIdentity = 99u;
+	FLOWUI_CHECK(!fixture.compile(commands));
+	commands[0] = {};
+	commands[0].commandType = CLAY_RENDER_COMMAND_TYPE_TEXT;
+	auto empty = fixture.compile(std::span(commands).first(1u));
+	FLOWUI_CHECK(empty && empty->packet.view().resources.empty());
+	FLOWUI_CHECK(empty->packet.view().primitives.empty());
+
+	textures[4].storageDomainIdentity = 0u;
+	textures[1].handle = {10u, 3u};
+	textures[2].handle = {11u, 3u};
+	for (size_t commandIndex = 0u; commandIndex < 3u; ++commandIndex) {
+		commands[commandIndex].commandType = CLAY_RENDER_COMMAND_TYPE_IMAGE;
+		commands[commandIndex].boundingBox = {0, 0, 20, 10};
+		commands[commandIndex].renderData.image.imageData = &textures[commandIndex];
+	}
+	const auto distinct = fixture.compile(std::span(commands).first(3u));
+	FLOWUI_CHECK(distinct && distinct->packet.view().resources.size() == 3u);
+	for (uint32_t primitiveIndex = 0u; primitiveIndex < 3u; ++primitiveIndex)
+		FLOWUI_CHECK(distinct->packet.view().primitives[primitiveIndex].resourceIndex ==
+					 primitiveIndex);
+
+	constexpr char text[] = "xy";
+	for (const bool textFirst : {false, true}) {
+		std::array<Clay_RenderCommand, 4> mixed{commands[0], commands[1], commands[0], {}};
+		mixed[3].commandType = CLAY_RENDER_COMMAND_TYPE_TEXT;
+		mixed[3].boundingBox = {0, 0, 20, 10};
+		mixed[3].renderData.text.stringContents = {2, text, nullptr};
+		mixed[3].renderData.text.textColor = {255, 255, 255, 255};
+		if (textFirst)
+			std::rotate(mixed.begin(), mixed.end() - 1u, mixed.end());
+		const int32_t textIndex = textFirst ? 0 : 3;
+		InputFieldFrameOverrides overrides{};
+		overrides.textColorOverrides.emplace_back(FlowUi::detail::InputFieldTextColorOverride{
+			.commandIndex = textIndex, .color = {255, 0, 0, 255}, .ranges = {{0u, 2u}}});
+		overrides.textLayoutOverrides.emplace_back(FlowUi::detail::InputFieldTextLayoutOverride{
+			.commandIndex = textIndex, .tabWidth = 8u});
+		const auto result = fixture.compile(mixed, overrides);
+		FLOWUI_CHECK(result && result->packet.view().resources.size() == 3u);
+		FLOWUI_CHECK(result->packet.view().primitives.size() == mixed.size());
+		for (size_t primitiveIndex = 0u; primitiveIndex < mixed.size(); ++primitiveIndex) {
+			const auto& primitive = result->packet.view().primitives[primitiveIndex];
+			const auto& resource = result->packet.view().resources[primitive.resourceIndex];
+			if (mixed[primitiveIndex].commandType == CLAY_RENDER_COMMAND_TYPE_TEXT) {
+				FLOWUI_CHECK(primitive.kind == render::PrimitiveKind::Glyph);
+				FLOWUI_CHECK(primitive.resourceIndex == (textFirst ? 0u : 2u));
+				FLOWUI_CHECK(primitive.colorRgba8 == 0xff0000ffu);
+			} else {
+				const auto* texture = static_cast<const FlowUi::TextureRef*>(
+					mixed[primitiveIndex].renderData.image.imageData);
+				FLOWUI_CHECK(primitive.kind == render::PrimitiveKind::Image);
+				FLOWUI_CHECK(resource.texture == texture->handle);
+			}
+		}
+		FLOWUI_CHECK(render::validateRenderPacket(result->packet.view(), fixture.canonicalIndices));
+	}
 }
 
 void testRawAdmissionResourceAndCoverageFailures() {
@@ -649,6 +475,7 @@ void testRawAdmissionResourceAndCoverageFailures() {
 	primitives[2].resourceIndex = 1u;
 	primitives[2].distanceRange = 2.0f;
 	std::array<render::ClipInterval, 1> intervals{{{{0.0f, 0.0f, 0.0f, 0.0f}, 0u, 3u}}};
+	std::array<uint32_t, 6> validationIndices{};
 	std::array<render::PacketResource, 3> resources{{
 		{.texture = {}},
 		{.texture = {2u, 3u},
@@ -665,8 +492,8 @@ void testRawAdmissionResourceAndCoverageFailures() {
 								.window = FlowUi::MainWindowId,
 								.frameEpoch = 1u,
 								.targetExtent = {64u, 64u}};
-	FLOWUI_CHECK(render::admitRenderPacket(packet));
-	const auto reject = [&]() { FLOWUI_CHECK(!render::admitRenderPacket(packet)); };
+	FLOWUI_CHECK(render::admitRenderPacket(packet, validationIndices));
+	const auto reject = [&]() { FLOWUI_CHECK(!render::admitRenderPacket(packet, validationIndices)); };
 	packet.revision = 2u;
 	reject();
 	packet.revision = render::renderPacketRevision;
@@ -741,177 +568,11 @@ void testRawAdmissionResourceAndCoverageFailures() {
 	intervals[0].clip.x = std::numeric_limits<float>::infinity();
 	reject();
 	intervals[0].clip.x = 0.0f;
-	FLOWUI_CHECK(render::admitRenderPacket(packet));
+	FLOWUI_CHECK(render::admitRenderPacket(packet, validationIndices));
 	packet.primitives = {};
 	reject();
 	packet.clipIntervals = {};
-	FLOWUI_CHECK(render::admitRenderPacket(packet));
-}
-
-void testCheckedCapacityFailureDoesNotFinalize() {
-	const render::PacketTarget target{1u, FlowUi::MainWindowId, 1u, 0u, {64u, 64u}};
-	std::array<render::RenderPrimitive, 1> primitives{};
-	std::array<render::ClipInterval, 1> intervals{};
-	std::array<render::PacketResource, 1> resources{};
-	const render::RenderRect clip{0.0f, 0.0f, 64.0f, 64.0f};
-	render::CheckedPacketBuilder primitiveLimit(target, primitives, intervals, resources);
-	FLOWUI_CHECK(primitiveLimit.append({}, clip));
-	FLOWUI_CHECK(!primitiveLimit.append({}, clip));
-	FLOWUI_CHECK(!primitiveLimit.finish());
-	render::CheckedPacketBuilder intervalLimit(target, primitives, {}, resources);
-	FLOWUI_CHECK(!intervalLimit.append({}, clip));
-	FLOWUI_CHECK(!intervalLimit.finish());
-	render::CheckedPacketBuilder resourceLimit(target, primitives, intervals, {});
-	FLOWUI_CHECK(!resourceLimit.appendResource({}));
-	FLOWUI_CHECK(!resourceLimit.finish());
-	render::CheckedPacketBuilder invalidResource(target, primitives, intervals, resources);
-	FLOWUI_CHECK(!invalidResource.appendResource({.texture = {1u, 0u}}));
-	FLOWUI_CHECK(!invalidResource.finish());
-	render::CheckedPacketBuilder validAgain(target, primitives, intervals, resources);
-	FLOWUI_CHECK(validAgain.append({}, clip));
-	FLOWUI_CHECK(validAgain.finish());
-}
-
-void testMixedIntervalsCustomAndNativeRunCapacity() {
-	PacketFixture fixture;
-	FlowUi::TextureRef texture{.handle = {4u, 3u}};
-	std::array<Clay_RenderCommand, 5> commands{};
-	commands[0].commandType = CLAY_RENDER_COMMAND_TYPE_RECTANGLE;
-	commands[0].boundingBox = {0.0f, 0.0f, 20.0f, 20.0f};
-	commands[1].commandType = CLAY_RENDER_COMMAND_TYPE_CUSTOM;
-	commands[2].commandType = CLAY_RENDER_COMMAND_TYPE_IMAGE;
-	commands[2].boundingBox = commands[0].boundingBox;
-	commands[2].renderData.image.imageData = &texture;
-	commands[3].commandType = CLAY_RENDER_COMMAND_TYPE_CUSTOM;
-	commands[4] = commands[0];
-	const auto compiled = fixture.compile(commands);
-	FLOWUI_CHECK(compiled);
-	FLOWUI_CHECK(compiled->packet.view().clipIntervals.size() == 1u);
-	FLOWUI_CHECK(compiled->packet.view().primitives.size() == 3u);
-	std::array<UiInstance, 3> native{};
-	std::array<UiRun, 3> nativeRuns{};
-	uint32_t nativeRunCount = 0u;
-	FLOWUI_CHECK(FlowUi::detail::encodeUiPacket(compiled->packet.view(), {}, native, nativeRuns,
-												&nativeRunCount));
-	FLOWUI_CHECK(nativeRunCount == 3u);
-	FLOWUI_CHECK(nativeRuns[0].type == UiType::Solid);
-	FLOWUI_CHECK(nativeRuns[1].type == UiType::Textured);
-	FLOWUI_CHECK(nativeRuns[2].type == UiType::Solid);
-	native[0].x = 123.0f;
-	FLOWUI_CHECK(!FlowUi::detail::encodeUiPacket(compiled->packet.view(), {}, native,
-												 std::span{nativeRuns}.first(2u), &nativeRunCount));
-	FLOWUI_CHECK(native[0].x == 123.0f);
-}
-
-void testNativeAtlasTransitionsAndPerGlyphLayers() {
-	std::array<render::RenderPrimitive, 5> primitives{};
-	std::array<render::ClipInterval, 1> intervals{};
-	std::array<render::PacketResource, 3> resources{};
-	render::CheckedPacketBuilder builder({1u, FlowUi::MainWindowId, 1u, 0u, {64u, 64u}}, primitives,
-										 intervals, resources);
-	const auto firstAtlas =
-		builder.appendResource({.texture = {7u, 1u},
-								.logicalLayerCount = 2u,
-								.role = render::PacketResourceRole::GlyphDistanceFieldAtlas});
-	const auto secondAtlas =
-		builder.appendResource({.texture = {8u, 1u},
-								.logicalLayerCount = 2u,
-								.role = render::PacketResourceRole::GlyphDistanceFieldAtlas});
-	const auto color = builder.appendResource({.texture = {9u, 1u}});
-	FLOWUI_CHECK(firstAtlas && secondAtlas && color);
-	const render::RenderRect clip{0.0f, 0.0f, 64.0f, 64.0f};
-	render::RenderPrimitive primitive{};
-	primitive.bounds = {1.0f, 2.0f, 3.0f, 4.0f};
-	primitive.uv = {0.25f, 0.125f, 0.5f, 0.75f};
-	primitive.colorRgba8 = 0xffabcdefu;
-	primitive.kind = render::PrimitiveKind::Glyph;
-	primitive.distanceRange = 3.0f;
-	primitive.resourceIndex = *firstAtlas;
-	FLOWUI_CHECK(builder.append(primitive, clip));
-	primitive.atlasLayer = 1u;
-	FLOWUI_CHECK(builder.append(primitive, clip));
-	primitive.resourceIndex = *secondAtlas;
-	FLOWUI_CHECK(builder.append(primitive, clip));
-	primitive.kind = render::PrimitiveKind::Image;
-	primitive.resourceIndex = *color;
-	primitive.samplingFilter = render::SamplingFilter::NearestClamp;
-	primitive.tintEnabled = true;
-	FLOWUI_CHECK(builder.append(primitive, clip));
-	primitive.kind = render::PrimitiveKind::Glyph;
-	primitive.resourceIndex = *firstAtlas;
-	primitive.atlasLayer = 0u;
-	FLOWUI_CHECK(builder.append(primitive, clip));
-	const auto finalized = builder.finish();
-	FLOWUI_CHECK(finalized);
-	std::array<FlowUi::detail::storage::BindingHotRecord, 10> bindings{};
-	bindings[9] = {.textureGeneration = 1u, .descriptorIndex = 37u};
-	std::array<UiInstance, 5> native{};
-	for (std::byte& byte : std::as_writable_bytes(std::span{native}))
-		byte = std::byte{0xa5};
-	std::array<UiRun, 5> runs{};
-	uint32_t runCount = 0u;
-	FLOWUI_CHECK(
-		FlowUi::detail::encodeUiPacket(finalized->view(), bindings, native, runs, &runCount));
-	FLOWUI_CHECK(runCount == 4u);
-	FLOWUI_CHECK(runs[0].instanceCount == 2u);
-	FLOWUI_CHECK(runs[0].bindingBundleIndex == 1u);
-	FLOWUI_CHECK(runs[1].bindingBundleIndex == 2u);
-	FLOWUI_CHECK(runs[2].bindingBundleIndex == 0u);
-	FLOWUI_CHECK(runs[3].bindingBundleIndex == 1u);
-	FLOWUI_CHECK(runs[1].firstInstance == 2u);
-	FLOWUI_CHECK(runs[2].firstInstance == 3u);
-	FLOWUI_CHECK(runs[3].firstInstance == 4u);
-	FLOWUI_CHECK(native[0].atlasLayer == 0u && native[1].atlasLayer == 1u);
-	FLOWUI_CHECK(native[2].atlasLayer == 1u && native[4].atlasLayer == 0u);
-	FLOWUI_CHECK(native[3].texIndex == 37u && native[3].solidMode == 9u);
-	for (size_t primitiveIndex = 0u; primitiveIndex < native.size(); ++primitiveIndex) {
-		FLOWUI_CHECK(native[primitiveIndex]._pad0 == 0u);
-		FLOWUI_CHECK(native[primitiveIndex].uv0x == 0.25f);
-		FLOWUI_CHECK(native[primitiveIndex].uv1y == 0.75f);
-		FLOWUI_CHECK(native[primitiveIndex].colorRGBA == 0xffabcdefu);
-		if (primitiveIndex != 3u) {
-			FLOWUI_CHECK(native[primitiveIndex].texIndex == 0u);
-			FLOWUI_CHECK(native[primitiveIndex].r0 == 3.0f);
-		}
-	}
-}
-
-void testMaximumNativeAlternationHasIndependentCapacity() {
-	constexpr size_t primitiveCount = 257u;
-	std::array<render::RenderPrimitive, primitiveCount> primitives{};
-	std::array<render::ClipInterval, 1> intervals{};
-	std::array<render::PacketResource, 1> resources{};
-	render::CheckedPacketBuilder builder({1u, FlowUi::MainWindowId, 1u, 0u, {64u, 64u}}, primitives,
-										 intervals, resources);
-	const auto color = builder.appendResource({});
-	FLOWUI_CHECK(color);
-	for (size_t primitiveIndex = 0u; primitiveIndex < primitiveCount; ++primitiveIndex) {
-		render::RenderPrimitive primitive{};
-		primitive.bounds = {static_cast<float>(primitiveIndex), 0.0f, 2.0f, 2.0f};
-		if (primitiveIndex % 2u != 0u) {
-			primitive.kind = render::PrimitiveKind::Image;
-			primitive.resourceIndex = *color;
-		}
-		FLOWUI_CHECK(builder.append(primitive, {0.0f, 0.0f, 64.0f, 64.0f}));
-	}
-	const auto finalized = builder.finish();
-	FLOWUI_CHECK(finalized && finalized->view().clipIntervals.size() == 1u);
-	std::array<UiInstance, primitiveCount> native{};
-	std::array<UiRun, primitiveCount> runs{};
-	uint32_t runCount = 0u;
-	FLOWUI_CHECK(FlowUi::detail::encodeUiPacket(finalized->view(), {}, native, runs, &runCount));
-	FLOWUI_CHECK(runCount == primitiveCount);
-	for (size_t primitiveIndex = 0u; primitiveIndex < primitiveCount; ++primitiveIndex) {
-		FLOWUI_CHECK(runs[primitiveIndex].firstInstance == primitiveIndex);
-		FLOWUI_CHECK(runs[primitiveIndex].instanceCount == 1u);
-	}
-	native[0].x = 123.0f;
-	runs[0].instanceCount = 77u;
-	runCount = 99u;
-	FLOWUI_CHECK(!FlowUi::detail::encodeUiPacket(
-		finalized->view(), {}, native, std::span{runs}.first(primitiveCount - 1u), &runCount));
-	FLOWUI_CHECK(native[0].x == 123.0f);
-	FLOWUI_CHECK(runs[0].instanceCount == 77u && runCount == 99u);
+	FLOWUI_CHECK(render::admitRenderPacket(packet, validationIndices));
 }
 
 void testRendererHasNoVmaOwnership() {
@@ -980,31 +641,21 @@ void test_primitive_antialiasing_configuration() {
 
 int main() {
 	FlowUi::test::Runner runner;
-	runner.run("atlas transitions and per glyph pages",
-			   testNativeAtlasTransitionsAndPerGlyphLayers);
-	runner.run("maximum alternation native run capacity",
-			   testMaximumNativeAlternationHasIndependentCapacity);
-	runner.run("checked authority and explicit raw admission", testCheckedAuthorityAndRawAdmission);
+	runner.run("exact resource interning and compatible append",
+			   testExactResourceIndexAndCompatibility);
+	runner.run("shared resource layers and seal lifecycle", testSharedResourceLayersAndSealing);
+	runner.run("compiler canonical images and empty text",
+			   testCompilerInternsRepeatedImagesAndEmptyText);
 	runner.run("raw resource and coverage failures", testRawAdmissionResourceAndCoverageFailures);
-	runner.run("checked capacity failure is terminal", testCheckedCapacityFailureDoesNotFinalize);
-	runner.run("mixed intervals CUSTOM markers and native capacity",
-			   testMixedIntervalsCustomAndNativeRunCapacity);
 	runner.run("neutral packet painter order and logical resources",
 			   testNeutralPacketPainterOrderAndLogicalResources);
-	runner.run("malformed packets before Vulkan writes",
-			   testMalformedPacketRejectedBeforeVulkanWrites);
 	runner.run("compiler finite values and bounded failures",
 			   testCompilerRejectsNonfiniteAndBoundedFailures);
 	runner.run("packet target and glyph publication validation",
 			   testPacketTargetAndGlyphPublicationValidation);
-	runner.run("range packing preserves accepted fields",
-			   testRangePackingPreservesAllAcceptedFields);
 	runner.run("compiler constructs independently valid packets",
 			   testCompilerConstructsIndependentlyValidPackets);
-	runner.run("bounded direct renderer conversion", testBoundedDirectConversion);
-	runner.run("text fallback and empty image conversion", testTextFallbackAndEmptyImage);
-	runner.run("instance capacity growth and invalid input", testCapacityGrowthAndInvalidInput);
-	runner.run("logical texture binding direct conversion", testLogicalTextureBindingConversion);
+	runner.run("instance capacity growth", testInstanceCapacityGrowth);
 	runner.run("bounded text input overflow policies", testBoundedTextInputPolicies);
 	runner.run("renderer has no direct VMA ownership", testRendererHasNoVmaOwnership);
 	runner.run("startup primitive antialiasing configuration", test_primitive_antialiasing_configuration);

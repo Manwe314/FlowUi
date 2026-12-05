@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -10,8 +10,8 @@
 #include <string_view>
 
 #include "FSEL/Theme.hpp"
-#include "FlowUi/Public/elementAuthoring/ElementBuilder.hpp"
-#include "FlowUi/Public/managers/InputFieldManager.hpp"
+#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/managers/InputFieldManager.hpp"
 
 namespace FlowUi::FSEL {
 

@@ -5,8 +5,8 @@
 #include <string_view>
 #include <type_traits>
 
-#include "FlowUi/Public/managers/UiManager.hpp"
-#include "FlowUi/Public/elementAuthoring/ElementContexts.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp"
 
 namespace {
 

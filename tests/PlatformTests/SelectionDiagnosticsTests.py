@@ -45,19 +45,19 @@ def main():
         ], False, "glfw3 package must provide the glfw or glfw3 target")
         translation_unit = workspace / "Header.cpp"
         includes = [f"-I{arguments.build / 'include'}", f"-I{arguments.source / 'include'}"]
-        headers = arguments.source / "include/FlowUi/Public/input"
-        for header in sorted(headers.glob("*.hpp")):
-            translation_unit.write_text(f'#include "FlowUi/Public/input/{header.name}"\nint main() {{ return 0; }}\n')
+        headers = arguments.source / "include"
+        for header in sorted([*(headers / "FlowUi/Public/Core/input").glob("*.hpp"), *(headers / "FlowUi/Public/Contracts/input").glob("*.hpp")]):
+            translation_unit.write_text(f'#include "{header.relative_to(headers).as_posix()}"\nint main() {{ return 0; }}\n')
             run_checked([arguments.compiler, "-std=c++23", "-fsyntax-only", *includes, str(translation_unit)])
-        translation_unit.write_text('#include "FlowUi/Public/BuildConfig.hpp"\n')
+        translation_unit.write_text('#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"\n')
         for macro in ("FLOWUI_CONFIG_PLATFORM_PROVIDER_TYPE", "FLOWUI_CONFIG_ADDITIONAL_TRANSLATORS_TYPE"):
             run_checked([arguments.compiler, "-std=c++23", "-fsyntax-only", *includes,
                          f"-D{macro}=Invalid", str(translation_unit)], False, "selection is fixed when FlowUi is built")
         (workspace / "InvalidSelection.hpp").write_text("struct InvalidSelection {};\n")
         for pair, selector, diagnostic in (
-            ("PLATFORM_PROVIDER", "platformProviderService/PlatformProviderSelection.hpp",
+            ("PLATFORM_PROVIDER", "Core/providerSelection/platform/PlatformProviderSelection.hpp",
              "Selected platform provider must satisfy"),
-            ("ADDITIONAL_TRANSLATORS", "inputService/TranslatorSelection.hpp",
+            ("ADDITIONAL_TRANSLATORS", "Core/providerSelection/input/TranslatorSelection.hpp",
              "must be a FlowUi::InputTranslatorPack"),
         ):
             configured = workspace / f"invalid-{pair}"

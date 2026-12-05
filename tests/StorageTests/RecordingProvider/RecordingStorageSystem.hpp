@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Private/storageSystem/FlowStorageSystem.hpp"
+#include "FlowUi/Private/Providers/storage/flowStorage/FlowStorageSystem.hpp"
 #include <atomic>
 #include <stdexcept>
 
@@ -250,6 +250,26 @@ public:
 	void shutdown() noexcept {
 		++calls.shutdown;
 		storage_.shutdown();
+	}
+	[[nodiscard]] Status quiesceForTerminalRelease() noexcept {
+		return storage_.quiesceForTerminalRelease();
+	}
+	[[nodiscard]] bool terminalReleaseQuiescent() const noexcept {
+		return storage_.terminalReleaseQuiescent();
+	}
+	[[nodiscard]] bool terminalDisposalComplete() const noexcept {
+		return storage_.terminalDisposalComplete();
+	}
+	[[nodiscard]] uint32_t terminalCpuBorrowerCount() const noexcept {
+		return storage_.terminalCpuBorrowerCount();
+	}
+	[[nodiscard]] Status
+	beginTerminalDisposal(const renderer::TerminalDisposalAccess& access) noexcept {
+		return storage_.beginTerminalDisposal(access);
+	}
+	[[nodiscard]] Status shutdown(const renderer::TerminalDisposalAccess& access) noexcept {
+		++calls.shutdown;
+		return storage_.shutdown(access);
 	}
 	[[nodiscard]] uint64_t
 	initial_memory_capacity(FlowUi::detail::InitialCapacityTarget target) const noexcept {

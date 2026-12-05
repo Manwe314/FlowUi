@@ -416,6 +416,23 @@ void write_occurrence(JsonWriter& writer, const DevErrorOccurrence& occurrence) 
 		writer.end_object();
 	}
 	writer.end_array();
+    writer.begin_array("resource_requests");
+	for (const auto& request : occurrence.resourceRequests) {
+		writer.begin_object();
+		writer.field("occurrence", request.occurrence);
+		writer.field("requested_name", request.requestedName);
+		writer.field("qualifiers", request.qualifiers);
+		writer.field("name_value", request.key.value);
+		writer.field("domain", static_cast<uint64_t>(request.key.domain));
+		writer.field("window", request.key.window);
+		writer.field("resource_key_format", ResourceKeyFormatVersion);
+		writer.begin_array("requested_name_bytes");
+		for (const auto character : request.requestedName)
+			writer.element(static_cast<unsigned char>(character));
+		writer.end_array();
+		writer.end_object();
+	}
+	writer.end_array();
 	writer.begin_array("snapshots");
 	for (const auto& snapshot : occurrence.snapshots) {
 		writer.begin_object();

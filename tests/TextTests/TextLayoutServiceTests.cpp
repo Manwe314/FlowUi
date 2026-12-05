@@ -8,11 +8,11 @@
 #include <string>
 #include <utility>
 
-#include "FlowUi/Private/resourceService/FontCatalogController.hpp"
-#include "FlowUi/Private/textLayoutService/TextLayoutService.hpp"
-#include "FlowUi/Private/textLayoutService/TextLayoutValidation.hpp"
-#include "FlowUi/Private/textLayoutService/providers/basic/BasicTextLayoutProvider.hpp"
-#include "FlowUi/Public/errorManagement/Error.hpp"
+#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/text/TextLayoutService.hpp"
+#include "FlowUi/Private/Core/text/TextLayoutValidation.hpp"
+#include "FlowUi/Private/Providers/textLayout/basic/BasicTextLayoutProvider.hpp"
+#include "FlowUi/Public/Core/errorManagement/Error.hpp"
 
 namespace {
 

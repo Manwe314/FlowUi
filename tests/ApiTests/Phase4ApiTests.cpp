@@ -5,8 +5,8 @@
 #include <string>
 #include <type_traits>
 
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_Swapchain.hpp"
-#include "FlowUi/Public/App.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Swapchain.hpp"
+#include "FlowUi/Public/Core/application/App.hpp"
 
 namespace {
 

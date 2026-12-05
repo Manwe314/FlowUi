@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Inspect/Workbench/DevClayCodeGenerator.hpp"
 
 #if FLOW_UI_DEV_MODE
@@ -25,7 +25,7 @@ DevClayCodeGeneratorResources::DevClayCodeGeneratorResources([[maybe_unused]] Ap
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevActionButton.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 namespace {
@@ -394,7 +394,7 @@ void DevClayCodeGenerator::buildElement(BuildContext& context) {
 #elif FLOW_UI_DEV_MODE
 
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 

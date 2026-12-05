@@ -1,8 +1,10 @@
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_Swapchain.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Swapchain.hpp"
 #include "TestHarness.hpp"
 
 #include <array>
 #include <cstdint>
+#include <cstdio>
+#include <limits>
 #include <utility>
 
 namespace {
@@ -22,6 +24,10 @@ struct PresentWaitProbe {
 	VkResult result = VK_SUCCESS;
 	size_t idleRequestCount = 0;
 	VkResult idleResult = VK_SUCCESS;
+	std::array<VkFence, 16> fenceRequests{};
+	size_t fenceRequestCount = 0;
+	size_t failingFenceRequest = std::numeric_limits<size_t>::max();
+	VkResult fenceResult = VK_SUCCESS;
 };
 
 PresentWaitProbe* activeProbe = nullptr;
@@ -40,7 +46,7 @@ VKAPI_ATTR VkResult VKAPI_CALL recordPresentWait(VkDevice device, VkSwapchainKHR
 struct Fixture {
 	PresentWaitProbe probe{};
 	VulkanContext context{};
-	std::array<uint64_t, 2> nativeTokens{17, 23};
+	std::array<uint64_t, 3> nativeTokens{17, 23, 29};
 	Fixture() noexcept {
 		activeProbe = &probe;
 		context.wsiRetirementMode = WsiRetirementMode::PresentWait;
@@ -171,6 +177,71 @@ void testNoUnsupportedCompletionSubstitution() {
 }
 
 #if FLOWUI_TEST_WRAP_DEVICE_WAIT_IDLE
+void testPresentFenceRetainsExactPendingRequest(VkResult failure) {
+	Fixture fixture;
+	fixture.context.wsiRetirementMode = WsiRetirementMode::PresentFence;
+	SwapchainGeneration generation;
+	generation.swapchain.swapchain = fixture.swapchain(0);
+	generation.presentComplete = {reinterpret_cast<VkFence>(&fixture.nativeTokens[0]),
+								  reinterpret_cast<VkFence>(&fixture.nativeTokens[1])};
+	generation.presentPending = {1u, 1u};
+	fixture.probe.failingFenceRequest = 1u;
+	fixture.probe.fenceResult = failure;
+	FLOWUI_CHECK(generation.waitForPresentCompletion(fixture.context) == failure);
+	FLOWUI_CHECK(!fixture.context.authoritativeDeviceLost());
+	FLOWUI_CHECK(generation.presentPending[0] == 0u && generation.presentPending[1] == 1u);
+	FLOWUI_CHECK(fixture.probe.fenceRequestCount == 2u);
+	FLOWUI_CHECK(!generation.compatibilityRetirementUsed);
+	fixture.probe.failingFenceRequest = std::numeric_limits<size_t>::max();
+	FLOWUI_CHECK(generation.waitForPresentCompletion(fixture.context) == VK_SUCCESS);
+	FLOWUI_CHECK(generation.presentPending[0] == 0u && generation.presentPending[1] == 0u);
+	FLOWUI_CHECK(fixture.probe.fenceRequestCount == 3u);
+	FLOWUI_CHECK(fixture.probe.fenceRequests[2] == generation.presentComplete[1]);
+	FLOWUI_CHECK(fixture.probe.idleRequestCount == 0u && fixture.probe.requestCount == 0u);
+	generation.destroy(fixture.context);
+}
+
+void testPresentFenceLossIsNotCompletionProof() {
+	Fixture fixture;
+	fixture.context.wsiRetirementMode = WsiRetirementMode::PresentFence;
+	SwapchainGeneration generation;
+	generation.swapchain.swapchain = fixture.swapchain(0);
+	generation.presentComplete = {reinterpret_cast<VkFence>(&fixture.nativeTokens[0])};
+	generation.presentPending = {1u};
+	fixture.probe.failingFenceRequest = 0u;
+	fixture.probe.fenceResult = VK_ERROR_DEVICE_LOST;
+	FLOWUI_CHECK(generation.waitForPresentCompletion(fixture.context) == VK_ERROR_DEVICE_LOST);
+	FLOWUI_CHECK(fixture.context.authoritativeDeviceLost());
+	FLOWUI_CHECK(generation.presentPending[0] == 1u && generation.lastCompletedPresentId == 0u);
+	FLOWUI_CHECK(!generation.compatibilityRetirementUsed);
+	// This intercepted fixture has no driver work; destroying it cannot fake native retirement.
+	generation.destroy(fixture.context);
+}
+
+void testUncertainPresentFenceUsesCompatibilityWithoutWaitingUnsubmittedFence() {
+	Fixture fixture;
+	fixture.context.wsiRetirementMode = WsiRetirementMode::PresentFence;
+	SwapchainGeneration generation;
+	generation.swapchain.swapchain = fixture.swapchain(0);
+	generation.targetGeneration = 99u;
+	generation.presentComplete = {reinterpret_cast<VkFence>(&fixture.nativeTokens[0])};
+	generation.presentPending = {0u};
+	generation.presentIdleRequired = true;
+	fixture.probe.idleResult = VK_TIMEOUT;
+	FLOWUI_CHECK(generation.waitForPresentCompletion(fixture.context) == VK_TIMEOUT);
+	FLOWUI_CHECK(generation.presentIdleRequired && !generation.presentationRetired);
+	FLOWUI_CHECK(fixture.probe.fenceRequestCount == 0u);
+	fixture.probe.idleResult = VK_SUCCESS;
+	FLOWUI_CHECK(generation.waitForPresentCompletion(fixture.context) == VK_SUCCESS);
+	FLOWUI_CHECK(generation.compatibilityRetirementUsed && generation.presentationRetired);
+	SwapchainGeneration retired(std::move(generation));
+	FLOWUI_CHECK(retired.targetGeneration == 99u && retired.compatibilityRetirementUsed);
+	FLOWUI_CHECK(retired.waitForPresentCompletion(fixture.context) == VK_SUCCESS);
+	FLOWUI_CHECK(fixture.probe.idleRequestCount == 2u && fixture.probe.requestCount == 0u);
+	FLOWUI_CHECK(fixture.probe.fenceRequestCount == 0u);
+	retired.destroy(fixture.context);
+}
+
 void testLegacyRetirementTracksPendingPresents() {
 	Fixture fixture;
 	fixture.context.wsiRetirementMode = WsiRetirementMode::LegacyDeviceIdle;
@@ -190,6 +261,43 @@ void testLegacyRetirementTracksPendingPresents() {
 	FLOWUI_CHECK(generation.waitForPresentCompletion(fixture.context) == VK_SUCCESS);
 	FLOWUI_CHECK(fixture.probe.idleRequestCount == 2);
 	generation.destroy(fixture.context);
+}
+
+void testMiddleRetiredGenerationFailureRetainsLaterOwners() {
+	Fixture fixture;
+	fixture.context.wsiRetirementMode = WsiRetirementMode::PresentFence;
+	std::array<SwapchainGeneration, 3> generations;
+	std::array<uint64_t, 3> nativeFences{31, 37, 41};
+	for (size_t index = 0; index < generations.size(); ++index) {
+		generations[index].targetGeneration = 100u + index;
+		generations[index].swapchain.swapchain = fixture.swapchain(index);
+		generations[index].presentComplete = {reinterpret_cast<VkFence>(&nativeFences[index])};
+		generations[index].presentPending = {1u};
+	}
+	SwapchainGeneration middle(std::move(generations[1]));
+	FLOWUI_CHECK(middle.targetGeneration == 101u && generations[1].presentPending.empty());
+	fixture.probe.failingFenceRequest = 1u;
+	fixture.probe.fenceResult = VK_ERROR_OUT_OF_HOST_MEMORY;
+	FLOWUI_CHECK(generations[0].waitForPresentCompletion(fixture.context) == VK_SUCCESS);
+	FLOWUI_CHECK(middle.waitForPresentCompletion(fixture.context) == VK_ERROR_OUT_OF_HOST_MEMORY);
+	FLOWUI_CHECK(!fixture.context.authoritativeDeviceLost());
+	FLOWUI_CHECK(generations[0].presentPending[0] == 0u);
+	FLOWUI_CHECK(!middle.presentationRetired && middle.presentPending[0] == 1u);
+	FLOWUI_CHECK(!generations[2].presentationRetired && generations[2].presentPending[0] == 1u);
+	FLOWUI_CHECK(middle.swapchain.swapchain && generations[2].swapchain.swapchain);
+	FLOWUI_CHECK(fixture.probe.fenceRequestCount == 2u);
+	fixture.probe.failingFenceRequest = std::numeric_limits<size_t>::max();
+	FLOWUI_CHECK(generations[0].waitForPresentCompletion(fixture.context) == VK_SUCCESS);
+	FLOWUI_CHECK(fixture.probe.fenceRequestCount == 2u);
+	FLOWUI_CHECK(middle.waitForPresentCompletion(fixture.context) == VK_SUCCESS);
+	FLOWUI_CHECK(generations[2].waitForPresentCompletion(fixture.context) == VK_SUCCESS);
+	FLOWUI_CHECK(fixture.probe.fenceRequestCount == 4u);
+	FLOWUI_CHECK(fixture.probe.fenceRequests[1] == fixture.probe.fenceRequests[2]);
+	FLOWUI_CHECK(fixture.probe.fenceRequests[3] == reinterpret_cast<VkFence>(&nativeFences[2]));
+	FLOWUI_CHECK(middle.presentPending[0] == 0u && generations[2].presentPending[0] == 0u);
+	for (auto& generation : generations)
+		generation.destroy(fixture.context);
+	middle.destroy(fixture.context);
 }
 
 void testRejectedPresentationUsesCompatibilityRetirement() {
@@ -215,13 +323,20 @@ void testOutOfDatePresentWaitUsesCompatibilityRetirement() {
 		generation.lastPresentId = 7;
 		generation.presentPending = {1u};
 		fixture.probe.result = rejection;
-		fixture.probe.idleResult = VK_ERROR_DEVICE_LOST;
-		FLOWUI_CHECK(generation.waitForPresentCompletion(fixture.context) == VK_ERROR_DEVICE_LOST);
+		fixture.probe.idleResult = VK_TIMEOUT;
+		FLOWUI_CHECK(generation.waitForPresentCompletion(fixture.context) == VK_TIMEOUT);
+		FLOWUI_CHECK(!fixture.context.authoritativeDeviceLost());
 		FLOWUI_CHECK(generation.presentIdleRequired && generation.presentPending[0] == 1u);
 		fixture.probe.idleResult = VK_SUCCESS;
 		FLOWUI_CHECK(generation.waitForPresentCompletion(fixture.context) == VK_SUCCESS);
 		FLOWUI_CHECK(fixture.probe.requestCount == 1 && fixture.probe.idleRequestCount == 2);
 		FLOWUI_CHECK(generation.lastCompletedPresentId == 0);
+		FLOWUI_CHECK(generation.compatibilityRetirementUsed &&
+					 !fixture.context.authoritativeDeviceLost());
+		FLOWUI_CHECK(generation.waitForPresentCompletion(fixture.context) == VK_SUCCESS);
+		FLOWUI_CHECK(fixture.probe.requestCount == 1 && fixture.probe.idleRequestCount == 2);
+		std::printf("H03PASS W05.%s-nonloss-fallback-preserves-owners\n",
+					rejection == VK_ERROR_SURFACE_LOST_KHR ? "surface-lost" : "out-of-date");
 		generation.destroy(fixture.context);
 	}
 }
@@ -235,6 +350,19 @@ extern "C" VKAPI_ATTR VkResult VKAPI_CALL __wrap_vkDeviceWaitIdle(VkDevice devic
 		return VK_ERROR_INITIALIZATION_FAILED;
 	++activeProbe->idleRequestCount;
 	return activeProbe->idleResult;
+}
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL __wrap_vkWaitForFences(VkDevice device,
+																 uint32_t fenceCount,
+																 const VkFence* fences,
+																 VkBool32 waitAll,
+																 uint64_t timeout) {
+	if (!activeProbe || device != VK_NULL_HANDLE || fenceCount != 1u || !fences ||
+		waitAll != VK_TRUE || timeout != UINT64_MAX ||
+		activeProbe->fenceRequestCount == activeProbe->fenceRequests.size())
+		return VK_ERROR_INITIALIZATION_FAILED;
+	const size_t request = activeProbe->fenceRequestCount++;
+	activeProbe->fenceRequests[request] = fences[0];
+	return request == activeProbe->failingFenceRequest ? activeProbe->fenceResult : VK_SUCCESS;
 }
 #endif
 
@@ -250,8 +378,20 @@ int main() {
 	runner.run("unsupported completion and fence modes never invent KHR evidence",
 			   testNoUnsupportedCompletionSubstitution);
 #if FLOWUI_TEST_WRAP_DEVICE_WAIT_IDLE
+	runner.run("H03 W02/W03 present-fence timeout preserves exact failed requests",
+			   [] { testPresentFenceRetainsExactPendingRequest(VK_TIMEOUT); });
+	runner.run("H03 W03 present-fence allocation failure preserves exact failed requests",
+			   [] { testPresentFenceRetainsExactPendingRequest(VK_ERROR_OUT_OF_HOST_MEMORY); });
+	runner.run("H03 W03 present-fence unknown failure preserves exact failed requests",
+			   [] { testPresentFenceRetainsExactPendingRequest(VK_ERROR_UNKNOWN); });
+	runner.run("H03 W03/C09 present-fence device loss supplies no successful proof",
+			   testPresentFenceLossIsNotCompletionProof);
+	runner.run("H03 W05/W06/W07 uncertain presentation retires without an unsubmitted-fence wait",
+			   testUncertainPresentFenceUsesCompatibilityWithoutWaitingUnsubmittedFence);
 	runner.run("legacy retirement waits for pending presents and preserves failed waits",
 			   testLegacyRetirementTracksPendingPresents);
+	runner.run("H03 W07 middle-generation failure preserves earlier proof and later owners",
+			   testMiddleRetiredGenerationFailureRetainsLaterOwners);
 	runner.run("queued rejection retirement follows generation ownership",
 			   testRejectedPresentationUsesCompatibilityRetirement);
 	runner.run("unwaitable present IDs retire without manufacturing KHR proof",

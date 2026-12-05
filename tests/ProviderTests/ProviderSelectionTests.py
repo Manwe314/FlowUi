@@ -10,12 +10,12 @@ import tempfile
 
 PUBLIC_SOURCE = r'''
 #include "FlowUi.hpp"
-#include "FlowUi/Public/Flow.hpp"
-#include "FlowUi/Public/managers/ActionManager.hpp"
-#include "FlowUi/Public/managers/ThemeManager.hpp"
-#include "FlowUi/Public/FlowUiTheme.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
+#include "FlowUi/Public/Core/managers/ActionManager.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/defaults/FlowUiTheme.hpp"
 bool publicTemplates(FlowUi::ActionManager& actions, FlowUi::ThemeManager& themes) {
-    auto bound = actions.appActions().bind(FlowUi::AppAction("cpu.providers.header"), [] {});
+    auto bound = actions.appActions().bind(FlowUi::ResourceKey{"cpu.providers.header"}, [] {});
     auto registered = themes.registerTheme<FlowUi::FlowUiTheme>("cpu.providers", FlowUi::FlowUiTheme::dark());
     auto theme = themes.getTheme<FlowUi::FlowUiTheme>("cpu.providers");
     return bool(bound) && bool(registered) && bool(theme);
@@ -24,7 +24,7 @@ bool publicTemplates(FlowUi::ActionManager& actions, FlowUi::ThemeManager& theme
 
 FONT_HEADER = r'''
 #pragma once
-#include "FlowUi/Private/resourceService/fontMSDFProvider/FontMSDFProvider.hpp"
+#include "FlowUi/Private/Contracts/resources/fontMSDF/FontMSDFProvider.hpp"
 namespace ProviderChecks {
 struct CapabilityFontProvider {
     static constexpr uint32_t contractRevision = FlowUi::detail::font::fontMsdfContractRevision;
@@ -61,11 +61,11 @@ def main():
         if diagnostic and diagnostic not in " ".join(result.stdout.split()):
             raise AssertionError(f"Missing intended provider diagnostic {name}\n{result.stdout[-5000:]}")
 
-    configuration = (arguments.build / "include/FlowUi/Public/BuildConfig.hpp").read_text()
+    configuration = (arguments.build / "include/FlowUi/Public/Core/configuration/BuildConfig.hpp").read_text()
     includes = [f"-I{arguments.build / 'include'}", f"-I{arguments.source / 'include'}",
                 f"-I{arguments.source / 'external'}"]
     translation = evidence / "Selection.cpp"
-    translation.write_text('#include "FlowUi/Public/BuildConfig.hpp"\n')
+    translation.write_text('#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"\n')
     domains = ("TEXT_LAYOUT", "FONT_MSDF", "ICON_RASTER")
     with tempfile.TemporaryDirectory(prefix="flowui-phase3-provider-selection-") as configuration_root:
         for domain in domains:
@@ -100,7 +100,7 @@ def main():
 
     def overlay(name, selected_domains):
         directory = evidence / name
-        destination = directory / "FlowUi/Public/BuildConfig.hpp"
+        destination = directory / "FlowUi/Public/Core/configuration/BuildConfig.hpp"
         destination.parent.mkdir(parents=True, exist_ok=True)
         contents = configuration
         for domain, header, type_name in selected_domains:
@@ -130,7 +130,7 @@ def main():
     capability_directory = overlay("font-capabilities", [("FONT_MSDF", "CapabilityFontProvider.hpp", "::ProviderChecks::CapabilityFontProvider")])
     font_header = capability_directory / "CapabilityFontProvider.hpp"
     font_translation = evidence / "FontCapability.cpp"
-    font_translation.write_text('#include "FlowUi/Private/resourceService/fontMSDFProvider/FontMSDFProviderSelection.hpp"\n')
+    font_translation.write_text('#include "FlowUi/Private/Core/providerSelection/resources/fontMSDF/FontMSDFProviderSelection.hpp"\n')
     for name, baking, encoding, source, definitions, success, diagnostic in (
         ("runtime-disabled-custom-incapable", False, False, font_translation, [], True, None),
         ("runtime-enabled-custom-incapable", False, True, font_translation, ["-DFLOWUI_RUNTIME_FONT_BAKING=1"], False, "Runtime font baking requires a baking-capable FontMSDFProvider"),

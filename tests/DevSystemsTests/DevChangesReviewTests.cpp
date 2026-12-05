@@ -14,7 +14,7 @@
 #include "devSystems/devTooling/bake/DevBakeInternals.hpp"
 #include "devSystems/devTooling/bake/DevBakePipeline.hpp"
 #include "devSystems/devTooling/override/DevOverrideEngine.hpp"
-#include "FlowUi/Public/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
 
 namespace changes_review_test {
 FLOWUI_DEV_SCHEMA(SourceParameters, FLOWUI_DEV_FIELD(SourceParameters, amount))
@@ -551,7 +551,8 @@ void verify_unknown_memory_members(const std::filesystem::path& directory) {
 
 void verify_stable_semantic_values(const std::filesystem::path& directory) {
 	Fixture fixture(directory / "semantic-values.flowchanges");
-	fixture.set("action", FlowUi::ActionCall::fromStable(FlowUi::ActionCallKind::App, 55));
+	fixture.set("action", FlowUi::ActionCall::fromStable(FlowUi::ActionCallKind::App, 55,
+														 FlowUi::ResourceKeyFormatVersion));
 	auto texture = FlowUi::TextureRef::fromStable(FlowUi::ResourceDomain::Icon, "review.\"icon\"",
 												  FlowUi::TextureFitMode::Contain, false);
 	fixture.set("texture", texture);

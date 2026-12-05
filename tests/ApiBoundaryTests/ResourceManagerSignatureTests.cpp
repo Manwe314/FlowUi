@@ -1,7 +1,7 @@
 #include "../TestHarness.hpp"
 
-#include "FlowUi/Public/managers/FontManager.hpp"
-#include "FlowUi/Public/managers/ViewPortManager.hpp"
+#include "FlowUi/Public/Core/managers/FontManager.hpp"
+#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 
 #include <concepts>
 #include <type_traits>

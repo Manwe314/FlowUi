@@ -2,8 +2,8 @@
 
 #if FLOW_UI_DEV_MODE
 
-#include "FlowUi/Public/TextureRef.hpp"
-#include "FlowUi/Private/TypeOperations.hpp"
+#include "FlowUi/Public/Core/graphics/TextureRef.hpp"
+#include "FlowUi/Private/Core/utility/TypeOperations.hpp"
 #include <algorithm>
 #include <stdexcept>
 #include <utility>
@@ -128,8 +128,10 @@ bool DevOwnedValue::retain_schema_text_references(const tooling::DevSchemaGenera
 			return false;
 		if (descriptor->id == ::FlowUi::detail::typeHash<TextureRef>()) {
 			auto& texture = *static_cast<TextureRef*>(destination);
-			return texture.sourceKey.empty() ||
-				   retain_text_reference(texture.sourceKey, std::string(texture.sourceKey));
+			return !texture.sourceKey ||
+				   (texture.sourceKey =
+						::FlowUi::detail::managerStorage::retainResourceKey(texture.sourceKey),
+					true);
 		}
 		if (descriptor->kind != tooling::DevTypeKind::Object)
 			return true;

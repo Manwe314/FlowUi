@@ -3,10 +3,10 @@
 #undef NDEBUG
 #endif
 #include "FSEL/Button.hpp"
-#include "FlowUi/Public/Flow.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevContentHeader.hpp"
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
-#include "FlowUi/Private/resourceService/ExecutableDirectory.hpp"
+#include "FlowUi/Private/Core/resources/discovery/ExecutableDirectory.hpp"
 #include <algorithm>
 #include <cassert>
 #include <filesystem>

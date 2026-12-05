@@ -1,8 +1,8 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #pragma once
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_DEV_MODE
-#include "FlowUi/Public/App.hpp"
+#include "FlowUi/Public/Core/application/App.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceIcons.hpp"
 #include <array>
 #include <string_view>
@@ -54,9 +54,10 @@ enum class Icon : uint8_t {
 };
 /* Immutable registration record; descriptor text precedes its compact semantic identity. */
 struct Descriptor {
-	std::string_view key{}, svg{};
+	ResourceKey key{};
+	std::string_view svg{};
 	Icon icon = Icon::None;
-	constexpr Descriptor(Icon semantic, std::string_view registered_key,
+	constexpr Descriptor(Icon semantic, ResourceKey registered_key,
 						 std::string_view raw_svg) noexcept
 		: key(registered_key), svg(raw_svg), icon(semantic) {}
 };
@@ -117,7 +118,7 @@ struct Resources {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 		auto& icons = FlowUi::ValueOrThrow(app.icons()).get();
 		interface_icons::registerDevInterfaceIcons(icons);
-		const auto assign = [&](Icon icon, std::string_view key) {
+		const auto assign = [&](Icon icon, ResourceKey key) {
 			textures[static_cast<std::size_t>(icon)] = FlowUi::ValueOrThrow(icons.textureRef(key));
 		};
 		assign(Icon::Issue, interface_icons::kErrorReporterKey);

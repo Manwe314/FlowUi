@@ -4,12 +4,12 @@
 #include <string>
 #include <type_traits>
 
-#include "FlowUi/Public/identificationTypes/ElementID.hpp"
-#include "FlowUi/Private/elementSystem/ElementInstanceKey.hpp"
-#include "FlowUi/Private/layoutService/FlowScopeStack.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
+#include "FlowUi/Private/Core/elementSystem/ElementInstanceKey.hpp"
+#include "FlowUi/Private/Core/managers/ui/FlowScopeStack.hpp"
 #if FLOW_UI_DEV_MODE
-#include "FlowUi/Public/managers/UiManager.hpp"
-#include "FlowUi/Private/layoutService/UiManagerState.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Private/Core/managers/ui/UiManagerState.hpp"
 #endif
 
 namespace {

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "FlowUi/Public/errorManagement/Result.hpp"
-#include "FlowUi/Public/errorManagement/Exception.hpp"
+#include "FlowUi/Public/Core/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/errorManagement/Exception.hpp"
 
 #include <exception>
 #include <functional>

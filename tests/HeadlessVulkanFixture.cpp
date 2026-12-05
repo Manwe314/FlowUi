@@ -1,13 +1,17 @@
 #include "HeadlessVulkanFixture.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/Vma.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/Vma.hpp"
 
 namespace FlowUi::test {
 namespace {
@@ -32,6 +36,20 @@ struct DeviceCandidate {
 	uint32_t graphicsQueueFamily = std::numeric_limits<uint32_t>::max();
 	VkPhysicalDeviceProperties properties{};
 };
+
+VKAPI_ATTR VkBool32 VKAPI_CALL
+observeValidation(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT,
+				  const VkDebugUtilsMessengerCallbackDataEXT* diagnostic, void* owner) noexcept {
+	auto& context = *static_cast<VulkanContext*>(owner);
+	if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0u)
+		context.validationErrorCount.fetch_add(1u, std::memory_order_relaxed);
+	if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) != 0u)
+		context.validationWarningCount.fetch_add(1u, std::memory_order_relaxed);
+	if (diagnostic && diagnostic->pMessage)
+		std::fprintf(stderr, "H03_HEADLESS_VALIDATION severity=%u %s\n",
+					 static_cast<unsigned>(severity), diagnostic->pMessage);
+	return VK_FALSE;
+}
 
 } // namespace
 
@@ -106,28 +124,91 @@ void HeadlessVulkanFixture::create(bool rendererFeatures) {
 	VkInstanceCreateInfo instanceInfo{};
 	instanceInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
 	instanceInfo.pApplicationInfo = &applicationInfo;
-	requireVk(vkCreateInstance(&instanceInfo, nullptr, &context_.instance), "vkCreateInstance");
+	if (std::getenv("FLOWUI_REQUIRE_SYNCHRONIZATION_VALIDATION")) {
+		uint32_t layerCount = 0;
+		requireVk(vkEnumerateInstanceLayerProperties(&layerCount, nullptr),
+				  "vkEnumerateInstanceLayerProperties(count)");
+		std::vector<VkLayerProperties> layers(layerCount);
+		requireVk(vkEnumerateInstanceLayerProperties(&layerCount, layers.data()),
+				  "vkEnumerateInstanceLayerProperties(list)");
+		const char* layer = "VK_LAYER_KHRONOS_validation";
+		if (std::none_of(layers.begin(), layers.end(), [layer](const auto& candidate) {
+				return std::strcmp(candidate.layerName, layer) == 0;
+			}))
+			throw VulkanUnavailable("required Vulkan validation layer is unavailable");
+		uint32_t extensionCount = 0;
+		requireVk(vkEnumerateInstanceExtensionProperties(layer, &extensionCount, nullptr),
+				  "vkEnumerateInstanceExtensionProperties(count)");
+		std::vector<VkExtensionProperties> extensions(extensionCount);
+		requireVk(vkEnumerateInstanceExtensionProperties(layer, &extensionCount, extensions.data()),
+				  "vkEnumerateInstanceExtensionProperties(list)");
+		if (std::none_of(extensions.begin(), extensions.end(), [](const auto& extension) {
+				return std::strcmp(extension.extensionName,
+								   VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME) == 0;
+			}))
+			throw VulkanUnavailable(
+				"required Vulkan synchronization validation feature is unavailable");
+		const std::array extensionNames{VK_EXT_DEBUG_UTILS_EXTENSION_NAME,
+										VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME};
+		const VkValidationFeatureEnableEXT synchronization =
+			VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT;
+		VkDebugUtilsMessengerCreateInfoEXT diagnostics{
+			VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
+		diagnostics.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
+									  VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+		diagnostics.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
+								  VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+								  VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+		diagnostics.pfnUserCallback = &observeValidation;
+		diagnostics.pUserData = &context_;
+		VkValidationFeaturesEXT validation{VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT};
+		validation.pNext = &diagnostics;
+		validation.enabledValidationFeatureCount = 1u;
+		validation.pEnabledValidationFeatures = &synchronization;
+		instanceInfo.enabledLayerCount = 1u;
+		instanceInfo.ppEnabledLayerNames = &layer;
+		instanceInfo.enabledExtensionCount = static_cast<uint32_t>(extensionNames.size());
+		instanceInfo.ppEnabledExtensionNames = extensionNames.data();
+		instanceInfo.pNext = &validation;
+		requireVk(vkCreateInstance(&instanceInfo, nullptr, &context_.instance),
+				  "vkCreateInstance(validation)");
+		const auto createMessenger = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
+			vkGetInstanceProcAddr(context_.instance, "vkCreateDebugUtilsMessengerEXT"));
+		if (!createMessenger)
+			throw VulkanUnavailable("required Vulkan debug messenger entry point is unavailable");
+		requireVk(
+			createMessenger(context_.instance, &diagnostics, nullptr, &context_.debugMessenger),
+			"vkCreateDebugUtilsMessengerEXT");
+		context_.validationEnabled = true;
+		context_.synchronizationValidationEnabled = true;
+		std::fprintf(stdout, "H03_HEADLESS validation=1 synchronization=1 debug_messenger=1\n");
+	} else {
+		requireVk(vkCreateInstance(&instanceInfo, nullptr, &context_.instance), "vkCreateInstance");
+	}
 
 	uint32_t deviceCount = 0;
 	requireVk(vkEnumeratePhysicalDevices(context_.instance, &deviceCount, nullptr),
-		"vkEnumeratePhysicalDevices(count)");
-	if (deviceCount == 0) throw VulkanUnavailable("no Vulkan physical device is available");
+			  "vkEnumeratePhysicalDevices(count)");
+	if (deviceCount == 0)
+		throw VulkanUnavailable("no Vulkan physical device is available");
 	std::vector<VkPhysicalDevice> devices(deviceCount);
 	requireVk(vkEnumeratePhysicalDevices(context_.instance, &deviceCount, devices.data()),
-		"vkEnumeratePhysicalDevices(list)");
+			  "vkEnumeratePhysicalDevices(list)");
 
 	std::vector<DeviceCandidate> candidates;
 	for (const VkPhysicalDevice device : devices) {
 		VkPhysicalDeviceProperties properties{};
 		vkGetPhysicalDeviceProperties(device, &properties);
-		if (properties.apiVersion < VK_API_VERSION_1_3) continue;
+		if (properties.apiVersion < VK_API_VERSION_1_3)
+			continue;
 
 		uint32_t queueFamilyCount = 0;
 		vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCount, nullptr);
 		std::vector<VkQueueFamilyProperties> queueFamilies(queueFamilyCount);
 		vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCount, queueFamilies.data());
 		for (uint32_t index = 0; index < queueFamilyCount; ++index) {
-			if ((queueFamilies[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0) continue;
+			if ((queueFamilies[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0)
+				continue;
 			candidates.push_back(DeviceCandidate{device, index, properties});
 			break;
 		}
@@ -220,6 +301,16 @@ void HeadlessVulkanFixture::create(bool rendererFeatures) {
 
 void HeadlessVulkanFixture::reset() noexcept {
 	context_.destroy();
+	if (std::getenv("FLOWUI_REQUIRE_SYNCHRONIZATION_VALIDATION")) {
+		const uint32_t errors = context_.validationErrorCount.load(std::memory_order_acquire);
+		std::fprintf(stdout, "H03_HEADLESS validation_errors=%u validation_warnings=%u\n", errors,
+					 context_.validationWarningCount.load(std::memory_order_acquire));
+		if (errors != 0) {
+			std::fflush(stdout);
+			std::fputs("required headless Vulkan validation reported an error\n", stderr);
+			std::terminate();
+		}
+	}
 	deviceName_.clear();
 	hasNonCoherentHostVisibleMemory_ = false;
 }

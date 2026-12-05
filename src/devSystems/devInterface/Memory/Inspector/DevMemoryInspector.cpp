@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Memory/Inspector/DevMemoryInspector.hpp"
 #if FLOW_UI_DEV_MODE
 #include "FSEL/Button.hpp"
@@ -8,7 +8,7 @@
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemory.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -45,7 +45,10 @@ void disclosure(DevMemoryInspector::BuildContext& context, LocalElementName name
 	parameters.text = label;
 #endif
 	parameters.onActivate =
-		ActionCall{FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(toggle_disclosure, expanded)};
+		ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(context.params.app->actions())
+											.get()
+											.uiActions()
+											.make(toggle_disclosure, expanded))};
 	context.uiManager.createElement(FSEL::kButton, name)
 		.setParameters(parameters)
 		.setDevInternalCapture(true)

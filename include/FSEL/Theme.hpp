@@ -1,13 +1,13 @@
 #pragma once
 
-#include "FlowUi/Public/managerStructs/FontTypes.hpp"
-#include "FlowUi/Public/managerStructs/InputTypes.hpp"
+#include "FlowUi/Public/Core/managers/types/FontTypes.hpp"
+#include "FlowUi/Public/Core/managers/types/InputTypes.hpp"
 #include "clay.h"
-#include "FlowUi/Public/App.hpp"
+#include "FlowUi/Public/Core/application/App.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devTooling/schema/DevSchemaDescriptor.hpp"
 #endif
-#include "FlowUi/Public/managerStructs/InputFieldTypes.hpp"
+#include "FlowUi/Public/Core/managers/types/InputFieldTypes.hpp"
 
 namespace FlowUi::FSEL {
 

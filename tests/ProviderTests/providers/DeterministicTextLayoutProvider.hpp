@@ -5,9 +5,9 @@
 #include <cmath>
 #include <limits>
 
-#include "FlowUi/Private/ApiBoundary.hpp"
-#include "FlowUi/Private/textLayoutService/TextAnalysis.hpp"
-#include "FlowUi/Private/textLayoutService/TextLayoutServiceConcept.hpp"
+#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/text/TextAnalysis.hpp"
+#include "FlowUi/Private/Contracts/textLayout/TextLayoutServiceConcept.hpp"
 
 namespace FlowUi::test {
 

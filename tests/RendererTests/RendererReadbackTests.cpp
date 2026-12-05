@@ -1,5 +1,5 @@
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanRendererService.hpp"
-#include "FlowUi/Private/storageSystem/FlowStorageSystem.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererService.hpp"
+#include "FlowUi/Private/Providers/storage/flowStorage/FlowStorageSystem.hpp"
 #include "TestHarness.hpp"
 #include <array>
 #include <iostream>
@@ -14,6 +14,23 @@ namespace renderer = FlowUi::detail::renderer;
 void requireStatus(Status status) {
 	if (!status)
 		throw FlowUiException(status.error());
+}
+
+void finishTerminal(renderer::VulkanRendererService& service,
+					storage::FlowStorageSystem& resources) noexcept {
+	const auto quiet = resources.quiesceForTerminalRelease();
+	if (!quiet)
+		std::terminate();
+	auto permit = service.prepareTerminalRelease();
+	if (!permit || !service.beginTerminalDisposal(std::move(*permit)) ||
+		!service.releaseTerminalChildren())
+		std::terminate();
+	const auto access = service.terminalDisposalAccess();
+	if (!access || !resources.shutdown(*access))
+		std::terminate();
+	service.detachStorage();
+	if (!service.destroyDrained())
+		std::terminate();
 }
 
 void testRealOffscreenReadback(renderer::VulkanRendererService& service) {
@@ -31,15 +48,7 @@ void testRealOffscreenReadback(renderer::VulkanRendererService& service) {
 		~OrderedCleanup() noexcept {
 			if (!active)
 				return;
-			const auto drained = service.drainDomain();
-			if (!drained)
-				service.markLost();
-			service.releaseReadbacks();
-			resources.shutdown();
-			service.detachStorage();
-			const auto destroyed = service.destroyDrained();
-			if (!destroyed)
-				std::terminate();
+			finishTerminal(service, resources);
 		}
 	} cleanup{service, resources};
 	resources.registerWindow(1, {.framesInFlight = 1,
@@ -175,12 +184,7 @@ void testRealOffscreenReadback(renderer::VulkanRendererService& service) {
 				 renderer::ReadbackState::Consumed);
 	requireStatus(service.releaseReadback(ticket));
 	resources.collect();
-	service.beginShutdown();
-	requireStatus(service.drainDomain());
-	service.releaseReadbacks();
-	resources.shutdown();
-	service.detachStorage();
-	requireStatus(service.destroyDrained());
+	finishTerminal(service, resources);
 	cleanup.active = false;
 	FLOWUI_CHECK(completed.image->bytes.size() == 24);
 }
@@ -193,17 +197,7 @@ void testNativeLossAfterAcceptedReadback(const AppConfig& configuration) {
 	struct TerminalCleanup {
 		renderer::VulkanRendererService& service;
 		storage::FlowStorageSystem& resources;
-		~TerminalCleanup() noexcept {
-			const auto drained = service.drainDomain();
-			if (!drained)
-				service.markLost();
-			service.releaseReadbacks();
-			resources.shutdown();
-			service.detachStorage();
-			const auto destroyed = service.destroyDrained();
-			if (!destroyed)
-				std::terminate();
-		}
+		~TerminalCleanup() noexcept { finishTerminal(service, resources); }
 	} cleanup{service, resources};
 	resources.registerWindow(7, {.framesInFlight = 1,
 								 .initialTextureBindings = 1,

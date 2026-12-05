@@ -1,7 +1,7 @@
-#include "FlowUi/Private/resourceService/iconRasterProvider/IconRasterCalculations.hpp"
-#include "FlowUi/Private/resourceService/iconRasterProvider/providers/plutoSvg/PlutoSvgIconRasterProvider.hpp"
-#include "FlowUi/Private/resourceService/iconRasterProvider/providers/plutoSvg/PlutoSvgPixelConversions.hpp"
-#include "FlowUi/Private/resourceService/providerTypes/ColorTextureConversions.hpp"
+#include "FlowUi/Private/Core/resources/icons/IconRasterCalculations.hpp"
+#include "FlowUi/Private/Providers/resources/iconRaster/plutoSvg/PlutoSvgIconRasterProvider.hpp"
+#include "FlowUi/Private/Providers/resources/iconRaster/plutoSvg/PlutoSvgPixelConversions.hpp"
+#include "FlowUi/Private/Core/resources/color/ColorTextureConversions.hpp"
 #include "TestHarness.hpp"
 
 #include <array>

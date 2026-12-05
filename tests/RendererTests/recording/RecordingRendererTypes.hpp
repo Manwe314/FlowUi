@@ -1,7 +1,7 @@
 #pragma once
 
-#include "FlowUi/Private/renderer/RendererContractTypes.hpp"
-#include "FlowUi/Public/configurationStructs/RendererConfig.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererContractTypes.hpp"
+#include "FlowUi/Public/Core/configuration/RendererConfig.hpp"
 #include "RecordingGraphicsTypes.hpp"
 #include "RecordingViewportTypes.hpp"
 #include <string_view>
@@ -16,11 +16,15 @@ struct RecordingRendererOptions {};
 struct RecordingRendererManifest {
 	using GraphicsTypes = recording_resources::GraphicsTypes;
 	using ViewportTypes = recording_resources::RecordingViewportTypes;
+	using ViewportController = recording_resources::RecordingViewportController;
+	using DeviceContext = recording_resources::RecordingDeviceContext;
+	using CommandBuffer = recording_resources::RecordingCommandContext*;
 	using ResourceOps = recording_resources::ResourceOps;
 	using Service = recording_resources::RendererService;
 	using Options = RecordingRendererOptions;
-	static constexpr std::uint32_t contractRevision = 2;
-	static constexpr std::uint32_t storageBridgeRevision = 1;
+	static constexpr std::uint32_t contractRevision = 4;
+	static constexpr std::uint32_t storageBridgeRevision =
+		::FlowUi::detail::renderer::rendererStorageBridgeContractRevision;
 	static constexpr std::uint32_t platformBridgeRevision = 1;
 	static constexpr std::uint32_t packetRevision = ::FlowUi::detail::render::renderPacketRevision;
 	static constexpr std::uint32_t commonViewportRevision =

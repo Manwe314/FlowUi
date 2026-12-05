@@ -1,10 +1,10 @@
-#include "FlowUi/Public/App.hpp"
-#include "FlowUi/Public/errorManagement/Exception.hpp"
-#include "FlowUi/Public/managers/FontManager.hpp"
-#include "FlowUi/Public/managers/IconManager.hpp"
-#include "FlowUi/Public/managers/ImageManager.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
-#include "FlowUi/Public/managers/ViewPortManager.hpp"
+#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/errorManagement/Exception.hpp"
+#include "FlowUi/Public/Core/managers/FontManager.hpp"
+#include "FlowUi/Public/Core/managers/IconManager.hpp"
+#include "FlowUi/Public/Core/managers/ImageManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 
 #include <algorithm>
 #include <array>
@@ -84,7 +84,7 @@ void registerScene(App& application, bool hasImage) {
 			return drawn;
 #if FLOWUI_INCLUDE_ICON_MANAGER
 		const auto icon = context.resources().useIcon(
-			ResourceKey{.name = "common/check", .domain = ResourceDomain::Icon}, {32, 32});
+			ResourceKey{"common/check"}.withDomain(ResourceDomain::Icon), {32, 32});
 		if (!icon)
 			return unexpectedError(icon.error());
 		const std::array<ViewportCommand, 1> iconCommand{
@@ -95,7 +95,7 @@ void registerScene(App& application, bool hasImage) {
 #endif
 		if (hasImage) {
 			const auto image = context.resources().useImage(
-				ResourceKey{.name = "common/photo", .domain = ResourceDomain::Image});
+				ResourceKey{"common/photo"}.withDomain(ResourceDomain::Image));
 			if (!image)
 				return unexpectedError(image.error());
 			const std::array<ViewportCommand, 1> imageCommand{

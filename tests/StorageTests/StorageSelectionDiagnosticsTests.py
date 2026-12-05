@@ -9,11 +9,11 @@ import tempfile
 
 BOUNDARY_SOURCE = r'''
 #include "FlowUi.hpp"
-#include "FlowUi/Public/FlowUiTheme.hpp"
-#include "FlowUi/Public/managers/ActionManager.hpp"
-#include "FlowUi/Public/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/defaults/FlowUiTheme.hpp"
+#include "FlowUi/Public/Core/managers/ActionManager.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
 bool exercisePublicTemplates(FlowUi::ActionManager& actions, FlowUi::ThemeManager& themes) {
-    auto action = actions.appActions().bind(FlowUi::AppAction("storage.header.boundary"), [] {});
+    auto action = actions.appActions().bind(FlowUi::ResourceKey{"storage.header.boundary"}, [] {});
     auto registered = themes.registerTheme<FlowUi::FlowUiTheme>("storage", FlowUi::FlowUiTheme::dark());
     auto theme = themes.getTheme<FlowUi::FlowUiTheme>("storage");
     auto active = themes.getActiveTheme<FlowUi::FlowUiTheme>();
@@ -51,7 +51,7 @@ def main():
                                    f"-DFLOWUI_STORAGE_SYSTEM_{field}={value}"], False,
                   "FLOWUI_STORAGE_SYSTEM_HEADER and FLOWUI_STORAGE_SYSTEM_TYPE")
     translation = evidence / "Selection.cpp"
-    translation.write_text('#include "FlowUi/Public/BuildConfig.hpp"\n')
+    translation.write_text('#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"\n')
     includes = [f"-I{arguments.build / 'include'}", f"-I{arguments.source / 'include'}",
                 f"-I{arguments.source / 'external'}"]
     for macro in ("FLOWUI_STORAGE_SYSTEM_HEADER", "FLOWUI_STORAGE_SYSTEM_TYPE",
@@ -60,9 +60,9 @@ def main():
         check(macro, [arguments.compiler, "-std=c++23", "-fsyntax-only", *includes,
                       f"-D{macro}=Invalid", str(translation)], False, "Storage selection is fixed")
     frozen_include = evidence / "frozen-include"
-    destination = frozen_include / "FlowUi/Public/BuildConfig.hpp"
+    destination = frozen_include / "FlowUi/Public/Core/configuration/BuildConfig.hpp"
     destination.parent.mkdir(parents=True, exist_ok=True)
-    config = (arguments.build / "include/FlowUi/Public/BuildConfig.hpp").read_text()
+    config = (arguments.build / "include/FlowUi/Public/Core/configuration/BuildConfig.hpp").read_text()
     start = config.index("#define FLOWUI_CONFIG_CUSTOM_STORAGE_SYSTEM")
     end = config.index("#endif", start) + len("#endif")
     config = config[:start] + ('#define FLOWUI_CONFIG_CUSTOM_STORAGE_SYSTEM 1\n'

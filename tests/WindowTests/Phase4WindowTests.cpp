@@ -13,12 +13,12 @@
 #include <GLFW/glfw3.h>
 
 #include "FlowUi.hpp"
-#include "FlowUi/Public/managers/ActionManager.hpp"
-#include "FlowUi/Public/managers/FontManager.hpp"
-#include "FlowUi/Public/managers/ShortcutManager.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/ActionManager.hpp"
+#include "FlowUi/Public/Core/managers/FontManager.hpp"
+#include "FlowUi/Public/Core/managers/ShortcutManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 #if FLOWUI_PUBLIC_VULKAN_INTEROP
-#include "FlowUi/Public/managers/ViewPortManager.hpp"
+#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 #endif
 
 namespace {
@@ -253,8 +253,8 @@ void test_default_text_shortcuts(FlowUi::App& application) {
 void test_text_command_pipeline(FlowUi::App& application) {
 	using namespace FlowUi;
 	auto& manager = ::FlowUi::test::requireValue(application.ui()).get().inputFields();
-	const ResourceKey first_key{.name = "default-shortcuts/first"};
-	const ResourceKey second_key{.name = "default-shortcuts/second"};
+	const ResourceKey first_key{"default-shortcuts/first"};
+	const ResourceKey second_key{"default-shortcuts/second"};
 	FieldRequest first_request{.initialText = "first value"};
 	const FieldRequest second_request{.initialText = "other"};
 	const auto finish_frame = [&application] {
@@ -338,8 +338,8 @@ void test_text_field_modes(FlowUi::App& application) {
 	using namespace FlowUi;
 	FLOWUI_CHECK(application.beginFrame());
 	auto& manager = ::FlowUi::test::requireValue(application.ui()).get().inputFields();
-	const ResourceKey single_key{.name = "cleanup/single-line"};
-	const ResourceKey multiline_key{.name = "cleanup/multiline"};
+	const ResourceKey single_key{"cleanup/single-line"};
+	const ResourceKey multiline_key{"cleanup/multiline"};
 	FieldRequest single_request{
 		.initialText = "seed",
 		.config = FieldConfig{.mode = TextFieldMode::SingleLine},
@@ -514,20 +514,24 @@ int main(int argument_count, char* arguments[]) {
 		FLOWUI_CHECK(&::FlowUi::test::requireValue(app.ui(second)).get().actions() == &::FlowUi::test::requireValue(app.actions()).get());
 		FLOWUI_CHECK(::FlowUi::test::requireValue(app.nativeWindowHandle(first)) != ::FlowUi::test::requireValue(app.nativeWindowHandle(second)));
 #if FLOWUI_PUBLIC_VULKAN_INTEROP
-		const FlowUi::ResourceKey automaticViewport{.name = "window-local"};
+		const FlowUi::ResourceKey automaticViewport{"window-local"};
 		FLOWUI_CHECK(::FlowUi::test::requireValue(app.viewPorts(first)).get().create(automaticViewport));
 		FLOWUI_CHECK(::FlowUi::test::requireValue(app.viewPorts(second)).get().create(automaticViewport));
 		FLOWUI_CHECK(::FlowUi::test::requireValue(::FlowUi::test::requireValue(app.viewPorts(first)).get().getTexture("window-local")).handle !=
 			::FlowUi::test::requireValue(::FlowUi::test::requireValue(app.viewPorts(second)).get().getTexture("window-local")).handle);
-		FLOWUI_CHECK(!::FlowUi::test::requireValue(app.viewPorts(first)).get().contains(FlowUi::ResourceKey{
-			.name = "window-local", .window = second,
-		}));
+		FLOWUI_CHECK(!::FlowUi::test::requireValue(app.viewPorts(first))
+						  .get()
+						  .contains(FlowUi::ResourceKey{"window-local"}.inWindow(second)));
 #endif
-		FLOWUI_CHECK(::FlowUi::test::requireValue(::FlowUi::test::requireValue(app.fonts()).get().getFamilyId(FlowUi::ResourceKey{.name = "Default"})) ==
+		FLOWUI_CHECK(
+			::FlowUi::test::requireValue(::FlowUi::test::requireValue(app.fonts())
+											 .get()
+											 .getFamilyId(FlowUi::ResourceKey{"Default"})) ==
 			::FlowUi::test::requireValue(::FlowUi::test::requireValue(app.fonts()).get().getFamilyId("Default")));
-		FLOWUI_CHECK(!::FlowUi::test::requireValue(app.fonts()).get().getFamilyId(FlowUi::ResourceKey{
-			.name = "Default", .domain = FlowUi::ResourceDomain::Image,
-		}));
+		FLOWUI_CHECK(!::FlowUi::test::requireValue(app.fonts())
+						  .get()
+						  .getFamilyId(FlowUi::ResourceKey{"Default"}.withDomain(
+							  FlowUi::ResourceDomain::Image)));
 
 		stage = "managed window dispatch";
 		std::vector<FlowUi::WindowId> managedOrder;

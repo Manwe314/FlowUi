@@ -2,11 +2,11 @@
 #include "AppTestSupport.hpp"
 
 #include "FlowUi.hpp"
-#include "FlowUi/Private/textLayoutService/TextLayoutService.hpp"
-#include "FlowUi/Public/Resources.hpp"
-#include "FlowUi/Public/defaults/FontDefaults.hpp"
-#include "FlowUi/Public/defaults/FselIcons.hpp"
-#include "FlowUi/Public/managers/FontManager.hpp"
+#include "FlowUi/Private/Core/text/TextLayoutService.hpp"
+#include "FlowUi/Public/Core/resources/Resources.hpp"
+#include "FlowUi/Public/Core/defaults/FontDefaults.hpp"
+#include "FlowUi/Public/Core/defaults/FselIcons.hpp"
+#include "FlowUi/Public/Core/managers/FontManager.hpp"
 
 #include <algorithm>
 #include <array>
@@ -206,9 +206,10 @@ void test_startup(FlowUi::DefaultFontFailurePolicy policy, bool configured_memor
 #endif
 
 	FlowUi::FontFamilyCreateInfo memory_family{};
-	memory_family.name = "Borrowed font bytes";
 	memory_family.faces.clear();
-	const auto family = ::FlowUi::test::requireValue(application.fonts()).get().createFamily(memory_family);
+	const auto family = ::FlowUi::test::requireValue(application.fonts())
+							.get()
+							.createFamily("Borrowed font bytes", memory_family);
 	FLOWUI_CHECK(family);
 	FlowUi::FontId loaded_font = std::numeric_limits<FlowUi::FontId>::max();
 	{

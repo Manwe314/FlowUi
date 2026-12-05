@@ -1,6 +1,7 @@
 #pragma once
 
-#include "FlowUi/Private/renderer/RendererResourceAllocationConcept.hpp"
+#include "FlowUi/Private/Core/errorManagement/ErrorReporting.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererResourceAllocationConcept.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,7 +16,8 @@
 #include <utility>
 #include <vector>
 
-#include "FlowUi/Private/storageSystem/StorageCalculations.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererTeardownAuthority.hpp"
+#include "FlowUi/Private/Core/memory/StorageCalculations.hpp"
 #include "recording/RecordingGraphicsTypes.hpp"
 
 namespace FlowUi::test::recording_resources {
@@ -36,6 +38,38 @@ public:
 	ResourceOps& operator=(ResourceOps&&) = delete;
 	/** Observe exactly-once native lifetime and deterministic failure counters. */
 	[[nodiscard]] const Counters& counters() const noexcept { return counters_; }
+	/** This fixture executes CPU-native work synchronously; no asynchronous native users remain. */
+	template <typename Storage>
+	[[nodiscard]] Status shutdownStorage(Storage& storage) noexcept {
+		if (const auto quiesced = storage.quiesceForTerminalRelease(); !quiesced)
+			return quiesced;
+		detail::renderer::TerminalReleaseState state;
+		const detail::renderer::TerminalReleaseBinding binding{
+			.provider = this,
+			.graphicsDomainIdentity = storage.graphicsDomainIdentity(),
+			.deviceEpoch = storage.graphicsDeviceEpoch(),
+			.storageIdentity = storage.storageDomainIdentity(),
+			.storageAttachmentGeneration = 1,
+			.attemptIdentity = 1,
+		};
+		auto permit = detail::renderer::TerminalReleaseAuthority::prepare(
+			state, binding, detail::renderer::TerminalDisposition::Drained,
+			detail::renderer::RetirementAssurance::NotApplicable);
+		if (!permit)
+			return unexpectedError(permit.error());
+		if (const auto begun = detail::renderer::TerminalReleaseAuthority::beginDisposal(
+				state, std::move(*permit), binding);
+			!begun)
+			return begun;
+		auto access = detail::renderer::TerminalReleaseAuthority::access(state);
+		if (!access)
+			return unexpectedError(access.error());
+		const auto disposed = storage.shutdown(*access);
+		if (!disposed)
+			detail::terminateForFatalError(disposed.error());
+		detail::renderer::TerminalReleaseAuthority::finish(state);
+		return disposed;
+	}
 	/** Observe eligible teardown from an independent worker to check metadata lock boundaries. */
 	void setDestructionObserver(void* context, void (*observer)(void*) noexcept) noexcept {
 		counters_.destructionContext = context;
@@ -45,6 +79,11 @@ public:
 	void setBufferCreationObserver(void* context, void (*observer)(void*) noexcept) noexcept {
 		bufferCreationContext_ = context;
 		onBufferCreation_ = observer;
+	}
+	/** Pause a native write after storage releases its metadata lock, for CPU-barrier tests. */
+	void setBufferFlushObserver(void* context, void (*observer)(void*) noexcept) noexcept {
+		bufferFlushContext_ = context;
+		onBufferFlush_ = observer;
 	}
 	/** Fail one native-operation checkpoint; factories check before and after allocation. */
 	void setFailureCountdown(std::uint64_t checkpoints) noexcept {
@@ -190,6 +229,8 @@ public:
 			byteCount > buffer.bytes.size() - offset)
 			return unexpectedError(
 				makeError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourceWriteBuffer));
+		if (onBufferFlush_)
+			onBufferFlush_(bufferFlushContext_);
 		if (!checkpoint())
 			return unexpectedError(
 				makeError(ErrorCode::AllocationFailed, ErrorSite::ResourceWriteBuffer));
@@ -344,6 +385,8 @@ private:
 	const uint64_t domainIdentity_;
 	mutable Counters counters_{};
 	mutable std::uint64_t failureCountdown_ = 0;
+	void* bufferFlushContext_ = nullptr;
+	void (*onBufferFlush_)(void*) noexcept = nullptr;
 	void* bufferCreationContext_ = nullptr;
 	void (*onBufferCreation_)(void*) noexcept = nullptr;
 	std::uint64_t nextIdentity_ = 1;

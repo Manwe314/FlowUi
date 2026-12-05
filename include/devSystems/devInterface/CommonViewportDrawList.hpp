@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/ViewportTypes.hpp"
+#include "FlowUi/Public/Contracts/renderer/ViewportTypes.hpp"
 #include "clay.h"
 #include <algorithm>
 #include <array>

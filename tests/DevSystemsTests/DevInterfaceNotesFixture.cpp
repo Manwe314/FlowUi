@@ -1,6 +1,6 @@
 #include "../TestHarness.hpp"
 #include "../demo/DemoElementSchemas.hpp"
-#include "FlowUi/Public/Flow.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticAction.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticInteractionRuntime.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticService.hpp"
@@ -9,7 +9,7 @@
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceIcons.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevInterface.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevInterfaceHeader.hpp"
-#include "FlowUi/Private/elementSystem/ElementInvocation.hpp"
+#include "FlowUi/Private/Core/elementSystem/ElementInvocation.hpp"
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -206,9 +206,13 @@ void draw_application(App& app, WindowId window, Fixture& fixture) {
 		button.text = "Application FSEL button";
 		button.contentMode = FSEL::ButtonContentMode::IconThenText;
 		button.icon = fixture.icons_enabled ? fixture.icon : TextureRef{};
-		button.onActivate = ActionCall{::FlowUi::test::requireValue(app.actions()).get().uiActions().make(
+		button.onActivate = ActionCall{FlowUi::ValueOrThrow(
+			::FlowUi::test::requireValue(app.actions())
+				.get()
+				.uiActions()
+				.make(
 			UiAction("tests.dev-notes.increment", [](std::uint64_t& count) { ++count; }),
-			fixture.button_activations)};
+			fixture.button_activations))};
 		ui.createElement(FSEL::kButton, button_identity).setParameters(button).draw();
 	}
 }
@@ -409,7 +413,10 @@ void draw_application(App& app, WindowId window, Fixture& fixture) {
 	}
 	if (const auto* theme = arguments.find("theme")) {
 		fixture.theme = theme->string_or();
-		const auto changed = ::FlowUi::test::requireValue(app.themes()).get().setActiveVariant<FSEL::FSELTheme>(fixture.theme);
+		const auto changed =
+			::FlowUi::test::requireValue(app.themes())
+				.get()
+				.setActiveVariant<FSEL::FSELTheme>(ResourceKey::fromName(fixture.theme));
 		if (!changed)
 			return changed;
 	}

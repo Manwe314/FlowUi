@@ -1,4 +1,4 @@
-#include "FlowUi/Private/elementSystem/ElementRegistrationSupport.hpp"
+#include "FlowUi/Private/Core/elementSystem/ElementRegistrationSupport.hpp"
 #include "HeadlessVulkanFixture.hpp"
 #include "TestHarness.hpp"
 
@@ -11,10 +11,10 @@
 #include <thread>
 #include <type_traits>
 
-#include "FlowUi/Private/elementSystem/ElementStorageController.hpp"
-#include "FlowUi/Private/storageSystem/StorageSystemSelection.hpp"
-#include "FlowUi/Public/elementAuthoring/ElementSet.hpp"
-#include "FlowUi/Public/managers/ElementManager.hpp"
+#include "FlowUi/Private/Core/elementSystem/ElementStorageController.hpp"
+#include "FlowUi/Private/Core/providerSelection/storage/StorageSystemSelection.hpp"
+#include "FlowUi/Public/Core/elementSystem/ElementSet.hpp"
+#include "FlowUi/Public/Core/managers/ElementManager.hpp"
 
 namespace {
 

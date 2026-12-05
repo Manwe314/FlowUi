@@ -3,9 +3,9 @@
 /** @file
  * @brief Public AgenticInteractionTargets declarations for optional development services.
  */
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
-#include "FlowUi/Public/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticInteraction.hpp"
 #include <cstddef>
 #include <cstdint>

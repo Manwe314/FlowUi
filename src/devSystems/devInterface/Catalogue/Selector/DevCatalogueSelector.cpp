@@ -1,6 +1,6 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Catalogue/Selector/DevCatalogueSelector.hpp"
-#include "FlowUi/Public/input/Key.hpp"
+#include "FlowUi/Public/Contracts/input/Key.hpp"
 
 #if FLOW_UI_DEV_MODE
 #include "FSEL/RadioChoice.hpp"
@@ -114,7 +114,8 @@ void domain_choice(Context& context, Identity identity, std::string_view label, 
 	}
 	FSEL::RadioChoiceParameters parameters{};
 	parameters.onSelected = ActionCall{
-		context.uiManager.actions().uiActions().make(select_domain, context.state(), value)};
+		FlowUi::ValueOrThrow(
+		context.uiManager.actions().uiActions().make(select_domain, context.state(), value))};
 	parameters.choiceValue = value;
 	parameters.selectedValue = &context.state().catalogue->domain;
 	parameters.style = style;

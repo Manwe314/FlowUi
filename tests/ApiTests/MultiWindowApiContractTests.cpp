@@ -5,7 +5,7 @@
 #include <string>
 #include <type_traits>
 
-#include "FlowUi/Public/Flow.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceState.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevContent.hpp"
@@ -96,7 +96,7 @@ void testPublicSurface() {
 	static_assert(noexcept(std::declval<App&>().ui(FlowUi::InvalidWindowId)));
 	static_assert(!noexcept(std::declval<FlowUi::UiManager&>().toClayString(std::string_view{})));
 	static_assert(
-		noexcept(std::declval<const FlowUi::ImageManager&>().getTexture(std::string_view{})));
+		noexcept(std::declval<const FlowUi::ImageManager&>().getTexture(FlowUi::ResourceKey{})));
 #if FLOWUI_PUBLIC_VULKAN_INTEROP
 	static_assert(noexcept(std::declval<const FlowUi::ViewPort&>().getKey()));
 	static_assert(noexcept(std::declval<const FlowUi::ViewPort&>().getSize()));

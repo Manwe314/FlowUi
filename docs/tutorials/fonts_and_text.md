@@ -32,8 +32,8 @@ Assume the app starts with a simple default family named `"Default"` in `AppConf
 ```cpp
 FlowUi::AppConfig config{};
 config.window.title = "Font Tutorial";
+config.ui.defaultFontFamilyKey = "Default";
 config.ui.defaultFontFamily = FlowUi::FontFamilyCreateInfo{
-    .name = "Default",
     .faces = {
         FlowUi::FontFaceCreateInfo{
             .path = "assets/fonts/Inter-Regular.arfont",
@@ -45,7 +45,7 @@ config.ui.defaultFontFamily = FlowUi::FontFamilyCreateInfo{
     },
 };
 
-FlowUi::App app = FlowUi::makeApplication(config);
+FlowUi::App app = FlowUi::ValueOrThrow(FlowUi::makeApplication(config));
 ```
 
 The default family gives the app a safe baseline. Later families can be richer, but it is still useful to have `"Default"` as the fallback you can resolve when a custom family is unavailable.
@@ -88,7 +88,7 @@ We will load the discovered fonts like this:
 - Keep `"Default"` from config as the basic fallback family.
 - Create `"Interface"` and `"Mono"` as extra families.
 - For `"Interface"`, add faces using the `FontFamilyId` overload.
-- For `"Mono"`, add faces using the `std::string_view` family-name overload.
+- For `"Mono"`, add faces using a literal `ResourceKey` family selector.
 - Resolve fonts into `Clay_TextElementConfig` values for actual text.
 - Briefly inspect `getFontById()` and `getAtlasResource()`.
 
@@ -105,13 +105,11 @@ FlowUi::FontManager& fonts = FlowUi::ValueOrThrow(app.fonts()).get();
 The default family already exists because it came from `AppConfig`. The two project families are new, so create them with `createFamily()`.
 
 ```cpp
-FlowUi::FontFamilyId interfaceFamily = FlowUi::ValueOrThrow(fonts.createFamily({
-    .name = "Interface",
+FlowUi::FontFamilyId interfaceFamily = FlowUi::ValueOrThrow(fonts.createFamily("Interface", {
     .faces = {},
 }));
 
-FlowUi::FontFamilyId monoFamily = FlowUi::ValueOrThrow(fonts.createFamily({
-    .name = "Mono",
+FlowUi::FontFamilyId monoFamily = FlowUi::ValueOrThrow(fonts.createFamily("Mono", {
     .faces = {},
 }));
 ```
@@ -164,7 +162,7 @@ for (const DiscoveredFontFace& face : discovered) {
 }
 ```
 
-The `std::string_view` overload is convenient when the call site naturally has a family name and does not need to store the id.
+Literal family names convert to `ResourceKey` at compile time. For a runtime spelling, use `ResourceKey::fromName(runtimeFamilyName)` and retain that key for repeated lookups.
 
 ### Look Up Family Ids Later
 
@@ -364,16 +362,16 @@ The complete font story looks like this:
 
 ```cpp
 FlowUi::AppConfig config{};
+config.ui.defaultFontFamilyKey = "Default";
 config.ui.defaultFontFamily = FlowUi::FontFamilyCreateInfo{
-    .name = "Default",
     .faces = {FlowUi::FontFaceCreateInfo{.path = "assets/fonts/Inter-Regular.arfont", .pixelSize = 18.0f, .weight = 400}},
 };
 
-FlowUi::App app = FlowUi::makeApplication(config);
+FlowUi::App app = FlowUi::ValueOrThrow(FlowUi::makeApplication(config));
 FlowUi::FontManager& fonts = FlowUi::ValueOrThrow(app.fonts()).get();
 
-FlowUi::FontFamilyId interfaceFamily = FlowUi::ValueOrThrow(fonts.createFamily({.name = "Interface", .faces = {}}));
-FlowUi::FontFamilyId monoFamily = FlowUi::ValueOrThrow(fonts.createFamily({.name = "Mono", .faces = {}}));
+FlowUi::FontFamilyId interfaceFamily = FlowUi::ValueOrThrow(fonts.createFamily("Interface", {.faces = {}}));
+FlowUi::FontFamilyId monoFamily = FlowUi::ValueOrThrow(fonts.createFamily("Mono", {.faces = {}}));
 (void)monoFamily;
 
 (void)FlowUi::ValueOrThrow(fonts.addFamilyFace(interfaceFamily, FlowUi::FontFaceCreateInfo{.path = "assets/fonts/Inter-Regular.arfont", .pixelSize = 18.0f, .weight = 400, .style = FlowUi::FontStyle::Normal}));

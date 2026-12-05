@@ -2,11 +2,11 @@
 #undef NDEBUG
 #endif
 #include "../demo/DemoElementSchemas.hpp"
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #include "devSystems/devInterface/Inspect/DevValueSummary.hpp"
 #include "devSystems/devTooling/override/DevOverrideEngine.hpp"
 #include "devSystems/devTooling/schema/DevSchemaRegistry.hpp"
-#include "FlowUi/Public/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
 #include <cassert>
 #include <cstdlib>
 #include <optional>

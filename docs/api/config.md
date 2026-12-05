@@ -2,7 +2,7 @@
 
 See the [configuration glossary](docs/api/configuration-glossary.md) for member defaults, units, build conditions, capacity keys, and examples.
 
-Configuration headers live under [FlowUi/Public/configurationStructs](include/FlowUi/Public/configurationStructs/). Include [AppConfig.hpp](include/FlowUi/Public/configurationStructs/AppConfig.hpp) for startup configuration, or the focused owner header for a leaf type. Cursor/frame-input values live in [InputTypes.hpp](include/FlowUi/Public/managerStructs/InputTypes.hpp); texture references and shared styling live in [TextureRef.hpp](include/FlowUi/Public/TextureRef.hpp) and [FlowUiTheme.hpp](include/FlowUi/Public/FlowUiTheme.hpp). Developer configuration stays under [devSystems](include/devSystems/DevConfig.hpp), and agentic configuration under [devAgenticWorkflow](include/devSystems/devAgenticWorkflow/AgenticTypes.hpp), with their existing namespaces and build gates.
+Configuration headers live under [FlowUi/Public/Core/configuration](include/FlowUi/Public/Core/configuration/). Include [AppConfig.hpp](include/FlowUi/Public/Core/configuration/AppConfig.hpp) for startup configuration, or the focused owner header for a leaf type. Cursor/frame-input values live in [InputTypes.hpp](include/FlowUi/Public/Core/managers/types/InputTypes.hpp); texture references and shared styling live in [TextureRef.hpp](include/FlowUi/Public/Core/graphics/TextureRef.hpp) and [FlowUiTheme.hpp](include/FlowUi/Public/Core/defaults/FlowUiTheme.hpp). Developer configuration stays under [devSystems](include/devSystems/DevConfig.hpp), and agentic configuration under [devAgenticWorkflow](include/devSystems/devAgenticWorkflow/AgenticTypes.hpp), with their existing namespaces and build gates.
 
 ## Enums
 
@@ -150,7 +150,7 @@ constexpr Clay_Color panelColor = FlowUi::Flow_Color("#20242cff");
 constexpr Clay_Color opaquePanelColor = FlowUi::Flow_Color("#20242c");
 ```
 
-See: [Owning header](include/FlowUi/Public/Color.hpp).
+See: [Owning header](include/FlowUi/Public/Core/graphics/Color.hpp).
 
 ### **Flow_Color**
 
@@ -171,7 +171,7 @@ if (!result)
 const Clay_Color color = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/Color.hpp).
+See: [Owning header](include/FlowUi/Public/Core/graphics/Color.hpp).
 
 ## Shared values and configuration helpers
 

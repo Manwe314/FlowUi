@@ -1,8 +1,8 @@
 #include "devSystems/devInterface/Inspect/Workbench/DevPreviewViewPortRendering.hpp"
 #if FLOW_UI_DEV_MODE
-#include "FlowUi/Private/renderer/CommonViewportCompiler.hpp"
-#include "FlowUi/Private/renderer/RetainedRenderPacket.hpp"
-#include "FlowUi/Public/managers/ViewPortManager.hpp"
+#include "FlowUi/Private/Core/renderPreparation/CommonViewportCompiler.hpp"
+#include "FlowUi/Private/Contracts/renderer/RetainedRenderPacket.hpp"
+#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 #include "devSystems/devInterface/Inspect/Workbench/DevInspectWorkbench.hpp"
 #include <algorithm>
 #include <cmath>
@@ -66,12 +66,13 @@ DevPreviewViewPortRenderer::DevPreviewViewPortRenderer() : impl_(std::make_uniqu
 DevPreviewViewPortRenderer::~DevPreviewViewPortRenderer() = default;
 
 Result<bool> ensureDevPreviewViewport(ViewPortManager& viewports, std::string_view key) noexcept {
-	const auto existing = viewports.contains(key);
+	const auto existing = viewports.contains(FlowUi::ResourceKey::fromName(key));
 	if (!existing)
 		return unexpectedError(existing.error());
 	if (*existing)
 		return false;
-	return viewports.create(key, ViewPortCreateInfo{.clearColor = {0, 0, 0, 1}});
+	return viewports.create(FlowUi::ResourceKey::fromName(key),
+							ViewPortCreateInfo{.clearColor = {0, 0, 0, 1}});
 }
 
 Status DevPreviewViewPortRenderer::prepare(CommonViewportContext& context,

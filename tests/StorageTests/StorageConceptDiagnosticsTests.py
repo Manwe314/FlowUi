@@ -7,7 +7,7 @@ import subprocess
 
 
 PREAMBLE = r'''
-#include "FlowUi/Private/storageSystem/StorageSystemValidation.hpp"
+#include "FlowUi/Private/Contracts/storage/StorageSystemValidation.hpp"
 #include "RecordingStorageSystem.hpp"
 using namespace FlowUi;
 using namespace FlowUi::detail::storage;

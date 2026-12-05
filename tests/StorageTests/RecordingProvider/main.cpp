@@ -1,8 +1,8 @@
 #include "../../TestHarness.hpp"
 #include "FlowUi.hpp"
-#include "FlowUi/Public/FlowUiTheme.hpp"
-#include "FlowUi/Public/managers/ActionManager.hpp"
-#include "FlowUi/Public/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/defaults/FlowUiTheme.hpp"
+#include "FlowUi/Public/Core/managers/ActionManager.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
 #include "RecordingStorageSystem.hpp"
 
 #include <cstdlib>
@@ -28,7 +28,7 @@ int main() {
 		FLOWUI_CHECK(themes.registerTheme<FlowUiTheme>("recording", FlowUiTheme::dark()));
 		FLOWUI_CHECK(themes.getTheme<FlowUiTheme>("recording"));
 		const auto action = test::requireValue(actions.appActions().bind(
-			AppAction("storage.recording"), [](unsigned* count) { ++*count; }, &actionInvocations));
+			ResourceKey{"storage.recording"}, [](unsigned* count) { ++*count; }, &actionInvocations));
 		FLOWUI_CHECK(actions.invoke(action) == ActionInvocationStatus::Invoked);
 		const auto secondary = test::requireValue(application.createWindowLikeMain());
 		for (unsigned frameIndex = 0; frameIndex < 4; ++frameIndex) {

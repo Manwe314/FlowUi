@@ -1,8 +1,11 @@
-#include "FlowUi/Private/renderer/RendererCompletionProof.hpp"
-#include "FlowUi/Private/resourceService/IconManagerAccess.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererCompletionProof.hpp"
+#include "FlowUi/Private/Core/managers/icons/IconManagerAccess.hpp"
 #include "HeadlessVulkanFixture.hpp"
 #include "IconGpuSampler.hpp"
 #include "TestHarness.hpp"
+#if FLOW_UI_DEV_MODE
+#include "devSystems/devMonitoringAndReporting/errors/DevError.hpp"
+#endif
 #include <cmath>
 
 #include <cstdlib>
@@ -18,11 +21,14 @@ constexpr std::string_view landscapeSource =
 
 struct ManagerFixture {
 	storage::ActiveStorageSystem storageSystem;
+	FlowUi::test::ScopedStorageCleanup<storage::ActiveStorageSystem> storageCleanup;
 	storage::StorageBinding binding;
 	FlowUi::IconManager manager;
 
-	explicit ManagerFixture(FlowUi::test::HeadlessVulkanFixture& context)
-		: storageSystem(context.resourceOps()) {
+	explicit ManagerFixture(FlowUi::test::HeadlessVulkanFixture& context,
+							FlowUi::IconGenerationFailurePolicy generationPolicy =
+								FlowUi::IconGenerationFailurePolicy::FailRequest)
+		: storageSystem(context.resourceOps()), storageCleanup(storageSystem, context) {
 		context.configureStorage(storageSystem);
 		storage::StorageConfig config{};
 		config.initialPersistentCpuBytes = 4096;
@@ -35,12 +41,11 @@ struct ManagerFixture {
 		icons.atlasPadding = 1;
 		icons.maxAtlasPages = 1;
 		icons.sizeBucketStep = 8;
-		Access::initialize(manager, binding, icons);
+		Access::initialize(manager, binding, icons, generationPolicy);
 	}
 	~ManagerFixture() {
 		Access::destroy(manager);
 		binding.detach();
-		storageSystem.shutdown();
 	}
 
 	void constrainCpuBudget() {
@@ -70,7 +75,8 @@ void testRegistrationCacheAndRemoval(FlowUi::test::HeadlessVulkanFixture& contex
 	FLOWUI_CHECK(!FlowUi::test::requireValue(fixture.manager.registerSvg("translucent", "")));
 	const auto& controller = Access::controller(fixture.manager);
 	FLOWUI_CHECK(controller.documentsByKey.size() == 1);
-	const auto source = controller.documentsByKey.at("translucent").source;
+	const auto source =
+		controller.documentsByKey.at(FlowUi::ResourceKey{"translucent"}.value).source;
 	FLOWUI_CHECK(fixture.storageSystem.readBlob(source).size() == landscapeSource.size());
 	const auto first = Access::variant(fixture.manager, "translucent", 24, 24);
 	fixture.storageSystem.flushUploads();
@@ -90,6 +96,111 @@ void testRegistrationCacheAndRemoval(FlowUi::test::HeadlessVulkanFixture& contex
 	FLOWUI_CHECK(controller.retiredRegions.empty());
 	FLOWUI_CHECK(fixture.storageSystem.readBlob(source).empty());
 	FLOWUI_CHECK(!FlowUi::test::requireValue(fixture.manager.remove("translucent")));
+}
+
+void testNumericDocumentIdentityAndOwnership(FlowUi::test::HeadlessVulkanFixture& context) {
+	std::cout << "IconDocumentRecord size="
+			  << sizeof(FlowUi::detail::manager_storage::IconDocumentRecord)
+			  << " alignment=" << alignof(FlowUi::detail::manager_storage::IconDocumentRecord)
+			  << " IconVariantKey size=" << sizeof(FlowUi::detail::manager_storage::IconVariantKey)
+			  << '\n';
+	ManagerFixture fixture{context};
+	std::string runtimeName = "runtime-icon";
+	FLOWUI_CHECK(FlowUi::test::requireValue(
+		fixture.manager.registerSvg(FlowUi::ResourceKey::fromName(runtimeName), landscapeSource)));
+	const auto texture = FlowUi::test::requireValue(
+		fixture.manager.textureRef(FlowUi::ResourceKey::fromName(runtimeName)));
+	const auto first = Access::variant(fixture.manager, "runtime-icon", 24, 24);
+	runtimeName.assign(runtimeName.size(), 'x');
+	FLOWUI_CHECK(texture.sourceKey.value == FlowUi::ResourceKey{"runtime-icon"}.value);
+#if FLOW_UI_DEV_MODE
+	FLOWUI_CHECK(texture.sourceKey.debugName == "runtime-icon");
+	auto collision = FlowUi::ResourceKey::fromName("unregistered icon collision");
+	collision.value = texture.sourceKey.value;
+	FLOWUI_CHECK(!fixture.manager.contains(collision));
+	FLOWUI_CHECK(!fixture.manager.registerSvg(collision, landscapeSource));
+#else
+	FLOWUI_CHECK(FlowUi::test::requireValue(fixture.manager.contains(FlowUi::ResourceKey::fromValue(
+		texture.sourceKey.value, FlowUi::ResourceKeyFormatVersion))));
+#endif
+	const auto& controller = Access::controller(fixture.manager);
+	FLOWUI_CHECK(controller.requestedKeyByTexture.at(texture.handle.packed()) ==
+				 texture.sourceKey.value);
+	FLOWUI_CHECK(FlowUi::test::requireValue(fixture.manager.contains("runtime-icon")));
+	const auto wrongDomain = fixture.manager.contains(
+		FlowUi::ResourceKey{"runtime-icon"}.withDomain(FlowUi::ResourceDomain::Image));
+	FLOWUI_CHECK(!wrongDomain &&
+				 wrongDomain.error().code == FlowUi::ErrorCode::ResourceKindMismatch);
+	const auto wrongWindow =
+		fixture.manager.contains(FlowUi::ResourceKey{"runtime-icon"}.inWindow(3u));
+	FLOWUI_CHECK(!wrongWindow &&
+				 wrongWindow.error().code == FlowUi::ErrorCode::ResourceWindowMismatch);
+	FLOWUI_CHECK(!fixture.manager.contains(FlowUi::ResourceKey{}));
+#if FLOW_UI_DEV_MODE
+	FlowUi::devSystems::DevErrorMonitoring monitoring{};
+#endif
+	const auto documentCount = controller.documentsByKey.size();
+	FLOWUI_CHECK(!FlowUi::test::requireValue(fixture.manager.contains("not-registered")));
+	FLOWUI_CHECK(!fixture.manager.textureRef("not-registered"));
+	FLOWUI_CHECK(controller.documentsByKey.size() == documentCount);
+	FLOWUI_CHECK(FlowUi::test::requireValue(fixture.manager.remove("runtime-icon")));
+	FLOWUI_CHECK(
+		FlowUi::test::requireValue(fixture.manager.registerSvg("runtime-icon", landscapeSource)));
+	const auto second = Access::variant(fixture.manager, "runtime-icon", 24, 24);
+	FLOWUI_CHECK(first.key.nameKey == second.key.nameKey);
+	FLOWUI_CHECK(first.key.documentIncarnation != second.key.documentIncarnation);
+	FLOWUI_CHECK(first.texture != second.texture);
+#if FLOW_UI_DEV_MODE
+	if (monitoring.config().level != FlowUi::devSystems::DevErrorCaptureLevel::Disabled) {
+		const auto evidence = monitoring.resourceRequestSnapshot();
+		FLOWUI_CHECK(evidence.size() == 1u);
+		FLOWUI_CHECK(evidence.front().requestedName == "not-registered");
+		FLOWUI_CHECK(evidence.front().key.domain == FlowUi::ResourceDomain::Icon);
+		FLOWUI_CHECK(evidence.front().key.window == FlowUi::InvalidWindowId);
+		FLOWUI_CHECK(evidence.front().occurrence != 0u);
+	}
+#endif
+}
+
+void testMissingPoliciesAndEvidenceReset(FlowUi::test::HeadlessVulkanFixture& context) {
+	for (const auto policy : {FlowUi::IconGenerationFailurePolicy::UseFallbackTexture,
+							  FlowUi::IconGenerationFailurePolicy::SkipVisual}) {
+		ManagerFixture fixture(context, policy);
+#if FLOW_UI_DEV_MODE
+		FlowUi::devSystems::DevErrorMonitoring monitoring{};
+#endif
+		std::string requestedName(256u, 'q');
+		requestedName += "misspelled-icon";
+		const std::string expectedName = requestedName;
+		const auto key = FlowUi::ResourceKey::fromName(requestedName);
+		const auto fallback = FlowUi::test::requireValue(fixture.manager.textureRef(key));
+		FLOWUI_CHECK(!fallback.handle);
+		FLOWUI_CHECK(fallback.skipIfUnavailable ==
+					 (policy == FlowUi::IconGenerationFailurePolicy::SkipVisual));
+		requestedName.assign(requestedName.size(), 'x');
+		FLOWUI_CHECK(fallback.sourceKey.value == FlowUi::ResourceKey::fromName(expectedName).value);
+#if FLOW_UI_DEV_MODE
+		FLOWUI_CHECK(fallback.sourceKey.debugName == expectedName);
+#endif
+		FLOWUI_CHECK(fixture.manager.textureRef(fallback.sourceKey));
+		FLOWUI_CHECK(!FlowUi::test::requireValue(fixture.manager.contains(fallback.sourceKey)));
+		FLOWUI_CHECK(FlowUi::test::requireValue(
+			fixture.manager.registerSvg(fallback.sourceKey, landscapeSource)));
+		FLOWUI_CHECK(
+			FlowUi::test::requireValue(fixture.manager.textureRef(fallback.sourceKey)).handle);
+		FLOWUI_CHECK(FlowUi::test::requireValue(fixture.manager.remove(fallback.sourceKey)));
+		FLOWUI_CHECK(fixture.manager.textureRef(fallback.sourceKey));
+#if FLOW_UI_DEV_MODE
+		if (monitoring.config().level != FlowUi::devSystems::DevErrorCaptureLevel::Disabled) {
+			const auto evidence = monitoring.resourceRequestSnapshot();
+			FLOWUI_CHECK(evidence.size() == 2u);
+			FLOWUI_CHECK(evidence[0].requestedName == expectedName &&
+						 evidence[1].requestedName == expectedName);
+			FLOWUI_CHECK(evidence[0].occurrence != evidence[1].occurrence);
+			FLOWUI_CHECK(evidence[0].key.domain == FlowUi::ResourceDomain::Icon);
+		}
+#endif
+	}
 }
 
 void testSourceAndUploadRollback(FlowUi::test::HeadlessVulkanFixture& context) {
@@ -304,6 +415,10 @@ int main() {
 	try {
 		FlowUi::test::HeadlessVulkanFixture context;
 		FlowUi::test::Runner runner;
+		runner.run("numeric document identity and retained runtime spelling",
+				   [&] { testNumericDocumentIdentityAndOwnership(context); });
+		runner.run("icon fallback and skip keep owned evidence and reset missing diagnostics",
+				   [&] { testMissingPoliciesAndEvidenceReset(context); });
 		runner.run("icon source ownership, atlas fit, size reuse and retirement",
 				   [&] { testRegistrationCacheAndRemoval(context); });
 		runner.run("icon source and upload failures roll back before retry",

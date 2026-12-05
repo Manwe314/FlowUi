@@ -1,8 +1,8 @@
 # Font Manager API
 
-[Public declarations](include/FlowUi/Public/managers/FontManager.hpp) · [Font values](include/FlowUi/Public/managerStructs/FontTypes.hpp)
+[Public declarations](include/FlowUi/Public/Core/managers/FontManager.hpp) · [Font values](include/FlowUi/Public/Core/managers/types/FontTypes.hpp)
 
-Fonts are App-shared. Register families/faces during setup, then resolve `FontId` values for Clay text. The startup family is configured by `UiConfig::defaultFontFamily`. Additional source fonts require the configured runtime-baking build support; baked `.arfont` assets work without runtime baking. Family names and face IDs are separate identities.
+Fonts are App-shared. Register families/faces during setup, then resolve `FontId` values for Clay text. The startup family is configured by `UiConfig::defaultFontFamily` and named by `UiConfig::defaultFontFamilyKey`. Additional source fonts require the configured runtime-baking build support; baked `.arfont` assets work without runtime baking. Family names and face IDs are separate identities.
 
 ## Acquire the manager
 
@@ -18,11 +18,13 @@ if (!result) {
 FlowUi::FontManager& manager = result->get();
 ```
 
-The reference is borrowed; the App must outlive it, and window-owned managers must also stay within their owning window lifetime. The examples use an already acquired manager reference and existing field/window identities where needed. They choose an application policy of throwing `FlowUiException` after a failed Result; returning/reporting the error is equally possible. Include the relevant manager/value headers and `FlowUi/Public/errorManagement/Exception.hpp`.
+The reference is borrowed; the App must outlive it, and window-owned managers must also stay within their owning window lifetime. The examples use an already acquired manager reference and existing field/window identities where needed. They choose an application policy of throwing `FlowUiException` after a failed Result; returning/reporting the error is equally possible. Include the relevant manager/value headers and `FlowUi/Public/Core/errorManagement/Exception.hpp`.
 
-ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. String keys use that default domain and scope.
+ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors.
 
 For `Result<bool>`, `if (!result)` tests operational failure; `*result` is the separate operation outcome. Never treat a successful `false` as an error.
+
+Literal names convert to `ResourceKey` during compilation. Runtime names use `ResourceKey::fromName(runtimeName)`; cache that key when repeatedly selecting the same resource. Domain and window qualifiers do not change its numeric name token. Development builds retain registered spellings and capture the exact requested name on consuming misses.
 
 ## Value helpers: FontVariantData
 
@@ -43,7 +45,7 @@ This constexpr/noexcept helper does not validate Unicode scalar values.
 const auto kerningKey = FlowUi::Font::FontVariantData::kerningKey(static_cast<uint32_t>(U'A'), static_cast<uint32_t>(U'V'));
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/FontTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/FontTypes.hpp).
 
 ### **kerningAdvance**
 
@@ -62,7 +64,7 @@ The adjustment is in this variant's metric units; this lookup neither scales nor
 const auto advance = value.kerningAdvance(static_cast<uint32_t>(U'A'), static_cast<uint32_t>(U'V'));
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/FontTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/FontTypes.hpp).
 
 ## Value helpers: FontFaceData
 
@@ -83,36 +85,9 @@ The pointer is invalidated by mutation/destruction of the variants or by invalid
 const auto variant = value.defaultVariant();
 ```
 
-See: [Owning header](include/FlowUi/Public/managerStructs/FontTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/types/FontTypes.hpp).
 
 ## Public API
-
-### **createFamily**
-
-#### `[[nodiscard]] Result<FontFamilyId> createFamily(const FontFamilyCreateInfo& createInfo) noexcept`
-
-- **Returns:** `Result<FontFamilyId>`; check success before accessing the value; use `.error()` on failure.
-- **Arguments:** `createInfo` family or target configuration
-
-Create a font family and synchronously load its initial faces. The value is the stable family ID. Duplicate names are FontFamilyAlreadyExists errors. An empty createInfo name uses Default, which startup normally already registered. The ResourceKey overload uses its normalized key name instead of createInfo.name. A failed family registration rolls back the candidate family and faces.
-
-Faces accept baked .arfont assets or borrowed baked_data; source-font baking depends on FLOWUI_RUNTIME_FONT_BAKING. Borrowed bytes are consumed during this call. Family and face IDs remain valid for this manager's lifetime.
-
-Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
-
-**Example:**
-
-```cpp
-FlowUi::FontFamilyCreateInfo createInfo{};
-createInfo.name = "Body";
-auto result = manager.createFamily(createInfo);
-if (!result) {
-    throw FlowUi::FlowUiException(result.error());
-}
-const auto familyId = *result;
-```
-
-See: [Owning header](include/FlowUi/Public/managers/FontManager.hpp).
 
 ### **createFamily**
 
@@ -121,18 +96,17 @@ See: [Owning header](include/FlowUi/Public/managers/FontManager.hpp).
 - **Returns:** `Result<FontFamilyId>`; check success before accessing the value; use `.error()` on failure.
 - **Arguments:** `key` logical resource identity, `createInfo` family or target configuration
 
-Create a font family and synchronously load its initial faces. The value is the stable family ID. Duplicate names are FontFamilyAlreadyExists errors. An empty createInfo name uses Default, which startup normally already registered. The ResourceKey overload uses its normalized key name instead of createInfo.name. A failed family registration rolls back the candidate family and faces.
+Create a font family and synchronously load its initial faces. The value is the stable family ID. Duplicate names are FontFamilyAlreadyExists errors. A failed family registration rolls back the candidate family and faces.
 
-Faces accept baked .arfont assets or borrowed baked_data; source-font baking depends on FLOWUI_RUNTIME_FONT_BAKING. Borrowed bytes are consumed during this call. Family and face IDs remain valid for this manager's lifetime. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. String keys use that default domain and scope.
+Faces accept baked .arfont assets or borrowed baked_data; source-font baking depends on FLOWUI_RUNTIME_FONT_BAKING. Borrowed bytes are consumed during this call. Family and face IDs remain valid for this manager's lifetime. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors.
 
 Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
 
 **Example:**
 
 ```cpp
-const FlowUi::ResourceKey key{.name = "Body"};
+const FlowUi::ResourceKey key{"Body"};
 FlowUi::FontFamilyCreateInfo createInfo{};
-createInfo.name = "Body";
 auto result = manager.createFamily(key, createInfo);
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
@@ -140,32 +114,7 @@ if (!result) {
 const auto familyId = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/FontManager.hpp).
-
-### **getFamilyId**
-
-#### `[[nodiscard]] Result<FontFamilyId> getFamilyId(std::string_view familyName) const noexcept`
-
-- **Returns:** `Result<FontFamilyId>`; check success before accessing the value; use `.error()` on failure.
-- **Arguments:** `familyName` registered font-family name
-
-Look up a family ID without loading a font. A missing family is a successful std::numeric_limits<FontFamilyId>::max() value, not an error.
-
-String family lookup is exact; ResourceKey lookup additionally validates domain and scope.
-
-Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
-
-**Example:**
-
-```cpp
-auto result = manager.getFamilyId("Body");
-if (!result) {
-    throw FlowUi::FlowUiException(result.error());
-}
-const auto familyId = *result;
-```
-
-See: [Owning header](include/FlowUi/Public/managers/FontManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/FontManager.hpp).
 
 ### **getFamilyId**
 
@@ -176,14 +125,14 @@ See: [Owning header](include/FlowUi/Public/managers/FontManager.hpp).
 
 Look up a family ID without loading a font. A missing family is a successful std::numeric_limits<FontFamilyId>::max() value, not an error.
 
-String family lookup is exact; ResourceKey lookup additionally validates domain and scope. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. String keys use that default domain and scope.
+Numeric family lookup validates the resource domain and app scope. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors.
 
 Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
 
 **Example:**
 
 ```cpp
-const FlowUi::ResourceKey key{.name = "Body"};
+const FlowUi::ResourceKey key{"Body"};
 auto result = manager.getFamilyId(key);
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
@@ -191,7 +140,7 @@ if (!result) {
 const auto familyId = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/FontManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/FontManager.hpp).
 
 ### **addFamilyFace**
 
@@ -218,34 +167,7 @@ if (!result) {
 const auto fontId = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/FontManager.hpp).
-
-### **addFamilyFace**
-
-#### `[[nodiscard]] Result<FontId> addFamilyFace(std::string_view familyName, const FontFaceCreateInfo& createInfo) noexcept`
-
-- **Returns:** `Result<FontId>`; check success before accessing the value; use `.error()` on failure.
-- **Arguments:** `familyName` registered font-family name, `createInfo` family or target configuration
-
-Synchronously load and append a face to an existing family. The value is a concrete FontId; a missing family is FontFamilyNotFound.
-
-The manager owns loaded bytes. FontFaceCreateInfo::baked_data is borrowed only for this call; adding faces can invalidate previously borrowed FontFaceData pointers.
-
-Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
-
-**Example:**
-
-```cpp
-FlowUi::FontFaceCreateInfo face{};
-face.path = "assets/fonts/Inter.arfont";
-auto result = manager.addFamilyFace("Body", face);
-if (!result) {
-    throw FlowUi::FlowUiException(result.error());
-}
-const auto fontId = *result;
-```
-
-See: [Owning header](include/FlowUi/Public/managers/FontManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/FontManager.hpp).
 
 ### **addFamilyFace**
 
@@ -256,14 +178,14 @@ See: [Owning header](include/FlowUi/Public/managers/FontManager.hpp).
 
 Synchronously load and append a face to an existing family. The value is a concrete FontId; a missing family is FontFamilyNotFound.
 
-The manager owns loaded bytes. FontFaceCreateInfo::baked_data is borrowed only for this call; adding faces can invalidate previously borrowed FontFaceData pointers. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. String keys use that default domain and scope.
+The manager owns loaded bytes. FontFaceCreateInfo::baked_data is borrowed only for this call; adding faces can invalidate previously borrowed FontFaceData pointers. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors.
 
 Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
 
 **Example:**
 
 ```cpp
-const FlowUi::ResourceKey key{.name = "Body"};
+const FlowUi::ResourceKey key{"Body"};
 FlowUi::FontFaceCreateInfo face{};
 face.path = "assets/fonts/Inter.arfont";
 auto result = manager.addFamilyFace(key, face);
@@ -273,7 +195,7 @@ if (!result) {
 const auto fontId = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/FontManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/FontManager.hpp).
 
 ### **resolveFont**
 
@@ -298,32 +220,7 @@ if (!result) {
 const auto fontId = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/FontManager.hpp).
-
-### **resolveFont**
-
-#### `[[nodiscard]] Result<FontId> resolveFont(std::string_view familyName, uint32_t weight = 400, FontStyle style = FontStyle::Normal) const noexcept`
-
-- **Returns:** `Result<FontId>`; check success before accessing the value; use `.error()` on failure.
-- **Arguments:** `familyName` registered font-family name, `weight` requested font weight, `style` requested face style
-
-Select a registered face for a family, weight, and style. Success contains the nearest weight within the requested style (first registered face wins ties); if that style is absent, the first family face is used. A missing or empty family successfully resolves to fallback FontId 0.
-
-Defaults are weight 400 and FontStyle::Normal. This query does not load or bake fonts.
-
-Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
-
-**Example:**
-
-```cpp
-auto result = manager.resolveFont("Body", 400, FlowUi::FontStyle::Normal);
-if (!result) {
-    throw FlowUi::FlowUiException(result.error());
-}
-const auto fontId = *result;
-```
-
-See: [Owning header](include/FlowUi/Public/managers/FontManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/FontManager.hpp).
 
 ### **resolveFont**
 
@@ -334,14 +231,14 @@ See: [Owning header](include/FlowUi/Public/managers/FontManager.hpp).
 
 Select a registered face for a family, weight, and style. Success contains the nearest weight within the requested style (first registered face wins ties); if that style is absent, the first family face is used. A missing or empty family successfully resolves to fallback FontId 0.
 
-Defaults are weight 400 and FontStyle::Normal. This query does not load or bake fonts. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. String keys use that default domain and scope.
+Defaults are weight 400 and FontStyle::Normal. This query does not load or bake fonts. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors.
 
 Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
 
 **Example:**
 
 ```cpp
-const FlowUi::ResourceKey key{.name = "Body"};
+const FlowUi::ResourceKey key{"Body"};
 auto result = manager.resolveFont(key, 400, FlowUi::FontStyle::Normal);
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
@@ -349,7 +246,7 @@ if (!result) {
 const auto fontId = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/FontManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/FontManager.hpp).
 
 ### **getFontById**
 
@@ -368,7 +265,7 @@ Additional font registrations can reallocate face storage and invalidate the poi
 const auto face = manager.getFontById(fontId);
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/FontManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/FontManager.hpp).
 
 ### **getAtlasResource**
 
@@ -399,11 +296,11 @@ const FlowUi::Font::AtlasArrayResource& borrowed = result->get();
 
 ## Font resource values
 
-`FontFaceCreateInfo` owns its path/name and borrows optional `baked_data` only until registration returns (or until initialization completes when supplied through `UiConfig`). Nonempty baked bytes take precedence over the path. Defaults are 18 px, weight 400, normal style. `FontFamilyCreateInfo` defaults to name `Default` and the `assets/fonts/Inter.arfont` face; set the name/faces explicitly when registering an additional family.
+`FontFaceCreateInfo` owns its path/name and borrows optional `baked_data` only until registration returns (or until initialization completes when supplied through `UiConfig`). Nonempty baked bytes take precedence over the path. Defaults are 18 px, weight 400, normal style. `FontFamilyCreateInfo` defaults to the `assets/fonts/Inter.arfont` face and has no identity field. Pass the family key separately to `createFamily(key, descriptor)`. `UiConfig::defaultFontFamilyKey` defaults to `"Default"`.
 
 `Font::FontFaceData` holds face metadata, variants, and atlas placement; `Font::FontVariantData` holds metrics, glyphs, Unicode lookup, and kerning. Access through a manager-returned pointer is read-only and borrowed. `Font::GlyphData` stores codepoint, plane/image bounds, source image index, and advances.
 
-[AtlasArrayResource declaration](include/FlowUi/Public/interop/vulkan/FontAtlas.hpp) must be included when reading atlas fields; `FontManager.hpp` only forward-declares this Vulkan interop type.
+[AtlasArrayResource declaration](include/FlowUi/Public/Providers/renderer/vulkan/FontAtlas.hpp) must be included when reading atlas fields; `FontManager.hpp` only forward-declares this Vulkan interop type.
 
 | Atlas field | Meaning |
 | --- | --- |
@@ -415,7 +312,7 @@ const FlowUi::Font::AtlasArrayResource& borrowed = result->get();
 **Example:**
 
 ```cpp
-#include "FlowUi/Public/interop/vulkan/FontAtlas.hpp"
+#include "FlowUi/Public/Providers/renderer/vulkan/FontAtlas.hpp"
 auto result = fonts.getAtlasResource();
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
@@ -433,7 +330,7 @@ The descriptor also borrows these handles. Rebuild it after `bindingRevision` ch
 
 These hooks require `FLOW_UI_DEV_MODE`; common viewport observation is also available with native interop disabled. They are observation/tooling APIs. A visitor returns `true` to continue; a successful returned `false` is distinct from a failed `Result`. Callback arguments and their resource views are borrowed. The examples use the already acquired manager for the owning App/window.
 
-See: [Owning header](include/FlowUi/Public/managers/FontManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/FontManager.hpp).
 
 ### **visitDevFonts**
 
@@ -465,4 +362,4 @@ const bool completed = *result;
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/FontManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/FontManager.hpp).

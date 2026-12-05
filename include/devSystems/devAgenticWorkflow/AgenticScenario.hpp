@@ -3,7 +3,7 @@
 /** @file
  * @brief Public AgenticScenario declarations for optional development services.
  */
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/AgenticCapture.hpp"
 #include <functional>

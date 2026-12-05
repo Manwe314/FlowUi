@@ -1,6 +1,6 @@
 # Resource and default helpers
 
-Include [Resources.hpp](include/FlowUi/Public/Resources.hpp). All four filesystem helpers return `Result<T>` and are `[[nodiscard]]` and `noexcept`. Check success before accessing the value; see [result handling](docs/api/result_handling.md). Returned paths, strings and byte vectors own their storage. Examples declare local argument values; `icons` refers to an existing icon manager.
+Include [Resources.hpp](include/FlowUi/Public/Core/resources/Resources.hpp). All four filesystem helpers return `Result<T>` and are `[[nodiscard]]` and `noexcept`. Check success before accessing the value; see [result handling](docs/api/result_handling.md). Returned paths, strings and byte vectors own their storage. Examples declare local argument values; `icons` refers to an existing icon manager.
 
 ## Public API
 
@@ -20,7 +20,7 @@ if (!result)
 std::filesystem::path path = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/Resources.hpp).
+See: [Owning header](include/FlowUi/Public/Core/resources/Resources.hpp).
 
 ### **path_to_utf8**
 
@@ -38,7 +38,7 @@ if (!result)
 std::string utf8 = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/Resources.hpp).
+See: [Owning header](include/FlowUi/Public/Core/resources/Resources.hpp).
 
 ### **locate_resource**
 
@@ -60,7 +60,7 @@ if (!result)
 std::filesystem::path path = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/Resources.hpp).
+See: [Owning header](include/FlowUi/Public/Core/resources/Resources.hpp).
 
 ### **read_file_bytes**
 
@@ -78,7 +78,7 @@ if (!result)
 std::vector<unsigned char> bytes = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/Resources.hpp).
+See: [Owning header](include/FlowUi/Public/Core/resources/Resources.hpp).
 
 ### **missing_font**
 
@@ -95,7 +95,7 @@ if (!result)
 FlowUi::FontFaceCreateInfo face = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/defaults/FontDefaults.hpp).
+See: [Owning header](include/FlowUi/Public/Core/defaults/FontDefaults.hpp).
 
 ### **text_shortcuts**
 
@@ -113,7 +113,7 @@ if (!result)
 FlowUi::defaults::TextShortcutDefaults plan = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/defaults/ShortcutDefaults.hpp).
+See: [Owning header](include/FlowUi/Public/Core/defaults/ShortcutDefaults.hpp).
 
 ### **input_field_overlay_style**
 
@@ -130,7 +130,7 @@ FlowUi::InputFieldOverlayStyle style =
     FlowUi::defaults::input_field_overlay_style(configuration);
 ```
 
-See: [Owning header](include/FlowUi/Public/defaults/InputDefaults.hpp).
+See: [Owning header](include/FlowUi/Public/Core/defaults/InputDefaults.hpp).
 
 ### **missing_texture**
 
@@ -145,7 +145,7 @@ const FlowUi::defaults::TexturePixels pixels = FlowUi::defaults::missing_texture
 const auto bytes = pixels.bytes; // Static, borrowed RGBA8 storage.
 ```
 
-See: [Owning header](include/FlowUi/Public/defaults/TextureDefaults.hpp).
+See: [Owning header](include/FlowUi/Public/Core/defaults/TextureDefaults.hpp).
 
 ### **registerStandardIcons**
 
@@ -161,5 +161,5 @@ FlowUi::FSEL::standard_icons::registerStandardIcons(icons);
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/defaults/FselIcons.hpp).
+See: [Owning header](include/FlowUi/Public/Core/defaults/FselIcons.hpp).
 

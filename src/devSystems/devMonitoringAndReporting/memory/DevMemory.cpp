@@ -7,7 +7,7 @@
 #include <mutex>
 #include <unordered_map>
 
-#include "FlowUi/Private/storageSystem/StorageBinding.hpp"
+#include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
 #if FLOWUI_DEV_MEMORY_LEVEL >= 1
 #include "devSystems/devMonitoringAndReporting/memory/DevEnvironmentMemoryProbe.hpp"

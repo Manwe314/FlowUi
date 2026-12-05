@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Flow.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
 #include "TestHarness.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticWorkflow.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
@@ -538,7 +538,7 @@ void run(bool handoffOnly = false, bool retainNativeInput = false) {
 				Json::make_object({{"job_id", recording_job}, {"kind", "plan"}}));
 	FLOWUI_CHECK(interaction_plan_from_json(recorded_plan));
 	std::uint64_t action_calls = 0;
-	constexpr auto action_id = AppAction("interaction.test.action");
+	constexpr auto action_id = ResourceKey{"interaction.test.action"};
 	const auto bound = ::FlowUi::test::requireValue(application.actions()).get().appActions().bind(
 		action_id, [](std::uint64_t* calls) { ++*calls; }, &action_calls);
 	FLOWUI_CHECK(bound);

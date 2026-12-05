@@ -1,5 +1,5 @@
 #pragma once
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOWUI_VIEWPORT_INTEROP
 #error \
 	"The recording renderer provides common viewport traces and does not provide native graphics interop."

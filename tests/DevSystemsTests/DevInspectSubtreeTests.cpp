@@ -2,7 +2,7 @@
 #include <cstdlib>
 #include <iostream>
 
-#include <FlowUi/Public/Flow.hpp>
+#include <FlowUi/Public/Core/application/Flow.hpp>
 #include "devSystems/devInterface/Inspect/Workbench/DevInspectWorkbench.hpp"
 
 namespace {

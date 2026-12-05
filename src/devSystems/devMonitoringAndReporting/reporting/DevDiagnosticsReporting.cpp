@@ -83,11 +83,15 @@ uint64_t diagnostics_owned_bytes(const DevDiagnosticsInvestigation& investigatio
 		bytes += source.name.capacity() + source.file.capacity() + source.function.capacity() + 3;
 	for (const auto& descriptor : snapshot.breadcrumb_descriptors)
 		bytes += descriptor.name.capacity() + 1;
-	for (const auto& occurrence : investigation.occurrences)
+	for (const auto& occurrence : investigation.occurrences) {
+		bytes += occurrence.resourceRequests.capacity() * sizeof(DevResourceRequestEvidence);
+		for (const auto& request : occurrence.resourceRequests)
+			bytes += request.requestedName.capacity() + request.qualifiers.capacity();
 		bytes += occurrence.steps.capacity() * sizeof(DevErrorRecord) +
 				 occurrence.breadcrumbs.capacity() * sizeof(DevErrorBreadcrumb) +
 				 occurrence.snapshots.capacity() * sizeof(DevErrorSnapshot) +
 				 occurrence.advice.capacity() * sizeof(DevErrorAdviceResult);
+    }
 	for (const auto& capture : investigation.captures)
 		bytes += capture.memoryEvents.capacity() * sizeof(RetainedMemoryEvent);
 	for (const auto& text : investigation.advice_text)

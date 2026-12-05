@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
@@ -12,13 +12,13 @@
 #include <type_traits>
 #include <vector>
 
-#include "FlowUi/Public/identificationTypes/ElementID.hpp"
-#include "FlowUi/Public/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
 #include "devSystems/DevConfig.hpp"
 #include "devSystems/devTooling/override/DevOverrideApply.hpp"
 #include "devSystems/devTooling/override/DevOverrideCapture.hpp"
 #include "devSystems/devTooling/schema/DevSchemaRegistry.hpp"
-#include "FlowUi/Private/TypeOperations.hpp"
+#include "FlowUi/Private/Core/utility/TypeOperations.hpp"
 
 namespace FlowUi { class ThemeManager; }
 namespace FlowUi::devSystems { class DevTimingRecorder; }
@@ -31,7 +31,7 @@ public:
 	/** @brief Owned theme assignment and baseline values used by live preview and persistence review. */
 	struct ThemeBakeRecord {
 		/** @brief Owned original values for each affected variant. */
-		std::vector<std::pair<std::string, DevOwnedValue>> variant_originals{};
+		std::vector<std::pair<ResourceKey, DevOwnedValue>> variant_originals{};
 		/** @brief Owned pre-assignment live baseline. */
 		DevOwnedValue original{};
 		/** @brief Owned application-authored baseline when available. */
@@ -179,7 +179,7 @@ private:
 		std::vector<const tooling::DevFieldOps*> ownerPath{};
 		DevOwnedValue originalThemeValue{};
 		DevOwnedValue authoredThemeValue{};
-		std::vector<std::pair<std::string, DevOwnedValue>> variant_originals{};
+		std::vector<std::pair<ResourceKey, DevOwnedValue>> variant_originals{};
 	};
 	void syncSchema();
 	[[nodiscard]] DevCommandStatus validate(
@@ -213,7 +213,7 @@ private:
 	[[nodiscard]] static bool themeFieldIsOverridden(
 		const void* owner,
 		tooling::DevTypeId themeType,
-		std::string_view variant,
+		ResourceKey variant,
 		tooling::DevFieldId field,
 		DevOverrideLayer& layer) noexcept;
 

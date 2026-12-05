@@ -1,12 +1,12 @@
-#include "FlowUi/Private/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
 #pragma once
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_DEV_MODE
 #include "FSEL/internal/SelectableSurfaceBehavior.hpp"
 #include "devSystems/devInterface/Performance/Workbench/DevTimelineData.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceIcons.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include <array>
 #include <cstdio>
 
@@ -24,11 +24,11 @@ struct DevTimelineButtonParameters {
 	TimelineCommand command{};
 	std::string label{};
 	DevTimelineState* timeline = nullptr;
-	std::string_view icon_key{};
+	ResourceKey icon_key{};
 };
 /* Cached conventional action icons shared by timeline and inspector controls. */
 struct DevTimelineButtonResources {
-	static constexpr auto keys = std::to_array<std::string_view>(
+	static constexpr auto keys = std::to_array<ResourceKey>(
 		{interface_icons::kPreviousKey, interface_icons::kNextKey, interface_icons::kFitKey,
 		 interface_icons::kExpandKey, interface_icons::kCollapseKey, interface_icons::kSettingsKey,
 		 interface_icons::kShowKey, interface_icons::kHideKey, interface_icons::kPinKey,
@@ -37,7 +37,7 @@ struct DevTimelineButtonResources {
 	std::array<TextureRef, keys.size()> textures{};
 	explicit DevTimelineButtonResources(App& app);
 	/* Resolve a registered action without exposing the backing icon manager. */
-	[[nodiscard]] TextureRef texture(std::string_view key) const noexcept {
+	[[nodiscard]] TextureRef texture(ResourceKey key) const noexcept {
 		for (size_t key_index = 0; key_index < keys.size(); ++key_index)
 			if (keys[key_index] == key)
 				return textures[key_index];
@@ -86,7 +86,7 @@ void text(Context& context, std::string_view value,
 }
 template <class Context>
 void button(Context& context, uint64_t key, std::string label, TimelineCommand command,
-			std::string_view icon_key = {}) {
+			ResourceKey icon_key = {}) {
 	context.uiManager.createElement(kDevTimelineButton, Keyed("control", key))
 		.setParameters(DevTimelineButtonParameters{std::move(command), std::move(label),
 												   context.params.timeline, icon_key})

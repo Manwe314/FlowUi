@@ -9,18 +9,18 @@
 #include <string_view>
 #include <vector>
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
-#include "FlowUi/Public/App.hpp"
+#include "FlowUi/Public/Core/application/App.hpp"
 #include "devSystems/devInterface/Inspect/DevValueSummary.hpp"
 #include "FSEL/ComboBox.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceState.hpp"
 #include "devSystems/devTooling/catalogue/DevCatalogLease.hpp"
 #include "devSystems/devTooling/schema/DevSchemaTypes.hpp"
-#include "FlowUi/Private/elementSystem/ElementInstanceKey.hpp"
-#include "FlowUi/Public/elementAuthoring/ElementBuilder.hpp"
+#include "FlowUi/Private/Core/elementSystem/ElementInstanceKey.hpp"
+#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 
@@ -41,6 +41,7 @@ enum class DevEditorRole : uint8_t {
 struct DevEditorBinding {
 	std::string elementName{};
 	std::string theme_variant{};
+	ResourceKey themeVariantKey{};
 	tooling::DevTypeId theme_type = 0;
 	std::vector<tooling::DevFieldId> nestedPath{};
 	FlowDefinitionID definition{};
@@ -323,6 +324,7 @@ struct DevTypeEditorState {
 	std::vector<FSEL::ComboBoxOption> choiceOptions{};
 	std::vector<std::string> choiceKeys{};
 	std::vector<std::uint8_t> choiceResourceDomains{};
+	std::vector<ResourceKey> choiceResourceKeys{};
 	std::vector<std::uint64_t> choiceIdentities{};
 	std::array<std::uint64_t, 2> semanticSelections{};
 	App* app = nullptr;

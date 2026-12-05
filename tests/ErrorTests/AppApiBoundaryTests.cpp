@@ -1,8 +1,8 @@
-#include "FlowUi/Public/App.hpp"
-#include "FlowUi/Public/AppElementWindows.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
-#include "FlowUi/Public/errorManagement/Exception.hpp"
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/application/AppElementWindows.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/errorManagement/Exception.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 
 #include <functional>
 #include <new>

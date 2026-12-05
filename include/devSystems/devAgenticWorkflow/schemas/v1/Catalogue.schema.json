@@ -562,6 +562,15 @@
         "name": {
           "type": "string"
         },
+        "value": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "maxLength": 20,
+          "description": "Exact unsigned 64-bit resource name token."
+        },
+        "format_version": {
+          "const": 1
+        },
         "domain": {
           "type": "integer",
           "minimum": 0,
@@ -576,6 +585,8 @@
       },
       "required": [
         "name",
+        "value",
+        "format_version",
         "domain",
         "window_id"
       ],

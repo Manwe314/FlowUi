@@ -2,7 +2,7 @@
 #include "devSystems/devInterface/Memory/Analysis/DevMemoryPlanner.hpp"
 #if FLOW_UI_DEV_MODE
 #include "FSEL/ComboBox.hpp"
-#include "FlowUi/Private/storageSystem/capacity/MemoryCapacityManifest.hpp"
+#include "FlowUi/Private/Core/memory/capacity/MemoryCapacityManifest.hpp"
 namespace FlowUi::devSystems::interface_elements {
 /* Immutable window-owned dataset, bounded independently of reporting's live ring. */
 struct MemoryDataset {

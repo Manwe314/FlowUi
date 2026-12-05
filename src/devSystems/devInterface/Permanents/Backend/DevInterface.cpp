@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterface.hpp"
 
 #if FLOW_UI_DEV_MODE
@@ -9,10 +9,10 @@
 #include "devSystems/devMonitoringAndReporting/reporting/DevPerformanceCapture.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTiming.hpp"
 
-#include "FlowUi/Private/storageSystem/StorageBinding.hpp"
-#include "FlowUi/Public/AppElementWindows.hpp"
-#include "FlowUi/Public/managers/ShortcutManager.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
+#include "FlowUi/Public/Core/application/AppElementWindows.hpp"
+#include "FlowUi/Public/Core/managers/ShortcutManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInspectSelection.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevInterface.hpp"
 

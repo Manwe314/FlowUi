@@ -7,7 +7,7 @@
 
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
 #include "devSystems/devTooling/override/DevOverrideApply.hpp"
-#include "FlowUi/Public/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
 
 namespace FlowUi::devSystems::tooling {
 namespace {
@@ -62,7 +62,7 @@ struct ThemeCaptureContext {
 	DevThemeCaptureSnapshot* snapshot = nullptr;
 	const void* overrideOwner = nullptr;
 	bool (*isOverridden)(
-		const void*, tooling::DevTypeId, std::string_view,
+		const void*, tooling::DevTypeId, ResourceKey,
 		tooling::DevFieldId, DevOverrideLayer&) noexcept = nullptr;
 };
 
@@ -77,6 +77,7 @@ bool captureTheme(void* userData, const ThemeManager::DevThemePayloadView& view)
 
 	try {
 		DevCapturedTheme captured{
+            .variantKey = view.variantKey,
 			.themeType = view.type,
 			.revision = view.revision,
 			.variantOffset = static_cast<std::uint32_t>(snapshot.strings.size()),
@@ -103,7 +104,8 @@ bool captureTheme(void* userData, const ThemeManager::DevThemePayloadView& view)
 				*snapshot.schema, field, view.authored, capturedField.authoredValue);
 			if (context.isOverridden) {
 				capturedField.overridden = context.isOverridden(
-					context.overrideOwner, view.type, view.variant, field.id,
+					context.overrideOwner, view.type, view.variantKey,
+										 field.id,
 					capturedField.winningLayer);
 			}
 			snapshot.fields.push_back(std::move(capturedField));
@@ -252,7 +254,8 @@ void DevOverrideCapture::captureThemes(
 	tooling::DevSchemaView schema,
 	const void* overrideOwner,
 	bool (*isOverridden)(
-		const void*, tooling::DevTypeId, std::string_view,
+		const void*, tooling::DevTypeId,
+															ResourceKey,
 		tooling::DevFieldId, DevOverrideLayer&) noexcept,
 	DevTimingRecorder* timing) noexcept {
 	FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(
@@ -276,7 +279,7 @@ void DevOverrideCapture::captureThemes(
 	std::sort(buildingThemes_.themes.begin(), buildingThemes_.themes.end(),
 		[&](const DevCapturedTheme& left, const DevCapturedTheme& right) {
 			if (left.themeType != right.themeType) return left.themeType < right.themeType;
-			return buildingThemes_.variant(left) < buildingThemes_.variant(right);
+			return left.variantKey.value < right.variantKey.value;
 		});
 	buildingThemes_.generation = nextThemeGeneration_++;
 	std::swap(buildingThemes_, publishedThemes_);

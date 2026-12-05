@@ -1,6 +1,6 @@
 #include "FlowUi.hpp"
-#include "FlowUi/Public/Resources.hpp"
-#include "FlowUi/Public/errorManagement/Exception.hpp"
+#include "FlowUi/Public/Core/resources/Resources.hpp"
+#include "FlowUi/Public/Core/errorManagement/Exception.hpp"
 #include <iostream>
 
 namespace {

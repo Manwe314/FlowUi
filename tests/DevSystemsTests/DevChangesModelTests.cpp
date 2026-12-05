@@ -3,7 +3,7 @@
 #endif
 #include "devSystems/devInterface/Changes/DevChangesModel.hpp"
 #include "devSystems/devTooling/bake/DevChangesRuntime.hpp"
-#include "FlowUi/Public/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
 #include <algorithm>
 #include <cassert>
 #include <iostream>

@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevContentHeader.hpp"
 
 #if FLOW_UI_DEV_MODE
@@ -10,7 +10,7 @@
 #include "devSystems/devMonitoringAndReporting/reporting/DevPerformanceCapture.hpp"
 #include "devSystems/devInterface/Performance/Inspector/DevPerformanceCapturePolicy.hpp"
 #include "devSystems/devMonitoringAndReporting/reporting/DevPerformanceExport.hpp"
-#include "FlowUi/Public/Resources.hpp"
+#include "FlowUi/Public/Core/resources/Resources.hpp"
 #include <limits>
 #include <string>
 #include <utility>
@@ -29,8 +29,8 @@
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTiming.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Public/managers/ActionManager.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/ActionManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 namespace {
@@ -282,11 +282,11 @@ FSEL::ButtonParameters controlParameters(
 
 void drawControl(DevContentHeader::BuildContext& context, LocalElementName id,
 				 std::string_view label, ActionCall action = {}, bool enabled = true,
-				 bool emphasized = false, [[maybe_unused]] std::string_view icon_key = {}) {
+				 bool emphasized = false, [[maybe_unused]] ResourceKey icon_key = {}) {
 	auto parameters = controlParameters(label, action, enabled, emphasized);
 	TextureRef icon{};
 #if FLOWUI_INCLUDE_ICON_MANAGER
-	if (context.params.app && !icon_key.empty()) {
+	if (context.params.app && icon_key.value != 0) {
 		auto& icons = FlowUi::ValueOrThrow(context.params.app->icons()).get();
 		if (!FlowUi::ValueOrThrow(icons.contains(icon_key)))
 			interface_icons::registerDevInterfaceIcons(icons);
@@ -334,7 +334,10 @@ void drawCpuReportingSelector(DevContentHeader::BuildContext& context, App* app,
 	ActionCall changedAction{};
 	if (app) {
 		changedAction =
-			ActionCall{FlowUi::ValueOrThrow(app->actions()).get().uiActions().make(kApplyCpuReportingLevel, *app, state)};
+			ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app->actions())
+												.get()
+												.uiActions()
+												.make(kApplyCpuReportingLevel, *app, state))};
 	}
 
 	FSEL::ComboBoxParameters parameters{};
@@ -388,7 +391,10 @@ void drawWindowTarget(DevContentHeader::BuildContext& context, App* app, DevInte
 	parameters.options = options;
 	parameters.selectedValue = &state.selectedWindowId;
 	parameters.onChanged =
-		app ? ActionCall{FlowUi::ValueOrThrow(app->actions()).get().uiActions().make(kChangeInspectWindow, *app, state)}
+		app ? ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app->actions())
+												  .get()
+												  .uiActions()
+												  .make(kChangeInspectWindow, *app, state))}
 			: ActionCall{};
 	parameters.enabled = app && !options.empty();
 	parameters.placeholder = "No application windows";
@@ -419,7 +425,10 @@ void drawContextualControls(DevContentHeader::BuildContext& context, App* app,
 		break;
 	case DevInterfaceTab::Performance: {
 		drawControl(context, kFrameSelector, "Main Capture",
-					app ? ActionCall{FlowUi::ValueOrThrow(app->actions()).get().uiActions().make(kMainCapture, *app, state)}
+					app ? ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app->actions())
+															  .get()
+															  .uiActions()
+															  .make(kMainCapture, *app, state))}
 						: ActionCall{},
 					app != nullptr, true);
 		const auto status =
@@ -429,7 +438,10 @@ void drawContextualControls(DevContentHeader::BuildContext& context, App* app,
 		const bool can_export = app && status.capture_sealed && status.hasRetainedTicks &&
 								generation == status.capture_generation;
 		drawControl(context, LocalElementName{"export-capture"}, exported ? "Exported" : "Export",
-					app ? ActionCall{FlowUi::ValueOrThrow(app->actions()).get().uiActions().make(kExportCapture, *app, state)}
+					app ? ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app->actions())
+															  .get()
+															  .uiActions()
+															  .make(kExportCapture, *app, state))}
 						: ActionCall{},
 					can_export && !exported, false, interface_icons::kExportKey);
 		drawCpuReportingSelector(context, app, state);
@@ -510,15 +522,21 @@ void DevContentHeader::buildElement(BuildContext& context) {
 				 activeTab == DevInterfaceTab::Memory) &&
 				context.params.app) {
 				drawControl(context, LocalElementName{"back-to-diagnostics"}, "Back to Diagnostics",
-							ActionCall{FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(
-								kBackToDiagnostics, *state)},
+							ActionCall{FlowUi::ValueOrThrow(
+								FlowUi::ValueOrThrow(context.params.app->actions())
+									.get()
+									.uiActions()
+									.make(kBackToDiagnostics, *state))},
 							true, false, interface_icons::kBackKey);
 			}
 			if (state->changes.return_available && activeTab != DevInterfaceTab::Changes &&
 				context.params.app) {
 				drawControl(context, LocalElementName{"back-to-changes"}, "Back to Changes",
-							ActionCall{FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(
-								kBackToChanges, *state)},
+							ActionCall{FlowUi::ValueOrThrow(
+								FlowUi::ValueOrThrow(context.params.app->actions())
+									.get()
+									.uiActions()
+									.make(kBackToChanges, *state))},
 							true, false, interface_icons::kBackKey);
 			}
 			drawContextualControls(context, context.params.app, *state, activeTab);

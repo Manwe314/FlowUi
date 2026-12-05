@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Private/renderer/ViewportRegistry.hpp"
-#include "FlowUi/Private/resourceService/FontCatalogController.hpp"
-#include "FlowUi/Private/storageSystem/StorageCalculations.hpp"
+#include "FlowUi/Private/Core/managers/viewports/ViewportRegistry.hpp"
+#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/memory/StorageCalculations.hpp"
 #include "RecordingViewportTypes.hpp"
 
 namespace FlowUi::test::recording_resources {

@@ -1,7 +1,7 @@
-#include "FlowUi/Private/renderer/RendererServiceSelection.hpp"
-#include "FlowUi/Public/RendererBuildInfo.hpp"
-#include "FlowUi/Public/interop/vulkan/Configuration.hpp"
-#include "FlowUi/Public/managers/ViewPortManager.hpp"
+#include "FlowUi/Private/Core/providerSelection/renderer/RendererServiceSelection.hpp"
+#include "FlowUi/Public/Core/application/RendererBuildInfo.hpp"
+#include "FlowUi/Public/Providers/renderer/vulkan/Configuration.hpp"
+#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 #include "TestHarness.hpp"
 
 #include <type_traits>
@@ -14,7 +14,7 @@ static_assert(
 							  FlowUi::detail::storage::ActiveStorageSystem,
 							  renderer::ActiveRendererPlatformBridge>);
 static_assert(FlowUi::detail::render::renderPacketRevision == 3u);
-static_assert(renderer::rendererServiceContractRevision == 2u);
+static_assert(renderer::rendererServiceContractRevision == 4u);
 static_assert(renderer::rendererViewportContractRevision == 2u);
 static_assert(!std::is_default_constructible_v<FlowUi::detail::render::FinalizedRenderPacket>);
 static_assert(!std::is_constructible_v<FlowUi::detail::render::FinalizedRenderPacket,
@@ -33,6 +33,9 @@ struct ManifestFacts {
 	using GraphicsTypes = typename Base::GraphicsTypes;
 	using ResourceOps = typename Base::ResourceOps;
 	using ViewportTypes = typename Base::ViewportTypes;
+	using ViewportController = typename Base::ViewportController;
+	using DeviceContext = typename Base::DeviceContext;
+	using CommandBuffer = typename Base::CommandBuffer;
 	using Options = typename Base::Options;
 	static constexpr uint32_t contractRevision = Base::contractRevision;
 	static constexpr uint32_t packetRevision = Base::packetRevision;

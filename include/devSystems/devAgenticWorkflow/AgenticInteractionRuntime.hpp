@@ -3,12 +3,12 @@
 /** @file
  * @brief Public AgenticInteractionRuntime declarations for optional development services.
  */
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/AgenticCommands.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticInteraction.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticSnapshot.hpp"
-#include "FlowUi/Public/managerStructs/InputTypes.hpp"
+#include "FlowUi/Public/Core/managers/types/InputTypes.hpp"
 #include <memory>
 
 namespace FlowUi {

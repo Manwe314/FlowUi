@@ -1,4 +1,4 @@
-#include <FlowUi/Public/elementAuthoring/ElementConcepts.hpp>
+#include <FlowUi/Public/Contracts/elementSystem/ElementConcepts.hpp>
 
 #ifndef FLOWUI_DIAGNOSTIC_CASE
 #define FLOWUI_DIAGNOSTIC_CASE 0

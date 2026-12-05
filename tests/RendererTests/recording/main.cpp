@@ -1,9 +1,13 @@
 #include "FlowUi.hpp"
-#include "FlowUi/Private/renderer/RendererDiagnosticConcept.hpp"
-#include "FlowUi/Private/renderer/ViewportManagerAccess.hpp"
-#include "FlowUi/Public/RendererBuildInfo.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererDiagnosticConcept.hpp"
+#include "FlowUi/Private/Core/managers/viewports/ViewportManagerAccess.hpp"
+#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Public/Core/application/RendererBuildInfo.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include "RecordingRendererService.hpp"
+#include "checks/NamedInputFieldTests.hpp"
+#include "checks/NamedShortcutTests.hpp"
+#include "checks/SameNameResourceTests.hpp"
 #include "TestHarness.hpp"
 #include <array>
 #include <cstdlib>
@@ -11,7 +15,10 @@
 #include <memory>
 #include <new>
 #if FLOW_UI_DEV_MODE
-#include "FlowUi/Private/renderer/RetainedRenderPacket.hpp"
+#include "FlowUi/Private/Contracts/renderer/RetainedRenderPacket.hpp"
+#include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
+#include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
+#include "devSystems/devMonitoringAndReporting/reporting/DevMemoryReporting.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
 #endif
 #ifdef VK_VERSION_1_0
@@ -39,6 +46,26 @@ void* operator new(std::size_t bytes) {
 }
 void* operator new[](std::size_t bytes) {
 	return ::operator new(bytes);
+}
+void* operator new(std::size_t bytes, const std::nothrow_t&) noexcept {
+	try {
+		return ::operator new(bytes);
+	} catch (const std::bad_alloc&) {
+		return nullptr;
+	}
+}
+void* operator new[](std::size_t bytes, const std::nothrow_t&) noexcept {
+	try {
+		return ::operator new[](bytes);
+	} catch (const std::bad_alloc&) {
+		return nullptr;
+	}
+}
+void operator delete(void* allocation, const std::nothrow_t&) noexcept {
+	::operator delete(allocation);
+}
+void operator delete[](void* allocation, const std::nothrow_t&) noexcept {
+	::operator delete[](allocation);
 }
 void operator delete(void* allocation) noexcept {
 	std::free(allocation);
@@ -389,9 +416,14 @@ void verifyAcquiredImageLifetime() {
 	FLOWUI_CHECK(service.targetSnapshot(window).availability ==
 				 renderer::TargetAvailability::Ready);
 	FLOWUI_CHECK(service.advanceFrame(window));
+	FLOWUI_CHECK(service.drainWindow(window, 47));
+	FLOWUI_CHECK(storage.quiesceForTerminalRelease());
+	auto permit = test::requireValue(service.prepareTerminalRelease());
+	FLOWUI_CHECK(service.beginTerminalDisposal(std::move(permit)));
+	FLOWUI_CHECK(service.releaseWindowReferences(window, 47, 0));
+	FLOWUI_CHECK(service.releaseTerminalChildren());
+	FLOWUI_CHECK(storage.shutdown(test::requireValue(service.terminalDisposalAccess())));
 	FLOWUI_CHECK(service.releaseWindow(window, 47, 0));
-	storage.unregisterWindow(47, 0);
-	storage.shutdown();
 	service.detachStorage();
 	FLOWUI_CHECK(service.destroyDrained());
 	struct ObservedEvents {
@@ -443,9 +475,20 @@ void verifyOffscreenJobsWithoutPresentation() {
 	auto* service = recording::RendererService::activeService();
 	FLOWUI_CHECK(service);
 	auto& viewports = test::requireValue(app.viewPorts()).get();
-	FLOWUI_CHECK(test::requireValue(viewports.create("job.source")));
+	constexpr ResourceKey sourceName{"job.source"};
+	const auto invalidName = viewports.create(ResourceKey{});
+	FLOWUI_CHECK(!invalidName && invalidName.error().code == ErrorCode::InvalidResourceKey);
+	const auto wrongDomain = viewports.create(sourceName.withDomain(ResourceDomain::Image));
+	FLOWUI_CHECK(!wrongDomain && wrongDomain.error().code == ErrorCode::ResourceKindMismatch);
+	FLOWUI_CHECK(
+		test::requireValue(viewports.create(ResourceKey::fromName(std::string{"job.source"}))));
 	auto* producer = test::requireValue(viewports.getViewPort("job.source"));
 	const auto source = producer->imageSource();
+    FLOWUI_CHECK(producer->getKey().value == sourceName.value);
+	FLOWUI_CHECK(producer->getKey().window == app.mainWindowId());
+#if FLOW_UI_DEV_MODE
+	FLOWUI_CHECK(producer->getKey().debugName == "job.source");
+#endif
 	uint32_t producerCalls = 0;
 	uint32_t consumerCalls = 0;
 	FLOWUI_CHECK(producer->setPrepareCallback(
@@ -593,7 +636,7 @@ void verifyPendingProductionRetriesAndStaleFailure() {
 	FLOWUI_CHECK(
 		viewport->setPrepareCallback([](CommonViewportContext& context) noexcept -> Status {
 			auto sampled = context.resources().useImage(
-				{.name = "recording/absent.image", .domain = ResourceDomain::Image});
+				ResourceKey{"recording/absent.image"}.withDomain(ResourceDomain::Image));
 			if (!sampled)
 				return unexpectedError(sampled.error());
 			const std::array<ViewportCommand, 1> commands{ViewportImage{*sampled, {0, 0, 32, 32}}};
@@ -750,7 +793,7 @@ void verifyCallbackFailureRestoresPriorViewportTarget() {
 	registry->storage->collect();
 	registry->collectRetired();
 	registry->storage->collect();
-	auto& record = registry->records.at("cancel.canvas");
+	auto& record = registry->records.at(ResourceKey{"cancel.canvas"}.value);
 	const auto original = viewport->metrics();
 	const auto originalTexture = viewport->textureRef().handle;
 	const auto originalImage = record.active.images.front();
@@ -833,6 +876,149 @@ void verifyViewportSnapshotAllocationFailure() {
 				 restored.front().width == metrics.pixelExtent.width &&
 				 restored.front().height == metrics.pixelExtent.height);
 	FLOWUI_CHECK(service->traces().size() == tracesBefore);
+}
+
+void verifyReplayCanonicalTextureOwnershipAndFailureCleanup() {
+	AppConfig configuration;
+	configuration.renderer.framesInFlight = 1;
+	configuration.resources.roots.emplace_back(
+		std::filesystem::path(FLOWUI_RECORDING_SOURCE_DIRECTORY) / "assets");
+	auto app = test::requireValue(makeApplication(configuration));
+	auto* service = recording::RendererService::activeService();
+	FLOWUI_CHECK(service);
+	const auto window = test::requireValue(app.createWindowLikeMain());
+	auto& viewports = test::requireValue(app.viewPorts()).get();
+	auto* registry = renderer::ViewportManagerAccess::registry(viewports);
+	auto& storage = *registry->storage;
+	const auto image = storage.createImage({.width = 1,
+											.height = 1,
+											.format = detail::storage::PixelFormat::Rgba8Unorm,
+											.usage = detail::storage::ImageUsage::Sampled});
+	const auto imageView =
+		storage.createImageView(image, {.format = detail::storage::PixelFormat::Rgba8Unorm});
+	const auto firstSource = storage.createAnonymousTexture({.imageView = imageView,
+															 .sampler = registry->sampler,
+															 .sourceWidth = 1,
+															 .sourceHeight = 1});
+	const auto secondSource = storage.createAnonymousTexture({.imageView = imageView,
+															  .sampler = registry->sampler,
+															  .sourceWidth = 1,
+															  .sourceHeight = 1});
+	const auto makeReference = [&](TextureHandle handle) {
+		return TextureRef{.handle = handle,
+						  .storageDomainIdentity = storage.storageDomainIdentity(),
+						  .sourceWidth = 1,
+						  .sourceHeight = 1};
+	};
+	const auto textureCount = [&]() {
+		detail::storage::StorageMemorySnapshot snapshot;
+		storage.appendMemorySnapshot({}, snapshot);
+		return snapshot.resources[static_cast<size_t>(detail::storage::ResourceKind::TextureView)].live;
+	};
+	constexpr std::array<std::string_view, 6> names{"replay/shared-0", "replay/shared-1",
+													"replay/shared-2", "replay/shared-3",
+													"replay/shared-4", "replay/other"};
+	uint64_t requestKey = 700;
+	const auto prepare = [&](TextureHandle other, bool includeOther) {
+		service->advanceCompletions();
+		requireOperation(app.pollEvents());
+		requireOperation(app.beginFrame(window));
+		auto& ui = test::requireValue(app.ui(window)).get();
+		std::array<uint32_t, 6> commandIds{};
+		Clay_ElementDeclaration root{};
+		root.layout.sizing = {CLAY_SIZING_FIXED(80), CLAY_SIZING_FIXED(80)};
+		root.layout.layoutDirection = CLAY_TOP_TO_BOTTOM;
+		const size_t count = includeOther ? names.size() : names.size() - 1u;
+		CLAY(ui.toClaySID("replay/shared-root"), root) {
+			for (size_t elementIndex = 0u; elementIndex < count; ++elementIndex) {
+				const auto identifier = ui.toClaySID(names[elementIndex]);
+				commandIds[elementIndex] = identifier.id;
+				Clay_ElementDeclaration visual{};
+				visual.layout.sizing = {CLAY_SIZING_FIXED(8), CLAY_SIZING_FIXED(8)};
+				visual.image.imageData = ui.imageData(
+					makeReference(elementIndex == names.size() - 1u ? other : firstSource));
+				CLAY(identifier, visual) {}
+			}
+		}
+		requireOperation(app.requestDevUiReplay(
+			window, ++requestKey, std::span(commandIds).first(count), {0, 0, 80, 80}));
+		return app.endFrame(window);
+	};
+
+	requireOperation(prepare({}, false));
+	requireOperation(app.drawFrame(window));
+	auto repeated = app.devUiReplaySource(window);
+	FLOWUI_CHECK(repeated && repeated.publication->resources.size() == 1 &&
+				 repeated.publication->primitives.size() == 5);
+	const auto firstAlias = repeated.publication->resources[0].texture;
+	FLOWUI_CHECK(firstAlias != firstSource && storage.nativeTextureSource(firstAlias));
+	for (const auto& primitive : repeated.publication->primitives)
+		FLOWUI_CHECK(primitive.resourceIndex == 0);
+
+#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+	requireOperation(app.pollEvents());
+	const auto samples =
+		test::requireValue(app.devMonitoring()).get().memoryReporting().managerSamples();
+	const auto resourceSample =
+		std::find_if(samples.begin(), samples.end(), [&](const auto& sample) {
+			return sample.window == window &&
+				   sample.source == devSystems::memory_sources::kRenderCompilerResources.id;
+		});
+	const auto indexSample = std::find_if(samples.begin(), samples.end(), [&](const auto& sample) {
+		return sample.window == window &&
+			   sample.source == devSystems::memory_sources::kRenderCompilerResourceIndex.id;
+	});
+	FLOWUI_CHECK(resourceSample != samples.end() && indexSample != samples.end());
+	FLOWUI_CHECK(resourceSample->objectCount == 1 &&
+				 resourceSample->logicalLiveBytes == sizeof(detail::render::PacketResource));
+	FLOWUI_CHECK(indexSample->capacityCount == 2 * resourceSample->capacityCount);
+	FLOWUI_CHECK((static_cast<uint16_t>(resourceSample->flags) &
+				  static_cast<uint16_t>(devSystems::MemorySampleFlag::TuningAggregate)) != 0);
+	FLOWUI_CHECK((static_cast<uint16_t>(indexSample->flags) &
+				  static_cast<uint16_t>(devSystems::MemorySampleFlag::TuningAggregate)) != 0);
+#endif
+
+	// Snapshot the valid first source, then fail on the second source: its partial alias must
+	// retire.
+	service->advanceCompletions();
+	requireOperation(app.pollEvents());
+	const auto beforeFailure = textureCount();
+	const auto failed = prepare(TextureHandle{UINT32_MAX - 1u, 1u}, true);
+	FLOWUI_CHECK(!failed);
+	FLOWUI_CHECK(app.devUiReplaySource(window).publication == repeated.publication);
+	storage.collect();
+	FLOWUI_CHECK(textureCount() == beforeFailure);
+	FLOWUI_CHECK(storage.nativeTextureSource(firstAlias));
+
+	requireOperation(prepare(secondSource, true));
+	requireOperation(app.drawFrame(window));
+	auto distinct = app.devUiReplaySource(window);
+	FLOWUI_CHECK(distinct && distinct.publication->resources.size() == 2 &&
+				 distinct.publication->primitives.size() == 6);
+	const auto secondAlias = distinct.publication->resources[0].texture;
+	const auto thirdAlias = distinct.publication->resources[1].texture;
+	FLOWUI_CHECK(secondAlias != thirdAlias);
+	FLOWUI_CHECK(test::requireValue(storage.nativeTextureSource(secondAlias)).image ==
+				 test::requireValue(storage.nativeTextureSource(thirdAlias)).image);
+	service->advanceCompletions();
+	requireOperation(app.pollEvents());
+	requireOperation(app.destroyWindow(window));
+	FLOWUI_CHECK(storage.nativeTextureSource(firstAlias) &&
+				 storage.nativeTextureSource(secondAlias));
+	repeated.publication.reset();
+	storage.collect();
+	FLOWUI_CHECK(!storage.nativeTextureSource(firstAlias));
+	distinct.publication.reset();
+	storage.collect();
+	FLOWUI_CHECK(!storage.nativeTextureSource(secondAlias) &&
+				 !storage.nativeTextureSource(thirdAlias));
+	FLOWUI_CHECK(storage.nativeTextureSource(firstSource) &&
+				 storage.nativeTextureSource(secondSource));
+	storage.releaseAnonymousTexture(firstSource);
+	storage.releaseAnonymousTexture(secondSource);
+	storage.releaseImageView(imageView);
+	storage.releaseImage(image);
+	storage.collect();
 }
 
 void verifyReplayPublishesOnlyAfterAcceptance() {
@@ -946,6 +1132,61 @@ void verifyRecordingRejectionRetriesActualApplication() {
 				 !test::requireValue(app.shouldClose(secondary)));
 }
 
+void verifyFontCaptureGenerationReuse() {
+	AppConfig configuration;
+	configuration.resources.roots.emplace_back(
+		std::filesystem::path(FLOWUI_RECORDING_SOURCE_DIRECTORY) / "assets");
+	auto app = test::requireValue(makeApplication(configuration));
+	auto* service = recording::RendererService::activeService();
+	auto& viewports = test::requireValue(app.viewPorts()).get();
+	auto& storage = *renderer::ViewportManagerAccess::registry(viewports)->storage;
+	detail::manager_storage::FontCatalogController controller(storage, 4u);
+	const std::vector<uint8_t> pixels(4u * 4u * 4u, 127u);
+	controller.uploadLayerTransactional(0u, pixels);
+	FLOWUI_CHECK(service->drainTransfers());
+	const auto creations = controller.captureGenerationCreations;
+	TextureHandle alias{};
+	{
+#if FLOW_UI_DEV_MODE
+		struct CaptureAllocationProbe {
+			CaptureAllocationProbe() noexcept {
+				snapshotAllocationProbe::triggered = false;
+				snapshotAllocationProbe::failNext = true;
+			}
+			~CaptureAllocationProbe() noexcept { snapshotAllocationProbe::failNext = false; }
+		} allocationProbe;
+#endif
+		for (uint32_t captureIndex = 0u; captureIndex < 100u; ++captureIndex) {
+			auto capture = test::requireValue(controller.captureAtlas());
+			if (captureIndex == 0u)
+				alias = capture.texture();
+			FLOWUI_CHECK(capture.texture() == alias);
+			FLOWUI_CHECK(storage.nativeTextureSource(alias));
+		}
+	}
+#if FLOW_UI_DEV_MODE
+	FLOWUI_CHECK(!snapshotAllocationProbe::triggered);
+#endif
+	FLOWUI_CHECK(controller.captureCount == 100u);
+	FLOWUI_CHECK(controller.captureGenerationCreations == creations);
+	FLOWUI_CHECK(controller.currentCaptureGeneration->activeCaptures == 0u);
+	{
+		auto capture = test::requireValue(controller.captureAtlas());
+		const auto original = test::requireValue(storage.nativeTextureSource(capture.texture()));
+		const auto frozen = test::requireValue(storage.snapshotTexture(controller.atlasTexture));
+		controller.uploadLayerTransactional(1u, pixels);
+		FLOWUI_CHECK(controller.captureGenerationCreations == creations + 1u);
+		FLOWUI_CHECK(controller.retiredCaptureGenerations.size() == 1u);
+		FLOWUI_CHECK(test::requireValue(storage.nativeTextureSource(capture.texture())).image ==
+					 original.image);
+		storage.releaseAnonymousTexture(frozen);
+	}
+	controller.collectCaptureGenerations();
+	FLOWUI_CHECK(controller.retiredCaptureGenerations.empty());
+	FLOWUI_CHECK(!storage.nativeTextureSource(alias));
+	FLOWUI_CHECK(service->drainTransfers());
+}
+
 void verifyNeutralLayersKeepLocalResourcesAndRejectForeignTargets() {
 	AppConfig configuration;
 	configuration.renderer.framesInFlight = 2;
@@ -1008,9 +1249,12 @@ void verifyNeutralLayersKeepLocalResourcesAndRejectForeignTargets() {
 										.frameEpoch = frame.epoch,
 										.publicationRevision = 7,
 										.targetExtent = extent};
-	const auto first = test::requireValue(detail::render::admitRenderPacket(packet));
+	std::array<uint32_t, 2> validationIndices{};
+	const auto first =
+		test::requireValue(detail::render::admitRenderPacket(packet, validationIndices));
 	packet.resources = secondResources;
-	const std::array layers{first, test::requireValue(detail::render::admitRenderPacket(packet))};
+	const std::array layers{
+		first, test::requireValue(detail::render::admitRenderPacket(packet, validationIndices))};
 #ifndef NDEBUG
 	const auto scans = detail::render::renderPacketValidationScanCount();
 #endif
@@ -1088,7 +1332,7 @@ void verifyPresentableOutputRejectionPreservesOriginalObligation() {
 												  .window = frame.window,
 												  .frameEpoch = frame.epoch,
 												  .targetExtent = extent};
-		const std::array layers{test::requireValue(detail::render::admitRenderPacket(packet))};
+		const std::array layers{test::requireValue(detail::render::admitRenderPacket(packet, {}))};
 		const detail::render::PacketTarget expected{frame.domainIdentity, frame.window, frame.epoch,
 													0, extent};
 		auto prepared = test::requireValue(service->prepare(*window, viewports, frame, expected,
@@ -1228,9 +1472,37 @@ void verifyDeferredHostDecisions() {
 	FLOWUI_CHECK(hostComplete.completedSubmissionCount == nativeComplete.completedSubmissionCount);
 	FLOWUI_CHECK(hostComplete.lastEventSequence > nativeComplete.lastEventSequence);
 }
+void verifyNamedResourceWindowState() {
+	AppConfig configuration;
+	configuration.resources.roots.emplace_back(
+		std::filesystem::path(FLOWUI_RECORDING_SOURCE_DIRECTORY) / "assets");
+	uint32_t missingEvents = 0;
+	configuration.errors.observer.sink = {
+		.userData = &missingEvents,
+		.callback =
+			[](void* context, const ErrorEventView& event) noexcept {
+				if (event.error.code == ErrorCode::ResourceNotFound)
+					++*static_cast<uint32_t*>(context);
+			},
+	};
+	auto app = test::requireValue(makeApplication(configuration));
+#if FLOWUI_INCLUDE_ICON_MANAGER
+	recording::verifySameNameAcrossResourceDomains(app);
+#endif
+	recording::verifyNamedInputFieldResources(app, missingEvents);
+	recording::verifyNamedShortcutResources(app);
+}
 } // namespace
 int main() {
 	FlowUi::test::Runner runner;
+	runner.run("SDK-free font capture generations reuse ordinary aliases and retain replacement",
+			   verifyFontCaptureGenerationReuse);
+#if FLOWUI_INCLUDE_ICON_MANAGER
+	runner.run("two Apps isolate image publications and leases while logical keys remain portable",
+			   recording::verifyIndependentApplicationResources);
+#endif
+	runner.run("one spelling reaches nine domains; named fields and shortcuts remain window local",
+			   verifyNamedResourceWindowState);
 	runner.run("actual no-native application, shared compiler, fonts, viewport and two windows",
 			   verifyActualApplication);
 	runner.run("durable deferred bootstrap, bounded progress and cancellation",
@@ -1252,6 +1524,9 @@ int main() {
 			   verifyViewportSnapshotAllocationFailure);
 	runner.run("semantic replay publishes only accepted frames and retries canceled requests",
 			   verifyReplayPublishesOnlyAfterAcceptance);
+	runner.run("replay canonical texture aliases survive captures and release after "
+			   "failure/ownership ends",
+			   verifyReplayCanonicalTextureOwnershipAndFailureCleanup);
 #endif
 	runner.run("post-acquisition recording rejection cancels and retries the actual application",
 			   verifyRecordingRejectionRetriesActualApplication);

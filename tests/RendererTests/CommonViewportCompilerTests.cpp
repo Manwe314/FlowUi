@@ -1,16 +1,17 @@
-#include "FlowUi/Private/renderer/CommonViewportCompiler.hpp"
-#include "FlowUi/Private/renderer/RendererWorkReports.hpp"
+#include "FlowUi/Private/Core/renderPreparation/CommonViewportCompiler.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererWorkReports.hpp"
 #include "TestHarness.hpp"
 
 #include <array>
 #if FLOW_UI_DEV_MODE
-#include "FlowUi/Private/resourceService/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
 #include "devSystems/devTooling/overlay/DevOverlayService.hpp"
 #include <deque>
 #endif
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <vector>
 
 namespace {
 using namespace FlowUi;
@@ -73,7 +74,9 @@ void geometryOwnershipAndUnits() {
 	FLOWUI_CHECK(packet.primitives[0].bounds.height == 20);
 	FLOWUI_CHECK(packet.primitives[0].cornerRadii[0] == 4);
 	FLOWUI_CHECK(packet.primitives[0].colorRgba8 == 0xff0000ffu);
-	FLOWUI_CHECK(render::validateRenderPacket(packet));
+	std::vector<uint32_t> validationIndices(FlowUi::test::requireValue(
+		render::packetResourceBucketCount(packet.resources.size())));
+	FLOWUI_CHECK(render::validateRenderPacket(packet, validationIndices));
 }
 
 void painterOrderAndFrozenClips() {
@@ -174,7 +177,9 @@ void axisAlignedBordersAndClips() {
 	FLOWUI_CHECK(packet.clipIntervals[0].clip.y == 35);
 	FLOWUI_CHECK(packet.clipIntervals[0].clip.width == 60);
 	FLOWUI_CHECK(packet.clipIntervals[0].clip.height == 60);
-	FLOWUI_CHECK(render::validateRenderPacket(packet));
+	std::vector<uint32_t> validationIndices(FlowUi::test::requireValue(
+		render::packetResourceBucketCount(packet.resources.size())));
+	FLOWUI_CHECK(render::validateRenderPacket(packet, validationIndices));
 }
 
 void unsupportedTransformsFailBeforePublication() {
@@ -269,6 +274,10 @@ void explicitSamplingAndAuthoredColorPreservation() {
 		FlowUi::test::requireValue(prepare(compiler, callback, resolver.bindings()));
 	FLOWUI_CHECK(packet.primitives[0].samplingFilter == render::SamplingFilter::NearestClamp);
 	FLOWUI_CHECK(packet.primitives[1].samplingFilter == render::SamplingFilter::LinearClamp);
+	FLOWUI_CHECK(packet.resources.size() == 1 && compiler.resources().size() == 1);
+	FLOWUI_CHECK(packet.primitives[0].resourceIndex == packet.primitives[1].resourceIndex);
+	FLOWUI_CHECK(compiler.resourceStats().requests == 2);
+	FLOWUI_CHECK(compiler.resourceStats().inserts == 1 && compiler.resourceStats().reuseHits == 1);
 	auto authoredColors = renderer::OwnedCommonViewportCallback::create(
 		[](CommonViewportContext& context) noexcept -> Status {
 			const std::array<ViewportCommand, 3> commands{
@@ -341,7 +350,9 @@ void retainedPacketsPreserveColorsAndHoldExactAtlas() {
 	FLOWUI_CHECK(packet.resources[2].texture == TextureHandle(8, 3));
 	FLOWUI_CHECK(packet.resources[2].role == render::PacketResourceRole::GlyphDistanceFieldAtlas);
 	FLOWUI_CHECK(resolver.retainedCount == 3 && resolver.retained[2] == TextureHandle(8, 3));
-	FLOWUI_CHECK(render::validateRenderPacket(packet));
+	std::vector<uint32_t> validationIndices(FlowUi::test::requireValue(
+		render::packetResourceBucketCount(packet.resources.size())));
+	FLOWUI_CHECK(render::validateRenderPacket(packet, validationIndices));
 }
 
 void checkedConstructionCoalescesMixedFamiliesWithoutRescan() {
@@ -372,7 +383,9 @@ void checkedConstructionCoalescesMixedFamiliesWithoutRescan() {
 	FLOWUI_CHECK(packet.primitives[0].kind == render::PrimitiveKind::Shape);
 	FLOWUI_CHECK(packet.primitives[1].kind == render::PrimitiveKind::Image);
 	FLOWUI_CHECK(packet.primitives[2].kind == render::PrimitiveKind::Shape);
-	FLOWUI_CHECK(render::validateRenderPacket(packet));
+	std::vector<uint32_t> validationIndices(FlowUi::test::requireValue(
+		render::packetResourceBucketCount(packet.resources.size())));
+	FLOWUI_CHECK(render::validateRenderPacket(packet, validationIndices));
 #ifndef NDEBUG
 	FLOWUI_CHECK(render::renderPacketValidationScanCount() == before + 1);
 #endif
@@ -420,15 +433,181 @@ void frozenAtlasesAppendIndependentlyAndRemapBothKinds() {
 		});
 	const auto packet =
 		FlowUi::test::requireValue(prepare(compiler, callback, resolver.bindings()));
-	FLOWUI_CHECK(packet.resources.size() == 4 && packet.primitives.size() == 4);
+	FLOWUI_CHECK(packet.resources.size() == 3 && packet.primitives.size() == 4);
 	FLOWUI_CHECK(packet.resources[0].texture == TextureHandle(8, 1));
 	FLOWUI_CHECK(packet.resources[2].texture == TextureHandle(10, 1));
-	FLOWUI_CHECK(packet.resources[1].texture == packet.resources[3].texture);
+	FLOWUI_CHECK(packet.resources[1].texture == TextureHandle(9, 1));
+	const std::array<uint32_t, 4> expectedIndices{0, 1, 2, 1};
 	for (size_t primitiveIndex = 0; primitiveIndex < packet.primitives.size(); ++primitiveIndex)
-		FLOWUI_CHECK(packet.primitives[primitiveIndex].resourceIndex == primitiveIndex);
+		FLOWUI_CHECK(packet.primitives[primitiveIndex].resourceIndex ==
+					 expectedIndices[primitiveIndex]);
 	FLOWUI_CHECK(packet.clipIntervals.size() == 1);
 	FLOWUI_CHECK(packet.clipIntervals[0].primitiveCount == 4);
-	FLOWUI_CHECK(render::validateRenderPacket(packet));
+	std::vector<uint32_t> validationIndices(FlowUi::test::requireValue(
+		render::packetResourceBucketCount(packet.resources.size())));
+	FLOWUI_CHECK(render::validateRenderPacket(packet, validationIndices));
+}
+
+void frozenImportsCanonicalizeEverySourceIndex() {
+	renderer::CommonViewportCompiler compiler{8, 3};
+	Resolver resolver{&compiler};
+	const std::array<render::PacketResource, 3> resources{
+		render::PacketResource{.texture = {7, 1}}, render::PacketResource{.texture = {8, 1}},
+		render::PacketResource{.texture = {7, 1}}};
+	const std::array<render::RenderPrimitive, 3> primitives{
+		render::RenderPrimitive{
+			.bounds = {1, 0, 5, 5}, .resourceIndex = 2, .kind = render::PrimitiveKind::Image},
+		render::RenderPrimitive{
+			.bounds = {2, 0, 5, 5}, .resourceIndex = 1, .kind = render::PrimitiveKind::Image},
+		render::RenderPrimitive{
+			.bounds = {3, 0, 5, 5}, .resourceIndex = 0, .kind = render::PrimitiveKind::Image}};
+	const std::array<render::ClipInterval, 1> intervals{
+		render::ClipInterval{.clip = {0, 0, 200, 100}, .primitiveCount = 3}};
+	const render::RenderPacket frozen{.primitives = primitives,
+									  .clipIntervals = intervals,
+									  .resources = resources,
+									  .domainIdentity = 1,
+									  .window = 17,
+									  .frameEpoch = 99,
+									  .publicationRevision = 42,
+									  .targetExtent = {200, 100}};
+	auto callback = renderer::OwnedCommonViewportCallback::create(
+		[&](CommonViewportContext& context) noexcept -> Status {
+			const auto image = context.resources().useTexture(TextureRef{.handle = {7, 1}});
+			if (!image)
+				return unexpectedError(image.error());
+			const std::array<ViewportCommand, 1> first{
+				ViewportImage{.image = *image, .bounds = {0, 0, 1, 1}}};
+			if (const auto drawn = context.draw(first); !drawn)
+				return drawn;
+			return renderer::CommonViewportAccess::appendFrozenPacket(context, frozen);
+		});
+	const auto packet =
+		FlowUi::test::requireValue(prepare(compiler, callback, resolver.bindings()));
+	FLOWUI_CHECK(packet.resources.size() == 2 && packet.primitives.size() == 4);
+	FLOWUI_CHECK(packet.window == MainWindowId && packet.frameEpoch == 1 &&
+				 packet.publicationRevision == 1);
+	const std::array<uint32_t, 4> expected{0, 0, 1, 0};
+	for (size_t primitiveIndex = 0; primitiveIndex < expected.size(); ++primitiveIndex) {
+		FLOWUI_CHECK(packet.primitives[primitiveIndex].resourceIndex == expected[primitiveIndex]);
+		FLOWUI_CHECK(packet.primitives[primitiveIndex].bounds.x ==
+					 static_cast<float>(primitiveIndex));
+	}
+	FLOWUI_CHECK(compiler.resourceStats().requests == 4 && compiler.resourceStats().reuseHits == 2);
+	FLOWUI_CHECK(compiler.liveBytes() <= compiler.capacityBytes());
+	std::vector<uint32_t> validationIndices(FlowUi::test::requireValue(
+		render::packetResourceBucketCount(packet.resources.size())));
+	FLOWUI_CHECK(render::validateRenderPacket(packet, validationIndices));
+
+	renderer::CommonViewportCompiler bounded{8, 2};
+	Resolver boundedResolver{&bounded};
+	FLOWUI_CHECK(!prepare(bounded, callback, boundedResolver.bindings()));
+	FLOWUI_CHECK(bounded.resources().empty());
+}
+
+void fullFrozenDestinationAllowsExistingHandles() {
+	renderer::CommonViewportCompiler compiler{8, 1};
+	Resolver resolver{&compiler};
+	const std::array<render::PacketResource, 1> resources{
+		render::PacketResource{.texture = {7, 1}}};
+	const std::array<render::RenderPrimitive, 1> primitives{render::RenderPrimitive{
+		.bounds = {0, 0, 5, 5}, .resourceIndex = 0, .kind = render::PrimitiveKind::Image}};
+	const std::array<render::ClipInterval, 1> intervals{
+		render::ClipInterval{.clip = {0, 0, 200, 100}, .primitiveCount = 1}};
+	const render::RenderPacket frozen{.primitives = primitives,
+									  .clipIntervals = intervals,
+									  .resources = resources,
+									  .domainIdentity = 1,
+									  .window = MainWindowId,
+									  .frameEpoch = 99,
+									  .targetExtent = {200, 100}};
+	auto callback = renderer::OwnedCommonViewportCallback::create(
+		[&](CommonViewportContext& context) noexcept -> Status {
+			if (const auto first =
+					renderer::CommonViewportAccess::appendFrozenPacket(context, frozen);
+				!first)
+				return first;
+			return renderer::CommonViewportAccess::appendFrozenPacket(context, frozen);
+		});
+	const auto packet =
+		FlowUi::test::requireValue(prepare(compiler, callback, resolver.bindings()));
+	FLOWUI_CHECK(packet.resources.size() == 1 && packet.primitives.size() == 2);
+	FLOWUI_CHECK(packet.primitives[0].resourceIndex == 0 &&
+				 packet.primitives[1].resourceIndex == 0);
+	FLOWUI_CHECK(compiler.resourceStats().reuseHits == 1);
+}
+
+void frozenValidationPreservesDestinationConsistencyAndBounds() {
+	renderer::CommonViewportCompiler compiler{8, 2};
+	Resolver resolver{&compiler};
+	std::array<render::PacketResource, 1> resources{
+		render::PacketResource{.texture = {7, 1},
+							   .logicalLayerCount = 2,
+							   .role = render::PacketResourceRole::GlyphDistanceFieldAtlas}};
+	std::array<render::RenderPrimitive, 1> primitives{
+		render::RenderPrimitive{.bounds = {0, 0, 5, 5},
+								.resourceIndex = 0,
+								.atlasLayer = 1,
+								.distanceRange = 4,
+								.kind = render::PrimitiveKind::Glyph}};
+	const std::array<render::ClipInterval, 1> intervals{
+		render::ClipInterval{.clip = {0, 0, 200, 100}, .primitiveCount = 1}};
+	const render::RenderPacket frozen{.primitives = primitives,
+									  .clipIntervals = intervals,
+									  .resources = resources,
+									  .domainIdentity = 1,
+									  .window = MainWindowId,
+									  .frameEpoch = 99,
+									  .targetExtent = {200, 100}};
+	auto callback = renderer::OwnedCommonViewportCallback::create(
+		[&](CommonViewportContext& context) noexcept -> Status {
+			if (const auto first =
+					renderer::CommonViewportAccess::appendFrozenPacket(context, frozen);
+				!first)
+				return first;
+			resources[0].logicalLayerCount = 3;
+			return renderer::CommonViewportAccess::appendFrozenPacket(context, frozen);
+		});
+	FLOWUI_CHECK(!prepare(compiler, callback, resolver.bindings()));
+	FLOWUI_CHECK(compiler.resources().empty());
+	primitives[0].resourceIndex = 1;
+	auto malformed = renderer::OwnedCommonViewportCallback::create(
+		[&](CommonViewportContext& context) noexcept -> Status {
+			return renderer::CommonViewportAccess::appendFrozenPacket(context, frozen);
+		});
+	FLOWUI_CHECK(!prepare(compiler, malformed, resolver.bindings()));
+	primitives[0].resourceIndex = 0;
+	const auto recovered =
+		FlowUi::test::requireValue(prepare(compiler, malformed, resolver.bindings()));
+	FLOWUI_CHECK(recovered.resources.size() == 1 && recovered.resources[0].logicalLayerCount == 3);
+	std::vector<uint32_t> validationIndices(FlowUi::test::requireValue(
+		render::packetResourceBucketCount(recovered.resources.size())));
+	FLOWUI_CHECK(render::validateRenderPacket(recovered, validationIndices));
+}
+
+void unusedFrozenDeclarationsRemainCanonical() {
+	renderer::CommonViewportCompiler compiler{1, 3};
+	Resolver resolver{&compiler};
+	const std::array<render::PacketResource, 3> resources{
+		render::PacketResource{.texture = {7, 1}}, render::PacketResource{.texture = {7, 1}},
+		render::PacketResource{.texture = {8, 1}}};
+	const render::RenderPacket frozen{.resources = resources,
+									  .domainIdentity = 1,
+									  .window = MainWindowId,
+									  .frameEpoch = 1,
+									  .targetExtent = {200, 100}};
+	auto callback = renderer::OwnedCommonViewportCallback::create(
+		[&](CommonViewportContext& context) noexcept -> Status {
+			return renderer::CommonViewportAccess::appendFrozenPacket(context, frozen);
+		});
+	const auto packet =
+		FlowUi::test::requireValue(prepare(compiler, callback, resolver.bindings()));
+	FLOWUI_CHECK(packet.primitives.empty() && packet.resources.size() == 2);
+	FLOWUI_CHECK(packet.resources[0].texture == TextureHandle(7, 1));
+	FLOWUI_CHECK(packet.resources[1].texture == TextureHandle(8, 1));
+	std::vector<uint32_t> validationIndices(FlowUi::test::requireValue(
+		render::packetResourceBucketCount(packet.resources.size())));
+	FLOWUI_CHECK(render::validateRenderPacket(packet, validationIndices));
 }
 
 void computedOverflowAndResourceExhaustionRemainReusable() {
@@ -528,7 +707,95 @@ void overlayFinalizationOrdersFamiliesAndInvalidatesFailures() {
 	FLOWUI_CHECK(packet.resources[packet.primitives[1].resourceIndex].texture ==
 				 fonts.atlasTexture);
 	FLOWUI_CHECK(packet.primitives[1].atlasLayer == 1);
-	FLOWUI_CHECK(render::validateRenderPacket(packet));
+	std::vector<uint32_t> validationIndices(FlowUi::test::requireValue(
+		render::packetResourceBucketCount(packet.resources.size())));
+	FLOWUI_CHECK(render::validateRenderPacket(packet, validationIndices));
+	{
+		// Ordinary UI and the sidecar emit separately into one full resource table.
+		commands.primitives.emplace_back(image);
+		const auto capacity = service.preparePacketBacking(commands);
+		FLOWUI_CHECK(capacity && commands.resources.empty() && !commands.packet);
+		std::array<render::PacketResource, 3> resources{};
+		std::array<uint32_t, 6> buckets{};
+		render::CheckedPacketResources shared(target, resources, buckets);
+		const auto imageIndex =
+			FlowUi::test::requireValue(shared.internResource({.texture = {6, 1}}));
+		const auto atlasIndex = FlowUi::test::requireValue(
+			shared.internResource({.texture = fonts.atlasTexture,
+								   .logicalLayerCount = fonts.atlas.layersUsed,
+								   .role = render::PacketResourceRole::GlyphDistanceFieldAtlas}));
+		FLOWUI_CHECK(imageIndex == 0 && atlasIndex == 1);
+		std::array<render::RenderPrimitive, 1> ordinaryPrimitives{};
+		std::array<render::ClipInterval, 1> ordinaryClips{};
+		render::CheckedPacketBuilder ordinary(shared, ordinaryPrimitives, ordinaryClips);
+		FLOWUI_CHECK(ordinary.append({.bounds = {0, 0, 5, 8},
+									  .resourceIndex = atlasIndex,
+									  .atlasLayer = 1,
+									  .distanceRange = 4,
+									  .kind = render::PrimitiveKind::Glyph},
+									 {0, 0, 200, 100}));
+		render::CheckedPacketBuilder sidecar(shared, commands.compiledPrimitives,
+											 commands.clipIntervals);
+		FLOWUI_CHECK(service.emitPacket(commands, fonts, 1, 1, 1, sidecar));
+		FLOWUI_CHECK(shared.resourceCount() == 3 && shared.stats().inserts == 3 &&
+					 shared.stats().reuseHits == 2);
+		FLOWUI_CHECK(shared.seal());
+		const auto uiPacket = FlowUi::test::requireValue(ordinary.finish());
+		const auto overlayPacket = FlowUi::test::requireValue(sidecar.finish());
+		FLOWUI_CHECK(uiPacket.view().resources.data() == overlayPacket.view().resources.data());
+		FLOWUI_CHECK(uiPacket.view().resources.size() == overlayPacket.view().resources.size());
+		FLOWUI_CHECK(uiPacket.view().primitives[0].resourceIndex ==
+					 overlayPacket.view().primitives[1].resourceIndex);
+		FLOWUI_CHECK(overlayPacket.view().primitives[2].resourceIndex == 2);
+		FLOWUI_CHECK(overlayPacket.view().primitives[3].resourceIndex == 2);
+		FLOWUI_CHECK(uiPacket.view().resources[2].texture == image.texture.handle);
+		FLOWUI_CHECK(render::validateRenderPacket(uiPacket.view(), buckets));
+		FLOWUI_CHECK(render::validateRenderPacket(overlayPacket.view(), buckets));
+		FLOWUI_CHECK(!commands.packet); // Only the frame owner publishes the combined candidate.
+		commands.primitives.pop_back();
+	}
+	{
+		// Empty ordinary UI still shares the sidecar's first atlas declaration safely.
+		tooling::DevOverlayCommandBuffer sidecarOnly;
+		sidecarOnly.primitives.emplace_back(text);
+		FLOWUI_CHECK(service.preparePacketBacking(sidecarOnly));
+		std::array<render::PacketResource, 1> resources{};
+		std::array<uint32_t, 2> buckets{};
+		render::CheckedPacketResources shared(target, resources, buckets);
+		render::CheckedPacketBuilder ordinary(shared, {}, {});
+		render::CheckedPacketBuilder sidecar(shared, sidecarOnly.compiledPrimitives,
+											 sidecarOnly.clipIntervals);
+		FLOWUI_CHECK(service.emitPacket(sidecarOnly, fonts, 1, 1, 1, sidecar));
+		FLOWUI_CHECK(shared.seal());
+		const auto uiPacket = FlowUi::test::requireValue(ordinary.finish());
+		const auto overlayPacket = FlowUi::test::requireValue(sidecar.finish());
+		FLOWUI_CHECK(uiPacket.view().primitives.empty() && uiPacket.view().resources.size() == 1);
+		FLOWUI_CHECK(overlayPacket.view().primitives.size() == 1);
+		FLOWUI_CHECK(uiPacket.view().resources.data() == overlayPacket.view().resources.data());
+		FLOWUI_CHECK(overlayPacket.view().primitives[0].resourceIndex == 0);
+		FLOWUI_CHECK(uiPacket.view().resources[0].texture == fonts.atlasTexture);
+		FLOWUI_CHECK(render::validateRenderPacket(uiPacket.view(), buckets));
+		FLOWUI_CHECK(render::validateRenderPacket(overlayPacket.view(), buckets));
+	}
+	{
+		// A failed sidecar emission does not publish an already emitted ordinary layer.
+		FLOWUI_CHECK(service.preparePacketBacking(commands));
+		std::array<render::PacketResource, 3> resources{};
+		std::array<uint32_t, 6> buckets{};
+		render::CheckedPacketResources shared(target, resources, buckets);
+		std::array<render::RenderPrimitive, 1> ordinaryPrimitives{};
+		std::array<render::ClipInterval, 1> ordinaryClips{};
+		render::CheckedPacketBuilder ordinary(shared, ordinaryPrimitives, ordinaryClips);
+		FLOWUI_CHECK(ordinary.append({.bounds = {0, 0, 1, 1}}, {0, 0, 200, 100}));
+		render::CheckedPacketBuilder sidecar(shared, commands.compiledPrimitives,
+											 commands.clipIntervals);
+		const auto savedDomain = commands.primitives[0].texture.storageDomainIdentity;
+		commands.primitives[0].texture.storageDomainIdentity = 99;
+		FLOWUI_CHECK(!service.emitPacket(commands, fonts, 1, 1, 1, sidecar));
+		FLOWUI_CHECK(!commands.packet);
+		commands.primitives[0].texture.storageDomainIdentity = savedDomain;
+		// The frame discards these builders; standalone compilation below starts fresh.
+	}
 	auto wrongPublication = target;
 	++wrongPublication.publicationRevision;
 	const auto mismatched = service.compilePacket(commands, fonts, 1, 1, 1, wrongPublication);
@@ -636,6 +903,14 @@ int main() {
 			   checkedConstructionCoalescesMixedFamiliesWithoutRescan);
 	runner.run("multiple frozen atlases remap glyph and image declarations",
 			   frozenAtlasesAppendIndependentlyAndRemapBothKinds);
+	runner.run("frozen duplicate declarations remap every source index",
+			   frozenImportsCanonicalizeEverySourceIndex);
+	runner.run("full frozen destination reuses existing handles",
+			   fullFrozenDestinationAllowsExistingHandles);
+	runner.run("frozen validation preserves destination consistency and index safety",
+			   frozenValidationPreservesDestinationConsistencyAndBounds);
+	runner.run("unused frozen declarations remain checked and canonical",
+			   unusedFrozenDeclarationsRemainCanonical);
 	runner.run("computed overflow and resource exhaustion preserve reuse",
 			   computedOverflowAndResourceExhaustionRemainReusable);
 #if FLOW_UI_DEV_MODE

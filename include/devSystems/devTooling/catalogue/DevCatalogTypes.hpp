@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
@@ -8,13 +8,12 @@
 #include <cstdint>
 #include <string_view>
 
-#include "FlowUi/Public/identificationTypes/AppActionID.hpp"
-#include "FlowUi/Public/identificationTypes/ElementID.hpp"
-#include "FlowUi/Public/managerStructs/FontTypes.hpp"
-#include "FlowUi/Public/identificationTypes/ResourceKey.hpp"
-#include "FlowUi/Public/identificationTypes/TextureHandle.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/managers/types/FontTypes.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ResourceKey.hpp"
+#include "FlowUi/Public/Core/identificationTypes/TextureHandle.hpp"
 #include "devSystems/devTooling/schema/DevSchemaTypes.hpp"
-#include "FlowUi/Private/storageSystem/StorageTypes.hpp"
+#include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
 
 namespace FlowUi::devSystems::tooling {
 
@@ -196,7 +195,7 @@ struct DevFontCatalogEntry {
 /** @brief Callable-free action observation safe for catalogue browsing. */
 struct DevActionCatalogEntry {
 	/** @brief App action identity; zero for a UI recipe. */
-	AppActionID actionId{};
+	ResourceKey actionId{};
 	/** @brief App identity or UI recipe identity, according to kind. */
 	std::uint64_t stableId = 0;
 	/** @brief Borrowed diagnostic action/recipe name. */
@@ -221,6 +220,8 @@ struct DevActionCatalogEntry {
 
 /** @brief Borrowed named theme variant and reflected payload observation. */
 struct DevThemeCatalogEntry {
+	/** Canonical numeric variant identity, independent of display spelling. */
+	ResourceKey variantKey{};
 	/** @brief Reflected theme type identity. */
 	DevTypeId themeTypeId = 0;
 	/** @brief Borrowed reflected type name. */

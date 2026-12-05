@@ -60,6 +60,5 @@
  * @brief Public offscreen viewport rendering API.
  */
 
-#include "FlowUi/Public/identificationTypes/ElementID.hpp"
-#include "FlowUi/Public/identificationTypes/AppActionID.hpp"
-#include "FlowUi/Public/App.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/application/App.hpp"

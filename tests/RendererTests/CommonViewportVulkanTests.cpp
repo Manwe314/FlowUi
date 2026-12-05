@@ -1,23 +1,31 @@
-#include "FlowUi/Private/renderer/CommonViewportCompiler.hpp"
-#include "FlowUi/Private/renderer/NativeResourceAccessFactory.hpp"
-#include "FlowUi/Private/renderer/RendererCompletionProof.hpp"
-#include "FlowUi/Private/renderer/ViewportManagerAccess.hpp"
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_UiRenderer.hpp"
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/Vma.hpp"
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/ViewportStorageController.hpp"
-#include "FlowUi/Private/resourceService/FontCatalogController.hpp"
-#include "FlowUi/Private/storageSystem/FlowStorageSystem.hpp"
-#include "FlowUi/Private/storageSystem/StorageBinding.hpp"
+#include "FlowUi/Private/Core/renderPreparation/CommonViewportCompiler.hpp"
+#include "FlowUi/Private/Core/managers/viewports/NativeResourceAccessFactory.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererCompletionProof.hpp"
 #if FLOWUI_VIEWPORT_INTEROP
-#include "FlowUi/Public/interop/vulkan/ExternalImage.hpp"
+#include "FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp"
 #endif
-#include "FlowUi/Public/managers/ImageManager.hpp"
+#include "FlowUi/Private/Core/managers/viewports/ViewportManagerAccess.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_UiRenderer.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/Vma.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/ViewportStorageController.hpp"
+#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Providers/storage/flowStorage/FlowStorageSystem.hpp"
+#include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
+#if FLOWUI_VIEWPORT_INTEROP
+#include "FlowUi/Public/Providers/renderer/vulkan/ExternalImage.hpp"
+#endif
+#include "FlowUi/Public/Core/managers/ImageManager.hpp"
 #include "HeadlessVulkanFixture.hpp"
 #include "TestHarness.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devTooling/catalogue/DevCatalogues.hpp"
+#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#include "devSystems/devMonitoringAndReporting/memory/DevMemoryProbe.hpp"
+#include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
+#endif
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -25,6 +33,7 @@
 #include <deque>
 #include <iostream>
 #include <new>
+#include <vector>
 
 namespace viewportAllocationProbe {
 thread_local bool rejectAllocations = false;
@@ -197,7 +206,7 @@ public:
 		*reason_ = reason;
 	}
 
-private:
+	private:
 	NativeObjectGroupOwner<IntermediateGroup> group_{};
 	std::array<NativeResourceUse, 1> uses_{};
 	std::array<VulkanNativeResourceAccess, 1> accesses_{};
@@ -395,8 +404,10 @@ public:
 											   .window = frame.window,
 											   .frameEpoch = frame.epoch,
 											   .targetExtent = extent};
+		std::array<uint32_t, 2> validationIndices{};
 		const auto finalPrepared = preparePacket(
-			base_, frame, FlowUi::test::requireValue(render::admitRenderPacket(composition)), 0);
+			base_, frame,
+			FlowUi::test::requireValue(render::admitRenderPacket(composition, validationIndices)), 0);
 		storage_.trackUse(frame, finalImage_);
 		const auto lease = storage_.sealFrame(frame);
 		auto reservation = FlowUi::test::requireValue(storage_.reserveSubmission(lease));
@@ -488,11 +499,11 @@ public:
 			.outputUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
 						   VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
 		FLOWUI_CHECK(viewports.manager.createNativeViewPort(
-			ResourceKey{.name = "native-copy"}, settings,
+			ResourceKey{"native-copy"}, settings,
 			std::make_unique<CopyProducer>(fixture_.resourceOps(), releases, destructions,
 										   reason)));
 		FLOWUI_CHECK(viewports.manager.createNativeViewPort(
-			ResourceKey{.name = "native-inpass"}, {},
+			ResourceKey{"native-inpass"}, {},
 			[&inPassRecordings](const ViewPortRenderContext& context) noexcept -> Status {
 				++inPassRecordings;
 				VkClearAttachment attachment{};
@@ -546,8 +557,10 @@ public:
 											   .window = frame.window,
 											   .frameEpoch = frame.epoch,
 											   .targetExtent = extent};
+		std::array<uint32_t, 2> validationIndices{};
 		const auto composed = preparePacket(
-			base_, frame, FlowUi::test::requireValue(render::admitRenderPacket(composition)), 0);
+			base_, frame,
+			FlowUi::test::requireValue(render::admitRenderPacket(composition, validationIndices)), 0);
 		storage_.trackUse(frame, finalImage_);
 		const auto lease = storage_.sealJob(frame);
 		auto reservation = FlowUi::test::requireValue(storage_.reserveSubmission(lease));
@@ -571,8 +584,10 @@ public:
 				VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
 				VK_PIPELINE_STAGE_TRANSFER_BIT);
 		auto* registry = renderer::ViewportManagerAccess::registry(viewports.manager);
-		const auto inPassCommands = registry->records.at("native-inpass").active.commands[0].group;
-		const auto source = registry->records.at("native-copy").active.images[0].nativeImage;
+		const auto inPassCommands =
+			registry->records.at(ResourceKey{"native-inpass"}.value).active.commands[0].group;
+		const auto source =
+			registry->records.at(ResourceKey{"native-copy"}.value).active.images[0].nativeImage;
 		barrier(source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 				VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
 				VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
@@ -653,8 +668,17 @@ public:
 			FLOWUI_CHECK(rejected.error().code == ErrorCode::ViewportConfigurationInvalid);
 			FLOWUI_CHECK(!FlowUi::test::requireValue(manager.contains("unsupported-transform")));
 		}
+        const auto invalidSelector = manager.create(ResourceKey{});
+		FLOWUI_CHECK(!invalidSelector &&
+					 invalidSelector.error().code == ErrorCode::InvalidResourceKey);
+		constexpr ResourceKey commonKey{"common-a"};
+		const auto wrongDomain = manager.create(commonKey.withDomain(ResourceDomain::Image));
+		FLOWUI_CHECK(!wrongDomain && wrongDomain.error().code == ErrorCode::ResourceKindMismatch);
+		const auto foreignWindow = manager.contains(commonKey.inWindow(MainWindowId + 1));
+		FLOWUI_CHECK(!foreignWindow &&
+					 foreignWindow.error().code == ErrorCode::ResourceWindowMismatch);
 		FLOWUI_CHECK(manager.create(
-			"common-a", {},
+            ResourceKey::fromName(std::string{"common-a"}), {},
 			[value = std::make_unique<int>(7)](CommonViewportContext&) noexcept -> Status {
 				return *value == 7 ? Status{}
 								   : unexpectedError(makeError(ErrorCode::ViewportRecordingFailed,
@@ -662,6 +686,12 @@ public:
 			}));
 		auto* commonA = FlowUi::test::requireValue(manager.getViewPort("common-a"));
 		FLOWUI_CHECK(commonA->hasPrepareCallback());
+        FLOWUI_CHECK(commonA->getKey().value == commonKey.value);
+		FLOWUI_CHECK(commonA->getKey().window == MainWindowId);
+		FLOWUI_CHECK(commonA->getKey().domain == ResourceDomain::Viewport);
+#if FLOW_UI_DEV_MODE
+		FLOWUI_CHECK(commonA->getKey().debugName == "common-a");
+#endif
 		const auto previousMetrics = commonA->metrics();
 		for (const auto& transform : unsupportedTransforms) {
 			const auto rejected = commonA->setView({.worldToLogical = transform});
@@ -790,15 +820,16 @@ public:
 		next.initialState = write.finalState;
 		const auto callback = [](const ViewPortRenderContext&) noexcept -> Status { return {}; };
 		FLOWUI_CHECK(manager.createNativeViewPort(
-			ResourceKey{.name = "writer"}, {.resourceAccesses = std::span(&write, 1)}, callback));
+			ResourceKey{"writer"}, {.resourceAccesses = std::span(&write, 1)}, callback));
 		FLOWUI_CHECK(manager.createNativeViewPort(
-			ResourceKey{.name = "unordered"}, {.resourceAccesses = std::span(&next, 1)}, callback));
+			ResourceKey{"unordered"}, {.resourceAccesses = std::span(&next, 1)}, callback));
 		auto* registry = renderer::ViewportManagerAccess::registry(manager);
 		const auto frame = storage_.beginJob(MainWindowId, {.frameSlot = 0, .frameNumber = 2});
-		registry->prepareNativeInputs(registry->records.at("writer"), frame);
+		registry->prepareNativeInputs(registry->records.at(ResourceKey{"writer"}.value), frame);
 		bool rejected = false;
 		try {
-			registry->prepareNativeInputs(registry->records.at("unordered"), frame);
+			registry->prepareNativeInputs(registry->records.at(ResourceKey{"unordered"}.value),
+										  frame);
 		} catch (const FlowUiException& failure) {
 			rejected = failure.error().code == ErrorCode::ViewportConfigurationInvalid;
 		}
@@ -809,13 +840,15 @@ public:
 		const auto* writer = FlowUi::test::requireValue(manager.getViewPort("writer"));
 		const auto input = writer->imageSource();
 		FLOWUI_CHECK(manager.createNativeViewPort(
-			ResourceKey{.name = "ordered"},
+			ResourceKey{"ordered"},
 			{.common = {.inputs = {std::span(&input, 1)}}, .resourceAccesses = std::span(&next, 1)},
 			callback));
 		const auto secondFrame =
 			storage_.beginJob(MainWindowId, {.frameSlot = 0, .frameNumber = 3});
-		registry->prepareNativeInputs(registry->records.at("writer"), secondFrame);
-		registry->prepareNativeInputs(registry->records.at("ordered"), secondFrame);
+		registry->prepareNativeInputs(registry->records.at(ResourceKey{"writer"}.value),
+									  secondFrame);
+		registry->prepareNativeInputs(registry->records.at(ResourceKey{"ordered"}.value),
+									  secondFrame);
 		renderer::ViewportManagerAccess::cancel(manager, secondFrame.epoch);
 		storage_.cancelFrame(secondFrame);
 #endif
@@ -954,7 +987,7 @@ public:
 		};
 		if (mode == VulkanViewportMode::InPass) {
 			FLOWUI_CHECK(manager.createNativeViewPort(
-				ResourceKey{.name = "native-state"}, info,
+				ResourceKey{"native-state"}, info,
 				[&](const ViewPortRenderContext& context) noexcept -> Status {
 					if (preserveSlots && !freezeSnapshot && callbackCount != 0)
 						return {};
@@ -963,7 +996,7 @@ public:
 				}));
 		} else {
 			FLOWUI_CHECK(manager.createNativeViewPort(
-				ResourceKey{.name = "native-state"}, info,
+				ResourceKey{"native-state"}, info,
 				[&](VulkanSeparatePassContext& context) noexcept
 					-> Result<VulkanViewportPassResult> {
 					++callbackCount;
@@ -993,9 +1026,12 @@ public:
 		}
 		auto* viewport = FlowUi::test::requireValue(manager.getViewPort("native-state"));
 		auto* registry = renderer::ViewportManagerAccess::registry(manager);
-		const auto firstCommands = registry->records.at("native-state").active.commands[0].group;
+		const auto firstCommands =
+			registry->records.at(ResourceKey{"native-state"}.value).active.commands[0].group;
 		const auto secondCommands =
-			registry->records.at("native-state").active.commands[preserveSlots ? 1 : 0].group;
+			registry->records.at(ResourceKey{"native-state"}.value)
+										.active.commands[preserveSlots ? 1 : 0]
+										.group;
 		if (preserveSlots)
 			FLOWUI_CHECK(firstCommands != secondCommands);
 		ViewportProductionTicket ticket{};
@@ -1020,7 +1056,8 @@ public:
 			renderer::ViewportManagerAccess::beginFrame(manager, context_, slot);
 			const auto previousMetrics = viewport->metrics();
 			const auto previousTexture = viewport->textureRef().handle;
-			const auto previousImage = registry->records.at("native-state").active.images[slot];
+			const auto previousImage =
+				registry->records.at(ResourceKey{"native-state"}.value).active.images[slot];
 			const auto frame =
 				storage_.beginJob(MainWindowId, {.frameSlot = slot, .frameNumber = attempt + 1});
 			Clay_RenderCommandArray noUi{};
@@ -1056,7 +1093,8 @@ public:
 				FLOWUI_CHECK(storage_.abortSubmission(std::move(reservation)));
 				renderer::ViewportManagerAccess::cancel(manager, frame.epoch);
 				storage_.cancelFrame(frame);
-				const auto& unchanged = registry->records.at("native-state").active.images[slot];
+				const auto& unchanged =
+					registry->records.at(ResourceKey{"native-state"}.value).active.images[slot];
 				FLOWUI_CHECK(unchanged.nativeImage == previousImage.nativeImage &&
 							 unchanged.initialized == previousImage.initialized &&
 							 unchanged.layout == previousImage.layout &&
@@ -1072,7 +1110,8 @@ public:
 				continue;
 			}
 			FLOWUI_CHECK(!recordingFailed);
-			auto& output = registry->records.at("native-state").active.images[slot];
+			auto& output =
+				registry->records.at(ResourceKey{"native-state"}.value).active.images[slot];
 			barrier(output.nativeImage, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 					VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
 					VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
@@ -1295,7 +1334,9 @@ public:
 #endif
 		);
 		auto* registry = renderer::ViewportManagerAccess::registry(manager);
-		const auto output = registry->records.at("common-placement").active.images[0].nativeImage;
+		const auto output = registry->records.at(ResourceKey{"common-placement"}.value)
+								.active.images[0]
+								.nativeImage;
 		barrier(output, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 				VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
 				VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
@@ -1440,6 +1481,7 @@ public:
 	}
 
 	void runMultipleAtlasBindings(bool layered = false) {
+		std::array<uint32_t, 6> validationIndices{};
 		std::array<storage::ImageHandle, 3> images{};
 		std::array<storage::ImageViewHandle, 3> views{};
 		std::array<TextureHandle, 3> textures{};
@@ -1522,7 +1564,8 @@ public:
 									   .window = frame.window,
 									   .frameEpoch = frame.epoch,
 									   .targetExtent = extent};
-		auto packet = FlowUi::test::requireValue(render::admitRenderPacket(candidate));
+		auto packet =
+			FlowUi::test::requireValue(render::admitRenderPacket(candidate, validationIndices));
 		const auto originalBundle = base_.descriptorBundleHandle_;
 		base_.bindingResourcesDirty_ = true;
 		auto staleFrame = frame;
@@ -1530,7 +1573,7 @@ public:
 		auto staleCandidate = candidate;
 		staleCandidate.frameEpoch = staleFrame.epoch;
 		const auto stalePacket =
-			FlowUi::test::requireValue(render::admitRenderPacket(staleCandidate));
+			FlowUi::test::requireValue(render::admitRenderPacket(staleCandidate, validationIndices));
 		bool staleRejected = false;
 		try {
 			const auto rejected = preparePacket(base_, staleFrame, stalePacket, 0u);
@@ -1567,7 +1610,7 @@ public:
 		const auto completedBeforePreparation = storage_.completedSerial();
 		frame = storage_.beginFrame(MainWindowId, {.frameSlot = 1u, .frameNumber = 2u});
 		candidate.frameEpoch = frame.epoch;
-		packet = FlowUi::test::requireValue(render::admitRenderPacket(candidate));
+		packet = FlowUi::test::requireValue(render::admitRenderPacket(candidate, validationIndices));
 		const auto capacityBeforePreparation = base_.frameResources_[frame.frameSlot].capacityBytes;
 		for (uint32_t failureCase = 0u; failureCase < 3u; ++failureCase) {
 			auto invalidResources = resources;
@@ -1581,7 +1624,7 @@ public:
 			auto invalidCandidate = candidate;
 			invalidCandidate.resources = invalidResources;
 			const auto invalidPacket =
-				FlowUi::test::requireValue(render::admitRenderPacket(invalidCandidate));
+				FlowUi::test::requireValue(render::admitRenderPacket(invalidCandidate, validationIndices));
 			bool requiredAtlasRejected = false;
 			try {
 				const auto invalidPrepared = preparePacket(base_, frame, invalidPacket, 0u);
@@ -1605,15 +1648,19 @@ public:
 		const std::array<render::PacketResource, 3> secondLayerResources{resources[1], resources[0],
 																		 resources[2]};
 		const std::array<render::ClipInterval, 1> layerIntervals{{{{0, 0, 32, 32}, 0u, 4u}}};
+        auto firstLayerResources = resources;
+        firstLayerResources[0].logicalLayerCount = 1u;
 		auto firstLayerCandidate = candidate;
+        firstLayerCandidate.resources = firstLayerResources;
 		firstLayerCandidate.primitives = std::span(primitives).first(4u);
 		firstLayerCandidate.clipIntervals = layerIntervals;
 		auto secondLayerCandidate = firstLayerCandidate;
 		secondLayerCandidate.primitives = secondLayerPrimitives;
 		secondLayerCandidate.resources = secondLayerResources;
 		const std::array layers{
-			FlowUi::test::requireValue(render::admitRenderPacket(firstLayerCandidate)),
-			FlowUi::test::requireValue(render::admitRenderPacket(secondLayerCandidate))};
+			FlowUi::test::requireValue(render::admitRenderPacket(firstLayerCandidate, validationIndices)),
+			FlowUi::test::requireValue(
+				render::admitRenderPacket(secondLayerCandidate, validationIndices))};
 #ifndef NDEBUG
 		const auto layerScans = render::renderPacketValidationScanCount();
 #endif
@@ -1633,7 +1680,8 @@ public:
 			FLOWUI_CHECK(base_.frameResources_[frame.frameSlot].capacityBytes >
 						 capacityBeforePreparation);
 		}
-		FLOWUI_CHECK(prepared.bindings.size() == (layered ? 5u : 3u));
+		// Repeated layer-local declarations share the same exact native atlas generations.
+		FLOWUI_CHECK(prepared.bindings.size() == 3u);
 		FLOWUI_CHECK(prepared.runs.size() == 7u);
 		FLOWUI_CHECK(prepared.runs.back().instanceCount == 2u);
 		FLOWUI_CHECK(prepared.runs[0].bindingBundleIndex != prepared.runs[2].bindingBundleIndex);
@@ -1726,7 +1774,694 @@ public:
 		check(pixels[12u * extent.width + 28u], {0u, 0u, 0u, 0u}, 0);
 	}
 
+	void runH02SharedResources() {
+		std::array<uint32_t, 8> validationIndices{};
+		const auto atlas = createBindingTexture(true, {255u, 255u, 255u, 255u});
+		const auto color = createBindingTexture(false, {0u, 0u, 255u, 255u});
+		const std::array resources{
+			render::PacketResource{atlas.texture, 1u,
+								   render::PacketResourceRole::GlyphDistanceFieldAtlas},
+			render::PacketResource{color.texture},
+			render::PacketResource{atlas.texture, 1u,
+								   render::PacketResourceRole::GlyphDistanceFieldAtlas},
+			render::PacketResource{color.texture}};
+		auto independentResources = resources;
+		std::array primitives{render::RenderPrimitive{.bounds = {0, 0, 16, 16},
+													  .colorRgba8 = 0xff0000ffu,
+													  .resourceIndex = 0u,
+													  .distanceRange = 4.0f,
+													  .kind = render::PrimitiveKind::Glyph},
+							  render::RenderPrimitive{.bounds = {16, 0, 16, 16},
+													  .colorRgba8 = 0xffffffffu,
+													  .resourceIndex = 1u,
+													  .kind = render::PrimitiveKind::Image}};
+		const std::array intervals{render::ClipInterval{{0, 0, 32, 32}, 0u, 2u}};
+		for (uint32_t mode = 0u; mode < 3u; ++mode) {
+			const auto frame =
+				storage_.beginFrame(MainWindowId, {.frameSlot = 0u, .frameNumber = mode + 1u});
+			const size_t resourceCount = mode == 2u ? 4u : 2u;
+			if (mode == 2u) {
+				primitives[0].resourceIndex = 2u;
+				primitives[1].resourceIndex = 3u;
+			}
+			render::RenderPacket first{.primitives = primitives,
+									   .clipIntervals = intervals,
+									   .resources = std::span(resources).first(resourceCount),
+									   .domainIdentity = frame.domainIdentity,
+									   .window = frame.window,
+									   .frameEpoch = frame.epoch,
+									   .targetExtent = extent};
+			auto second = first;
+			if (mode == 1u)
+				second.resources = std::span(independentResources).first(resourceCount);
+			const std::array layers{
+				FlowUi::test::requireValue(render::admitRenderPacket(first, validationIndices)),
+				FlowUi::test::requireValue(render::admitRenderPacket(second, validationIndices))};
+			const auto before = base_.bindingCacheSnapshot();
+			const render::PacketTarget target{frame.domainIdentity, frame.window, frame.epoch, 0u,
+											  extent};
+			const auto prepared = base_.prepareFrame(context_, storage_, frame, target, {layers});
+			const auto after = base_.bindingCacheSnapshot();
+			FLOWUI_CHECK(after.resourceTablesResolved - before.resourceTablesResolved ==
+						 (mode == 1u ? 2u : 1u));
+			FLOWUI_CHECK(after.sharedResourceTableReuses - before.sharedResourceTableReuses ==
+						 (mode == 1u ? 0u : 1u));
+			FLOWUI_CHECK(after.resourceDeclarationsResolved - before.resourceDeclarationsResolved ==
+						 resourceCount * (mode == 1u ? 2u : 1u));
+			FLOWUI_CHECK(prepared.instanceCount == 4u);
+			if (mode == 0u) {
+				// A common job names the same atlas as both ordinary layers, independently.
+				const auto beforeCommon = base_.bindingCacheSnapshot();
+				const auto job =
+					storage_.beginJob(MainWindowId, {.frameSlot = 0u, .frameNumber = 100u});
+				const auto commonPrepared = prepareBindingPacket(job, primitives, resources);
+				const auto afterCommon = base_.bindingCacheSnapshot();
+				FLOWUI_CHECK(commonPrepared.instanceCount == primitives.size());
+				FLOWUI_CHECK(afterCommon.resourceTablesResolved ==
+							 beforeCommon.resourceTablesResolved + 1u);
+				FLOWUI_CHECK(afterCommon.sharedResourceTableReuses ==
+							 beforeCommon.sharedResourceTableReuses);
+				storage_.cancelFrame(job);
+			}
+			submitBindingFrame(frame, prepared, {255u, 0u, 0u, 255u}, {0u, 0u, 255u, 255u});
+		}
+		// Fault injection violates immutable backing deliberately to exercise release guards.
+		for (uint32_t invalidKind = 0u; invalidKind < 2u; ++invalidKind) {
+			primitives[0].resourceIndex = 0u;
+			primitives[1].resourceIndex = 1u;
+			const auto frame = storage_.beginFrame(
+				MainWindowId, {.frameSlot = 0u, .frameNumber = 4u + invalidKind});
+			const auto packet = FlowUi::test::requireValue(
+				render::admitRenderPacket({.primitives = primitives,
+										   .clipIntervals = intervals,
+										   .resources = resources,
+										   .domainIdentity = frame.domainIdentity,
+										   .window = frame.window,
+										   .frameEpoch = frame.epoch,
+										   .targetExtent = extent},
+				validationIndices));
+			primitives[invalidKind].resourceIndex = static_cast<uint32_t>(resources.size());
+			bool rejected = false;
+			try {
+				(void)preparePacket(base_, frame, packet, 0u);
+			} catch (const FlowUiException& failure) {
+				rejected = failure.error().code == ErrorCode::RenderCommandInvalid;
+			}
+			FLOWUI_CHECK(rejected);
+			storage_.cancelFrame(frame);
+		}
+		releaseBindingTexture(color);
+		releaseBindingTexture(atlas);
+	}
+
+	void runBindingCacheReuse() {
+		const auto atlas = createBindingTexture(true, {255u, 255u, 255u, 255u});
+		const auto color = createBindingTexture(false, {0u, 0u, 255u, 255u});
+		const storage::ResourceKey colorKey{.domain = storage::ResourceDomain::Image,
+											.name = storage_.intern("h01.color.publication")};
+		const auto colorPublication = storage_.publishTexture(colorKey, {.imageView = color.view,
+																		 .sampler = nearestSampler_,
+																		 .sourceWidth = 4,
+																		 .sourceHeight = 4});
+		std::array<render::PacketResource, 2> resources{
+			{{atlas.texture, 1u, render::PacketResourceRole::GlyphDistanceFieldAtlas},
+			 {colorPublication, 1u, render::PacketResourceRole::ColorTexture}}};
+		std::vector<render::RenderPrimitive> primitives;
+		primitives.reserve(64u);
+		primitives.emplace_back(render::RenderPrimitive{.bounds = {0, 0, 16, 16},
+														.colorRgba8 = 0xff0000ffu,
+														.resourceIndex = 0u,
+														.distanceRange = 4.0f,
+														.kind = render::PrimitiveKind::Glyph});
+		primitives.emplace_back(render::RenderPrimitive{.bounds = {16, 0, 16, 16},
+														.colorRgba8 = 0xffffffffu,
+														.resourceIndex = 1u,
+														.kind = render::PrimitiveKind::Image});
+		uint64_t frameNumber = 0u;
+		auto paint = [&](uint32_t slot, bool rejectAllocations = false,
+						 Pixel expectedGlyph = {255u, 0u, 0u, 255u},
+						 Pixel expectedImage = {0u, 0u, 255u, 255u}) {
+			const auto frame = storage_.beginFrame(
+				MainWindowId, {.frameSlot = slot, .frameNumber = ++frameNumber});
+			PreparedUiFrame prepared{};
+			try {
+				viewportAllocationProbe::rejectAllocations = rejectAllocations;
+				prepared = prepareBindingPacket(frame, primitives, resources);
+				viewportAllocationProbe::rejectAllocations = false;
+			} catch (...) {
+				viewportAllocationProbe::rejectAllocations = false;
+				storage_.cancelFrame(frame);
+				throw;
+			}
+			submitBindingFrame(frame, prepared, expectedGlyph, expectedImage);
+		};
+		for (uint32_t cycle = 0u; cycle < 3u; ++cycle)
+			for (uint32_t slot = 0u; slot < frameCount_; ++slot)
+				paint(slot);
+		const auto warm = base_.bindingCacheCounters_;
+		std::array<VkDescriptorSet, maximumRendererFramesInFlight> originalGlobals{};
+		for (uint32_t slot = 0u; slot < frameCount_; ++slot)
+			originalGlobals[slot] = base_.frameResources_[slot].globalsSet;
+		for (uint32_t cycle = 0u; cycle < 3u; ++cycle)
+			for (uint32_t slot = 0u; slot < frameCount_; ++slot)
+				paint(slot, true);
+		const auto reused = base_.bindingCacheCounters_;
+		FLOWUI_CHECK(reused.globalsPoolsCreated == warm.globalsPoolsCreated);
+		FLOWUI_CHECK(reused.sampledPoolsCreated == warm.sampledPoolsCreated);
+		FLOWUI_CHECK(reused.globalsSetsAllocated == warm.globalsSetsAllocated);
+		FLOWUI_CHECK(reused.sampledSetsAllocated == warm.sampledSetsAllocated);
+		FLOWUI_CHECK(reused.descriptorWrites == warm.descriptorWrites);
+		FLOWUI_CHECK(reused.descriptorWritesAvoided > warm.descriptorWritesAvoided);
+		FLOWUI_CHECK(reused.descriptorAcknowledgements > warm.descriptorAcknowledgements);
+		FLOWUI_CHECK(reused.descriptorBindCommands > warm.descriptorBindCommands);
+		const auto snapshot = base_.bindingCacheSnapshot();
+		FLOWUI_CHECK(snapshot.graphicsDomainIdentity == storage_.graphicsDomainIdentity());
+		FLOWUI_CHECK(snapshot.deviceEpoch == storage_.graphicsDeviceEpoch());
+		FLOWUI_CHECK(snapshot.window == MainWindowId && snapshot.producerGeneration != 0u);
+		FLOWUI_CHECK(base_.bindingCacheSnapshot().snapshotSequence > snapshot.snapshotSequence);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+		class BindingMemorySink final : public devSystems::MemorySampleSink {
+		public:
+			std::array<devSystems::MemoryValueSample, 8> values{};
+			size_t count = 0u;
+			bool append(const devSystems::MemoryValueSample& sample) noexcept override {
+				if (count == values.size())
+					return false;
+				values[count++] = sample;
+				return true;
+			}
+		} sink;
+		base_.appendDevMemorySamples(sink);
+		auto sampleFor = [&](devSystems::MemorySourceId source) {
+			const auto found = std::find_if(
+				sink.values.begin(), sink.values.begin() + sink.count,
+				[source](const auto& value) noexcept { return value.source == source; });
+			FLOWUI_CHECK(found != sink.values.begin() + sink.count);
+			FLOWUI_CHECK(found->window == MainWindowId);
+			FLOWUI_CHECK((static_cast<uint32_t>(found->flags) &
+						  static_cast<uint32_t>(devSystems::MemorySampleFlag::TuningAggregate)) !=
+						 0u);
+			return *found;
+		};
+		const auto instanceSample =
+			sampleFor(devSystems::memory_sources::kVulkanInstanceDescriptors.id);
+		FLOWUI_CHECK(instanceSample.logicalLiveBytes ==
+					 (base_.frameResources_.size() + base_.offscreenFrameResources_.size()) *
+						 sizeof(VulkanUiRenderer::UiFrameResources));
+		FLOWUI_CHECK(
+			instanceSample.backingAllocatedBytes ==
+			(base_.frameResources_.capacity() + base_.offscreenFrameResources_.capacity()) *
+				sizeof(VulkanUiRenderer::UiFrameResources));
+		const auto sampledSample =
+			sampleFor(devSystems::memory_sources::kVulkanSampledDescriptors.id);
+		uint64_t sampledPayload =
+			base_.sampledEntries_.size() * sizeof(VulkanUiRenderer::SampledCacheEntry) +
+			base_.colorTexturesScratch_.size() * sizeof(TextureHandle);
+		uint64_t sampledBacking =
+			base_.sampledEntries_.capacity() * sizeof(VulkanUiRenderer::SampledCacheEntry) +
+			base_.colorTexturesScratch_.capacity() * sizeof(TextureHandle);
+		for (const auto& entry : base_.sampledEntries_) {
+			sampledPayload += entry.stamps.size() * sizeof(VulkanUiRenderer::ColorDescriptorStamp);
+			sampledBacking +=
+				entry.stamps.capacity() * sizeof(VulkanUiRenderer::ColorDescriptorStamp);
+		}
+		// Only separately owned CPU cache metadata belongs here, never registered GPU backing
+		// or the native payload vectors already attributed by storage.
+		FLOWUI_CHECK(sampledSample.logicalLiveBytes == sampledPayload);
+		FLOWUI_CHECK(sampledSample.backingAllocatedBytes == sampledBacking);
+#endif
+		std::cout << "H01 warmed native pools=" << reused.globalsPoolsCreated << '+'
+				  << reused.sampledPoolsCreated << " writes=" << reused.descriptorWrites
+				  << " avoided=" << reused.descriptorWritesAvoided << '\n';
+		std::cout << "H01_COUNTERS {\"warmGlobalsPoolDelta\":"
+				  << reused.globalsPoolsCreated - warm.globalsPoolsCreated
+				  << ",\"warmSampledPoolDelta\":"
+				  << reused.sampledPoolsCreated - warm.sampledPoolsCreated
+				  << ",\"warmNativeWriteDelta\":" << reused.descriptorWrites - warm.descriptorWrites
+				  << ",\"warmNativeWritesAvoided\":"
+				  << reused.descriptorWritesAvoided - warm.descriptorWritesAvoided
+				  << ",\"warmAcknowledgementDelta\":"
+				  << reused.descriptorAcknowledgements - warm.descriptorAcknowledgements << "}\n";
+
+		const auto beforePixels = base_.bindingCacheSnapshot();
+		uploadBindingTexture(atlas, {0u, 0u, 0u, 255u});
+		paint(0u, false, {0u, 0u, 0u, 0u});
+		FLOWUI_CHECK(base_.bindingCacheCounters_.globalsPoolsCreated ==
+					 beforePixels.globalsPoolsCreated);
+		FLOWUI_CHECK(base_.bindingCacheCounters_.sampledPoolsCreated ==
+					 beforePixels.sampledPoolsCreated);
+		FLOWUI_CHECK(base_.bindingCacheCounters_.descriptorWrites == beforePixels.descriptorWrites);
+		uploadBindingTexture(atlas, {255u, 255u, 255u, 255u});
+		paint(0u);
+
+		const auto previousCapacity = base_.frameResources_[0].capacityBytes;
+		const auto requiredInstances = previousCapacity / sizeof(UiInstance) + 1u;
+		primitives.reserve(requiredInstances);
+		while (primitives.size() < requiredInstances)
+			primitives.emplace_back(render::RenderPrimitive{.bounds = {0, 24, 1, 1},
+															.colorRgba8 = 0xff00ff00u,
+															.kind = render::PrimitiveKind::Shape});
+		paint(0u);
+		const auto grown = base_.bindingCacheCounters_;
+		FLOWUI_CHECK(base_.frameResources_[0].capacityBytes > previousCapacity);
+		FLOWUI_CHECK(base_.frameResources_[0].globalsSet != originalGlobals[0]);
+		FLOWUI_CHECK(grown.globalsPoolsCreated == reused.globalsPoolsCreated + 1u);
+		FLOWUI_CHECK(grown.sampledPoolsCreated == reused.sampledPoolsCreated);
+		FLOWUI_CHECK(grown.sampledSetsAllocated == reused.sampledSetsAllocated);
+		for (uint32_t slot = 1u; slot < frameCount_; ++slot)
+			FLOWUI_CHECK(base_.frameResources_[slot].globalsSet == originalGlobals[slot]);
+		primitives.resize(2u);
+
+		const auto replacementAtlas = createBindingTexture(true, {0u, 0u, 0u, 255u});
+		resources[0].texture = replacementAtlas.texture;
+		paint(0u, false, {0u, 0u, 0u, 0u});
+		const auto replaced = base_.bindingCacheCounters_;
+		FLOWUI_CHECK(replaced.globalsPoolsCreated == grown.globalsPoolsCreated);
+		FLOWUI_CHECK(replaced.sampledPoolsCreated == grown.sampledPoolsCreated + 1u);
+		resources[0].texture = atlas.texture;
+		paint(0u, true);
+		FLOWUI_CHECK(base_.bindingCacheCounters_.sampledPoolsCreated ==
+					 replaced.sampledPoolsCreated);
+
+		const auto replacementColor = createBindingTexture(false, {0u, 255u, 0u, 255u});
+		FLOWUI_CHECK(storage_.replaceTexture(colorKey, {.imageView = replacementColor.view,
+														.sampler = nearestSampler_,
+														.sourceWidth = 4,
+														.sourceHeight = 4}) == colorPublication);
+		const auto beforeColor = base_.bindingCacheCounters_;
+		paint(0u, false, {255u, 0u, 0u, 255u}, {0u, 255u, 0u, 255u});
+		FLOWUI_CHECK(base_.bindingCacheCounters_.globalsPoolsCreated ==
+					 beforeColor.globalsPoolsCreated);
+		FLOWUI_CHECK(base_.bindingCacheCounters_.sampledPoolsCreated ==
+					 beforeColor.sampledPoolsCreated);
+		FLOWUI_CHECK(base_.bindingCacheCounters_.descriptorWrites > beforeColor.descriptorWrites);
+		FLOWUI_CHECK(storage_.removeTexture(colorKey));
+		releaseBindingTexture(replacementColor);
+		releaseBindingTexture(replacementAtlas);
+		releaseBindingTexture(color);
+		releaseBindingTexture(atlas);
+	}
+
+	void runBindingCacheScopeIsolation() {
+		const auto atlas = createBindingTexture(true, {255u, 255u, 255u, 255u});
+		const std::array resources{render::PacketResource{
+			atlas.texture, 1u, render::PacketResourceRole::GlyphDistanceFieldAtlas}};
+		std::array primitives{render::RenderPrimitive{.bounds = {0, 0, 16, 16},
+													  .colorRgba8 = 0xff0000ffu,
+													  .resourceIndex = 0u,
+													  .distanceRange = 4.0f,
+													  .kind = render::PrimitiveKind::Glyph}};
+		const auto windowFrame =
+			storage_.beginFrame(MainWindowId, {.frameSlot = 0u, .frameNumber = 1u});
+		const auto windowPrepared = prepareBindingPacket(windowFrame, primitives, resources);
+		FLOWUI_CHECK_THROWS(prepareBindingPacket(windowFrame, primitives, resources));
+		const auto jobFrame = storage_.beginJob(MainWindowId, {.frameSlot = 0u, .frameNumber = 2u});
+		primitives[0].colorRgba8 = 0xff00ff00u;
+		const auto jobPrepared = prepareBindingPacket(jobFrame, primitives, resources);
+		FLOWUI_CHECK(windowPrepared.bindings.front().globalsSet !=
+					 jobPrepared.bindings.front().globalsSet);
+		FLOWUI_CHECK(windowPrepared.bindings[1].texturesSet != jobPrepared.bindings[1].texturesSet);
+		FLOWUI_CHECK(base_.frameResources_[0].instanceBuffer !=
+					 base_.offscreenFrameResources_[0].instanceBuffer);
+		storage_.cancelFrame(jobFrame);
+		// Render after the second scope wrote different instance bytes. A descriptor-only split
+		// pointing both sets at one buffer would incorrectly turn this red glyph green.
+		submitBindingFrame(windowFrame, windowPrepared, {255u, 0u, 0u, 255u}, {0u, 0u, 0u, 0u});
+		releaseBindingTexture(atlas);
+	}
+
+	void runBindingCacheFailureAndPressure() {
+		const auto atlas = createBindingTexture(true, {255u, 255u, 255u, 255u});
+		const auto color = createBindingTexture(false, {0u, 0u, 255u, 255u});
+		const storage::ResourceKey colorKey{.domain = storage::ResourceDomain::Image,
+											.name = storage_.intern("h01.failure.color")};
+		const auto publication = storage_.publishTexture(colorKey, {.imageView = color.view,
+																	.sampler = nearestSampler_,
+																	.sourceWidth = 4,
+																	.sourceHeight = 4});
+		std::array<render::PacketResource, 2> resources{
+			{{atlas.texture, 1u, render::PacketResourceRole::GlyphDistanceFieldAtlas},
+			 {publication, 1u, render::PacketResourceRole::ColorTexture}}};
+		const std::array primitives{render::RenderPrimitive{.bounds = {0, 0, 16, 16},
+															.colorRgba8 = 0xff0000ffu,
+															.resourceIndex = 0u,
+															.distanceRange = 4.0f,
+															.kind = render::PrimitiveKind::Glyph},
+									render::RenderPrimitive{.bounds = {16, 0, 16, 16},
+															.colorRgba8 = 0xffffffffu,
+															.resourceIndex = 1u,
+															.kind = render::PrimitiveKind::Image}};
+		uint64_t frameNumber = 0u;
+		auto paint = [&](Pixel image = {0u, 0u, 255u, 255u}) {
+			const auto frame =
+				storage_.beginFrame(MainWindowId, {.frameSlot = 0u, .frameNumber = ++frameNumber});
+			const auto prepared = prepareBindingPacket(frame, primitives, resources);
+			submitBindingFrame(frame, prepared, {255u, 0u, 0u, 255u}, image);
+		};
+		paint();
+		const std::array failurePoints{VulkanUiRenderer::BindingFailurePoint::BeforePool,
+									   VulkanUiRenderer::BindingFailurePoint::BeforeAdoption,
+									   VulkanUiRenderer::BindingFailurePoint::BeforeEndpoint};
+		for (const auto point : failurePoints) {
+			const auto candidateAtlas = createBindingTexture(true, {255u, 255u, 255u, 255u});
+			resources[0].texture = candidateAtlas.texture;
+			const auto frame =
+				storage_.beginFrame(MainWindowId, {.frameSlot = 0u, .frameNumber = ++frameNumber});
+			base_.setBindingFailurePoint(point);
+			bool rejected = false;
+			try {
+				const auto ignored = prepareBindingPacket(frame, primitives, resources);
+				FLOWUI_CHECK(ignored.instanceCount == 0u);
+			} catch (const FlowUiException&) {
+				rejected = true;
+			}
+			FLOWUI_CHECK(rejected);
+			storage_.cancelFrame(frame);
+			paint();
+			resources[0].texture = atlas.texture;
+			paint();
+			releaseBindingTexture(candidateAtlas);
+		}
+		const auto replacement = createBindingTexture(false, {0u, 255u, 0u, 255u});
+		FLOWUI_CHECK(storage_.replaceTexture(colorKey, {.imageView = replacement.view,
+														.sampler = nearestSampler_,
+														.sourceWidth = 4,
+														.sourceHeight = 4}) == publication);
+		const auto beforeFailure = base_.bindingCacheSnapshot();
+		const auto frame =
+			storage_.beginFrame(MainWindowId, {.frameSlot = 0u, .frameNumber = ++frameNumber});
+		base_.setBindingFailurePoint(VulkanUiRenderer::BindingFailurePoint::BeforeAcknowledgement);
+		bool acknowledgementRejected = false;
+		try {
+			const auto ignored = prepareBindingPacket(frame, primitives, resources);
+			FLOWUI_CHECK(ignored.instanceCount == 0u);
+		} catch (const FlowUiException&) {
+			acknowledgementRejected = true;
+		}
+		FLOWUI_CHECK(acknowledgementRejected);
+		FLOWUI_CHECK(base_.bindingCacheCounters_.descriptorWrites > beforeFailure.descriptorWrites);
+		FLOWUI_CHECK(base_.bindingCacheCounters_.poisonedEntries > beforeFailure.poisonedEntries);
+		storage_.cancelFrame(frame);
+		paint({0u, 255u, 0u, 255u});
+
+		const auto poolsBeforeFormat = base_.bindingCacheSnapshot();
+		base_.onSwapchainFormatChanged(context_, VK_FORMAT_R8G8B8A8_SRGB);
+		base_.onSwapchainFormatChanged(context_, VK_FORMAT_R8G8B8A8_UNORM);
+		paint({0u, 255u, 0u, 255u});
+		FLOWUI_CHECK(base_.bindingCacheCounters_.globalsPoolsCreated ==
+					 poolsBeforeFormat.globalsPoolsCreated);
+		FLOWUI_CHECK(base_.bindingCacheCounters_.sampledPoolsCreated ==
+					 poolsBeforeFormat.sampledPoolsCreated);
+
+		const auto beforePressure = base_.bindingCacheSnapshot();
+		std::vector<BindingTexture> pressureAtlases;
+		pressureAtlases.reserve(base_.maxSampledEntries_ * 2u + 2u);
+		for (uint32_t atlasIndex = 0u; atlasIndex < base_.maxSampledEntries_ * 2u + 2u;
+			 ++atlasIndex) {
+			pressureAtlases.emplace_back(createBindingTexture(true, {255u, 255u, 255u, 255u}));
+			resources[0].texture = pressureAtlases.back().texture;
+			paint({0u, 255u, 0u, 255u});
+			FLOWUI_CHECK(base_.sampledEntries_.size() <= base_.maxSampledEntries_);
+			const auto lifetime = base_.bindingCacheSnapshot();
+			FLOWUI_CHECK(lifetime.lifetimeConsistent);
+			FLOWUI_CHECK(lifetime.sampledPoolsLive <= base_.maxSampledEntries_);
+			FLOWUI_CHECK(lifetime.sampledPoolsRetired == 0u);
+		}
+		FLOWUI_CHECK(base_.bindingCacheCounters_.cacheEvictions > beforePressure.cacheEvictions);
+		std::vector<render::PacketResource> simultaneousAtlases;
+		simultaneousAtlases.reserve(pressureAtlases.size());
+		for (const auto& texture : pressureAtlases)
+			simultaneousAtlases.emplace_back(render::PacketResource{
+				texture.texture, 1u, render::PacketResourceRole::GlyphDistanceFieldAtlas});
+		const auto fullFrame =
+			storage_.beginFrame(MainWindowId, {.frameSlot = 0u, .frameNumber = ++frameNumber});
+		bool capacityRejected = false;
+		try {
+			const auto ignored = prepareBindingPacket(fullFrame, std::span(primitives).first(1u),
+													  simultaneousAtlases);
+			FLOWUI_CHECK(ignored.instanceCount == 0u);
+		} catch (const FlowUiException& failure) {
+			capacityRejected = failure.error().code == ErrorCode::RendererCapacityExceeded ||
+							   failure.error().code == ErrorCode::StorageCapacityExceeded;
+		}
+		FLOWUI_CHECK(capacityRejected);
+		storage_.cancelFrame(fullFrame);
+		resources[0].texture = atlas.texture;
+		paint({0u, 255u, 0u, 255u});
+		for (const auto& texture : pressureAtlases)
+			releaseBindingTexture(texture);
+		FLOWUI_CHECK(storage_.removeTexture(colorKey));
+		releaseBindingTexture(replacement);
+		releaseBindingTexture(color);
+		releaseBindingTexture(atlas);
+	}
+
+	void runBindingCacheRetainedGlobals() {
+		const auto atlas = createBindingTexture(true, {255u, 255u, 255u, 255u});
+		const std::array resources{render::PacketResource{
+			atlas.texture, 1u, render::PacketResourceRole::GlyphDistanceFieldAtlas}};
+		const std::array primitives{render::RenderPrimitive{.bounds = {0, 0, 16, 16},
+															.colorRgba8 = 0xff0000ffu,
+															.resourceIndex = 0u,
+															.distanceRange = 4.0f,
+															.kind = render::PrimitiveKind::Glyph}};
+		const auto frame = storage_.beginFrame(MainWindowId, {.frameSlot = 0u, .frameNumber = 1u});
+		const auto prepared = prepareBindingPacket(frame, primitives, resources);
+		submitBindingFrame(frame, prepared, {255u, 0u, 0u, 255u}, {0u, 0u, 0u, 0u}, true);
+		releaseBindingTexture(atlas);
+	}
+
+	void runBindingCacheTwoWindowsAndRecycling() {
+		constexpr WindowId secondWindow = MainWindowId + 31u;
+		auto firstColor = createBindingTexture(false, {255u, 0u, 0u, 255u});
+		const auto secondColor = createBindingTexture(false, {0u, 0u, 255u, 255u});
+		storage_.registerWindow(secondWindow, {.framesInFlight = frameCount_,
+											   .initialTextureBindings = 8u,
+											   .maxTextureBindings = 256u});
+		secondWindowRegistered_ = true;
+		const auto imageSlots = storage_.resourceStats(storage::ResourceKind::GpuImage).slots;
+		RendererConfig graphics{};
+		graphics.framesInFlight = frameCount_;
+		secondary_.init(graphics, {}, context_, VK_FORMAT_R8G8B8A8_UNORM, storage_, secondWindow,
+						shared_, 4096u, 256u, true);
+		FLOWUI_CHECK(secondary_.layoutHandle_ == base_.layoutHandle_);
+		FLOWUI_CHECK(storage_.resourceStats(storage::ResourceKind::GpuImage).slots == imageSlots);
+		const std::array mainResources{
+			render::PacketResource{firstColor.texture, 1u,
+								   render::PacketResourceRole::ColorTexture},
+			render::PacketResource{secondColor.texture, 1u,
+								   render::PacketResourceRole::ColorTexture}};
+		const std::array reversedResources{mainResources[1], mainResources[0]};
+		const std::array primitives{render::RenderPrimitive{.bounds = {0, 0, 16, 16},
+															.colorRgba8 = 0xffffffffu,
+															.resourceIndex = 0u,
+															.kind = render::PrimitiveKind::Image},
+									render::RenderPrimitive{.bounds = {16, 0, 16, 16},
+															.colorRgba8 = 0xffffffffu,
+															.resourceIndex = 1u,
+															.kind = render::PrimitiveKind::Image}};
+		const auto mainFrame =
+			storage_.beginFrame(MainWindowId, {.frameSlot = 0u, .frameNumber = 1u});
+		const auto mainPrepared = prepareBindingPacket(mainFrame, primitives, mainResources);
+		const auto secondFrame =
+			storage_.beginFrame(secondWindow, {.frameSlot = 0u, .frameNumber = 1u});
+		const auto secondPrepared =
+			prepareBindingPacket(secondFrame, primitives, reversedResources, &secondary_);
+		const auto firstInMain = storage_.resolveTexture(mainFrame, firstColor.texture);
+		const auto secondInMain = storage_.resolveTexture(mainFrame, secondColor.texture);
+		const auto firstInSecond = storage_.resolveTexture(secondFrame, firstColor.texture);
+		const auto secondInSecond = storage_.resolveTexture(secondFrame, secondColor.texture);
+		FLOWUI_CHECK(firstInMain.descriptorIndex == secondInSecond.descriptorIndex);
+		FLOWUI_CHECK(secondInMain.descriptorIndex == firstInSecond.descriptorIndex);
+		FLOWUI_CHECK(firstInMain.descriptorIndex != firstInSecond.descriptorIndex);
+		FLOWUI_CHECK(firstInMain.nativeImageView == firstInSecond.nativeImageView);
+		FLOWUI_CHECK(mainPrepared.bindings.front().texturesSet !=
+					 secondPrepared.bindings.front().texturesSet);
+		FLOWUI_CHECK(mainPrepared.bindings.front().globalsSet !=
+					 secondPrepared.bindings.front().globalsSet);
+		storage_.cancelFrame(secondFrame);
+		submitBindingFrame(mainFrame, mainPrepared, {255u, 0u, 0u, 255u}, {0u, 0u, 255u, 255u});
+		storage_.releaseAnonymousTexture(firstColor.texture);
+		firstColor.texture = {};
+		storage_.collect();
+		const auto replacement = createBindingTexture(false, {0u, 255u, 0u, 255u});
+		const std::array recycledResources{
+			render::PacketResource{replacement.texture, 1u,
+								   render::PacketResourceRole::ColorTexture},
+			mainResources[1]};
+		const auto recycledFrame =
+			storage_.beginFrame(MainWindowId, {.frameSlot = 0u, .frameNumber = 2u});
+		const auto recycledPrepared =
+			prepareBindingPacket(recycledFrame, primitives, recycledResources);
+		FLOWUI_CHECK(storage_.resolveTexture(recycledFrame, replacement.texture).descriptorIndex ==
+					 firstInMain.descriptorIndex);
+		FLOWUI_CHECK(storage_.resolveTexture(recycledFrame, secondColor.texture).descriptorIndex ==
+					 secondInMain.descriptorIndex);
+		submitBindingFrame(recycledFrame, recycledPrepared, {0u, 255u, 0u, 255u},
+						   {0u, 0u, 255u, 255u});
+		secondary_.destroy(context_, storage_);
+		storage_.unregisterWindow(secondWindow, storage_.completedSerial());
+		secondWindowRegistered_ = false;
+		releaseBindingTexture(replacement);
+		releaseBindingTexture(secondColor);
+		releaseBindingTexture(firstColor);
+	}
+
 private:
+	struct BindingTexture {
+		storage::ImageHandle image{};
+		storage::ImageViewHandle view{};
+		TextureHandle texture{};
+	};
+
+	[[nodiscard]] BindingTexture createBindingTexture(bool atlas, Pixel pixel) {
+		BindingTexture result{};
+		result.image = storage_.createImage(
+			{.width = 4,
+			 .height = 4,
+			 .layers = 1u,
+			 .format = storage::PixelFormat::Rgba8Unorm,
+			 .type = atlas ? storage::ImageType::Image2DArray : storage::ImageType::Image2D,
+			 .usage = storage::ImageUsage::Sampled | storage::ImageUsage::TransferDestination,
+			 .sharing = storage::ResourceSharing::AppShared});
+		result.view =
+			storage_.createImageView(result.image, {.type = atlas ? storage::ImageType::Image2DArray
+																  : storage::ImageType::Image2D,
+													.format = storage::PixelFormat::Rgba8Unorm,
+													.arrayLayerCount = 1u});
+		result.texture = storage_.createAnonymousTexture({.imageView = result.view,
+														  .sampler = nearestSampler_,
+														  .sourceWidth = 4,
+														  .sourceHeight = 4});
+		uploadBindingTexture(result, pixel);
+		return result;
+	}
+
+	void uploadBindingTexture(const BindingTexture& texture, Pixel pixel) {
+		std::array<Pixel, 16> pixels{};
+		pixels.fill(pixel);
+		const auto blob = storage_.createBlob(std::as_bytes(std::span(pixels)),
+											  storage_.intern("h01.binding.texture"));
+		FLOWUI_CHECK(storage_.enqueueUpload({.byteCount = sizeof(pixels),
+											 .imageRegion = {.width = 4u, .height = 4u},
+											 .source = blob,
+											 .destinationImage = texture.image,
+											 .releaseSourceWhenComplete = true}));
+		storage_.flushUploads();
+	}
+
+	void releaseBindingTexture(const BindingTexture& texture) {
+		storage_.releaseAnonymousTexture(texture.texture);
+		storage_.releaseImageView(texture.view);
+		storage_.releaseImage(texture.image);
+	}
+
+	[[nodiscard]] PreparedUiFrame prepareBindingPacket(
+		const storage::FrameToken& frame, std::span<const render::RenderPrimitive> primitives,
+		std::span<const render::PacketResource> resources, VulkanUiRenderer* encoder = nullptr) {
+		const std::array intervals{
+			render::ClipInterval{{0, 0, 32, 32}, 0u, static_cast<uint32_t>(primitives.size())}};
+		packetValidationIndices_.resize(
+			FlowUi::test::requireValue(render::packetResourceBucketCount(resources.size())));
+		const auto packet = FlowUi::test::requireValue(
+			render::admitRenderPacket({.primitives = primitives,
+									   .clipIntervals = intervals,
+									   .resources = resources,
+									   .domainIdentity = frame.domainIdentity,
+									   .window = frame.window,
+									   .frameEpoch = frame.epoch,
+									   .targetExtent = extent},
+				packetValidationIndices_));
+		return preparePacket(encoder ? *encoder : base_, frame, packet, 0u);
+	}
+
+	void submitBindingFrame(const storage::FrameToken& frame, const PreparedUiFrame& prepared,
+							Pixel expectedGlyph, Pixel expectedImage,
+							bool dropGlobalsOwner = false) {
+		storage_.trackUse(frame, finalImage_);
+		const auto lease = storage_.sealFrame(frame);
+		auto reservation = FlowUi::test::requireValue(storage_.reserveSubmission(lease));
+		const auto receipt = reservation.submission();
+		FLOWUI_CHECK(vkResetFences(context_.device, 1u, &fence_) == VK_SUCCESS);
+		FLOWUI_CHECK(vkResetCommandPool(context_.device, pool_, 0u) == VK_SUCCESS);
+		VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+		FLOWUI_CHECK(vkBeginCommandBuffer(commands_, &begin) == VK_SUCCESS);
+		const auto nativeImage = storage_.nativeImage(finalImage_).nativeImage;
+		const auto nativeView = storage_.nativeImageView(finalView_).nativeImageView;
+		clear(nativeImage, nativeView);
+		base_.recordPreparedFrame(context_, commands_, {32u, 32u}, nativeView, frame.frameSlot,
+								  prepared);
+		barrier(nativeImage, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+				VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+				VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+				VK_PIPELINE_STAGE_TRANSFER_BIT);
+		VkBufferImageCopy copy{};
+		copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+		copy.imageExtent = {32u, 32u, 1u};
+		vkCmdCopyImageToBuffer(commands_, nativeImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+							   readback_, 1u, &copy);
+		VkMemoryBarrier host{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+		host.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+		host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+		vkCmdPipelineBarrier(commands_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+							 0u, 1u, &host, 0u, nullptr, 0u, nullptr);
+		FLOWUI_CHECK(vkEndCommandBuffer(commands_) == VK_SUCCESS);
+		VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+		submit.commandBufferCount = 1u;
+		submit.pCommandBuffers = &commands_;
+		const auto result = vkQueueSubmit(context_.graphicsQ, 1u, &submit, fence_);
+		if (result != VK_SUCCESS)
+			storage_.quarantineSubmission(std::move(reservation));
+		FLOWUI_CHECK(result == VK_SUCCESS);
+		FLOWUI_CHECK(storage_.commitSubmission(std::move(reservation), receipt));
+		const auto originalGroup = base_.frameResources_[frame.frameSlot].globalsGroup;
+		const auto originalBuffer = base_.frameResources_[frame.frameSlot].instanceBuffer;
+		const auto lifetimeBefore = base_.bindingCacheSnapshot();
+		if (dropGlobalsOwner) {
+			const auto* nativeGroup = storage_.nativeGroup(originalGroup);
+			FLOWUI_CHECK(nativeGroup);
+			nativeGroup->markCacheReleased();
+			storage_.releaseNativeGroup(originalGroup);
+			storage_.releaseBuffer(originalBuffer);
+			base_.frameResources_[frame.frameSlot] = {};
+			storage_.collect();
+			// A released native group is already Retiring and no longer admissible through
+			// validateHandle. Its buffer remains Ready because the still-allocated group's
+			// registered child reference survives until exact native completion.
+			FLOWUI_CHECK(storage_.validateHandle(storage::ResourceKind::GpuBuffer,
+												 originalBuffer.index, originalBuffer.generation));
+			const auto retained = base_.bindingCacheSnapshot();
+			FLOWUI_CHECK(retained.lifetimeConsistent);
+			FLOWUI_CHECK(retained.globalsPoolsDestroyed == lifetimeBefore.globalsPoolsDestroyed);
+			FLOWUI_CHECK(retained.globalsPoolsLive == lifetimeBefore.globalsPoolsLive);
+			FLOWUI_CHECK(retained.globalsPoolsRetired == lifetimeBefore.globalsPoolsRetired + 1u);
+		}
+		FLOWUI_CHECK(vkWaitForFences(context_.device, 1u, &fence_, VK_TRUE, UINT64_MAX) ==
+					 VK_SUCCESS);
+		// Completion comes from this exact submitted frame's observed fence, never a fake receipt.
+		storage_.noteCompleted(renderer::CompletionProofAuthority::observe(receipt));
+		FLOWUI_CHECK(vmaInvalidateAllocation(context_.allocator, readbackAllocation_, 0u,
+											 VK_WHOLE_SIZE) == VK_SUCCESS);
+		const auto* pixels = static_cast<const Pixel*>(mapped_);
+		check(pixels[4u * extent.width + 4u], expectedGlyph, 0);
+		check(pixels[4u * extent.width + 20u], expectedImage, 0);
+		storage_.resetTextureBindings(MainWindowId, frame.frameSlot);
+		storage_.collect();
+		if (dropGlobalsOwner) {
+			const auto completed = base_.bindingCacheSnapshot();
+			FLOWUI_CHECK(completed.lifetimeConsistent);
+			FLOWUI_CHECK(completed.globalsPoolsDestroyed ==
+						 lifetimeBefore.globalsPoolsDestroyed + 1u);
+			FLOWUI_CHECK(completed.globalsPoolsLive + 1u == lifetimeBefore.globalsPoolsLive);
+			FLOWUI_CHECK(completed.globalsPoolsRetired == lifetimeBefore.globalsPoolsRetired);
+			FLOWUI_CHECK(!storage_.validateHandle(storage::ResourceKind::RendererObject,
+												  originalGroup.registration.index,
+												  originalGroup.registration.generation));
+			FLOWUI_CHECK(!storage_.validateHandle(storage::ResourceKind::GpuBuffer,
+												  originalBuffer.index, originalBuffer.generation));
+		}
+	}
+
 	[[nodiscard]] storage::ImageHandle
 	createTarget(storage::PixelFormat format = storage::PixelFormat::Rgba8Unorm) {
 		return storage_.createImage({.width = 32,
@@ -1797,6 +2532,9 @@ private:
 	void cleanup() noexcept {
 		vkDeviceWaitIdle(context_.device);
 		try {
+			secondary_.destroy(context_, storage_);
+			if (secondWindowRegistered_)
+				storage_.unregisterWindow(MainWindowId + 31u, storage_.completedSerial());
 			common_.destroy(context_, storage_);
 			base_.destroy(context_, storage_);
 			if (texture_)
@@ -1813,9 +2551,11 @@ private:
 				storage_.releaseImage(finalImage_);
 			destroySharedUiByteResources(storage_, shared_);
 			storage_.unregisterWindow(MainWindowId, storage_.completedSerial());
-			storage_.shutdown();
+			if (const auto disposed = fixture_.shutdownStorage(storage_); !disposed)
+				FlowUi::detail::terminateForFatalError(disposed.error());
 		} catch (...) {
-			storage_.shutdown();
+			if (const auto disposed = fixture_.shutdownStorage(storage_); !disposed)
+				FlowUi::detail::terminateForFatalError(disposed.error());
 		}
 		if (fence_)
 			vkDestroyFence(context_.device, fence_, nullptr);
@@ -1835,12 +2575,14 @@ private:
 #endif
 	storage::FlowStorageSystem storage_;
 	SharedUiByteResources shared_{};
-	VulkanUiRenderer base_{}, common_{};
+	VulkanUiRenderer base_{}, common_{}, secondary_{};
+	bool secondWindowRegistered_ = false;
 	storage::ImageHandle commonImage_{}, finalImage_{};
 	storage::ImageViewHandle commonView_{}, finalView_{};
 	TextureHandle texture_{};
 	storage::SamplerHandle nearestSampler_{};
 	VkBuffer readback_ = VK_NULL_HANDLE;
+	std::vector<uint32_t> packetValidationIndices_{};
 	VmaAllocation readbackAllocation_ = nullptr;
 	void* mapped_ = nullptr;
 	VkCommandPool pool_ = VK_NULL_HANDLE;
@@ -1942,6 +2684,37 @@ int main() {
 				Scene scene{fixture, 2u, sizeof(UiInstance)};
 				scene.runMultipleAtlasBindings(true);
 			});
+		runner.run("H02 shared resource spans resolve once, legal duplicates render, and packing "
+				   "guards indices",
+				   [&] {
+					   Scene scene{fixture, 2u};
+					   scene.runH02SharedResources();
+				   });
+		runner.run("H01 warmed slots reuse descriptors and isolate buffer/atlas/color changes",
+				   [&] {
+					   Scene scene{fixture, 2u, sizeof(UiInstance)};
+					   scene.runBindingCacheReuse();
+				   });
+		runner.run("H01 window/offscreen slots preserve separate descriptors and instance bytes",
+				   [&] {
+					   Scene scene{fixture, 2u};
+					   scene.runBindingCacheScopeIsolation();
+				   });
+		runner.run(
+			"H01 failed publication and acknowledgement recover under bounded cache pressure", [&] {
+				Scene scene{fixture, 2u};
+				scene.runBindingCacheFailureAndPressure();
+			});
+		runner.run("H01 accepted work retains globals after all creator references are dropped",
+				   [&] {
+					   Scene scene{fixture, 2u};
+					   scene.runBindingCacheRetainedGlobals();
+				   });
+		runner.run("H01 app-shared images use per-window indices and safely recycle removed slots",
+				   [&] {
+					   Scene scene{fixture, 2u};
+					   scene.runBindingCacheTwoWindowsAndRecycling();
+				   });
 		return runner.finish();
 	} catch (const FlowUi::test::VulkanUnavailable& error) {
 #if FLOWUI_TEST_REQUIRE_VULKAN_DEVICE

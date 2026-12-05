@@ -1,5 +1,5 @@
 #include "devSystems/devAgenticWorkflow/AgenticInteraction.hpp"
-#include "FlowUi/Public/input/Key.hpp"
+#include "FlowUi/Public/Contracts/input/Key.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/AgenticManifest.hpp"
 

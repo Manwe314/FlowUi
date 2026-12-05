@@ -1,6 +1,6 @@
 # Icon Manager API
 
-[Public declarations](include/FlowUi/Public/managers/IconManager.hpp) · [Icon configuration](include/FlowUi/Public/configurationStructs/IconManagerConfig.hpp)
+[Public declarations](include/FlowUi/Public/Core/managers/IconManager.hpp) · [Icon configuration](include/FlowUi/Public/Core/configuration/IconManagerConfig.hpp)
 
 With `FLOWUI_INCLUDE_ICON_MANAGER` enabled, SVG source is parsed at registration and rasterized lazily at the rendered size. Existing keys are preserved rather than replaced. With icon support disabled, all normal registration/removal/lookup overloads below return `UnsupportedBuildFeature`; successful `false` is not the disabled-build signal. `App::icons()` can also report unavailable support before a manager is acquired.
 
@@ -18,39 +18,15 @@ if (!result) {
 FlowUi::IconManager& manager = result->get();
 ```
 
-The reference is borrowed; the App must outlive it, and window-owned managers must also stay within their owning window lifetime. The examples use an already acquired manager reference and existing field/window identities where needed. They choose an application policy of throwing `FlowUiException` after a failed Result; returning/reporting the error is equally possible. Include the relevant manager/value headers and `FlowUi/Public/errorManagement/Exception.hpp`.
+The reference is borrowed; the App must outlive it, and window-owned managers must also stay within their owning window lifetime. The examples use an already acquired manager reference and existing field/window identities where needed. They choose an application policy of throwing `FlowUiException` after a failed Result; returning/reporting the error is equally possible. Include the relevant manager/value headers and `FlowUi/Public/Core/errorManagement/Exception.hpp`.
 
-ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. String keys use that default domain and scope.
+ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors.
 
 For `Result<bool>`, `if (!result)` tests operational failure; `*result` is the separate operation outcome. Never treat a successful `false` as an error.
 
+Literal names convert to `ResourceKey` during compilation. Runtime names use `ResourceKey::fromName(runtimeName)`; cache that key when repeatedly selecting the same resource. Domain and window qualifiers do not change its numeric name token. Development builds retain registered spellings and capture the exact requested name on consuming misses.
+
 ## Public API
-
-### **registerSvg**
-
-#### `[[nodiscard]] Result<bool> registerSvg(std::string_view key, std::string_view svgSource) noexcept`
-
-- **Returns:** `Result<bool>`; check success before accessing the value; use `.error()` on failure.
-- **Arguments:** `key` logical resource identity, `svgSource`
-
-Parse and register SVG source for lazy rasterization. Success contains true for insertion or false when the key already exists; a duplicate preserves the original document. Invalid SVG is an error.
-
-Source bytes are consumed/copied during registration; rasterization occurs later at rendered size and cached variants are reused.
-
-Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
-
-**Example:**
-
-```cpp
-constexpr std::string_view svgSource = R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M2 8l4 4 8-8" fill="none" stroke="#fff"/></svg>)svg";
-auto result = manager.registerSvg("status/check", svgSource);
-if (!result) {
-    throw FlowUi::FlowUiException(result.error());
-}
-const auto inserted = *result;
-```
-
-See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
 
 ### **registerSvg**
 
@@ -61,14 +37,14 @@ See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
 
 Parse and register SVG source for lazy rasterization. Success contains true for insertion or false when the key already exists; a duplicate preserves the original document. Invalid SVG is an error.
 
-Source bytes are consumed/copied during registration; rasterization occurs later at rendered size and cached variants are reused. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. String keys use that default domain and scope.
+Source bytes are consumed/copied during registration; rasterization occurs later at rendered size and cached variants are reused. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors.
 
 Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
 
 **Example:**
 
 ```cpp
-const FlowUi::ResourceKey key{.name = "status/check"};
+const FlowUi::ResourceKey key{"status/check"};
 constexpr std::string_view svgSource = R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M2 8l4 4 8-8" fill="none" stroke="#fff"/></svg>)svg";
 auto result = manager.registerSvg(key, svgSource);
 if (!result) {
@@ -77,32 +53,7 @@ if (!result) {
 const auto inserted = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
-
-### **registerFromFile**
-
-#### `[[nodiscard]] Result<bool> registerFromFile(std::string_view key, std::string_view filePath) noexcept`
-
-- **Returns:** `Result<bool>`; check success before accessing the value; use `.error()` on failure.
-- **Arguments:** `key` logical resource identity, `filePath` UTF-8 file path
-
-Read, parse, and register an SVG file from a UTF-8 path. Success contains true for insertion or false for an existing unchanged key. File/path/read/parse failures are errors.
-
-The file path and bytes are consumed synchronously. Registration does not rasterize the SVG.
-
-Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
-
-**Example:**
-
-```cpp
-auto result = manager.registerFromFile("status/check", "assets/icons/check.svg");
-if (!result) {
-    throw FlowUi::FlowUiException(result.error());
-}
-const auto inserted = *result;
-```
-
-See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/IconManager.hpp).
 
 ### **registerFromFile**
 
@@ -113,14 +64,14 @@ See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
 
 Read, parse, and register an SVG file from a UTF-8 path. Success contains true for insertion or false for an existing unchanged key. File/path/read/parse failures are errors.
 
-The file path and bytes are consumed synchronously. Registration does not rasterize the SVG. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. String keys use that default domain and scope.
+The file path and bytes are consumed synchronously. Registration does not rasterize the SVG. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors.
 
 Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
 
 **Example:**
 
 ```cpp
-const FlowUi::ResourceKey key{.name = "status/check"};
+const FlowUi::ResourceKey key{"status/check"};
 auto result = manager.registerFromFile(key, "assets/icons/check.svg");
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
@@ -128,7 +79,7 @@ if (!result) {
 const auto inserted = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/IconManager.hpp).
 
 ### **register_file**
 
@@ -139,14 +90,14 @@ See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
 
 Read and register an SVG from a native filesystem path. Success contains true for insertion or false for an existing unchanged key. File/path/read/parse failures are errors.
 
-Use native filesystem paths where platform path encoding matters; rasterization remains lazy. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. String keys use that default domain and scope.
+Use native filesystem paths where platform path encoding matters; rasterization remains lazy. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors.
 
 Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
 
 **Example:**
 
 ```cpp
-const FlowUi::ResourceKey key{.name = "status/check"};
+const FlowUi::ResourceKey key{"status/check"};
 const std::filesystem::path assetPath{"assets/icons/check.svg"};
 auto result = manager.register_file(key, assetPath);
 if (!result) {
@@ -155,58 +106,7 @@ if (!result) {
 const auto inserted = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
-
-### **register_file**
-
-#### `[[nodiscard]] Result<bool> register_file(std::string_view key, const std::filesystem::path& file_path) noexcept`
-
-- **Returns:** `Result<bool>`; check success before accessing the value; use `.error()` on failure.
-- **Arguments:** `key` logical resource identity, `file_path` native filesystem path
-
-Read and register an SVG from a native filesystem path. Success contains true for insertion or false for an existing unchanged key. File/path/read/parse failures are errors.
-
-Use native filesystem paths where platform path encoding matters; rasterization remains lazy.
-
-Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
-
-**Example:**
-
-```cpp
-const std::filesystem::path assetPath{"assets/icons/check.svg"};
-auto result = manager.register_file("status/check", assetPath);
-if (!result) {
-    throw FlowUi::FlowUiException(result.error());
-}
-const auto inserted = *result;
-```
-
-See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
-
-### **remove**
-
-#### `[[nodiscard]] Result<bool> remove(std::string_view key) noexcept`
-
-- **Returns:** `Result<bool>`; check success before accessing the value; use `.error()` on failure.
-- **Arguments:** `key` logical resource identity
-
-Remove an SVG document and retire its cached raster generations. Success contains true if removed and false if absent.
-
-Previously returned request/cached texture generations are invalid after removal. Reacquire after registration; actual GPU allocations retire when recorded uses finish.
-
-Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
-
-**Example:**
-
-```cpp
-auto result = manager.remove("status/check");
-if (!result) {
-    throw FlowUi::FlowUiException(result.error());
-}
-const auto removed = *result;
-```
-
-See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/IconManager.hpp).
 
 ### **remove**
 
@@ -217,14 +117,14 @@ See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
 
 Remove an SVG document and retire its cached raster generations. Success contains true if removed and false if absent.
 
-Previously returned request/cached texture generations are invalid after removal. Reacquire after registration; actual GPU allocations retire when recorded uses finish. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. String keys use that default domain and scope.
+Previously returned request/cached texture generations are invalid after removal. Reacquire after registration; actual GPU allocations retire when recorded uses finish. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors.
 
 Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
 
 **Example:**
 
 ```cpp
-const FlowUi::ResourceKey key{.name = "status/check"};
+const FlowUi::ResourceKey key{"status/check"};
 auto result = manager.remove(key);
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
@@ -232,32 +132,7 @@ if (!result) {
 const auto removed = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
-
-### **contains**
-
-#### `[[nodiscard]] Result<bool> contains(std::string_view key) const noexcept`
-
-- **Returns:** `Result<bool>`; check success before accessing the value; use `.error()` on failure.
-- **Arguments:** `key` logical resource identity
-
-Test whether an SVG key is registered. Success contains true for a registered document or false for absence.
-
-This does not trigger rasterization.
-
-Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
-
-**Example:**
-
-```cpp
-auto result = manager.contains("status/check");
-if (!result) {
-    throw FlowUi::FlowUiException(result.error());
-}
-const auto registered = *result;
-```
-
-See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/IconManager.hpp).
 
 ### **contains**
 
@@ -268,14 +143,14 @@ See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
 
 Test whether an SVG key is registered. Success contains true for a registered document or false for absence.
 
-This does not trigger rasterization. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. String keys use that default domain and scope.
+This does not trigger rasterization. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors.
 
 Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
 
 **Example:**
 
 ```cpp
-const FlowUi::ResourceKey key{.name = "status/check"};
+const FlowUi::ResourceKey key{"status/check"};
 auto result = manager.contains(key);
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
@@ -283,32 +158,7 @@ if (!result) {
 const auto registered = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
-
-### **textureRef**
-
-#### `[[nodiscard]] Result<TextureRef> textureRef(std::string_view key) noexcept`
-
-- **Returns:** `Result<TextureRef>`; check success before accessing the value; use `.error()` on failure.
-- **Arguments:** `key` logical resource identity
-
-Resolve an SVG key to a request TextureRef for UI rendering. Missing keys return IconNotFound under IconGenerationFailurePolicy::FailRequest. Other policies successfully return an unavailable reference requesting a fallback or omission, with a once-per-key diagnostic.
-
-This non-const query may publish a request texture; final size-dependent rasterization occurs during frame preparation. sourceKey is borrowed App-owned metadata. Do not overwrite manager-owned handle/UV fields. Reacquire after removal and keep borrowed metadata within the App lifetime.
-
-Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
-
-**Example:**
-
-```cpp
-auto result = manager.textureRef("status/check");
-if (!result) {
-    throw FlowUi::FlowUiException(result.error());
-}
-const auto texture = *result;
-```
-
-See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/IconManager.hpp).
 
 ### **textureRef**
 
@@ -319,14 +169,14 @@ See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
 
 Resolve an SVG key to a request TextureRef for UI rendering. Missing keys return IconNotFound under IconGenerationFailurePolicy::FailRequest. Other policies successfully return an unavailable reference requesting a fallback or omission, with a once-per-key diagnostic.
 
-This non-const query may publish a request texture; final size-dependent rasterization occurs during frame preparation. sourceKey is borrowed App-owned metadata. Do not overwrite manager-owned handle/UV fields. Reacquire after removal and keep borrowed metadata within the App lifetime. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. String keys use that default domain and scope.
+This non-const query may publish a request texture; final size-dependent rasterization occurs during frame preparation. sourceKey retains canonical numeric source metadata and copied development spelling. Do not overwrite manager-owned handle/UV fields. Reacquire after removal and keep borrowed metadata within the App lifetime. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors.
 
 Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
 
 **Example:**
 
 ```cpp
-const FlowUi::ResourceKey key{.name = "status/check"};
+const FlowUi::ResourceKey key{"status/check"};
 auto result = manager.textureRef(key);
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
@@ -342,7 +192,7 @@ const auto texture = *result;
 
 These hooks require `FLOW_UI_DEV_MODE`; common viewport observation is also available with native interop disabled. They are observation/tooling APIs. A visitor returns `true` to continue; a successful returned `false` is distinct from a failed `Result`. Callback arguments and their resource views are borrowed. The examples use the already acquired manager for the owning App/window.
 
-See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/IconManager.hpp).
 
 ### **visitDevIcons**
 
@@ -374,7 +224,7 @@ const bool completed = *result;
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/IconManager.hpp).
 
 ### **visitDevAtlases**
 
@@ -406,11 +256,11 @@ const bool completed = *result;
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/IconManager.hpp).
 
 ### **devRasterize**
 
-#### `[[nodiscard]] Result<DevIconView> devRasterize(std::string_view key, uint32_t width, uint32_t height) noexcept`
+#### `[[nodiscard]] Result<DevIconView> devRasterize(ResourceKey key, uint32_t width, uint32_t height) noexcept`
 
 - **Returns:** `Result<DevIconView>`; check success before accessing the value; use `.error()` on failure.
 
@@ -431,7 +281,7 @@ const auto retained = result->texture;
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/IconManager.hpp).
 
 ### **devRemoveRaster**
 
@@ -455,4 +305,4 @@ const auto removed = *result;
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/IconManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/IconManager.hpp).

@@ -1,11 +1,11 @@
 #include "TestHarness.hpp"
 
-#include "FlowUi/Private/inputService/InputFieldManagerState.hpp"
-#include "FlowUi/Private/layoutService/ClayDevTreeBridge.hpp"
-#include "FlowUi/Private/layoutService/PopupManagerState.hpp"
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_Context.hpp"
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanViewPort/ViewportStorageController.hpp"
-#include "FlowUi/Private/utility/EnumFlags.hpp"
+#include "FlowUi/Private/Core/managers/inputFields/InputFieldManagerState.hpp"
+#include "FlowUi/Private/Core/layout/clay/ClayDevTreeBridge.hpp"
+#include "FlowUi/Private/Core/managers/popups/PopupManagerState.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Context.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/ViewportStorageController.hpp"
+#include "FlowUi/Private/Core/utility/EnumFlags.hpp"
 
 #include <array>
 #include <concepts>

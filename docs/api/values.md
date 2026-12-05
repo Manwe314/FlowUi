@@ -2,11 +2,11 @@
 
 These are public values and helpers used across the [App](docs/api/app.md), [manager APIs](docs/api/all_public_api.md), and element authoring APIs. Identity factories return direct scalar values and are `noexcept`; they do not return `Result`. Error values describe failures. `Result<T>` and `Status` carry a caller-visible success or error alternative.
 
-Use the public headers linked below, or [Flow.hpp](include/FlowUi/Public/Flow.hpp) for the application and identity surface. Include [Error.hpp](include/FlowUi/Public/errorManagement/Error.hpp) for the full error/result surface. Examples use `<array>`, `<string>`, `<string_view>`, and `<utility>` where needed. The global/part examples use the public `FlowUi::kButton` tag.
+Use the public headers linked below, or [Flow.hpp](include/FlowUi/Public/Core/application/Flow.hpp) for the application and identity surface. Include [Error.hpp](include/FlowUi/Public/Core/errorManagement/Error.hpp) for the full error/result surface. Examples use `<array>`, `<string>`, `<string_view>`, and `<utility>` where needed. The global/part examples use the public `FlowUi::kButton` tag.
 
 ## Identity values and their scope
 
-[ElementIDTypes.hpp](include/FlowUi/Public/identificationTypes/ElementIDTypes.hpp), [ElementID.hpp](include/FlowUi/Public/identificationTypes/ElementID.hpp), [AppActionID.hpp](include/FlowUi/Public/identificationTypes/AppActionID.hpp), [TextureHandle.hpp](include/FlowUi/Public/identificationTypes/TextureHandle.hpp), and [WindowId.hpp](include/FlowUi/Public/identificationTypes/WindowId.hpp) declare these types.
+[ElementIDTypes.hpp](include/FlowUi/Public/Core/identificationTypes/ElementIDTypes.hpp), [ElementID.hpp](include/FlowUi/Public/Core/identificationTypes/ElementID.hpp), [ResourceKey.hpp](include/FlowUi/Public/Core/identificationTypes/ResourceKey.hpp), [TextureHandle.hpp](include/FlowUi/Public/Core/identificationTypes/TextureHandle.hpp), and [WindowId.hpp](include/FlowUi/Public/Core/identificationTypes/WindowId.hpp) declare these types.
 
 | Value | Scope and invalid value |
 |---|---|
@@ -19,11 +19,11 @@ Use the public headers linked below, or [Flow.hpp](include/FlowUi/Public/Flow.hp
 | `RuntimeElementName` | Explicit runtime-hashed local-name token. Default initialization produces an invalid token. |
 | `IndexedElementName` | Numeric indexed/keyed local-name token. Default initialization produces an invalid token. |
 | `AutoElementName` | File/line/column callsite token. Default initialization produces an invalid token. |
-| `AppActionID` | App-level action identity. Value initialization (`AppActionID{}`) produces the invalid zero ID; plain default initialization does not initialize its fields. |
+| `ResourceKey` | Logical resource selector, including application actions. Default construction produces an invalid zero token; domain and window qualify resolution. |
 | `TextureHandle` | App-level slot index and generation. Either field being zero makes the handle invalid. |
 | `WindowId` | `uint64_t` window identity. `InvalidWindowId == 0`, `MainWindowId == 1`. The semantic main ID is available through `App::mainWindowId()`. |
 
-`InvalidFlowDefinitionID`, `InvalidFlowElementID`, `InvalidGlobalFlowID`, `InvalidFlowElementPart`, `InvalidFlowElementPartID`, `InvalidAppActionID`, and `InvalidTextureHandle` are value-initialized sentinels. `RootFlowScopeID` is the stable semantic parent for top-level local elements.
+`InvalidFlowDefinitionID`, `InvalidFlowElementID`, `InvalidGlobalFlowID`, `InvalidFlowElementPart`, `InvalidFlowElementPartID`, and `InvalidTextureHandle` are value-initialized sentinels. `RootFlowScopeID` is the stable semantic parent for top-level local elements.
 
 A nonzero identity does not prove an element/action/texture is registered, bound, or alive. Managers perform those checks. In developer builds, identity values can retain borrowed names or source paths. Keep runtime name/path bytes alive for all retained uses. Numeric equality and hashing ignore developer labels.
 
@@ -42,12 +42,12 @@ All explicit validity conversions below are `[[nodiscard]] constexpr explicit op
 | `RuntimeElementName` | `token != 0` | No named equality overload. |
 | `IndexedElementName` | `token != 0` | `operator==(IndexedElementName, IndexedElementName) noexcept` compares `token`. |
 | `AutoElementName` | `token != 0` | No named equality overload. |
-| `AppActionID` | `value != 0` | `operator==(AppActionID, AppActionID) noexcept` compares `value`. |
+| `ResourceKey` | `value != 0` | Equality compares `value`, `domain`, and `window`; diagnostic spelling is ignored. |
 | `TextureHandle` | `index != 0 && generation != 0` | Defaulted `operator<=>(const TextureHandle&) const noexcept` compares index then generation; equality is also generated. |
 
 Every explicitly declared equality overload is `[[nodiscard]] constexpr` and is a free friend function. The texture three-way operator is `[[nodiscard]]` with deduced `auto` return type.
 
-The public hash functors have `[[nodiscard]] constexpr std::size_t operator()(Id id) const noexcept`: `FlowDefinitionIDHash`, `FlowElementIDHash`, `GlobalFlowIDHash`, `FlowElementPartIDHash`, and `AppActionIDHash`. They hash their corresponding numeric identities; equal IDs hash equally. Hashes are container hashes, so do not substitute them for the full identity.
+The public hash functors have `[[nodiscard]] constexpr std::size_t operator()(Id id) const noexcept`: `FlowDefinitionIDHash`, `FlowElementIDHash`, `GlobalFlowIDHash`, `FlowElementPartIDHash`, and `ResourceKeyHash`. They hash their corresponding identities; resource-key hashing includes domain and window. Equal values hash equally. Hashes are container hashes, so do not substitute them for the full identity.
 
 ```cpp
 constexpr auto first = FlowUi::DefinitionID("editor.document");
@@ -60,11 +60,11 @@ const std::size_t hash = FlowUi::FlowDefinitionIDHash{}(first);
 The same pattern applies to the other typed identities; for example:
 
 ```cpp
-constexpr auto first = FlowUi::AppAction("editor.save");
-constexpr auto second = FlowUi::AppAction("editor.save");
+constexpr FlowUi::ResourceKey first{"editor.save"};
+constexpr FlowUi::ResourceKey second{"editor.save"};
 const bool valid = static_cast<bool>(first);
 const bool same = first == second;
-const std::size_t hash = FlowUi::AppActionIDHash{}(first);
+const std::size_t hash = FlowUi::ResourceKeyHash{}(first);
 ```
 
 ```cpp
@@ -84,7 +84,8 @@ All free factories below are `[[nodiscard]]`; `N` is the literal array extent.
 | `template <std::size_t N> consteval LocalElementName(const char (&name)[N]) noexcept` | Hash an authored literal; developer builds borrow its literal label. |
 | `template <std::size_t N> consteval FlowDefinitionID DefinitionID(const char (&name)[N]) noexcept` | Create a stable element-definition ID. |
 | `constexpr RuntimeElementName RuntimeName(std::string_view name) noexcept` | Hash a runtime name; empty names produce invalid tokens. Developer builds borrow `name`. |
-| `template <std::size_t N> consteval AppActionID AppAction(const char (&name)[N]) noexcept` | Hash an app action literal; an empty literal produces an invalid ID. |
+| `template <std::size_t N> consteval ResourceKey(const char (&name)[N]) noexcept` | Hash a resource literal; an empty literal produces an invalid selector. |
+| `static constexpr ResourceKey ResourceKey::fromName(std::string_view name) noexcept` | Hash runtime resource-name bytes. Developer text is borrowed for the receiving call; retained manager values adopt stable copies. |
 | `template <std::size_t N> consteval FlowElementPart Part(const char (&name)[N]) noexcept` | Hash a definition-owned semantic part declaration. Resolve it against an owner with `PartID()`. |
 
 Constructors do not carry `[[nodiscard]]`; the attribute applies to the free factory functions. Authored names should be stable across frames and builds when retained identity is desired. Runtime hashing does not allocate or intern a label.
@@ -108,7 +109,7 @@ constexpr FlowUi::FlowDefinitionID definition = FlowUi::DefinitionID("example.ed
 ```
 
 ```cpp
-constexpr FlowUi::AppActionID save = FlowUi::AppAction("application.save");
+constexpr FlowUi::ResourceKey save{"application.save"};
 ```
 
 ### Positional and data-keyed names
@@ -193,9 +194,10 @@ const auto ordering = texture.handle <=> restored;
 
 ### Resource keys and capacity target IDs
 
-[ResourceKey.hpp](include/FlowUi/Public/identificationTypes/ResourceKey.hpp) declares a non-owning call-site aggregate: `name` defaults empty, `domain` defaults `ResourceDomain::Auto`, and `window` defaults `InvalidWindowId`. Receiving managers intern the name before returning. Auto selects the receiving manager's domain; zero window selects app scope for app-shared managers or the owning window for window-local managers. Resource domains are Auto, Image, Icon, Font, Ui, InputField, Viewport, Development, and Internal.
+[ResourceKey.hpp](include/FlowUi/Public/Core/identificationTypes/ResourceKey.hpp) declares a numeric selector with a 64-bit name value, domain, and window attribution. Literals hash at compile time; runtime text explicitly uses `ResourceKey::fromName(view)`. Development adds a borrowed `debugName`, which retained manager values adopt into stable storage. Production carries no spelling. Names use the same fixed unsigned-byte algorithm in every resource domain; domain/window never change name bits. `withDomain()` and `inWindow()` only modify attribution. Empty names are invalid. Equality ignores diagnostic text. App-shared managers reject nonzero windows; window-local managers infer zero from their owner and reject foreign attribution. See the [complete contract and migration](ResourceKeys.md).
 
-[MemoryCapacityTargets.hpp](include/FlowUi/Public/identificationTypes/MemoryCapacityTargets.hpp) declares `MemoryCapacityTargetId = uint64_t` and two `[[nodiscard]]` functions:
+
+[MemoryCapacityTargets.hpp](include/FlowUi/Public/Core/identificationTypes/MemoryCapacityTargets.hpp) declares `MemoryCapacityTargetId = uint64_t` and two `[[nodiscard]]` functions:
 
 | Signature | Behavior |
 |---|---|
@@ -214,7 +216,7 @@ const bool same = target == runtimeTarget;
 
 ## Colors and ValueOrThrow
 
-[Color.hpp](include/FlowUi/Public/Color.hpp) provides compile-time `Flow_Color` for literal `#RRGGBB`/`#RRGGBBAA` text and checked `Result<Clay_Color> Flow_Color(std::string_view) noexcept` for runtime text. Invalid runtime text returns `ColorInvalid`; invalid literal text is rejected during compilation.
+[Color.hpp](include/FlowUi/Public/Core/graphics/Color.hpp) provides compile-time `Flow_Color` for literal `#RRGGBB`/`#RRGGBBAA` text and checked `Result<Clay_Color> Flow_Color(std::string_view) noexcept` for runtime text. Invalid runtime text returns `ColorInvalid`; invalid literal text is rejected during compilation.
 
 The same public header declares `FlowUi::ValueOrThrow`. It returns a checked result's successful value or throws `FlowUiException` preserving the original error. Mutable/const lvalue results return borrowed `T&`/`const T&`; a temporary returns an owned moved value, and a const temporary returns an owned copied value. `ValueOrThrow(Status)` returns void on success. The helper never changes a failed frame into a valid one and does not report or select recovery. See [ownership and examples](docs/api/result_handling.md#propagate-a-checked-result-with-valueorthrow).
 
@@ -225,7 +227,7 @@ const auto color = FlowUi::ValueOrThrow(
 
 ## Compact errors, descriptors, and reporting
 
-[ErrorValue.hpp](include/FlowUi/Public/errorManagement/ErrorValue.hpp) defines the trivially copyable 24-byte `FlowUiError`. It owns five numeric fields: `subject`, `auxiliary`, `nativeCode`, `code`, and `site`. Value initialization sets them to zero/None. It owns no dynamic message, source location, stack, or state snapshot. Those details can belong to development sidecars.
+[ErrorValue.hpp](include/FlowUi/Public/Core/errorManagement/ErrorValue.hpp) defines the trivially copyable 24-byte `FlowUiError`. It owns five numeric fields: `subject`, `auxiliary`, `nativeCode`, `code`, and `site`. Value initialization sets them to zero/None. It owns no dynamic message, source location, stack, or state snapshot. Those details can belong to development sidecars.
 
 `[[nodiscard]] constexpr FlowUiError makeError(ErrorCode code, ErrorSite site, std::uint64_t subject = 0u, std::uint64_t auxiliary = 0u, std::uint32_t nativeCode = 0u) noexcept` copies those supplied fields without allocation or formatting. The detecting site determines how `subject` is interpreted; auxiliary/native values remain site/backend specific. Preserve all fields when propagating an error.
 
@@ -267,9 +269,9 @@ All five functions are `[[nodiscard]] constexpr` and `noexcept`.
 | `ErrorSiteDescriptor describeErrorSite(ErrorSite site)` | Catalog site descriptor. Unknown numeric sites retain their value, use subject kind None, and name `UnknownErrorSite`. |
 | `std::string_view errorSiteName(ErrorSite site)` | Static operation name or `UnknownErrorSite`. |
 
-[ErrorDescriptor](include/FlowUi/Public/errorManagement/ErrorCodeTypes.hpp) contains `code`, `domain`, `category`, `boundary`, `resolvability`, `impact`, `resolutionPolicy`, `defaultResolution`, `name`, and `message`. [ErrorSiteDescriptor](include/FlowUi/Public/errorManagement/ErrorSites.hpp) contains `site`, `expectedSubject`, and `name`. Their text views refer to static catalog storage. Descriptor lookup itself performs no recovery and does not report or throw the described error.
+[ErrorDescriptor](include/FlowUi/Public/Core/errorManagement/ErrorCodeTypes.hpp) contains `code`, `domain`, `category`, `boundary`, `resolvability`, `impact`, `resolutionPolicy`, `defaultResolution`, `name`, and `message`. [ErrorSiteDescriptor](include/FlowUi/Public/Core/errorManagement/ErrorSites.hpp) contains `site`, `expectedSubject`, and `name`. Their text views refer to static catalog storage. Descriptor lookup itself performs no recovery and does not report or throw the described error.
 
-The categories, domains, boundaries, impacts, resolutions, and subject kinds are declared in [ErrorTypes.hpp](include/FlowUi/Public/errorManagement/ErrorTypes.hpp). Recovery/reporting settings are described in the [configuration glossary](docs/api/configuration-glossary.md) and [error handling guide](docs/api/result_handling.md).
+The categories, domains, boundaries, impacts, resolutions, and subject kinds are declared in [ErrorTypes.hpp](include/FlowUi/Public/Core/errorManagement/ErrorTypes.hpp). Recovery/reporting settings are described in the [configuration glossary](docs/api/configuration-glossary.md) and [error handling guide](docs/api/result_handling.md).
 
 ```cpp
 const auto code = FlowUi::ErrorCode::InvalidWindowId;
@@ -283,7 +285,7 @@ const std::string_view operation = FlowUi::errorSiteName(site);
 
 ### FlowUiException
 
-[Exception.hpp](include/FlowUi/Public/errorManagement/Exception.hpp) declares the typed exception used to carry a FlowUi-authored error to an enclosing containing boundary. It derives from `std::exception`. Ordinary public authoring APIs may throw; App `Result`/`Status` frame boundaries contain failures as documented by their API.
+[Exception.hpp](include/FlowUi/Public/Core/errorManagement/Exception.hpp) declares the typed exception used to carry a FlowUi-authored error to an enclosing containing boundary. It derives from `std::exception`. Ordinary public authoring APIs may throw; App `Result`/`Status` frame boundaries contain failures as documented by their API.
 
 | Signature | Meaning |
 |---|---|
@@ -299,7 +301,7 @@ const char* message = exception.what(); // Static storage.
 
 ### ErrorSink
 
-[ErrorPolicy.hpp](include/FlowUi/Public/errorManagement/ErrorPolicy.hpp) defines the non-owning `ErrorSink` aggregate with `userData = nullptr` and `callback = nullptr`.
+[ErrorPolicy.hpp](include/FlowUi/Public/Core/errorManagement/ErrorPolicy.hpp) defines the non-owning `ErrorSink` aggregate with `userData = nullptr` and `callback = nullptr`.
 
 | Signature | Meaning |
 |---|---|
@@ -308,7 +310,7 @@ const char* message = exception.what(); // Static storage.
 
 `ErrorSinkCallback` is `void (*)(void* userData, const ErrorEventView& event) noexcept`. The borrowed context must remain alive while used. The event and `nativeMessage` views expire when the sink call returns; copy any data that needs to be retained. The callback must satisfy its nonthrowing contract.
 
-[ErrorEventView](include/FlowUi/Public/errorManagement/ErrorEvents.hpp) contains `error`, borrowed `nativeMessage`, `nativeCategory`, `kind`, `resolution`, and `inspection`. Reporting observes an occurrence; it does not select recovery or make a failed Result successful.
+[ErrorEventView](include/FlowUi/Public/Core/errorManagement/ErrorEvents.hpp) contains `error`, borrowed `nativeMessage`, `nativeCategory`, `kind`, `resolution`, and `inspection`. Reporting observes an occurrence; it does not select recovery or make a failed Result successful.
 
 ```cpp
 std::uint64_t errorCount = 0;
@@ -324,7 +326,7 @@ if (sink)
 
 ## Result<T>, Status, and unexpectedError
 
-[Result.hpp](include/FlowUi/Public/errorManagement/Result.hpp) selects its implementation using the standard library feature macro. With `__cpp_lib_expected >= 202202L`, `Result<T>` is exactly `std::expected<T, FlowUiError>`. Otherwise FlowUi supplies its compatibility implementation. In both cases `Status` is `Result<void>`.
+[Result.hpp](include/FlowUi/Public/Core/errorManagement/Result.hpp) selects its implementation using the standard library feature macro. With `__cpp_lib_expected >= 202202L`, `Result<T>` is exactly `std::expected<T, FlowUiError>`. Otherwise FlowUi supplies its compatibility implementation. In both cases `Status` is `Result<void>`.
 
 A Result is a value container, not an exception boundary: constructing/copying/moving a successful `T` can throw. The particular API producing it determines what failures it contains and whether that API is `noexcept`. Do not infer that all code working with Result is nonthrowing.
 

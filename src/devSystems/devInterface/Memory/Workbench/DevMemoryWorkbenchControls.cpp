@@ -1,9 +1,9 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Memory/Workbench/DevMemoryWorkbenchControls.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsUi.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 namespace FlowUi::devSystems::interface_elements {
 namespace interaction = FSEL::detail::selectable_surface;
 DevMemoryControlResources::DevMemoryControlResources([[maybe_unused]] App& app) {
@@ -15,8 +15,7 @@ DevMemoryControlResources::DevMemoryControlResources([[maybe_unused]] App& app) 
 #endif
 }
 namespace {
-[[nodiscard]] std::string_view
-action_icon(const DevMemoryControl::Parameters& parameters) noexcept {
+[[nodiscard]] ResourceKey action_icon(const DevMemoryControl::Parameters& parameters) noexcept {
 	using namespace interface_icons;
 	switch (parameters.action) {
 	case 2:
@@ -75,7 +74,7 @@ action_icon(const DevMemoryControl::Parameters& parameters) noexcept {
 		return kRevertKey;
 	default:
 		return parameters.action >= 210 && parameters.action < 213 ? kRemoveKey
-																   : std::string_view{};
+																   : ResourceKey{};
 	}
 }
 [[nodiscard]] bool track_can_select(DevMemoryControl::InteractionContext& context) {
@@ -157,7 +156,7 @@ void DevMemoryControl::buildElement(BuildContext& context) {
 			CLAY(FlowUi::ValueOrThrow(context.clayID("action-icon")), image) {}
 		} else
 			CLAY_TEXT(context.uiManager.toClayString(context.params.label), CLAY_TEXT_CONFIG(text));
-		if (!icon_key.empty() &&
+		if (icon_key.value != 0 &&
 			context.uiManager.getPreviousFramesInteraction().isHovered(context.clayID()))
 			diagnostics_ui::pointer_tooltip(context, LocalElementName{"action-tooltip"},
 											context.params.label);

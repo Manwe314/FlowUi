@@ -12,13 +12,15 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--build', type=Path, required=True)
 parser.add_argument('--evidence', type=Path, required=True)
 parser.add_argument('--reclaim', action='store_true')
+parser.add_argument('--build-root', type=Path, help='Explicit temporary build root, including goinfre')
 args = parser.parse_args()
 repository = Path(__file__).resolve().parents[3]
-verification = repository / '.flowui/agentic/verification/phase4-final'
+verification = (repository / '.flowui/agentic/verification').resolve()
 build = args.build.resolve()
 evidence = args.evidence.resolve()
-if not build.is_relative_to(verification) or not evidence.is_relative_to(verification):
-    parser.error('Build and evidence must be under phase4-final verification')
+build_root = args.build_root.resolve() if args.build_root else verification
+if not build.is_relative_to(build_root) or build == build_root or not evidence.is_relative_to(verification):
+    parser.error('Build must be inside the declared build root; evidence must be under repository verification')
 evidence.mkdir(parents=True, exist_ok=True)
 
 def execute(label, command):
@@ -38,7 +40,7 @@ def digest(path):
 commands = execute('implementation-commands', ['ninja', '-C', str(build), '-t', 'commands', 'flowui'])
 dependencies = execute('implementation-dependencies', ['ninja', '-C', str(build), '-t', 'deps'])
 sources = sorted(set(re.findall(r' -c (\S+)', commands)))
-native_sources = [source for source in sources if '/providers/vulkan/' in source or '/providers/glfw/' in source]
+native_sources = [source for source in sources if '/Providers/renderer/vulkan/' in source or '/Providers/platform/glfw/' in source]
 observed_dependencies = sorted(set(line.strip() for line in dependencies.splitlines() if line.startswith('    ')))
 native_dependencies = [path for path in observed_dependencies if re.search(r'/(vulkan|GLFW)/|/vk_mem_alloc\.h$', path)]
 libraries = list((build / 'flowui').glob('libflowui.a')) + list((build / 'flowui').glob('libflowui.so'))
@@ -68,7 +70,7 @@ if native_sources or native_dependencies or native_symbols or native_packages:
 report['passed'] = True
 shutil.copy2(build / 'CMakeCache.txt', evidence / 'CMakeCache.txt')
 shutil.copy2(exports[0], evidence / 'FlowUiConfig.cmake')
-for generated in build.glob('flowui/include/FlowUi/Public/BuildConfig.hpp'):
+for generated in build.glob('flowui/include/FlowUi/Public/Core/configuration/BuildConfig.hpp'):
     shutil.copy2(generated, evidence / 'BuildConfig.hpp')
 if args.reclaim:
     if not build.name.startswith('recording-app'):

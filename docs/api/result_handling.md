@@ -1,10 +1,10 @@
 # Results and borrowed references
 
-`FlowUi::Result<T>` contains a successful `T` or a `FlowUiError`. `FlowUi::Status` is `Result<void>`. Include [Result.hpp](include/FlowUi/Public/errorManagement/Result.hpp), or a public header that uses these types. Each function reference documents its specific failure contract. `noexcept` applies to the call, not arbitrary work that the caller subsequently performs on its value.
+`FlowUi::Result<T>` contains a successful `T` or a `FlowUiError`. `FlowUi::Status` is `Result<void>`. Include [Result.hpp](include/FlowUi/Public/Core/errorManagement/Result.hpp), or a public header that uses these types. Each function reference documents its specific failure contract. `noexcept` applies to the call, not arbitrary work that the caller subsequently performs on its value.
 
 ## Propagate a checked result with ValueOrThrow
 
-Include [Color.hpp](include/FlowUi/Public/Color.hpp), where the public helper is declared beside `Flow_Color`. Use `FlowUi::ValueOrThrow` when this operation deliberately has no local recovery choice:
+Include [Color.hpp](include/FlowUi/Public/Core/graphics/Color.hpp), where the public helper is declared beside `Flow_Color`. Use `FlowUi::ValueOrThrow` when this operation deliberately has no local recovery choice:
 
 ```cpp
 FlowUi::FontManager& fonts = FlowUi::ValueOrThrow(application.fonts()).get();

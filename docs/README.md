@@ -6,7 +6,7 @@ FlowUi is a C++23 Vulkan-first UI runtime built around:
 - Build-selected rendering with a default Vulkan provider
 - A typed element system for reusable UI components
 
-For source navigation, supported core headers are grouped under [include/FlowUi/Public](../include/FlowUi/Public/), and identity/handle types under [identificationTypes](../include/FlowUi/Public/identificationTypes/). Private declarations and template/constexpr support live under [include/FlowUi/Private](../include/FlowUi/Private/); required consumer support is intentionally installed. Out-of-line definitions live under [src/FlowUi/Public](../src/FlowUi/Public/) and [src/FlowUi/Private](../src/FlowUi/Private/). See the [repository layout](internals/architecture.md) for the current header and source groups.
+For source navigation, supported core headers are grouped under [include/FlowUi/Public](../include/FlowUi/Public/), and identity/handle types under [identificationTypes](../include/FlowUi/Public/Core/identificationTypes/). Private declarations and template/constexpr support live under [include/FlowUi/Private](../include/FlowUi/Private/); required consumer support is intentionally installed. Each visibility boundary groups application machinery in `Core`, extension requirements in `Contracts`, and concrete implementations in `Providers`. Out-of-line definitions follow the same roles under [src/FlowUi/Public](../src/FlowUi/Public/) and [src/FlowUi/Private](../src/FlowUi/Private/). See the [repository layout](internals/architecture.md) for the current header and source groups.
 
 ## What is FlowUi?
 
@@ -74,7 +74,7 @@ cmake --build build --parallel
 Your first source file can include the combined FlowUi header and create the application:
 
 ```cpp
-#include <FlowUi/Public/Flow.hpp>
+#include <FlowUi/Public/Core/application/Flow.hpp>
 
 int main() {
     FlowUi::AppConfig config{};
@@ -131,7 +131,7 @@ The default Vulkan renderer discovers Vulkan and looks for `glslc`, with `glslan
 ## Minimal App Loop Example
 
 ```cpp
-#include <FlowUi/Public/Flow.hpp>
+#include <FlowUi/Public/Core/application/Flow.hpp>
 #include "backgroundElement.hpp"
 
 int main() {

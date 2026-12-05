@@ -1,7 +1,7 @@
 #pragma once
 
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanService/Vk_Context.hpp"
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/Vma.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Context.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/Vma.hpp"
 #include "TestHarness.hpp"
 
 #include <array>

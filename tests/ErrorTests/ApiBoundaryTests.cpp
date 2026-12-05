@@ -1,9 +1,9 @@
-#include "FlowUi/Private/ApiBoundary.hpp"
-#include "FlowUi/Public/Resources.hpp"
-#include "FlowUi/Public/managers/FontManager.hpp"
-#include "FlowUi/Public/managers/ImageManager.hpp"
-#include "FlowUi/Public/managers/ThemeManager.hpp"
-#include "FlowUi/Public/input/InputTranslatorPack.hpp"
+#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Public/Core/resources/Resources.hpp"
+#include "FlowUi/Public/Core/managers/FontManager.hpp"
+#include "FlowUi/Public/Core/managers/ImageManager.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/input/InputTranslatorPack.hpp"
 
 #include <new>
 #include <stdexcept>
@@ -12,8 +12,8 @@
 static_assert(noexcept(FlowUi::path_from_utf8(std::declval<std::string_view>())));
 static_assert(noexcept(FlowUi::path_to_utf8(std::declval<const std::filesystem::path&>())));
 static_assert(noexcept(FlowUi::read_file_bytes(std::declval<const std::filesystem::path&>())));
-static_assert(noexcept(std::declval<FlowUi::FontManager&>().getFamilyId(std::string_view{})));
-static_assert(noexcept(std::declval<FlowUi::ImageManager&>().contains(std::string_view{})));
+static_assert(noexcept(std::declval<FlowUi::FontManager&>().getFamilyId(FlowUi::ResourceKey{})));
+static_assert(noexcept(std::declval<FlowUi::ImageManager&>().contains(FlowUi::ResourceKey{})));
 
 namespace {
 struct ThrowingTranslator {

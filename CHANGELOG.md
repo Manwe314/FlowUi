@@ -26,7 +26,7 @@ All notable changes to this project will be documented in this file.
   - Added `UiManager` theme accessors: `ui.theme<T>()`, `ui.theme<T>("name")`, and `ui.flowTheme()`.
   - Added atomic frame-boundary staged theme mutations (`updateTheme<T>()` and `updateActiveTheme<T>()`) evaluated during `app.pollEvents()` / `beginFrame()`.
   - Extended `FlowStorageSystem` with `ResourceKind::UiTheme` and `ThemeRecordHeader` type-erased persistent payload storage.
-  - Added `include/FlowUi/Private/TypeOperations.hpp` providing compile-time type tokens and 64-bit FNV-1a hashing under `FlowUi::detail`.
+  - Added `include/FlowUi/Private/Core/utility/TypeOperations.hpp` providing compile-time type tokens and 64-bit FNV-1a hashing under `FlowUi::detail`.
   - Added `flowui_theme_manager_tests` unit test suite in `tests/ThemesTests/`.
 - **Multi-Window & Storage Architecture**:
   - Added explicit multi-window lifecycle APIs (`createWindow`, `destroyWindow`, `hasWindow`, `mainWindowId`) and per-window UI/Viewport access based on stable `WindowId` values.

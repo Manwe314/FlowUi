@@ -1,13 +1,13 @@
 #include "FlowUi.hpp"
-#include "FlowUi/Public/FlowUiTheme.hpp"
-#include "FlowUi/Public/managers/ActionManager.hpp"
-#include "FlowUi/Public/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/defaults/FlowUiTheme.hpp"
+#include "FlowUi/Public/Core/managers/ActionManager.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
 #include <iostream>
 #include <utility>
 
 /** Instantiate public record templates without the library's private provider header. */
 [[nodiscard]] bool exerciseTemplates(FlowUi::ActionManager& actions, FlowUi::ThemeManager& themes) {
-	const auto action = actions.appActions().bind(FlowUi::AppAction("storage.installed"), [] {});
+	const auto action = actions.appActions().bind(FlowUi::ResourceKey{"storage.installed"}, [] {});
 	if (!action ||
 		!themes.registerTheme<FlowUi::FlowUiTheme>("installed", FlowUi::FlowUiTheme::dark()))
 		return false;

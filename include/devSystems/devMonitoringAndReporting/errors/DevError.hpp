@@ -1,17 +1,28 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <string>
+#include "FlowUi/Public/Core/identificationTypes/ResourceKey.hpp"
 #include <vector>
 
 #include "devSystems/devMonitoringAndReporting/errors/DevErrorRecorder.hpp"
 
 namespace FlowUi::devSystems {
+
+/** Owned resource request text linked to a diagnostic occurrence. */
+struct DevResourceRequestEvidence {
+	std::string requestedName{};
+	std::string qualifiers{};
+	FlowUiError error{};
+	ResourceKey key{};
+	DevErrorOccurrenceId occurrence = 0;
+};
 
 /** Producer scope at a consumer safe point; additional recorders need their own barrier. */
 struct DevErrorProducerScope {
@@ -72,6 +83,18 @@ public:
 		FlowUiError error = {},
 		ErrorResolution resolution = ErrorResolution::None,
 		const DevErrorSourceDescriptor& source = {}) noexcept;
+    /** Retain a request spelling independently of borrowed inputs and recorder wrap. */
+	[[nodiscard]] DevErrorOccurrenceId
+	recordResourceRequest(FlowUiError error, ResourceKey key,
+						  std::string_view qualifiers = {}) noexcept;
+	/** Copy retained resource evidence; owned strings survive monitoring mutations. */
+	[[nodiscard]] std::vector<DevResourceRequestEvidence> resourceRequestSnapshot() const;
+	/** Release retained resource request text; previously copied snapshots remain owned. */
+	void clearResourceRequests() noexcept;
+	/** Transfer pending request text to the consumer and reset its bounded producer budget. */
+	void drainResourceRequestsInto(std::vector<DevResourceRequestEvidence>& output) noexcept;
+	/** Number of resource evidence records lost to capacity or allocation failure. */
+	[[nodiscard]] uint64_t droppedResourceRequests() const noexcept;
 	/** Append a bounded immediate evidence block to an occurrence. */
 	void recordEvidence(
 		DevErrorOccurrenceId occurrence,
@@ -161,6 +184,15 @@ void recordGlobalDevDiagnostic(
 	FlowUiError error,
 	const DevErrorSourceDescriptor& source,
 	std::string_view nativeText = {}) noexcept;
+
+/** Record owned resource request evidence through the active monitoring owner. */
+[[nodiscard]] DevErrorOccurrenceId
+recordGlobalDevResourceRequest(FlowUiError error, ResourceKey key,
+							   std::string_view qualifiers = {}) noexcept;
+
+/** Append a handled resource outcome to its existing occurrence when no App observer is active. */
+void recordGlobalDevResourceOutcome(DevErrorOccurrenceId occurrence, const ErrorEventView& event,
+									const DevErrorSourceDescriptor& source = {}) noexcept;
 
 /** Record a breadcrumb through the active global monitoring owner when one is available. */
 void recordGlobalDevBreadcrumb(

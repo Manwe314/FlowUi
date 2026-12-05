@@ -4,7 +4,7 @@
 #include <iostream>
 #include <string_view>
 
-#include "FlowUi/Public/errorManagement/Error.hpp"
+#include "FlowUi/Public/Core/errorManagement/Error.hpp"
 #include "devSystems/devMonitoringAndReporting/errors/DevError.hpp"
 #include "devSystems/devMonitoringAndReporting/errors/DevErrorStackProvider.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemory.hpp"

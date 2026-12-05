@@ -8,12 +8,12 @@
 #include <string_view>
 
 #include "FSEL/StandardIcons.hpp"
-#include "FlowUi/Public/FlowUiTheme.hpp"
-#include "FlowUi/Public/defaults/InputDefaults.hpp"
-#include "FlowUi/Public/defaults/TextureDefaults.hpp"
+#include "FlowUi/Public/Core/defaults/FlowUiTheme.hpp"
+#include "FlowUi/Public/Core/defaults/InputDefaults.hpp"
+#include "FlowUi/Public/Core/defaults/TextureDefaults.hpp"
 
 #if FLOWUI_INCLUDE_ICON_MANAGER
-#include "FlowUi/Private/resourceService/iconRasterProvider/IconRasterProviderSelection.hpp"
+#include "FlowUi/Private/Core/providerSelection/resources/iconRaster/IconRasterProviderSelection.hpp"
 #endif
 
 namespace {

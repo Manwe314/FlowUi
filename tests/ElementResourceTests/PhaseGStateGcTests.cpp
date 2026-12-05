@@ -1,4 +1,4 @@
-#include "FlowUi/Private/elementSystem/ElementRegistrationSupport.hpp"
+#include "FlowUi/Private/Core/elementSystem/ElementRegistrationSupport.hpp"
 #include "HeadlessVulkanFixture.hpp"
 #include "TestHarness.hpp"
 
@@ -7,9 +7,9 @@
 #include <limits>
 #include <string_view>
 
-#include "FlowUi/Private/elementSystem/ElementStorageController.hpp"
-#include "FlowUi/Private/storageSystem/StorageSystemSelection.hpp"
-#include "FlowUi/Public/elementAuthoring/ElementSet.hpp"
+#include "FlowUi/Private/Core/elementSystem/ElementStorageController.hpp"
+#include "FlowUi/Private/Core/providerSelection/storage/StorageSystemSelection.hpp"
+#include "FlowUi/Public/Core/elementSystem/ElementSet.hpp"
 
 namespace {
 

@@ -1,6 +1,6 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsControls.hpp"
-#include "FlowUi/Public/input/Key.hpp"
+#include "FlowUi/Public/Contracts/input/Key.hpp"
 
 #if FLOW_UI_DEV_MODE
 
@@ -13,7 +13,7 @@
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsModel.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsUi.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 namespace {
@@ -175,8 +175,11 @@ void command(Context& context, uint64_t key, std::string_view label, DevDiagnost
 			 bool enabled = true, uint32_t index = 0) {
 	ActionCall call{};
 	if (context.params.app)
-		call = ActionCall{FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(
-			queue_command, context.params.interfaceState->diagnostics, action, index)};
+		call = ActionCall{FlowUi::ValueOrThrow(
+			FlowUi::ValueOrThrow(context.params.app->actions())
+				.get()
+				.uiActions()
+				.make(queue_command, context.params.interfaceState->diagnostics, action, index))};
 	const auto icon =
 		action == DevDiagnosticsCommand::Resume ? Icon::Resume
 		: action == DevDiagnosticsCommand::Freeze || action == DevDiagnosticsCommand::FreezeSelected
@@ -308,8 +311,10 @@ void trigger_editor(Context& context) {
 	trigger_choice(context, 2, "Production site", controls.trigger_site, controls.site_options);
 	button(context, 20,
 		   state.trigger.matchNativeCode ? "Native code matching: on" : "Native code matching: off",
-		   ActionCall{FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(
-			   toggle_native, state.trigger.matchNativeCode)});
+		   ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(context.params.app->actions())
+											.get()
+											.uiActions()
+											.make(toggle_native, state.trigger.matchNativeCode))});
 	if (state.trigger.matchNativeCode)
 		number(context, 3, "Native code (unsigned decimal)", state.trigger.nativeCode, UINT32_MAX);
 	CLAY(FlowUi::ValueOrThrow(context.clayID("trigger-windows")), row()) {
@@ -341,7 +346,10 @@ void trigger_editor(Context& context) {
 				 ". That earlier rule wins for matching occurrences.",
 			 interface_theme::kStatusAmber);
 	button(context, 21, "Arm trigger",
-		   ActionCall{FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(arm_trigger, state, controls)},
+		   ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(context.params.app->actions())
+											   .get()
+											   .uiActions()
+											   .make(arm_trigger, state, controls))},
 		   !duplicate_found && config.triggers.size() < 64);
 	if (config.triggers.size() >= 64)
 		text(context, "Trigger capacity reached (64 rules).", interface_theme::kStatusAmber);
@@ -390,7 +398,10 @@ void trigger_editor(Context& context) {
 	}
 	button(context, 22, "Close",
 		   ActionCall{
-			   FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(close_popovers, state, controls)});
+			   FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(context.params.app->actions())
+											   .get()
+											   .uiActions()
+											   .make(close_popovers, state, controls))});
 }
 void export_editor(Context& context) {
 	auto& state = context.params.interfaceState->diagnostics;
@@ -441,8 +452,10 @@ void export_editor(Context& context) {
 	if (!state.message.empty())
 		text(context, state.message, interface_theme::kTextSecondary);
 	button(context, 32, "Close",
-		   ActionCall{FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(close_popovers, state,
-																	 context.state())});
+		   ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(context.params.app->actions())
+											   .get()
+											   .uiActions()
+											   .make(close_popovers, state, context.state()))});
 }
 } // namespace
 
@@ -489,7 +502,10 @@ void DevDiagnosticsControls::buildElement(BuildContext& context) {
 				Clay_Sizing{.width = CLAY_SIZING_FIXED(163), .height = CLAY_SIZING_FIXED(28)};
 			if (available)
 				capture.onChanged = ActionCall{
-					FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(change_capture, state)};
+					FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(context.params.app->actions())
+											 .get()
+											 .uiActions()
+											 .make(change_capture, state))};
 			context.uiManager.createElement(FSEL::kComboBox, "capture-level")
 				.setParameters(capture)
 				.setDevInternalCapture(true)
@@ -499,16 +515,25 @@ void DevDiagnosticsControls::buildElement(BuildContext& context) {
 			draw_capture();
 		if (available && compact) {
 			button(context, 4, "Diagnostics…",
-				   ActionCall{FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(toggle_compact, state,
-																			 context.state())});
+				   ActionCall{
+					   FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(context.params.app->actions())
+												.get()
+												.uiActions()
+												.make(toggle_compact, state, context.state()))});
 		} else if (available) {
 			button(context, 1, "Capture trigger…",
-				   ActionCall{FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(toggle_trigger, state,
-																			 context.state())});
+				   ActionCall{
+					   FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(context.params.app->actions())
+												.get()
+												.uiActions()
+												.make(toggle_trigger, state, context.state()))});
 			command(context, 2, state.frozen ? "Resume live" : "Freeze view",
 					state.frozen ? DevDiagnosticsCommand::Resume : DevDiagnosticsCommand::Freeze);
 			button(context, 3, "Export…",
-				   ActionCall{FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(toggle_export, state)},
+				   ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(context.params.app->actions())
+													.get()
+													.uiActions()
+													.make(toggle_export, state))},
 				   state.selected.has_value() || !state.snapshot.rows.empty());
 		} else
 			text(context, "Reporting unavailable");
@@ -552,20 +577,29 @@ void DevDiagnosticsControls::buildElement(BuildContext& context) {
 						text(context, "Diagnostics controls", interface_theme::kTextCanvas, 13);
 						draw_capture();
 						button(context, 1, "Capture trigger…",
-							   ActionCall{FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(
-								   toggle_trigger, state, context.state())});
+							   ActionCall{FlowUi::ValueOrThrow(
+								   FlowUi::ValueOrThrow(context.params.app->actions())
+									   .get()
+									   .uiActions()
+									   .make(toggle_trigger, state, context.state()))});
 						command(context, 2, state.frozen ? "Resume live" : "Freeze view",
 								state.frozen ? DevDiagnosticsCommand::Resume
 											 : DevDiagnosticsCommand::Freeze);
 						button(context, 3, "Export…",
-							   ActionCall{FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(
-								   toggle_export, state)},
+							   ActionCall{FlowUi::ValueOrThrow(
+								   FlowUi::ValueOrThrow(context.params.app->actions())
+									   .get()
+									   .uiActions()
+									   .make(toggle_export, state))},
 							   state.selected.has_value() || !state.snapshot.rows.empty());
 						if (!state.message.empty())
 							text(context, state.message);
 						button(context, 5, "Close",
-							   ActionCall{FlowUi::ValueOrThrow(context.params.app->actions()).get().uiActions().make(
-								   close_popovers, state, context.state())});
+							   ActionCall{FlowUi::ValueOrThrow(
+								   FlowUi::ValueOrThrow(context.params.app->actions())
+									   .get()
+									   .uiActions()
+									   .make(close_popovers, state, context.state()))});
 					}
 					constexpr std::array<std::string_view, 5> level_names{
 						"Disabled", "Summary", "Causal", "StackAndState", "Deep"};

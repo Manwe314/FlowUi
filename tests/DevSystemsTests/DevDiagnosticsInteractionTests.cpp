@@ -6,7 +6,7 @@
 
 #include "FSEL/RadioChoice.hpp"
 #include "FSEL/TextInput.hpp"
-#include "FlowUi/Public/Flow.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsControls.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsModel.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsUi.hpp"

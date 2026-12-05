@@ -1,4 +1,4 @@
-#include "FlowUi/Public/errorManagement/Error.hpp"
+#include "FlowUi/Private/Core/errorManagement/ErrorReporting.hpp"
 
 namespace FlowUi::detail {
 
@@ -8,7 +8,8 @@ void reportErrorEvent(
 	const char*,
 	const char*,
 	std::uint32_t,
-	std::uint32_t) noexcept {}
+	std::uint32_t,
+					  std::uint64_t) noexcept {}
 #else
 void reportErrorEvent(const ErrorEventView&) noexcept {}
 #endif

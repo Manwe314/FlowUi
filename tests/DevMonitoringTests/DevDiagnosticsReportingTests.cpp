@@ -279,6 +279,43 @@ void complete_evidence_serialization() {
 		assert(json->find(field) != std::string::npos);
 }
 
+void resource_request_ownership_and_export() {
+	DevErrorMonitoring monitoring;
+	DevErrorReporting reporting(monitoring, {.retainedOccurrenceCapacity = 1});
+	auto attachment = monitoring.attachCurrentThread("resource-request-export");
+	attachment.recorder().setContext({.appTick = 1});
+	std::string requestedName(600, 'r');
+	requestedName += "misspelling";
+	const auto occurrence = monitoring.recordResourceRequest(
+		makeError(ErrorCode::ResourceNotFound, ErrorSite::ImageLookup),
+		ResourceKey::fromName(requestedName).withDomain(ResourceDomain::Image), "size=64x32");
+	assert(occurrence != 0);
+	monitoring.recordProductionEvent(
+		occurrence, {.error = makeError(ErrorCode::ResourceNotFound, ErrorSite::ImageLookup),
+					 .kind = ErrorEventKind::Resolved,
+					 .resolution = ErrorResolution::Skipped});
+	requestedName.assign(1, 'x');
+	reporting.consumeThrough(1);
+	const auto captured = reporting.diagnostics_investigation();
+	assert(captured && captured->occurrences.size() == 1);
+	assert(captured->occurrences.front().resourceRequests.size() == 1);
+	const auto& request = captured->occurrences.front().resourceRequests.front();
+	assert(request.occurrence == occurrence && request.requestedName.size() == 611);
+	assert(request.requestedName.ends_with("misspelling") && request.qualifiers == "size=64x32");
+	assert(monitoring.resourceRequestSnapshot().empty());
+	for (uint64_t tick = 2; tick < 5; ++tick) {
+		attachment.recorder().setContext({.appTick = tick});
+		assert(monitoring.recordRaised(test_error(tick), later_source));
+		reporting.consumeThrough(tick);
+	}
+	assert(!reporting.occurrence(occurrence));
+	const auto serialized = serialize_diagnostics_json(*captured);
+	assert(serialized && serialized->find(request.requestedName) != std::string::npos);
+	assert(serialized->find("resource_requests") != std::string::npos);
+	assert(serialized->find("size=64x32") != std::string::npos);
+	assert(serialized->find("resource_key_format") != std::string::npos);
+}
+
 } // namespace
 
 int main(int argument_count, char** arguments) {
@@ -291,6 +328,7 @@ int main(int argument_count, char** arguments) {
 	}
 	occurrence_starts_and_late_evidence();
 	frozen_ownership_and_export();
+    resource_request_ownership_and_export();
 	complete_evidence_serialization();
 	std::cout << "Diagnostics reporting, owned snapshots and export checks passed\n";
 }

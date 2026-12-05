@@ -1,5 +1,5 @@
 #include "devSystems/devTooling/inspect/DevInspectInteractionController.hpp"
-#include "FlowUi/Public/input/Key.hpp"
+#include "FlowUi/Public/Contracts/input/Key.hpp"
 
 #if FLOW_UI_DEV_MODE
 #include <cmath>

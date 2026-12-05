@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/input/InputTranslation.hpp"
+#include "FlowUi/Public/Core/input/InputTranslation.hpp"
 #include <array>
 #include <cstddef>
 

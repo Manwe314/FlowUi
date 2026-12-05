@@ -1,6 +1,6 @@
-#include "FlowUi/Private/renderer/RendererCompletionProof.hpp"
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanService/VulkanAgenticFrameCapture.hpp"
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/Vma.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererCompletionProof.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanAgenticFrameCapture.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/Vma.hpp"
 #include "HeadlessVulkanFixture.hpp"
 #include "TestHarness.hpp"
 
@@ -61,7 +61,7 @@ void render(VulkanContext& context, storage::FlowStorageSystem& resources, VkFor
 			VkExtent2D extent, uint64_t window, uint32_t slot, uint64_t window_frame,
 			uint64_t submission_serial, CompletedImages& completed,
 			const std::array<float, 4>& color, bool submit = true,
-			bool acknowledgeSubmission = true) {
+			bool acknowledgeSubmission = true, bool omitViewportLabel = false) {
 	capture::AgenticFrameCaptureRequest request;
 	request.stamp.run_id = "run_exact_identity";
 	request.stamp.capture_id = "capture_exact_identity";
@@ -138,8 +138,26 @@ void render(VulkanContext& context, storage::FlowStorageSystem& resources, VkFor
 				 VK_SUCCESS);
 	VkFenceCreateInfo fence_info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
 	FLOWUI_CHECK(vkCreateFence(context.device, &fence_info, nullptr, &target.fence) == VK_SUCCESS);
+	std::string viewportName = "quoted\"key\nline";
+	const auto viewportKey = FlowUi::ResourceKey::fromName(viewportName)
+								 .withDomain(FlowUi::ResourceDomain::Viewport)
+								 .inWindow(window);
+	const auto rawViewportKey =
+		FlowUi::ResourceKey::fromValue(viewportKey.value, FlowUi::ResourceKeyFormatVersion)
+			.withDomain(FlowUi::ResourceDomain::Viewport)
+			.inWindow(window);
+	const auto foreignKey = capture::prepareSource(context, resources, frame, extent, format,
+												   "viewport", viewportKey.inWindow(window + 100u));
+	FLOWUI_CHECK(!foreignKey &&
+				 foreignKey.error().code == FlowUi::ErrorCode::ResourceWindowMismatch);
+	const auto wrongDomain =
+		capture::prepareSource(context, resources, frame, extent, format, "viewport",
+							   viewportKey.withDomain(FlowUi::ResourceDomain::Icon));
+	FLOWUI_CHECK(!wrongDomain &&
+				 wrongDomain.error().code == FlowUi::ErrorCode::ResourceKindMismatch);
 	FLOWUI_CHECK(capture::prepareSource(context, resources, frame, extent, format, "viewport",
-										"quoted\"key\nline"));
+		omitViewportLabel ? rawViewportKey : viewportKey));
+	viewportName.assign(viewportName.size(), 'x');
 	const auto lease = resources.sealFrame(frame);
 	// Preparation cannot allocate/register against the immutable accounting capability.
 	const auto sealedPreparation = capture::prepareSource(context, resources, frame, extent, format,
@@ -173,7 +191,7 @@ void render(VulkanContext& context, storage::FlowStorageSystem& resources, VkFor
 	vmaCalculateStatistics(context.allocator, &preparedAllocations);
 	FLOWUI_CHECK(capture::record(context, command_buffer, target.image, extent, format,
 								 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, window, slot, "viewport",
-								 "quoted\"key\nline", VK_COLOR_SPACE_MAX_ENUM_KHR, producer));
+								 rawViewportKey, VK_COLOR_SPACE_MAX_ENUM_KHR, producer));
 	// Native command validation may allocate its own bookkeeping. The provider must
 	// preserve its exact prepared CPU capacity and VMA allocation set after sealing.
 	VmaTotalStatistics recordedAllocations{};
@@ -220,7 +238,8 @@ void render(VulkanContext& context, storage::FlowStorageSystem& resources, VkFor
 
 void verify_image(const AgenticCompletedImage& image, uint32_t width, uint32_t height,
 				  std::array<unsigned char, 3> expected, uint64_t window_frame,
-				  uint64_t submission_serial) {
+				  uint64_t submission_serial,
+				  std::string_view expectedViewportLabel = "quoted\"key\nline") {
 	FLOWUI_CHECK(image.width == width && image.height == height);
 	FLOWUI_CHECK(image.rgb.size() == static_cast<size_t>(width) * height * 3u);
 	FLOWUI_CHECK(image.run_id == "run_exact_identity");
@@ -233,7 +252,7 @@ void verify_image(const AgenticCompletedImage& image, uint32_t width, uint32_t h
 	FLOWUI_CHECK(image.producer_available && image.producer_window_frame == window_frame);
 	FLOWUI_CHECK(image.producer_submission_serial == submission_serial);
 	FLOWUI_CHECK(image.source_image_revision == window_frame + 200u);
-	FLOWUI_CHECK(image.viewport_key == "quoted\"key\nline");
+	FLOWUI_CHECK(image.viewport_key == expectedViewportLabel);
 	FLOWUI_CHECK(image.completed_monotonic_ns >= image.recorded_monotonic_ns);
 	for (size_t offset = 0; offset < image.rgb.size(); ++offset)
 		FLOWUI_CHECK(image.rgb[offset] == expected[offset % 3u]);
@@ -284,6 +303,20 @@ void test_capture(VulkanContext& context, storage::FlowStorageSystem& resources)
 	capture::discard_device(context);
 	FLOWUI_CHECK(completed.images.size() == 4u);
 	FLOWUI_CHECK(!capture::requested(context) && capture::pending_bytes(context) == 0u);
+}
+
+void testNumericCaptureWithoutSpelling(VulkanContext& context,
+									   storage::FlowStorageSystem& resources) {
+	FLOWUI_CHECK(capture::configure_resources(context, true));
+	CompletedImages completed;
+	completed.images.reserve(1u);
+	render(context, resources, VK_FORMAT_R8G8B8A8_UNORM, {1u, 1u}, 31u, 0u, 2u, 91u, completed,
+		   {1.0f, 0.0f, 0.0f, 1.0f}, true, true, true);
+	capture::complete_slot(context, 31u, 0u);
+	FLOWUI_CHECK(completed.images.size() == 1u);
+	verify_image(completed.images.front(), 1u, 1u, {255u, 0u, 0u}, 2u, 91u, "");
+	FLOWUI_CHECK(capture::failure_count(context) == 0u);
+	capture::release_device(context);
 }
 
 void testQuarantinedCapture(VulkanContext& context, storage::FlowStorageSystem& resources) {
@@ -340,6 +373,7 @@ int main() {
 	try {
 		FlowUi::test::HeadlessVulkanFixture vulkan;
 		storage::FlowStorageSystem resources(vulkan.resourceOps());
+		FlowUi::test::ScopedStorageCleanup resourcesCleanup(resources, vulkan);
 		resources.initialize({.initialPersistentCpuBytes = 4096});
 		for (const uint32_t window : {11u, 22u, 31u, 32u})
 			resources.registerWindow(window, {.framesInFlight = 2,
@@ -350,11 +384,13 @@ int main() {
 		FlowUi::test::Runner runner;
 		runner.run("agent-neutral capture, frame ownership, resize, cancellation and cleanup",
 				   [&] { test_capture(vulkan.context(), resources); });
+		runner.run("numeric viewport capture works without diagnostic spelling",
+				   [&] { testNumericCaptureWithoutSpelling(vulkan.context(), resources); });
 		runner.run("uncertain submission retains capture until drain without accepted provenance",
 				   [&] { testQuarantinedCapture(vulkan.context(), resources); });
 		capture::release_device(vulkan.context());
 		resources.collect();
-		resources.shutdown();
+		FLOWUI_CHECK(vulkan.shutdownStorage(resources));
 		return runner.finish();
 	} catch (const FlowUi::test::VulkanUnavailable& error) {
 #if defined(FLOWUI_TEST_REQUIRE_VULKAN_DEVICE) && FLOWUI_TEST_REQUIRE_VULKAN_DEVICE

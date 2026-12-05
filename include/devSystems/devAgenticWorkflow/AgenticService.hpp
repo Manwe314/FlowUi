@@ -3,7 +3,7 @@
 /** @file
  * @brief Public AgenticService declarations for optional development services.
  */
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/AgenticCommands.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticImage.hpp"
@@ -185,6 +185,12 @@ public:
 	 * supplied partial-publication policy.
 	 */
 	[[nodiscard]] Status shutdown(const AgenticShutdownPolicy& policy = {}) noexcept;
+	/** Observe that command admission is closed and every transport handler has joined.
+	 * The platform owner serializes this query with stop/configuration operations. */
+	[[nodiscard]] bool admissionQuiescent() const noexcept;
+	/** Observe that transport and CPU publication workers have joined, even if artifact output
+	 * failed. The platform owner serializes this query with shutdown. */
+	[[nodiscard]] bool shutdownQuiescent() const noexcept;
 	/** Keep scenario/App references valid when the movable public App wrapper moves.
 	 * Requires the platform thread and a quiescent App: no frame, scenario callback or other
 	 * concurrent access to either App wrapper may overlap the move. Transport workers retain

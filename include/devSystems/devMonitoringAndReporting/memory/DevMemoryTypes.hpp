@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "devSystems/DevConfig.hpp"
-#include "FlowUi/Public/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingTypes.hpp"
 
 namespace FlowUi::devSystems {

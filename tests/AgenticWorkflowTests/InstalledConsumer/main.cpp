@@ -1,5 +1,5 @@
 #include "../../TestHarness.hpp"
-#include "FlowUi/Public/Flow.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticWorkflow.hpp"
 #include <chrono>
 #include <filesystem>

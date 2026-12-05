@@ -2,7 +2,7 @@
 
 #include <string_view>
 
-#include "FlowUi/Public/elementAuthoring/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::FSEL {
 

@@ -6,7 +6,7 @@
 #include <string_view>
 #include <vector>
 
-#include <FlowUi/Public/Flow.hpp>
+#include <FlowUi/Public/Core/application/Flow.hpp>
 
 namespace {
 

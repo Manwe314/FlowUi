@@ -1,10 +1,10 @@
 #include "devSystems/devAgenticWorkflow/AgenticService.hpp"
-#include "FlowUi/Private/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticInteractionRuntime.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticVerification.hpp"
 #include "devSystems/devAgenticWorkflow/frameCapture/AgenticFrameCaptureTypes.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
-#include "FlowUi/Public/App.hpp"
+#include "FlowUi/Public/Core/application/App.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticAdapters.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticLocalTransport.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticManifest.hpp"
@@ -19,8 +19,8 @@
 #include "devSystems/devMonitoringAndReporting/timing/DevTiming.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Public/managers/ThemeManager.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -226,6 +226,7 @@ struct AgenticWorkflowService::Impl {
 	std::uint64_t last_session_ns = 0;
 	std::size_t active_job = SIZE_MAX;
 	std::atomic<bool> admission{false};
+	bool transportQuiescent = false;
 	bool stop_writer = false, configured = false, manual_busy = false,
 		 configuring = false;
 	bool optional_collection = true;
@@ -2127,7 +2128,14 @@ Status AgenticWorkflowService::stop_admission() noexcept {
 		cleanup = unexpectedError(FlowUi::detail::currentExceptionError(ErrorSite::AgenticCommand));
 	}
 	const auto transport = impl_->server.stop();
+	impl_->transportQuiescent = bool(transport);
 	return cleanup ? transport : cleanup;
+}
+bool AgenticWorkflowService::admissionQuiescent() const noexcept {
+	return !impl_->admission.load(std::memory_order_acquire) && impl_->transportQuiescent;
+}
+bool AgenticWorkflowService::shutdownQuiescent() const noexcept {
+	return admissionQuiescent() && !impl_->writer.joinable();
 }
 Status AgenticWorkflowService::shutdown(const AgenticShutdownPolicy& policy) noexcept {
 	const auto admission = stop_admission();

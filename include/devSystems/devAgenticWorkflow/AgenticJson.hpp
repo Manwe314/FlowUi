@@ -3,10 +3,10 @@
 /** @file
  * @brief Public AgenticJson declarations for optional development services.
  */
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
 
-#include "FlowUi/Public/errorManagement/Error.hpp"
+#include "FlowUi/Public/Core/errorManagement/Error.hpp"
 
 #include <cstdint>
 #include <initializer_list>

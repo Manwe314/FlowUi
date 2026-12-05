@@ -4,11 +4,11 @@ The [renderer provider architecture](RendererProviderArchitecture.md) defines th
 
 ## Shared compilation
 
-[UiRenderCompiler](include/FlowUi/Private/renderer/UiRenderCompiler.hpp) translates Clay commands and captured font/resource metadata into [RenderPacket](include/FlowUi/Private/renderer/RenderPacket.hpp): contiguous rectangular primitives, ordered effective clip intervals and logical resources. Revision 3 uses one resource table with explicit color-texture and distance-atlas roles and per-resource layer counts. Images and glyphs reference packet-local entries; glyphs retain their per-instance atlas layer. Primitive colors retain authored straight sRGB bytes and independent alpha until the shader converts them to floating-point linear premultiplied values. Packets carry their storage domain, window, frame epoch, target extent and relevant publication identity.
+[UiRenderCompiler](include/FlowUi/Private/Core/renderPreparation/UiRenderCompiler.hpp) translates Clay commands and captured font/resource metadata into [RenderPacket](include/FlowUi/Private/Contracts/renderer/RenderPacket.hpp): contiguous rectangular primitives, ordered effective clip intervals and logical resources. Revision 3 uses one resource table with explicit color-texture and distance-atlas roles and per-resource layer counts. Images and glyphs reference packet-local entries; glyphs retain their per-instance atlas layer. Primitive colors retain authored straight sRGB bytes and independent alpha until the shader converts them to floating-point linear premultiplied values. Packets carry their storage domain, window, frame epoch, target extent and relevant publication identity.
 
-[CommonViewportCompiler](include/FlowUi/Private/renderer/CommonViewportCompiler.hpp) copies preparation callbacks' commands into bounded reusable arenas. It validates geometry, clipping/transforms and opaque attempt-scoped resource uses. Common primitive colors use the same authored straight sRGB convention as ordinary UI. Positioned managed glyphs preserve application placement. A helper/draw failure latches even when ignored by the callback.
+[CommonViewportCompiler](include/FlowUi/Private/Core/renderPreparation/CommonViewportCompiler.hpp) copies preparation callbacks' commands into bounded reusable arenas. It validates geometry, clipping/transforms and opaque attempt-scoped resource uses. Common primitive colors use the same authored straight sRGB convention as ordinary UI. Positioned managed glyphs preserve application placement. A helper/draw failure latches even when ignored by the callback.
 
-[ViewportRegistry](include/FlowUi/Private/renderer/ViewportRegistry.hpp) and [ViewportManager](src/FlowUi/Private/renderer/ViewportManager.cpp) plan output demand and declared producer dependencies before callbacks. They reject cycles, stale identities, self reads and foreign windows/domains. Producers run once in dependency order; explicit production tickets also schedule jobs while windows cannot present. Observation alone schedules nothing.
+[ViewportRegistry](include/FlowUi/Private/Core/managers/viewports/ViewportRegistry.hpp) and [ViewportManager](src/FlowUi/Private/Core/managers/viewports/ViewportManager.cpp) plan output demand and declared producer dependencies before callbacks. They reject cycles, stale identities, self reads and foreign windows/domains. Producers run once in dependency order; explicit production tickets also schedule jobs while windows cannot present. Observation alone schedules nothing.
 
 Resize allocation stages a complete candidate while retaining the prior registration. Accepted work commits the new generation; proven cancellation restores the old extent, texture identity, physical content revision and layout. The failed frame does not continue by sampling old output. Retirement rows are reserved during preparation, and owner-reference release occurs during cold collection or terminal cleanup.
 
@@ -24,7 +24,7 @@ Frame/job preparation closes CPU writes, collects the complete resource closure 
 
 ## Vulkan provider
 
-Native implementation is grouped under [providers/vulkan](include/FlowUi/Private/renderer/providers/vulkan/):
+Native implementation is grouped under [Providers/renderer/vulkan](include/FlowUi/Private/Providers/renderer/vulkan/):
 
 | Directory | Ownership |
 |---|---|

@@ -1,9 +1,9 @@
 #pragma once
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 // Saved assignments name this header as their owner declaration source in every build.
-#include "FlowUi/Public/Flow.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
 #include "FSEL.hpp"
 
 // Reflection metadata is development-only; the public owner types remain available in production.

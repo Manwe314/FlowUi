@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Color.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevInterfaceHeader.hpp"
 
 #if FLOW_UI_DEV_MODE
@@ -16,7 +16,7 @@
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #include "devSystems/devMonitoringAndReporting/reporting/DevMemoryReporting.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 namespace {
@@ -262,9 +262,15 @@ void drawHeaderContents(DevInterfaceHeader::BuildContext& context, App* app,
 		ActionCall redo{};
 		if (app && state) {
 			undo =
-				ActionCall{FlowUi::ValueOrThrow(app->actions()).get().uiActions().make(kUndoEditorTransaction, *app, *state)};
+				ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app->actions())
+													.get()
+													.uiActions()
+													.make(kUndoEditorTransaction, *app, *state))};
 			redo =
-				ActionCall{FlowUi::ValueOrThrow(app->actions()).get().uiActions().make(kRedoEditorTransaction, *app, *state)};
+				ActionCall{FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app->actions())
+													.get()
+													.uiActions()
+													.make(kRedoEditorTransaction, *app, *state))};
 		}
 		drawActionButton(context, kUndoAction, "Undo", undo, state && !state->editUndoStack.empty(),
 						 context.resources().undoIcon);

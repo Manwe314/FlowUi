@@ -1,10 +1,13 @@
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/Vma.hpp"
-#include "FlowUi/Private/resourceService/FontCatalogController.hpp"
-#include "FlowUi/Private/storageSystem/StorageBinding.hpp"
-#include "FlowUi/Public/interop/vulkan/FontAtlas.hpp"
-#include "FlowUi/Public/managers/FontManager.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/Vma.hpp"
+#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
+#include "FlowUi/Public/Providers/renderer/vulkan/FontAtlas.hpp"
+#include "FlowUi/Public/Core/managers/FontManager.hpp"
 #include "HeadlessVulkanFixture.hpp"
 #include "TestHarness.hpp"
+#if FLOW_UI_DEV_MODE
+#include "devSystems/devMonitoringAndReporting/errors/DevError.hpp"
+#endif
 #include <array>
 #include <cstring>
 #include <iostream>
@@ -71,11 +74,13 @@ constexpr uint64_t generousBudget = 1ull << 30u;
 }
 struct Fixture {
 	storage::ActiveStorageSystem storageSystem;
+	FlowUi::test::ScopedStorageCleanup<storage::ActiveStorageSystem> storageCleanup;
 	storage::StorageBinding binding;
 	FontManager manager;
 	std::vector<std::byte> bytes;
 	explicit Fixture(test::HeadlessVulkanFixture& vulkan, uint32_t atlasExtent = 16u)
-		: storageSystem(vulkan.resourceOps()), bytes(fontBytes()) {
+		: storageSystem(vulkan.resourceOps()), storageCleanup(storageSystem, vulkan),
+		  bytes(fontBytes()) {
 		storage::StorageConfig config;
 		config.cpuSoftBudgetBytes = config.gpuSoftBudgetBytes = generousBudget;
 		vulkan.configureStorage(storageSystem);
@@ -86,7 +91,6 @@ struct Fixture {
 	~Fixture() {
 		font::FontManagerAccess::destroy(manager);
 		binding.detach();
-		storageSystem.shutdown();
 	}
 	void constrainCpuBudget() {
 		uint64_t minimum = 1u;
@@ -106,19 +110,89 @@ struct Fixture {
 	[[nodiscard]] FontFaceCreateInfo face() const {
 		return FontFaceCreateInfo{.name = "publication", .baked_data = bytes};
 	}
-	[[nodiscard]] FontFamilyCreateInfo family(std::string name = "fixture") const {
+	[[nodiscard]] FontFamilyCreateInfo family() const {
 		FontFamilyCreateInfo request;
-		request.name = std::move(name);
 		request.faces = {face()};
 		return request;
 	}
 };
+void testNumericFamilySelectionAndOwnership(test::HeadlessVulkanFixture& vulkan) {
+	std::cout << "FontFamilyRecord size=" << sizeof(detail::manager_storage::FontFamilyRecord)
+			  << " alignment=" << alignof(detail::manager_storage::FontFamilyRecord) << '\n';
+	Fixture fixture(vulkan);
+	std::string runtimeName = "runtime family with retained diagnostic spelling";
+	const auto runtimeKey = ResourceKey::fromName(runtimeName);
+	auto request = fixture.family();
+	request.faces.front().weight = 300u;
+	auto heavy = fixture.face();
+	heavy.weight = 700u;
+	request.faces.emplace_back(heavy);
+	heavy.style = FontStyle::Italic;
+	request.faces.emplace_back(heavy);
+	const auto family = test::requireValue(fixture.manager.createFamily(runtimeKey, request));
+	FLOWUI_CHECK(family == 0u);
+	runtimeName.assign(runtimeName.size(), 'x');
+	constexpr ResourceKey registered{"runtime family with retained diagnostic spelling"};
+	FLOWUI_CHECK(test::requireValue(fixture.manager.getFamilyId(registered)) == family);
+	FLOWUI_CHECK(test::requireValue(fixture.manager.resolveFont(registered, 500u)) == 0u);
+	FLOWUI_CHECK(test::requireValue(fixture.manager.resolveFont(registered, 600u)) == 1u);
+	FLOWUI_CHECK(
+		test::requireValue(fixture.manager.resolveFont(registered, 400u, FontStyle::Italic)) == 2u);
+	FLOWUI_CHECK(test::requireValue(fixture.manager.resolveFont(registered, 400u,
+																static_cast<FontStyle>(2))) == 0u);
+	FLOWUI_CHECK(!fixture.manager.createFamily(registered, request));
+	auto& controller = font::FontManagerAccess::controller(fixture.manager);
+	const detail::manager_storage::FontFrameView frozen{.families = &controller.families,
+														.familyCount = controller.families.size()};
+	FLOWUI_CHECK(frozen.resolve(registered, 600u, FontStyle::Normal) == 1u);
+	FLOWUI_CHECK(frozen.resolve(registered, 400u, FontStyle::Italic) == 2u);
+#if FLOW_UI_DEV_MODE
+	FLOWUI_CHECK(controller.families.front().key.debugName ==
+				 "runtime family with retained diagnostic spelling");
+	auto collision = ResourceKey::fromName("unregistered family collision");
+	collision.value = registered.value;
+	FLOWUI_CHECK(!fixture.manager.getFamilyId(collision));
+	FLOWUI_CHECK(!fixture.manager.createFamily(collision, request));
+#else
+	FLOWUI_CHECK(test::requireValue(fixture.manager.getFamilyId(ResourceKey::fromValue(
+					 registered.value, ResourceKeyFormatVersion))) == family);
+#endif
+#if FLOW_UI_DEV_MODE
+	devSystems::DevErrorMonitoring monitoring{};
+#endif
+	const auto familyCount = controller.familyIdByName.size();
+	FLOWUI_CHECK(test::requireValue(fixture.manager.resolveFont("missing-family")) == 0u);
+	FLOWUI_CHECK(test::requireValue(fixture.manager.getFamilyId("missing-family")) == UINT32_MAX);
+	FLOWUI_CHECK(controller.familyIdByName.size() == familyCount);
+	const auto wrongDomain =
+		fixture.manager.resolveFont(registered.withDomain(ResourceDomain::Icon));
+	FLOWUI_CHECK(!wrongDomain && wrongDomain.error().code == ErrorCode::ResourceKindMismatch);
+	const auto wrongWindow = fixture.manager.getFamilyId(registered.inWindow(7u));
+	FLOWUI_CHECK(!wrongWindow && wrongWindow.error().code == ErrorCode::ResourceWindowMismatch);
+	FLOWUI_CHECK(!fixture.manager.getFamilyId(ResourceKey{}));
+	FontFamilyCreateInfo emptyFamily{.faces = {}};
+	FLOWUI_CHECK(fixture.manager.createFamily("empty-family", emptyFamily));
+	FLOWUI_CHECK(test::requireValue(fixture.manager.resolveFont("empty-family")) == 0u);
+#if FLOW_UI_DEV_MODE
+	if (monitoring.config().level != devSystems::DevErrorCaptureLevel::Disabled) {
+		const auto evidence = monitoring.resourceRequestSnapshot();
+		FLOWUI_CHECK(evidence.size() == 2u);
+		FLOWUI_CHECK(evidence[0].requestedName == "missing-family");
+		FLOWUI_CHECK(evidence[1].requestedName == "empty-family");
+		FLOWUI_CHECK(evidence[0].key.domain == ResourceDomain::Font);
+		FLOWUI_CHECK(evidence[0].key.window == InvalidWindowId);
+		FLOWUI_CHECK(evidence[0].qualifiers == "weight=400;style=0");
+		FLOWUI_CHECK(evidence[0].occurrence != evidence[1].occurrence);
+	}
+#endif
+}
+
 void testUploadAndMapRollback(test::HeadlessVulkanFixture& vulkan) {
 	Fixture fixture(vulkan);
 	auto& controller = font::FontManagerAccess::controller(fixture.manager);
 	const uint64_t initialRevision = controller.catalogRevision;
 	fixture.storageSystem.setBudget(generousBudget, 1u);
-	const auto failed = fixture.manager.createFamily(fixture.family());
+	const auto failed = fixture.manager.createFamily("fixture", fixture.family());
 	FLOWUI_CHECK(!failed && failed.error().code == ErrorCode::StorageBudgetExceeded);
 	FLOWUI_CHECK(controller.fonts.empty() && controller.fontIdByName.empty() &&
 				 controller.fontIndexById.empty());
@@ -130,7 +204,8 @@ void testUploadAndMapRollback(test::HeadlessVulkanFixture& vulkan) {
 	FLOWUI_CHECK(controller.dev_atlas_layers.empty());
 #endif
 	fixture.storageSystem.setBudget(generousBudget, generousBudget);
-	const auto family = test::requireValue(fixture.manager.createFamily(fixture.family()));
+	const auto family =
+		test::requireValue(fixture.manager.createFamily("fixture", fixture.family()));
 	FLOWUI_CHECK(family == 0u && controller.nextFontId == 1u);
 	const auto* face = fixture.manager.getFontById(0u);
 	FLOWUI_CHECK(face && face->id == 0u && face->sourceAtlasWidth == 4u && face->atlasWidth == 16u);
@@ -153,13 +228,14 @@ void testUploadAndMapRollback(test::HeadlessVulkanFixture& vulkan) {
 void testFamilyRollbackAndBorrowedPrecedence(test::HeadlessVulkanFixture& vulkan) {
 	Fixture fixture(vulkan);
 	auto& controller = font::FontManagerAccess::controller(fixture.manager);
-	const auto family = test::requireValue(fixture.manager.createFamily(fixture.family()));
+	const auto family =
+		test::requireValue(fixture.manager.createFamily("fixture", fixture.family()));
 	const auto* originalFace = fixture.manager.getFontById(0u);
 	const uint64_t revision = controller.catalogRevision;
 	const std::array invalidBytes{std::byte{1}, std::byte{2}};
-	auto request = fixture.family("failure");
+	auto request = fixture.family();
 	request.faces.emplace_back(FontFaceCreateInfo{.baked_data = invalidBytes});
-	const auto failed = fixture.manager.createFamily(request);
+	const auto failed = fixture.manager.createFamily("failure", request);
 	FLOWUI_CHECK(!failed);
 	FLOWUI_CHECK(controller.families.size() == 1u && controller.familyIdByName.size() == 1u);
 	FLOWUI_CHECK(controller.fonts.size() == 1u && controller.fontIndexById.size() == 1u &&
@@ -178,7 +254,8 @@ void testFamilyRollbackAndBorrowedPrecedence(test::HeadlessVulkanFixture& vulkan
 void testFamilyFailureAfterAtlasGrowth(test::HeadlessVulkanFixture& vulkan) {
 	Fixture fixture(vulkan);
 	auto& controller = font::FontManagerAccess::controller(fixture.manager);
-	const auto family = test::requireValue(fixture.manager.createFamily(fixture.family()));
+	const auto family =
+		test::requireValue(fixture.manager.createFamily("fixture", fixture.family()));
 	const auto initialCapacity = controller.borrowedAtlas.layersCapacity;
 	for (uint32_t layerIndex = 1u; layerIndex < initialCapacity; ++layerIndex)
 		FLOWUI_CHECK(fixture.manager.addFamilyFace(family, fixture.face()));
@@ -187,9 +264,9 @@ void testFamilyFailureAfterAtlasGrowth(test::HeadlessVulkanFixture& vulkan) {
 	const auto revision = controller.catalogRevision;
 	const auto originalPixels = controller.atlasLayerPixels.front();
 	const std::array invalidBytes{std::byte{1}, std::byte{2}};
-	auto request = fixture.family("growth-failure");
+	auto request = fixture.family();
 	request.faces.emplace_back(FontFaceCreateInfo{.baked_data = invalidBytes});
-	FLOWUI_CHECK(!fixture.manager.createFamily(request));
+	FLOWUI_CHECK(!fixture.manager.createFamily("growth-failure", request));
 	FLOWUI_CHECK(controller.nextFontId == initialCapacity &&
 				 controller.fonts.size() == initialCapacity);
 	FLOWUI_CHECK(controller.atlasLayerPixels.size() == initialCapacity &&
@@ -211,7 +288,8 @@ void testFamilyFailureAfterAtlasGrowth(test::HeadlessVulkanFixture& vulkan) {
 
 void testManagedGlyphExportAndNeutralAtlas(test::HeadlessVulkanFixture& vulkan) {
 	Fixture fixture(vulkan);
-	const auto family = test::requireValue(fixture.manager.createFamily(fixture.family()));
+	const auto family =
+		test::requireValue(fixture.manager.createFamily("fixture", fixture.family()));
 	auto& controller = font::FontManagerAccess::controller(fixture.manager);
 	const auto catalogue = test::requireValue(fixture.manager.glyphCatalogue(0u));
 	FLOWUI_CHECK(catalogue.size() == 3u);
@@ -252,7 +330,7 @@ void testManagedGlyphExportAndNeutralAtlas(test::HeadlessVulkanFixture& vulkan) 
 	stale.catalogueIndex = UINT32_MAX;
 	FLOWUI_CHECK(!frame.managedGlyph(stale));
 	Fixture other(vulkan);
-	FLOWUI_CHECK(other.manager.createFamily(other.family()));
+	FLOWUI_CHECK(other.manager.createFamily("fixture", other.family()));
 	FLOWUI_CHECK(test::requireValue(other.manager.managedGlyph(0u, 0u)).reference.faceGeneration !=
 				 originalReference.faceGeneration);
 }
@@ -349,7 +427,8 @@ void testManagedGlyphExportAndNeutralAtlas(test::HeadlessVulkanFixture& vulkan) 
 
 void testRetainedAtlasAppendWithinCapacityCopiesBacking(test::HeadlessVulkanFixture& vulkan) {
 	Fixture fixture(vulkan);
-	const auto family = test::requireValue(fixture.manager.createFamily(fixture.family()));
+	const auto family =
+		test::requireValue(fixture.manager.createFamily("fixture", fixture.family()));
 	fixture.storageSystem.flushUploads();
 	auto& controller = font::FontManagerAccess::controller(fixture.manager);
 	const auto oldImage = controller.atlasImage;
@@ -391,7 +470,8 @@ void testRetainedAtlasAppendWithinCapacityCopiesBacking(test::HeadlessVulkanFixt
 void testCapturedAtlasAliasSurvivesFontPublicationReplacement(test::HeadlessVulkanFixture& vulkan) {
 	for (const bool frozenCopyOnWrite : {false, true}) {
 		Fixture fixture(vulkan);
-		const auto family = test::requireValue(fixture.manager.createFamily(fixture.family()));
+		const auto family =
+			test::requireValue(fixture.manager.createFamily("fixture", fixture.family()));
 		auto& controller = font::FontManagerAccess::controller(fixture.manager);
 		if (!frozenCopyOnWrite)
 			for (uint32_t layer = 1u; layer < controller.borrowedAtlas.layersCapacity; ++layer)
@@ -440,6 +520,7 @@ void testCapturedAtlasAliasSurvivesFontPublicationReplacement(test::HeadlessVulk
 			FLOWUI_CHECK(readAtlasLayer(vulkan, fixture.storageSystem, controller.atlasTexture,
 										0u) == originalPixels);
 		}
+		controller.collectCaptureGenerations();
 		FLOWUI_CHECK(!fixture.storageSystem.nativeTextureSource(capturedAlias));
 		FLOWUI_CHECK(fixture.storageSystem.validateHandle(storage::ResourceKind::GpuImage,
 														  oldImage.index, oldImage.generation));
@@ -452,9 +533,78 @@ void testCapturedAtlasAliasSurvivesFontPublicationReplacement(test::HeadlessVulk
 	}
 }
 
+void testCaptureReuseAndGenerationAdmission(test::HeadlessVulkanFixture& vulkan) {
+	Fixture fixture(vulkan);
+	const auto family =
+		test::requireValue(fixture.manager.createFamily("capture-reuse", fixture.family()));
+	auto& controller = font::FontManagerAccess::controller(fixture.manager);
+	fixture.storageSystem.flushUploads();
+	fixture.storageSystem.registerWindow(1u, {.framesInFlight = 2u,
+											  .initialTextureBindings = 1u,
+											  .maxTextureBindings = 4u,
+											  .transientBytesPerFrame = 4096u,
+											  .transientBytesPerWorker = 256u});
+	const auto frame = fixture.storageSystem.beginFrame(1u, {.frameSlot = 0u, .frameNumber = 1u});
+	const auto generationCreations = controller.captureGenerationCreations;
+	TextureHandle alias{};
+	for (uint32_t captureIndex = 0; captureIndex < 100u; ++captureIndex) {
+		auto captured = font::FontManagerAccess::captureFrame(fixture.manager, frame);
+		if (captureIndex == 0u)
+			alias = captured.atlasTexture;
+		FLOWUI_CHECK(captured.atlasTexture == alias);
+		FLOWUI_CHECK(controller.currentCaptureGeneration->activeCaptures == 1u);
+		auto moved = std::move(captured);
+		FLOWUI_CHECK(!captured.atlasPublication.texture());
+		FLOWUI_CHECK(moved.atlasTexture == alias);
+		FLOWUI_CHECK(controller.currentCaptureGeneration->activeCaptures == 1u);
+		auto second = font::FontManagerAccess::captureFrame(fixture.manager, frame);
+		FLOWUI_CHECK(controller.currentCaptureGeneration->activeCaptures == 2u);
+		second = std::move(moved);
+		FLOWUI_CHECK(controller.currentCaptureGeneration->activeCaptures == 1u);
+	}
+	FLOWUI_CHECK(controller.captureGenerationCreations == generationCreations);
+	FLOWUI_CHECK(controller.captureCount == 200u);
+	FLOWUI_CHECK(controller.currentCaptureGeneration->activeCaptures == 0u);
+	controller.currentCaptureGeneration->activeCaptures = std::numeric_limits<uint64_t>::max();
+	const auto overflow = controller.captureAtlas();
+	FLOWUI_CHECK(!overflow && overflow.error().code == ErrorCode::StorageCapacityExceeded);
+	controller.currentCaptureGeneration->activeCaptures = 0u;
+
+	controller.captureGenerationLimit = 2u;
+	{
+		auto oldCapture = font::FontManagerAccess::captureFrame(fixture.manager, frame);
+		const auto frozen =
+			test::requireValue(fixture.storageSystem.snapshotTexture(controller.atlasTexture));
+		FLOWUI_CHECK(fixture.manager.addFamilyFace(family, fixture.face()));
+		fixture.storageSystem.releaseAnonymousTexture(frozen);
+		FLOWUI_CHECK(controller.retiredCaptureGenerations.size() == 1u);
+		const auto newFrozen =
+			test::requireValue(fixture.storageSystem.snapshotTexture(controller.atlasTexture));
+		const auto currentImage = controller.atlasImage;
+		const auto currentView = controller.atlasView;
+		const auto currentTexture = controller.atlasTexture;
+		const auto currentLayerCount = controller.borrowedAtlas.layersUsed;
+		const auto currentFontCount = controller.fonts.size();
+		const auto rejected = fixture.manager.addFamilyFace(family, fixture.face());
+		FLOWUI_CHECK(!rejected && rejected.error().code == ErrorCode::StorageCapacityExceeded);
+		FLOWUI_CHECK(controller.atlasImage == currentImage && controller.atlasView == currentView);
+		FLOWUI_CHECK(controller.atlasTexture == currentTexture);
+		FLOWUI_CHECK(controller.borrowedAtlas.layersUsed == currentLayerCount);
+		FLOWUI_CHECK(controller.fonts.size() == currentFontCount);
+		FLOWUI_CHECK(fixture.storageSystem.nativeTextureSource(oldCapture.atlasTexture));
+		fixture.storageSystem.releaseAnonymousTexture(newFrozen);
+	}
+	controller.collectCaptureGenerations();
+	FLOWUI_CHECK(controller.retiredCaptureGenerations.empty());
+	fixture.storageSystem.cancelFrame(frame);
+	fixture.storageSystem.flushUploads();
+	fixture.storageSystem.collect();
+}
+
 void testRuntimeBakingPolicy(test::HeadlessVulkanFixture& vulkan) {
 	Fixture fixture(vulkan, 512u);
-	const auto family = test::requireValue(fixture.manager.createFamily(fixture.family()));
+	const auto family =
+		test::requireValue(fixture.manager.createFamily("fixture", fixture.family()));
 	FontFaceCreateInfo request;
 	request.path =
 		std::filesystem::path(FLOWUI_PROVIDER_ASSET_DIRECTORY) / "Inter-VariableFont_opsz,wght.ttf";
@@ -478,8 +628,12 @@ int main() {
 	try {
 		FlowUi::test::HeadlessVulkanFixture vulkan;
 		FlowUi::test::Runner runner;
+		runner.run("numeric family selection, frozen lookup and retained runtime spelling",
+				   [&] { testNumericFamilySelectionAndOwnership(vulkan); });
 		runner.run("captured frame atlas alias survives growth and frozen copy on write",
 				   [&] { testCapturedAtlasAliasSurvivesFontPublicationReplacement(vulkan); });
+		runner.run("font captures reuse aliases, move leases and bound retained generations",
+				   [&] { testCaptureReuseAndGenerationAdmission(vulkan); });
 		runner.run(
 			"retained atlas append within capacity copies backing and preserves exact pixels",
 			[&] { testRetainedAtlasAppendWithinCapacityCopiesBacking(vulkan); });

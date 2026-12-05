@@ -8,12 +8,12 @@
  * @brief Public DevTooling declarations for optional development services.
  */
 
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 
 #if FLOW_UI_DEV_MODE
 
 #include "devSystems/DevConfig.hpp"
-#include "FlowUi/Public/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
 #include "devSystems/devTooling/bake/DevBakePipeline.hpp"
 #include "devSystems/devTooling/catalogue/DevCatalogues.hpp"
 #include "devSystems/devTooling/overlay/DevOverlayService.hpp"

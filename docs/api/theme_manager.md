@@ -1,6 +1,6 @@
 # Theme Manager API
 
-[ThemeManager.hpp](include/FlowUi/Public/managers/ThemeManager.hpp) owns registered theme payloads and copied variant names. Acquire the App-owned manager by checking `App::themes()`:
+[ThemeManager.hpp](include/FlowUi/Public/Core/managers/ThemeManager.hpp) owns registered theme payloads and copied variant names. Acquire the App-owned manager by checking `App::themes()`:
 
 ```cpp
 auto managerResult = app.themes();
@@ -18,7 +18,7 @@ if (!status) {
 
 Read functions return `Result<std::reference_wrapper<const T>>` without throwing. Check the result and extract `const T& theme = result->get()`; the reference does not keep the manager or payload alive. Reacquire after replacing variants or applying registry changes. `UiManager::theme<T>()` additionally respects development local scopes, whereas a named variant query addresses that registered variant directly.
 
-`FlowUiTheme::dark()` and `FlowUiTheme::light()` are `[[nodiscard]] static FlowUiTheme ... noexcept` factories declared in [FlowUiTheme.hpp](include/FlowUi/Public/FlowUiTheme.hpp). Tokens cover colors, radii, typography and spacing. The legacy default color tokens use the normalization documented by that type; copying them does not imply converting Clay channel conventions.
+`FlowUiTheme::dark()` and `FlowUiTheme::light()` are `[[nodiscard]] static FlowUiTheme ... noexcept` factories declared in [FlowUiTheme.hpp](include/FlowUi/Public/Core/defaults/FlowUiTheme.hpp). Tokens cover colors, radii, typography and spacing. The legacy default color tokens use the normalization documented by that type; copying them does not imply converting Clay channel conventions.
 
 ```cpp
 auto dark = FlowUi::FlowUiTheme::dark();
@@ -34,7 +34,7 @@ Development preview/catalogue services are conditional tooling APIs. `init()` an
 
 Construct a detached manager; application code normally obtains the initialized App-owned manager.
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).
 
 ### **ThemeManager::~ThemeManager**
 
@@ -42,7 +42,7 @@ See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
 
 Release owned service data. The App controls this manager lifetime.
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).
 
 ### **ThemeManager::ThemeManager**
 
@@ -50,7 +50,7 @@ See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
 
 Copying and moving are disabled as declared; use the App-owned instance by reference.
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).
 
 ### **ThemeManager::operator =**
 
@@ -58,7 +58,7 @@ See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
 
 Copying and moving are disabled as declared; use the App-owned instance by reference.
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).
 
 ### **ThemeManager::registerTheme**
 
@@ -77,7 +77,7 @@ if (!result) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).
 
 ### **ThemeManager::registerTheme**
 
@@ -96,7 +96,7 @@ if (!result) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).
 
 ### **ThemeManager::setActiveVariant**
 
@@ -115,7 +115,7 @@ if (!result) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).
 
 ### **ThemeManager::getActiveTheme**
 
@@ -136,7 +136,7 @@ const FlowUi::FlowUiTheme& theme = result->get();
 const float fontSize = theme.fontSizeMedium;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).
 
 ### **ThemeManager::getTheme**
 
@@ -157,7 +157,7 @@ const FlowUi::FlowUiTheme& theme = result->get();
 const float fontSize = theme.fontSizeMedium;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).
 
 ### **ThemeManager::updateTheme**
 
@@ -176,7 +176,7 @@ if (!result) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).
 
 ### **ThemeManager::updateActiveTheme**
 
@@ -195,7 +195,7 @@ if (!result) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).
 
 ### **ThemeManager::init**
 
@@ -203,7 +203,7 @@ See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
 
 Framework lifecycle wiring to the App-owned storage system. Application code obtains this manager through App::themes().
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).
 
 ### **ThemeManager::destroy**
 
@@ -211,7 +211,7 @@ See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
 
 Release this manager storage records and pending mutations. Framework lifecycle service; application code should retain the App-owned manager.
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).
 
 ### **ThemeManager::applyStagedMutations**
 
@@ -221,7 +221,7 @@ Apply queued mutations at an application safe point. App normally calls this ser
 
 Arbitrary mutator exceptions propagate; a mutator may already have changed its target. Remaining detached callbacks are abandoned after failure, with no automatic retry. Rejection before detaching retains the queued batch.
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).
 
 ## Built-in token fields
 
@@ -245,7 +245,7 @@ The built-in default palettes use normalized 0..1 color components as documented
 
 Return an owned value containing the default dark palette.
 
-See: [Owning header](include/FlowUi/Public/FlowUiTheme.hpp).
+See: [Owning header](include/FlowUi/Public/Core/defaults/FlowUiTheme.hpp).
 
 ### **FlowUiTheme::light**
 
@@ -253,7 +253,7 @@ See: [Owning header](include/FlowUi/Public/FlowUiTheme.hpp).
 
 Return an owned value containing the default light palette.
 
-See: [Owning header](include/FlowUi/Public/FlowUiTheme.hpp).
+See: [Owning header](include/FlowUi/Public/Core/defaults/FlowUiTheme.hpp).
 
 ## Checked development catalogue and preview hooks
 
@@ -285,7 +285,7 @@ if (!status) {
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).
 
 ### **ThemeManager::registerDevPreview**
 
@@ -312,7 +312,7 @@ if (!status) {
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).
 
 ### **ThemeManager::visitDevPreviews**
 
@@ -335,7 +335,7 @@ if (!status) {
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).
 
 ### **ThemeManager::clone_dev_variant**
 
@@ -356,7 +356,7 @@ if (!status) {
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).
 
 ### **ThemeManager::set_dev_active_variant**
 
@@ -376,4 +376,4 @@ if (!status) {
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ThemeManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ThemeManager.hpp).

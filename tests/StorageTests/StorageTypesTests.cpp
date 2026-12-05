@@ -9,13 +9,13 @@
 #include <type_traits>
 #include <utility>
 
-#include "FlowUi/Private/renderer/RendererStorageTypes.hpp"
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/StorageFormatConversions.hpp"
-#include "FlowUi/Private/storageSystem/AlignedRecord.hpp"
-#include "FlowUi/Private/storageSystem/PersistentRecord.hpp"
-#include "FlowUi/Private/storageSystem/StorageCalculations.hpp"
-#include "FlowUi/Private/storageSystem/StorageContractMetadata.hpp"
-#include "FlowUi/Private/storageSystem/StorageTypes.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererStorageTypes.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/StorageFormatConversions.hpp"
+#include "FlowUi/Private/Core/memory/AlignedRecord.hpp"
+#include "FlowUi/Private/Core/memory/PersistentRecord.hpp"
+#include "FlowUi/Private/Core/memory/StorageCalculations.hpp"
+#include "FlowUi/Private/Contracts/storage/StorageContractMetadata.hpp"
+#include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
 
 namespace {
 
@@ -62,8 +62,9 @@ static_assert(estimateImageBytes(ImageDesc{
 static_assert(estimateImageBytes(ImageDesc{.mipLevels = 4, .format = PixelFormat::R8Unorm}) == 4);
 static_assert(estimateImageBytes(ImageDesc{.format = PixelFormat::Undefined}) == 0);
 static_assert(estimateImageBytes(ImageDesc{.width = 0}) == 0);
-static_assert(ResourceKeyHash{}(ResourceKey{ResourceDomain::Image, 0, 0}) ==
-			  static_cast<size_t>(0x9e3779b97f4a7c15ull));
+static_assert(sizeof(ResourceKey{}.name) == sizeof(uint64_t));
+static_assert(ResourceKey{ResourceDomain::Theme, 1, 0, 7} !=
+			  ResourceKey{ResourceDomain::Theme, 1, 0, 8});
 static_assert(ResourceKind::RendererObject != ResourceKind::RendererBinding);
 static_assert(BufferHandle::fromPacked(0x12345678abcdef01ull).packed() == 0x12345678abcdef01ull);
 static_assert(useOf(BufferHandle{3, 4}).packedHandle == BufferHandle{3, 4}.packed());
@@ -84,8 +85,8 @@ static_assert(supportsStorageCapabilities(flowStorageSupportedCapabilities,
 static_assert(!supportsStorageCapabilities(storageCapabilityMask(StorageCapability::RuntimeGrowth),
 										   StorageCapability::RuntimeGrowth |
 											   StorageCapability::NativeGraphicsInterop));
-static_assert(storageContractRevision == 2u);
-static_assert(currentStorageInterfaceVersion == 9u);
+static_assert(storageContractRevision == 4u);
+static_assert(currentStorageInterfaceVersion == 11u);
 static_assert((flowStorageSupportedCapabilities & requiredStorageCapabilities) ==
 			  requiredStorageCapabilities);
 static_assert(!supportsStorageCapabilities(flowStorageSupportedCapabilities,

@@ -4,7 +4,7 @@
 #endif
 #include "FSEL/Slider.hpp"
 #include "FSEL/Theme.hpp"
-#include "FlowUi/Public/Flow.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
 #include "devSystems/devInterface/Inspect/DevThemeEditorData.hpp"
 #include "devSystems/devInterface/Inspect/Inspector/DevInspectInspector.hpp"
 #include "devSystems/devInterface/Inspect/Inspector/DevThemeInspector.hpp"
@@ -629,7 +629,12 @@ int main() {
 	draw();
 	assert(has_text("Active variant preview"));
 	assert(has_text("Compare registered variants"));
-	assert(bounds("compare-dark-radius").height > 0 && bounds("compare-light-radius").height > 0);
+	// Row identity follows numeric variants; readable labels do not identify their payloads.
+	const std::string darkComparisonRowName =
+		"compare-" + std::to_string(ResourceKey{"dark"}.value) + "-radius";
+	const std::string lightComparisonRowName =
+		"compare-" + std::to_string(ResourceKey{"light"}.value) + "-radius";
+	assert(bounds(darkComparisonRowName).height > 0 && bounds(lightComparisonRowName).height > 0);
 	std::cout << "Theme review frame=" << frames - 1 << " phase=registered-preview\n";
 	session.inspect_theme_all_variants = false;
 	workbench_state->preview_layout = 0;

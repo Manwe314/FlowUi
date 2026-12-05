@@ -1,5 +1,6 @@
 #include "devSystems/devAgenticWorkflow/AgenticInteraction.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticManifest.hpp"
+#include "FlowUi/Public/Core/identificationTypes/ResourceKey.hpp"
 
 #include <cstdlib>
 #include <iostream>
@@ -53,6 +54,40 @@ int main() {
 	themes.find("variants")->array.emplace_back(Json::make_object());
 	require(!validate_agentic_document(themes, "FlowUi.Agentic.Themes"),
 			"empty malformed theme variant accepted");
+	themes.find("variants")->array.clear();
+	constexpr auto dark = FlowUi::ResourceKey{"dark"}.withDomain(FlowUi::ResourceDomain::Theme);
+	Json variantKey =
+		Json::make_object({{"name", "dark"},
+						   {"value", decimal(dark.value)},
+						   {"format_version", Json::number(FlowUi::ResourceKeyFormatVersion)},
+						   {"domain", Json::number(static_cast<std::uint8_t>(dark.domain))},
+						   {"window_id", "0"}});
+	themes.find("variants")
+		->array.emplace_back(Json::make_object({{"type_id", "2"},
+												{"type_name", "TestTheme"},
+												{"variant", "dark"},
+												{"variant_key", variantKey},
+												{"active", true},
+												{"revision", "1"},
+												{"schema_generation", "3"},
+												{"status", "schema_unavailable"},
+												{"fields", Json::make_array()}}));
+	require(bool(validate_agentic_document(themes, "FlowUi.Agentic.Themes")),
+			"theme numeric selector rejected by local schema reference");
+	auto* exportedKey = themes.find("variants")->array.front().find("variant_key");
+	exportedKey->set("format_version", Json::number(0));
+	require(!validate_agentic_document(themes, "FlowUi.Agentic.Themes"),
+			"legacy resource token format accepted");
+	exportedKey->set("format_version", Json::number(FlowUi::ResourceKeyFormatVersion));
+	exportedKey->set("value", Json::number(dark.value));
+	require(!validate_agentic_document(themes, "FlowUi.Agentic.Themes"),
+			"numeric JSON resource token accepted instead of exact decimal string");
+	exportedKey->set("value", "18446744073709551616");
+	require(!validate_agentic_document(themes, "FlowUi.Agentic.Themes"),
+			"overflowing resource name token accepted");
+	exportedKey->set("value", decimal(dark.value));
+	require(bool(validate_agentic_document(themes, "FlowUi.Agentic.Themes")),
+			"restored exact theme selector rejected");
 
 	auto event = parse(
 		R"({"schema":"FlowUi.Agentic.MemoryEvent","schema_version":"1.0","run_id":"run_schema","capture_id":"cap_schema","sequence":"1","generation":"2","source_id":"3","app_tick":"4","window_id":"0","window_frame":"0","submission_serial":"0","operation":1,"monotonic_ns":"8","bytes_before":"0","bytes_after":"18446744073709551615","bytes_changed":"10"})");

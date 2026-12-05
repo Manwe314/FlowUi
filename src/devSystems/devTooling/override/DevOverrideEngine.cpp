@@ -1,4 +1,5 @@
 #include "devSystems/devTooling/override/DevOverrideEngine.hpp"
+#include "FlowUi/Private/Core/managers/storage/ResourceKeyNormalization.hpp"
 
 #if FLOW_UI_DEV_MODE
 
@@ -8,7 +9,7 @@
 #include <utility>
 
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
-#include "FlowUi/Public/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
 
 namespace FlowUi::devSystems::tooling {
 namespace {
@@ -58,6 +59,12 @@ bool DevOverrideEngine::submit(DevChangeSet changeSet) {
 		changeSet.commands.size() > config_.maximumPendingCommands -
 			std::min<std::size_t>(pendingCommandCount_, config_.maximumPendingCommands)) {
 		return false;
+	}
+    for (auto& command : changeSet.commands) {
+		if (command.theme.themeType != 0 && !command.theme.wildcard()) {
+			command.theme.variantKey =
+				::FlowUi::detail::managerStorage::retainResourceKey(command.theme.selector());
+		}
 	}
 	const std::size_t commandCount = changeSet.commands.size();
 	ingress_.push_back(std::move(changeSet));
@@ -325,14 +332,20 @@ DevCommandStatus DevOverrideEngine::validate(
 	if (command.kind == DevOverrideCommandKind::SetThemeField ||
 		command.kind == DevOverrideCommandKind::ClearThemeField || command.theme.themeType != 0) {
 		const tooling::DevThemeSchema* theme = schema_->findTheme(command.theme.themeType);
-		if (!theme || command.theme.variant.empty()) return DevCommandStatus::InvalidTarget;
+		if (!theme || (!command.theme.wildcard() && !command.theme.selector()))
+			return DevCommandStatus::InvalidTarget;
+		if (!command.theme.wildcard() &&
+			!::FlowUi::detail::managerStorage::normalizeResourceKey(
+				command.theme.selector(), ResourceDomain::Theme,
+				::FlowUi::detail::managerStorage::ResourceScope::AppShared))
+			return DevCommandStatus::InvalidTarget;
 		resolved = resolveRootField(theme->themeType, command.field);
 		if (!resolved.schema) return DevCommandStatus::FieldUnavailable;
 		if (!themeVariantExists(themes, command.theme)) {
 			return DevCommandStatus::ThemeVariantUnavailable;
 		}
 		if (command.kind == DevOverrideCommandKind::ResetThemeField) {
-			if (command.theme.variant == "*" ||
+			if (command.theme.wildcard() ||
 				resolved.schema->effectiveEdit != tooling::DevEditCapability::Editable)
 				return DevCommandStatus::InvalidTarget;
 			return captureOriginalThemeField(themes, command.theme, resolved,
@@ -348,14 +361,14 @@ DevCommandStatus DevOverrideEngine::validate(
 			themeRecords_.begin(), themeRecords_.end(), [&](const ThemeBakeRecord& record) {
 				return record.target == command.theme && record.field == command.field;
 			});
-		if (!alreadyRetained && command.theme.variant != "*" &&
+		if (!alreadyRetained && !command.theme.wildcard() &&
 			!captureOriginalThemeField(themes, command.theme, resolved,
 									   resolved.originalThemeValue)) {
 			return DevCommandStatus::ValueCopyFailed;
 		}
-		if (!alreadyRetained && command.theme.variant == "*") {
+		if (!alreadyRetained && command.theme.wildcard()) {
 			struct Context {
-				std::vector<std::string> variants;
+				std::vector<ResourceKey> variants;
 				tooling::DevTypeId type;
 			} context{{}, command.theme.themeType};
 			const auto visitor = [](void* data,
@@ -363,7 +376,7 @@ DevCommandStatus DevOverrideEngine::validate(
 				auto& context = *static_cast<Context*>(data);
 				if (view.type == context.type) {
 					try {
-						context.variants.emplace_back(view.variant);
+						context.variants.emplace_back(view.variantKey);
 					} catch (...) {
 						return false;
 					}
@@ -376,7 +389,7 @@ DevCommandStatus DevOverrideEngine::validate(
 				resolved.variant_originals.reserve(context.variants.size());
 				for (const auto& variant : context.variants) {
 					DevOwnedValue original;
-					if (!captureOriginalThemeField(themes, {command.theme.themeType, variant},
+					if (!captureOriginalThemeField(themes, {command.theme.themeType, {}, variant},
 												   resolved, original))
 						return DevCommandStatus::ValueCopyFailed;
 					resolved.variant_originals.emplace_back(variant, std::move(original));
@@ -444,8 +457,8 @@ DevCommandStatus DevOverrideEngine::validateValue(const DevOverrideCommand& comm
 	}
 	if (resource_choice) {
 		const auto& texture = *static_cast<const TextureRef*>(command.value.data());
-		if ((texture.sourceKey.empty() && texture.handle) ||
-			(!texture.sourceKey.empty() && texture.sourceDomain != ResourceDomain::Image &&
+		if ((!texture.sourceKey && texture.handle) ||
+			(!!texture.sourceKey && texture.sourceDomain != ResourceDomain::Image &&
 			 texture.sourceDomain != ResourceDomain::Icon) ||
 			static_cast<unsigned>(texture.fitMode) > static_cast<unsigned>(TextureFitMode::None))
 			return DevCommandStatus::ConstraintRejected;
@@ -710,13 +723,14 @@ DevCommandStatus DevOverrideEngine::applyCommand(
 					const tooling::DevFieldOps* operations =
 						schema_->fieldOperations[field.operations];
 					if (operations) {
-						if (found->target.variant == "*") {
+						if (found->target.wildcard()) {
 							for (auto& [variant, original] : found->variant_originals) {
 								if (!stabilize_theme_references(themes, original, field.valueType))
 									throw std::bad_alloc{};
-								if (themes.assignDevThemeField(found->target.themeType, variant,
+								if (themes.assignDevThemeField(found->target.themeType, {},
 																 found->ownerPath, *operations,
-																 original.data()) != tooling::DevValueOperationStatus::Success) {
+																 original.data(), variant) !=
+									tooling::DevValueOperationStatus::Success) {
 									found->transaction = transaction;
 									found->assignmentFailed = true;
 									found->dirty = false;
@@ -728,7 +742,9 @@ DevCommandStatus DevOverrideEngine::applyCommand(
 								throw std::bad_alloc{};
 							if (themes.assignDevThemeField(
 								found->target.themeType, found->target.variant, found->ownerPath,
-								*operations, found->original.data()) != tooling::DevValueOperationStatus::Success) {
+								*operations, found->original.data(),
+														   found->target.variantKey) !=
+								tooling::DevValueOperationStatus::Success) {
 								found->transaction = transaction;
 								found->assignmentFailed = true;
 								found->dirty = false;
@@ -773,7 +789,7 @@ bool DevOverrideEngine::applyThemeRecords(ThemeManager& themes) noexcept {
 	bool assignmentSucceeded = true;
 	// Newly registered or cloned variants inherit retained general edits at this safe point.
 	for (auto& record : themeRecords_) {
-		if (record.target.variant != "*" || !record.schemaValid || !record.fieldIndex ||
+		if (!record.target.wildcard() || !record.schemaValid || !record.fieldIndex ||
 			record.assignmentFailed)
 			continue;
 		struct Context {
@@ -786,7 +802,7 @@ bool DevOverrideEngine::applyThemeRecords(ThemeManager& themes) noexcept {
 			auto& record = *context.record;
 			if (view.type != record.target.themeType ||
 				std::ranges::any_of(record.variant_originals, [&](const auto& original) {
-					return original.first == view.variant;
+					return original.first.value == view.variantKey.value;
 				}))
 				return true;
 			try {
@@ -802,7 +818,7 @@ bool DevOverrideEngine::applyThemeRecords(ThemeManager& themes) noexcept {
 											operations->constAddress(owner),
 											original) != tooling::DevValueOperationStatus::Success)
 					return false;
-				record.variant_originals.emplace_back(std::string(view.variant),
+				record.variant_originals.emplace_back(view.variantKey,
 													  std::move(original));
 				record.dirty = true;
 				return true;
@@ -821,7 +837,7 @@ bool DevOverrideEngine::applyThemeRecords(ThemeManager& themes) noexcept {
 	// General tokens form the base; specific variants always win regardless of edit order.
 	for (bool general : {true, false})
 		for (ThemeBakeRecord& record : themeRecords_) {
-			if ((record.target.variant == "*") != general)
+			if ((record.target.wildcard()) != general)
 				continue;
 			if (!record.schemaValid || !record.fieldIndex || !record.value || record.assignmentFailed)
 				continue;
@@ -843,7 +859,8 @@ bool DevOverrideEngine::applyThemeRecords(ThemeManager& themes) noexcept {
 			}
 			if (themes.assignDevThemeField(
 					record.target.themeType, record.target.variant, record.ownerPath, *operations,
-					assigned_value.data()) ==
+					assigned_value.data(),
+										   record.target.variantKey) ==
 				tooling::DevValueOperationStatus::Success) {
 				record.dirty = false;
 			} else {
@@ -866,9 +883,10 @@ bool DevOverrideEngine::stabilize_theme_references(ThemeManager& themes, DevOwne
 			return false;
 		if (descriptor->id == ::FlowUi::detail::typeHash<TextureRef>()) {
 			auto& texture = *static_cast<TextureRef*>(destination);
-			if (texture.sourceKey.empty())
+			if (!texture.sourceKey)
 				return true;
-			const auto retained = themes.retain_dev_resource_key(texture.sourceKey);
+			const Result<ResourceKey> retained{
+				::FlowUi::detail::managerStorage::retainResourceKey(texture.sourceKey)};
 			if (!retained)
 				return false;
 			texture.sourceKey = *retained;
@@ -914,7 +932,7 @@ bool DevOverrideEngine::themeVariantExists(
 	const auto visitor = [](void* userData, const ThemeManager::DevThemePayloadView& view) noexcept {
 		auto& state = *static_cast<Context*>(userData);
 		if (view.type == state.target->themeType &&
-			(state.target->variant == "*" || view.variant == state.target->variant)) {
+			(state.target->wildcard() || view.variantKey.value == state.target->selector().value)) {
 			state.found = true;
 			return false;
 		}
@@ -940,7 +958,8 @@ bool DevOverrideEngine::captureOriginalThemeField(const ThemeManager& themes,
 	const auto visitor = [](void* userData, const ThemeManager::DevThemePayloadView& view) noexcept {
 		auto& state = *static_cast<Context*>(userData);
 		if (view.type != state.target->themeType ||
-			(state.target->variant == "*" ? !view.active : view.variant != state.target->variant)) {
+			(state.target->wildcard() ? !view.active
+									  : view.variantKey.value != state.target->selector().value)) {
 			return true;
 		}
 		const tooling::DevFieldSchema& schemaField = *state.field->schema;
@@ -969,13 +988,13 @@ bool DevOverrideEngine::captureOriginalThemeField(const ThemeManager& themes,
 bool DevOverrideEngine::themeFieldIsOverridden(
 	const void* owner,
 	tooling::DevTypeId themeType,
-	std::string_view variant,
+	ResourceKey variant,
 	tooling::DevFieldId field,
 	DevOverrideLayer& layer) noexcept {
 	const auto& engine = *static_cast<const DevOverrideEngine*>(owner);
 	for (const ThemeBakeRecord& record : engine.themeRecords_) {
 		if (record.schemaValid && record.target.themeType == themeType &&
-			(record.target.variant == variant || record.target.variant == "*") &&
+			(record.target.selector().value == variant.value || record.target.wildcard()) &&
 			(record.field.field == field ||
 			 (!record.field.nestedPath.empty() && record.field.nestedPath.front() == field))) {
 			layer = DevOverrideLayer::LiveDefinition;

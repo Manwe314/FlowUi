@@ -1,10 +1,10 @@
 #pragma once
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #include "devSystems/devMonitoringAndReporting/reporting/DevMemoryCorrelation.hpp"
 #if FLOW_UI_DEV_MODE
-#include "FlowUi/Private/storageSystem/capacity/MemoryCapacityProfile.hpp"
+#include "FlowUi/Private/Core/memory/capacity/MemoryCapacityProfile.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemoryTypes.hpp"
-#include "FlowUi/Private/storageSystem/StorageTypes.hpp"
+#include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>

@@ -6,11 +6,11 @@
 #include <stdexcept>
 #include <string>
 
-#include "FlowUi/Private/resourceService/ThemeStorageController.hpp"
-#include "FlowUi/Private/storageSystem/StorageBinding.hpp"
-#include "FlowUi/Public/FlowUiTheme.hpp"
-#include "FlowUi/Public/managers/ThemeManager.hpp"
-#include "FlowUi/Public/managers/UiManager.hpp"
+#include "FlowUi/Private/Core/managers/themes/ThemeStorageController.hpp"
+#include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
+#include "FlowUi/Public/Core/defaults/FlowUiTheme.hpp"
+#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include "clay.h"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devTooling/DevTooling.hpp"
@@ -43,13 +43,14 @@ struct alignas(64) TestOverAlignedTheme {
 void testFailedRegistrationLeavesNoThemeType(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	for (uint32_t checkpoint = 1; checkpoint <= 4; ++checkpoint) {
 		FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+		FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 		vulkan.configureStorage(storage);
 		storage.initialize(FlowUi::detail::storage::StorageConfig{});
 		FlowUi::detail::storage::StorageBinding storageBinding;
 		storageBinding.bind(storage);
 		FlowUi::detail::manager_storage::ThemeStorageController controller;
 		controller.init(storageBinding);
-		const auto variant = controller.internString("failure-retry");
+		const auto variant = FlowUi::ResourceKey{"failure-retry"};
 		storage.setManagerFailureCountdown(checkpoint);
 		FLOWUI_CHECK_THROWS(controller.registerThemeVariant<TestAppTheme>(variant, TestAppTheme{}, true));
 		FLOWUI_CHECK(!controller.hasThemeType<TestAppTheme>());
@@ -64,6 +65,7 @@ void testFailedRegistrationLeavesNoThemeType(FlowUi::test::HeadlessVulkanFixture
 
 void testSealedFrameRejectsThemeMutationBeforeEffects(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	storage.initialize(FlowUi::detail::storage::StorageConfig{});
 	FlowUi::detail::storage::StorageBinding storageBinding;
@@ -91,14 +93,15 @@ void testSealedFrameRejectsThemeMutationBeforeEffects(FlowUi::test::HeadlessVulk
 void testStagedAndDevPhaseChecksPrecedeEffects(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	using namespace FlowUi;
 	detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	storage.initialize({});
 	FlowUi::detail::storage::StorageBinding storageBinding;
 	storageBinding.bind(storage);
 	detail::manager_storage::ThemeStorageController controller;
 	controller.init(storageBinding);
-	const auto first = controller.internString("first");
-	const auto second = controller.internString("second");
+	const auto first = FlowUi::ResourceKey{"first"};
+	const auto second = FlowUi::ResourceKey{"second"};
 	const auto firstHandle = controller.registerThemeVariant<TestEditorTheme>(first, TestEditorTheme{11}, true);
 	const auto secondHandle = controller.registerThemeVariant<TestEditorTheme>(second, TestEditorTheme{22}, false);
 	bool invoked = false;
@@ -140,7 +143,7 @@ void testStagedAndDevPhaseChecksPrecedeEffects(FlowUi::test::HeadlessVulkanFixtu
 #endif
 	storage.cancelFrame(cleanupFrame);
 	storage.unregisterWindow(7, 0);
-	storage.shutdown();
+	FLOWUI_CHECK(vulkan.shutdownStorage(storage));
 }
 
 struct ThrowingAssignmentTheme {
@@ -159,6 +162,7 @@ struct ThrowingAssignmentTheme {
 void testArbitraryThemeFailureRequiresAbandonment(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	using namespace FlowUi;
 	detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	storage.initialize({});
 	FlowUi::detail::storage::StorageBinding storageBinding;
@@ -181,8 +185,85 @@ void testArbitraryThemeFailureRequiresAbandonment(FlowUi::test::HeadlessVulkanFi
 	FLOWUI_CHECK(test::requireValue(themes.getActiveTheme<ThrowingAssignmentTheme>()).get().marker == 33);
 }
 
+void testNumericThemeSelectors(FlowUi::test::HeadlessVulkanFixture& vulkan) {
+	using namespace FlowUi;
+	detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
+	vulkan.configureStorage(storage);
+	storage.initialize({});
+	detail::storage::StorageBinding binding;
+	binding.bind(storage);
+	ThemeManager themes;
+	themes.init(binding);
+	constexpr ResourceKey dark{"dark"};
+	FLOWUI_CHECK(themes.registerTheme<TestEditorTheme>(dark, TestEditorTheme{10}));
+	FLOWUI_CHECK(themes.registerTheme<TestOverAlignedTheme>(dark, TestOverAlignedTheme{20}));
+	FLOWUI_CHECK(test::requireValue(themes.getTheme<TestEditorTheme>(ResourceKey::fromName("dark")))
+					 .get()
+					 .rowHeight == 10);
+	FLOWUI_CHECK(test::requireValue(themes.getTheme<TestOverAlignedTheme>(dark)).get().marker ==
+				 20);
+	const auto wrongDomain = themes.registerTheme<TestEditorTheme>(
+		dark.withDomain(ResourceDomain::Icon), TestEditorTheme{99});
+	FLOWUI_CHECK(!wrongDomain && wrongDomain.error().code == ErrorCode::ResourceKindMismatch);
+	const auto wrongWindow = themes.getTheme<TestEditorTheme>(dark.inWindow(7));
+	FLOWUI_CHECK(!wrongWindow && wrongWindow.error().code == ErrorCode::ResourceWindowMismatch);
+	const auto invalid = themes.setActiveVariant<TestEditorTheme>(ResourceKey{});
+	FLOWUI_CHECK(!invalid && invalid.error().code == ErrorCode::InvalidResourceKey);
+	FLOWUI_CHECK(themes.updateTheme<TestEditorTheme>(
+		dark, [](TestEditorTheme& theme) { theme.rowHeight += 3; }));
+	FLOWUI_CHECK(themes.registerTheme<TestEditorTheme>(dark, TestEditorTheme{40}));
+	themes.applyStagedMutations();
+	FLOWUI_CHECK(test::requireValue(themes.getTheme<TestEditorTheme>(dark)).get().rowHeight == 43);
+	std::string runtimeName(200, 'r');
+	const auto runtimeKey = ResourceKey::fromName(runtimeName);
+	FLOWUI_CHECK(themes.registerTheme<TestEditorTheme>(runtimeKey, TestEditorTheme{55}, false));
+	runtimeName.assign(200, 'x');
+	const auto imported = ResourceKey::fromValue(runtimeKey.value, ResourceKeyFormatVersion);
+	FLOWUI_CHECK(test::requireValue(themes.getTheme<TestEditorTheme>(imported)).get().rowHeight ==
+				 55);
+#if FLOW_UI_DEV_MODE
+	bool foundOwnedName = false;
+	FLOWUI_CHECK(themes.visitDevCatalogueThemes(
+		&foundOwnedName, [](void* context, const ThemeManager::DevThemePayloadView& view) noexcept {
+			if (view.variant.size() == 200 && view.variant.front() == 'r')
+				*static_cast<bool*>(context) = true;
+			return true;
+		}));
+	FLOWUI_CHECK(foundOwnedName);
+	const auto firstRaw = ResourceKey::fromValue(0x9358d19bfe01a321ull, ResourceKeyFormatVersion);
+	const auto secondRaw = ResourceKey::fromValue(0x9358d19bfe01a322ull, ResourceKeyFormatVersion);
+	FLOWUI_CHECK(themes.registerTheme<TestEditorTheme>(firstRaw, TestEditorTheme{71}, false));
+	FLOWUI_CHECK(themes.registerTheme<TestEditorTheme>(secondRaw, TestEditorTheme{82}, false));
+	FLOWUI_CHECK(themes.set_dev_active_variant(detail::typeHash<TestEditorTheme>(), secondRaw));
+	FLOWUI_CHECK(test::requireValue(themes.getActiveTheme<TestEditorTheme>()).get().rowHeight ==
+				 82);
+	FLOWUI_CHECK(
+		themes.clone_dev_variant(detail::typeHash<TestEditorTheme>(), firstRaw, "raw-clone"));
+	FLOWUI_CHECK(
+		test::requireValue(themes.getTheme<TestEditorTheme>("raw-clone")).get().rowHeight == 71);
+	struct RawObservation {
+		uint32_t count = 0;
+		bool canonical = true;
+	} observation;
+	FLOWUI_CHECK(themes.visitDevCatalogueThemes(
+		&observation, [](void* context, const ThemeManager::DevThemePayloadView& view) noexcept {
+			if (view.variantKey.value == 0x9358d19bfe01a321ull ||
+				view.variantKey.value == 0x9358d19bfe01a322ull) {
+				auto& result = *static_cast<RawObservation*>(context);
+				result.canonical = result.canonical && view.variant.empty() &&
+								   view.variantKey.domain == ResourceDomain::Theme;
+				++result.count;
+			}
+			return true;
+		}));
+	FLOWUI_CHECK(observation.count == 2 && observation.canonical);
+#endif
+}
+
 void testThemeRegistrationAndAccess(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	FlowUi::detail::storage::StorageConfig config{};
 	storage.initialize(config);
@@ -211,6 +292,7 @@ void testThemeRegistrationAndAccess(FlowUi::test::HeadlessVulkanFixture& vulkan)
 
 void testMultipleVariantsAndSwitching(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	FlowUi::detail::storage::StorageConfig config{};
 	storage.initialize(config);
@@ -241,6 +323,7 @@ void testMultipleVariantsAndSwitching(FlowUi::test::HeadlessVulkanFixture& vulka
 
 void testDifferentThemeTypesCanShareVariantNames(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	FlowUi::detail::storage::StorageConfig config{};
 	storage.initialize(config);
@@ -269,6 +352,7 @@ void testDifferentThemeTypesCanShareVariantNames(FlowUi::test::HeadlessVulkanFix
 
 void testOverAlignedThemePayload(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	FlowUi::detail::storage::StorageConfig config{};
 	storage.initialize(config);
@@ -287,6 +371,7 @@ void testOverAlignedThemePayload(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 
 void testStagedMutations(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	FlowUi::detail::storage::StorageConfig config{};
 	storage.initialize(config);
@@ -322,6 +407,7 @@ void testStagedMutations(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 
 void testFlowUiThemeDefaultRegistration(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	FlowUi::detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	FlowUi::detail::storage::StorageConfig config{};
 	storage.initialize(config);
@@ -353,6 +439,7 @@ void testPreBakeBaselines(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 		float radius;
 	};
 	detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	storage.initialize({});
 	FlowUi::detail::storage::StorageBinding storageBinding;
@@ -361,7 +448,7 @@ void testPreBakeBaselines(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	controller.init(storageBinding);
 	const OwnedTheme authored{"authored-owned-string", 4};
 	const OwnedTheme startup{"baked-owned-string", 12};
-	(void)controller.registerThemeVariant<OwnedTheme>(controller.internString("default"), startup,
+	(void)controller.registerThemeVariant<OwnedTheme>(FlowUi::ResourceKey{"default"}, startup,
 													  true, &authored);
 	struct Context {
 		bool checked = false;
@@ -392,6 +479,7 @@ void testDevThemeOverrideAndCapture(FlowUi::test::HeadlessVulkanFixture& vulkan)
 	using namespace FlowUi;
 	using namespace FlowUi::devSystems::tooling;
 	detail::storage::ActiveStorageSystem storage(vulkan.resourceOps());
+	FlowUi::test::ScopedStorageCleanup storageCleanup(storage, vulkan);
 	vulkan.configureStorage(storage);
 	detail::storage::StorageConfig config{};
 	storage.initialize(config);
@@ -495,6 +583,8 @@ int main() {
 	FlowUi::test::Runner runner;
 	try {
 		FlowUi::test::HeadlessVulkanFixture vulkan;
+		runner.run("numeric theme selectors preserve typed payloads and staged replacement",
+				   [&] { testNumericThemeSelectors(vulkan); });
 		runner.run("theme registration and active retrieval", [&] { testThemeRegistrationAndAccess(vulkan); });
 		runner.run("failed theme registration rolls back type and permits retry", [&] {
 			testFailedRegistrationLeavesNoThemeType(vulkan);

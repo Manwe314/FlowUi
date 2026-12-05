@@ -1,4 +1,4 @@
-#include "FlowUi/Private/resourceService/fontMSDFProvider/FontCpuAssetValidation.hpp"
+#include "FlowUi/Private/Contracts/resources/fontMSDF/FontCpuAssetValidation.hpp"
 #include "TestHarness.hpp"
 #include <limits>
 

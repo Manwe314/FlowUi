@@ -6,7 +6,7 @@
 
 #include <FSEL/Button.hpp>
 #include <FSEL/TextInput.hpp>
-#include <FlowUi/Public/Flow.hpp>
+#include <FlowUi/Public/Core/application/Flow.hpp>
 
 namespace {
 
@@ -85,7 +85,8 @@ void drawMainWindow(FlowUi::UiManager& ui, DemoState& state) {
 
 		drawElement(ui, FlowUi::FSEL::kButton, "example/main/open-window", FlowUi::FSEL::ButtonParameters{
 				.onActivate =
-					FlowUi::ActionCall{actions.uiActions().make(request_text_window, state)},
+					FlowUi::ActionCall{FlowUi::ValueOrThrow(
+							actions.uiActions().make(request_text_window, state))},
 				.text = "Open text window",
 				.idleOverrides =
 					{

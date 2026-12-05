@@ -3,11 +3,11 @@
 /** @file
  * @brief Public AgenticImage declarations for optional development services.
  */
-#include "FlowUi/Public/BuildConfig.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
 
-#include "FlowUi/Private/storageSystem/StorageTypes.hpp"
-#include "FlowUi/Public/errorManagement/Error.hpp"
+#include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
+#include "FlowUi/Public/Core/errorManagement/Error.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticJson.hpp"
 
 #include <cstdint>
@@ -31,7 +31,10 @@ struct AgenticCompletedImage {
 	std::string image_id;
 	/** @brief Named image source, such as window or viewport. */
 	std::string source = "window";
-	/** @brief Stable viewport resource key for viewport image sources. */
+	/**
+	 * @brief Owned diagnostic viewport spelling, empty when none was supplied.
+	 * Image artifacts preserve pixels and producer/frame identity, not a live resource selector.
+	 */
 	std::string viewport_key;
 	/** @brief Inventory identity of the immutable UI tree associated with this image. */
 	std::string tree_artifact_id;

@@ -44,6 +44,47 @@ flowui_package_resources(flowui_recording_renderer_app)
 enable_testing()
 add_test(NAME flowui.renderer.recording_application COMMAND flowui_recording_renderer_app)
 set_tests_properties(flowui.renderer.recording_application PROPERTIES TIMEOUT 60)
+add_executable(flowui_recording_teardown_tests ../Teardown/RecordingTeardownTests.cpp)
+target_link_libraries(flowui_recording_teardown_tests PRIVATE FlowUi::FlowUi)
+target_compile_features(flowui_recording_teardown_tests PRIVATE cxx_std_23)
+target_include_directories(flowui_recording_teardown_tests PRIVATE "${recording_header_base}" "${FLOWUI_SOURCE_DIRECTORY}/tests")
+target_compile_definitions(flowui_recording_teardown_tests PRIVATE FLOWUI_RECORDING_SOURCE_DIRECTORY="${FLOWUI_SOURCE_DIRECTORY}")
+get_target_property(flowui_teardown_library_type FlowUi::FlowUi TYPE)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND flowui_teardown_library_type STREQUAL "STATIC_LIBRARY")
+    target_compile_definitions(flowui_recording_teardown_tests PRIVATE FLOWUI_TEST_WRAP_UNREGISTER=1)
+    target_link_options(flowui_recording_teardown_tests PRIVATE
+        "LINKER:--wrap=_ZN6FlowUi6detail7storage17FlowStorageSystem16commitSubmissionEONS1_21SubmissionReservationENS1_15SubmissionTokenE"
+        "LINKER:--wrap=_ZN6FlowUi6detail7storage17FlowStorageSystem16unregisterWindowEmm")
+endif()
+flowui_package_resources(flowui_recording_teardown_tests)
+add_test(NAME flowui.renderer.teardown_protocol COMMAND flowui_recording_teardown_tests)
+set_tests_properties(flowui.renderer.teardown_protocol PROPERTIES TIMEOUT 60)
+add_executable(flowui_renderer_lifecycle_contract_tests ../Teardown/LifecycleContractTests.cpp)
+target_link_libraries(flowui_renderer_lifecycle_contract_tests PRIVATE FlowUi::FlowUi)
+target_compile_features(flowui_renderer_lifecycle_contract_tests PRIVATE cxx_std_23)
+add_test(NAME flowui.renderer.lifecycle_contract COMMAND flowui_renderer_lifecycle_contract_tests)
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+if(CMAKE_EXPORT_COMPILE_COMMANDS)
+    set(FLOWUI_CONTRACT_EVIDENCE_DIRECTORY "${FLOWUI_SOURCE_DIRECTORY}/.flowui/agentic/verification/h04-impl" CACHE PATH
+        "Retained renderer contract verification receipts")
+    get_filename_component(flowui_contract_profile "${CMAKE_BINARY_DIR}" NAME)
+    add_test(NAME flowui.renderer.contract_header_closure
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../ContractHeaderClosure.py"
+            --source "${FLOWUI_SOURCE_DIRECTORY}" --build "${CMAKE_BINARY_DIR}"
+            --evidence "${FLOWUI_CONTRACT_EVIDENCE_DIRECTORY}/header-closure/${flowui_contract_profile}")
+    set_tests_properties(flowui.renderer.contract_header_closure PROPERTIES
+        LABELS "flowui;renderer;contracts;headers" TIMEOUT 900)
+endif()
+set(FLOWUI_H03_EVIDENCE_DIRECTORY "${FLOWUI_SOURCE_DIRECTORY}/.flowui/agentic/verification/h03" CACHE PATH "H03 retained lifecycle verification evidence")
+get_filename_component(recording_build_name "${CMAKE_BINARY_DIR}" NAME)
+file(MAKE_DIRECTORY "${FLOWUI_H03_EVIDENCE_DIRECTORY}/${recording_build_name}-protocol")
+set_tests_properties(flowui.renderer.teardown_protocol PROPERTIES
+    ENVIRONMENT "FLOWUI_H03_TRACE_DIRECTORY=${FLOWUI_H03_EVIDENCE_DIRECTORY}/${recording_build_name}-protocol")
+add_test(NAME flowui.renderer.teardown_fatal COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_LIST_DIR}/../Teardown/VerifyFatal.py"
+    --binary "$<TARGET_FILE:flowui_recording_teardown_tests>"
+    --evidence "${FLOWUI_H03_EVIDENCE_DIRECTORY}/${recording_build_name}-fatal")
+set_tests_properties(flowui.renderer.teardown_fatal PROPERTIES TIMEOUT 240 RUN_SERIAL TRUE)
 if(FLOW_UI_DEV_MODE)
     foreach(recording_chart IN ITEMS Timeline MemoryWorkbench)
         string(TOLOWER "${recording_chart}" recording_chart_name)
@@ -58,3 +99,21 @@ if(FLOW_UI_DEV_MODE)
     target_link_libraries(flowui_recording_memory_data PRIVATE FlowUi::FlowUi)
     add_test(NAME flowui.renderer.recording_memory_data COMMAND flowui_recording_memory_data)
 endif()
+
+include("${FLOWUI_SOURCE_DIRECTORY}/tests/RendererTests/Teardown/AgenticTeardown.cmake")
+
+add_executable(flowui_recording_registry_failure_tests ../Teardown/RegistryFailureTests.cpp)
+target_link_libraries(flowui_recording_registry_failure_tests PRIVATE FlowUi::FlowUi)
+target_compile_features(flowui_recording_registry_failure_tests PRIVATE cxx_std_23)
+target_include_directories(flowui_recording_registry_failure_tests PRIVATE "${recording_header_base}" "${FLOWUI_SOURCE_DIRECTORY}/tests")
+target_compile_definitions(flowui_recording_registry_failure_tests PRIVATE FLOWUI_RECORDING_SOURCE_DIRECTORY="${FLOWUI_SOURCE_DIRECTORY}")
+flowui_package_resources(flowui_recording_registry_failure_tests)
+add_test(NAME flowui.renderer.teardown_registry_failure COMMAND flowui_recording_registry_failure_tests)
+file(MAKE_DIRECTORY "${FLOWUI_H03_EVIDENCE_DIRECTORY}/${recording_build_name}-registry")
+set_tests_properties(flowui.renderer.teardown_registry_failure PROPERTIES TIMEOUT 60
+    ENVIRONMENT "FLOWUI_H03_TRACE_DIRECTORY=${FLOWUI_H03_EVIDENCE_DIRECTORY}/${recording_build_name}-registry")
+add_test(NAME flowui.renderer.teardown_registry_fatal COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_LIST_DIR}/../Teardown/VerifyRegistryFatal.py"
+    --binary "$<TARGET_FILE:flowui_recording_registry_failure_tests>"
+    --evidence "${FLOWUI_H03_EVIDENCE_DIRECTORY}/${recording_build_name}-registry-fatal")
+set_tests_properties(flowui.renderer.teardown_registry_fatal PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)

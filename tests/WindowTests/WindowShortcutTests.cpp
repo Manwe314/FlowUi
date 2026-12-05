@@ -1,4 +1,4 @@
-#include "FlowUi/Public/Flow.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
 #include "TestHarness.hpp"
 #include "AppTestSupport.hpp"
 
@@ -60,6 +60,52 @@ void inject_key(App& application, WindowId window_id, int key, int action, int m
 	return count;
 }
 #endif
+
+void testNamedShortcutLifecycle() {
+	auto application = ::FlowUi::test::requireValue(makeApplication(shortcut_configuration()));
+	auto& shortcuts =
+		::FlowUi::test::requireValue(application.ui(application.mainWindowId())).get().shortcuts();
+	const ShortcutChord chord{.key = GLFW_KEY_F6};
+	int count = 0;
+	const auto original = shortcuts.registerShortcut("named.primary", chord, ShortcutScope::Global,
+													 100, [&count](const ShortcutContext&) {
+														 ++count;
+														 return true;
+													 });
+	FLOWUI_CHECK(original);
+	FLOWUI_CHECK(!shortcuts.registerShortcut("named.primary", chord, ShortcutScope::Global, 100,
+											 [](const ShortcutContext&) { return true; }));
+	FLOWUI_CHECK(::FlowUi::test::requireValue(shortcuts.findShortcut("named.primary")) ==
+				 *original);
+	const auto wrongWindow = shortcuts.findShortcut(
+		ResourceKey{"named.primary"}.inWindow(application.mainWindowId() + 1));
+	FLOWUI_CHECK(!wrongWindow && wrongWindow.error().code == ErrorCode::ResourceWindowMismatch);
+	const auto wrongDomain =
+		shortcuts.findShortcut(ResourceKey{"named.primary"}.withDomain(ResourceDomain::Image));
+	FLOWUI_CHECK(!wrongDomain && wrongDomain.error().code == ErrorCode::ResourceKindMismatch);
+	FLOWUI_CHECK(application.pollEvents());
+	empty_frame(application, application.mainWindowId());
+	inject_key(application, application.mainWindowId(), GLFW_KEY_F6, GLFW_PRESS);
+	empty_frame(application, application.mainWindowId());
+	FLOWUI_CHECK(count == 1);
+	FLOWUI_CHECK(::FlowUi::test::requireValue(shortcuts.unregisterShortcut("named.primary")));
+	const auto replacement = shortcuts.registerShortcut(
+		"named.primary", chord, ShortcutScope::Global, 100, [&count](const ShortcutContext&) {
+			++count;
+			return true;
+		});
+	FLOWUI_CHECK(replacement && *replacement != *original);
+	FLOWUI_CHECK(!::FlowUi::test::requireValue(shortcuts.unregisterShortcut(*original)));
+	FLOWUI_CHECK(::FlowUi::test::requireValue(shortcuts.findShortcut("named.primary")) ==
+				 *replacement);
+	FLOWUI_CHECK(::FlowUi::test::requireValue(shortcuts.unregisterShortcut("named.primary")));
+	FLOWUI_CHECK(!::FlowUi::test::requireValue(shortcuts.unregisterShortcut("named.primary")));
+	const auto firstAnonymous = shortcuts.registerShortcut(
+		chord, ShortcutScope::Global, 0, [](const ShortcutContext&) { return false; });
+	const auto secondAnonymous = shortcuts.registerShortcut(
+		chord, ShortcutScope::Global, 0, [](const ShortcutContext&) { return false; });
+	FLOWUI_CHECK(firstAnonymous && secondAnonymous && *firstAnonymous != *secondAnonymous);
+}
 
 void test_window_shortcut_dispatch() {
 	FlowUiError deferred_failure{};
@@ -204,7 +250,8 @@ void draw_fixture_window(App& application, WindowFixture& fixture) {
 		UiAction("tests.window-shortcuts.observe-history",
 				 [](std::uint64_t& request_count) { ++request_count; });
 	const ActionCall history_notification{
-		ui.actions().uiActions().make(observe_history, fixture.history_request_count)};
+		FlowUi::ValueOrThrow(
+		ui.actions().uiActions().make(observe_history, fixture.history_request_count))};
 	Clay_ElementDeclaration panel{};
 	panel.layout.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)};
 	panel.layout.padding = CLAY_PADDING_ALL(24);
@@ -380,6 +427,9 @@ int main(int argument_count, char* arguments[]) {
 		runner.run(
 			"window shortcut routing, exact modifiers, Press, App move and deferred lifetime",
 			test_window_shortcut_dispatch);
+		runner.run(
+			"named shortcut dispatch, replacement IDs, validation and anonymous multiplicity",
+			testNamedShortcutLifecycle);
 		runner.run("window shortcut disabling, inherited chords and configuration validation",
 				   test_window_configuration_validation);
 		return runner.finish();

@@ -1,5 +1,5 @@
-#include "FlowUi/Public/Flow.hpp"
-#include "FlowUi/Public/input/Key.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
+#include "FlowUi/Public/Contracts/input/Key.hpp"
 #include "TestHarness.hpp"
 #include <FSEL/Button.hpp>
 #include <cstdint>
@@ -20,9 +20,10 @@ void translatedPointerActivatesButton() {
 		FlowUi::FSEL::ButtonParameters parameters{};
 		parameters.sizing = {.width = CLAY_SIZING_FIXED(100), .height = CLAY_SIZING_FIXED(60)};
 		parameters.onActivate = FlowUi::ActionCall{
+			FlowUi::ValueOrThrow(
 			ui.actions().uiActions().make(FlowUi::UiAction("test.translated-footpad.activate",
 														   [](std::uint64_t& count) { ++count; }),
-										  activations)};
+										  activations))};
 		ui.createElement(FlowUi::FSEL::kButton, "test/translated-footpad/button")
 			.setParameters(parameters)
 			.draw();

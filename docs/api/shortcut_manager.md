@@ -1,6 +1,6 @@
 # Shortcut Manager API
 
-[Public declarations](include/FlowUi/Public/managers/ShortcutManager.hpp) · [Shortcut values](include/FlowUi/Public/managerStructs/ShortcutTypes.hpp)
+[Public declarations](include/FlowUi/Public/Core/managers/ShortcutManager.hpp) · [Shortcut values](include/FlowUi/Public/Core/managers/types/ShortcutTypes.hpp)
 
 Shortcuts are window-owned. A `ShortcutChord` uses a backend key code (use `keyCode(Key::C)`), exact Ctrl/Shift/Alt/Super requirements, and a Press/Release/Down trigger. Eligible scopes dispatch in order: FocusedInput, FocusedElement, Global. Within a scope, higher priority precedes lower priority, then registration order breaks ties. A callback's returned bool decides consumption; it is independent of registration's Result success.
 
@@ -20,7 +20,7 @@ if (!result) {
 FlowUi::UiManager& manager = result->get();
 ```
 
-Call `ui.shortcuts()` on that `UiManager&` to obtain the direct manager reference. The reference is borrowed; the App must outlive it, and window-owned managers must also stay within their owning window lifetime. The examples use an already acquired manager reference and existing field/window identities where needed. They choose an application policy of throwing `FlowUiException` after a failed Result; returning/reporting the error is equally possible. Include the relevant manager/value headers and `FlowUi/Public/errorManagement/Exception.hpp`.
+Call `ui.shortcuts()` on that `UiManager&` to obtain the direct manager reference. The reference is borrowed; the App must outlive it, and window-owned managers must also stay within their owning window lifetime. The examples use an already acquired manager reference and existing field/window identities where needed. They choose an application policy of throwing `FlowUiException` after a failed Result; returning/reporting the error is equally possible. Include the relevant manager/value headers and `FlowUi/Public/Core/errorManagement/Exception.hpp`.
 
 For `Result<bool>`, `if (!result)` tests operational failure; `*result` is the separate operation outcome. Never treat a successful `false` as an error.
 
@@ -55,7 +55,7 @@ if (!result) {
 const auto shortcutId = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ShortcutManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ShortcutManager.hpp).
 
 ### **registerShortcut**
 
@@ -81,7 +81,7 @@ if (!result) {
 const auto shortcutId = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ShortcutManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ShortcutManager.hpp).
 
 ### **unregisterShortcut**
 
@@ -106,7 +106,7 @@ if (!result) {
 const auto removed = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ShortcutManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ShortcutManager.hpp).
 
 ### **clear**
 
@@ -130,7 +130,7 @@ if (!result) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ShortcutManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ShortcutManager.hpp).
 
 ### **setFocusedElement**
 
@@ -154,7 +154,7 @@ if (!result) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ShortcutManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ShortcutManager.hpp).
 
 ### **clearFocusedElement**
 
@@ -178,7 +178,7 @@ if (!result) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ShortcutManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ShortcutManager.hpp).
 
 ### **focusedElement**
 
@@ -211,7 +211,7 @@ const auto focusedElement = *result;
 
 These hooks require `FLOW_UI_DEV_MODE`; common viewport observation is also available with native interop disabled. They are observation/tooling APIs. A visitor returns `true` to continue; a successful returned `false` is distinct from a failed `Result`. Callback arguments and their resource views are borrowed. The examples use the already acquired manager for the owning App/window.
 
-See: [Owning header](include/FlowUi/Public/managers/ShortcutManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ShortcutManager.hpp).
 
 ### **visitDevShortcuts**
 
@@ -243,4 +243,4 @@ const bool completed = *result;
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/managers/ShortcutManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/managers/ShortcutManager.hpp).

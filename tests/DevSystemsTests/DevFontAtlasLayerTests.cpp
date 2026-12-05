@@ -1,12 +1,12 @@
-#include "FlowUi/Private/renderer/RendererCompletionProof.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererCompletionProof.hpp"
 #include "HeadlessVulkanFixture.hpp"
 #include "TestHarness.hpp"
 
-#include "FlowUi/Private/renderer/providers/vulkan/vulkanStorageBridge/Vma.hpp"
-#include "FlowUi/Private/resourceService/FontCatalogController.hpp"
-#include "FlowUi/Private/storageSystem/StorageSystemSelection.hpp"
-#include "FlowUi/Public/Flow.hpp"
-#include "FlowUi/Public/managers/FontManager.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/Vma.hpp"
+#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/providerSelection/storage/StorageSystemSelection.hpp"
+#include "FlowUi/Public/Core/application/Flow.hpp"
+#include "FlowUi/Public/Core/managers/FontManager.hpp"
 #include "devSystems/devInterface/Catalogue/DevCatalogueModel.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceState.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
@@ -310,6 +310,7 @@ void check_layer_bindings(storage::ActiveStorageSystem& resources, const storage
 }
 void check_layers_and_growth(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	storage::ActiveStorageSystem resources(vulkan.resourceOps());
+	FlowUi::test::ScopedStorageCleanup resourcesCleanup(resources, vulkan);
 	vulkan.configureStorage(resources);
 	resources.initialize(test_config());
 	const auto fallback = create_fallback(resources);
@@ -429,6 +430,7 @@ void check_layers_and_growth(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 
 void check_budget_and_partial_publication_rollback(FlowUi::test::HeadlessVulkanFixture& vulkan) {
 	storage::ActiveStorageSystem resources(vulkan.resourceOps());
+	FlowUi::test::ScopedStorageCleanup resourcesCleanup(resources, vulkan);
 	vulkan.configureStorage(resources);
 	resources.initialize(test_config());
 	{
@@ -466,6 +468,8 @@ void check_budget_and_partial_publication_rollback(FlowUi::test::HeadlessVulkanF
 	FLOWUI_CHECK(resources.resourceStats(storage::ResourceKind::TextureView).live == 0);
 
 	storage::ActiveStorageSystem limited(vulkan.resourceOps());
+
+	FlowUi::test::ScopedStorageCleanup limitedCleanup(limited, vulkan);
 	vulkan.configureStorage(limited);
 	auto config = test_config();
 	limited.initialize(config);
@@ -520,8 +524,11 @@ void check_public_font_catalogue() {
 	auto app = ::FlowUi::test::requireValue(FlowUi::makeApplication(config));
 	const auto initial_count = ::FlowUi::test::requireValue(app.fonts()).get().dev_atlas_layers().size();
 	FLOWUI_CHECK(initial_count > 0);
-	const auto family = ::FlowUi::test::requireValue(app.fonts()).get().createFamily(FlowUi::FontFamilyCreateInfo{
-		.name = "Atlas layer regression",
+	const auto family =
+		::FlowUi::test::requireValue(app.fonts())
+			.get()
+			.createFamily("Atlas layer regression",
+						  FlowUi::FontFamilyCreateInfo{
 		.faces = {FlowUi::FontFaceCreateInfo{.path = FLOWUI_FONT_ATLAS_TEST_FONT_PATH,
 											 .name = "Second atlas layer"}}});
 	FLOWUI_CHECK(family);
@@ -547,8 +554,12 @@ void check_public_font_catalogue() {
 	FLOWUI_CHECK(font_page_count == layers.size());
 
 	const std::vector<Layer> before_failure(layers.begin(), layers.end());
-	const auto failed_family = ::FlowUi::test::requireValue(app.fonts()).get().createFamily(FlowUi::FontFamilyCreateInfo{
-		.name = "Atlas rollback regression",
+	const auto failed_family =
+		::FlowUi::test::requireValue(app.fonts())
+			.get()
+			.createFamily(
+				"Atlas rollback regression",
+				FlowUi::FontFamilyCreateInfo{
 		.faces = {
 			FlowUi::FontFaceCreateInfo{.path = FLOWUI_FONT_ATLAS_TEST_FONT_PATH},
 			FlowUi::FontFaceCreateInfo{
