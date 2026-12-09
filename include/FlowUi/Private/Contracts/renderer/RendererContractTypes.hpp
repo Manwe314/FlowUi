@@ -1,5 +1,6 @@
 #pragma once
 #include "FlowUi/Private/Contracts/renderer/RenderPacket.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #include <cstdint>
 namespace FlowUi::detail::renderer {
 inline constexpr uint32_t commonViewportContractRevision = 2u;
@@ -20,9 +21,6 @@ enum class RendererFeature : uint64_t {
 	AccountedTransfers = 1ull << 8u,
 	ExactCompletion = 1ull << 9u,
 	Readback = 1ull << 10u,
-	NativeInPass = 1ull << 11u,
-	NativeSeparatePass = 1ull << 12u,
-	RegisteredNativeGroups = 1ull << 13u,
 	Presentation = 1ull << 14u,
 };
 /** Combine semantic feature declarations without an unchecked integer conversion. */
@@ -43,9 +41,12 @@ inline constexpr RendererFeature requiredRendererFeatures =
 	RendererFeature::AxisAlignedTransforms | RendererFeature::RectangularClips |
 	RendererFeature::ProducerGraph | RendererFeature::OffscreenJobs |
 	RendererFeature::AccountedTransfers | RendererFeature::ExactCompletion |
-	RendererFeature::RegisteredNativeGroups | RendererFeature::Presentation;
-inline constexpr RendererFeature nativeViewportFeatures =
-	RendererFeature::NativeInPass | RendererFeature::NativeSeparatePass;
+	RendererFeature::Presentation;
 inline constexpr RendererFeature allRendererFeatures =
-	requiredRendererFeatures | nativeViewportFeatures | RendererFeature::Readback;
+	requiredRendererFeatures | RendererFeature::Readback;
+
+/** Whether the configured build exposes a native viewport extension implemented by the provider. */
+template <typename Manifest>
+inline constexpr bool nativeViewportExtensionEnabled =
+	FLOWUI_VIEWPORT_INTEROP && Manifest::nativeViewportAvailable;
 } // namespace FlowUi::detail::renderer

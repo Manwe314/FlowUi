@@ -37,4 +37,10 @@ ViewportRegistry::~ViewportRegistry() noexcept {
 			storage->releaseSampler(sampler);
 	} catch (...) {}
 }
+bool ViewportRegistry::productionLocks(ViewportId producer) const noexcept {
+	return std::ranges::any_of(productions, [producer](const ViewportProductionRecord& production) {
+		return production.snapshot.state == ViewportProductionState::Pending && production.isolated &&
+			std::ranges::find(production.inputs, producer, &ViewportProductionInput::producer) != production.inputs.end();
+	});
+}
 } // namespace FlowUi::detail::manager_storage

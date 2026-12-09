@@ -24,6 +24,18 @@ inline constexpr auto kStorageTransient = makeMemorySourceDescriptor(
 inline constexpr auto kStorageGpu = makeMemorySourceDescriptor(
 	"flowui.memory.storage.gpu", MemoryDomain::GpuAllocation, MemorySourceKind::Resource,
 	MemoryAccuracy::AllocatorRequested);
+/** Individual buffer allocation transitions, included in the storage GPU summary. */
+inline constexpr auto kStorageBufferLifetimes = makeMemorySourceDescriptor(
+	"flowui.memory.storage.gpu.buffers", MemoryDomain::GpuAllocation,
+	MemorySourceKind::Resource, MemoryAccuracy::AllocatorRequested, kStorageGpu.id);
+/** Individual image allocation transitions, included in the storage GPU summary. */
+inline constexpr auto kStorageImageLifetimes = makeMemorySourceDescriptor(
+	"flowui.memory.storage.gpu.images", MemoryDomain::GpuAllocation,
+	MemorySourceKind::Resource, MemoryAccuracy::AllocatorRequested, kStorageGpu.id);
+/** Individual adopted native allocation transitions, included in the storage GPU summary. */
+inline constexpr auto kStorageNativeGroupLifetimes = makeMemorySourceDescriptor(
+	"flowui.memory.storage.gpu.native_groups", MemoryDomain::GpuAllocation,
+	MemorySourceKind::Resource, MemoryAccuracy::AllocatorRequested, kStorageGpu.id);
 /** Static source descriptor for developer instrumentation root. */
 inline constexpr auto kDevelopment = makeMemorySourceDescriptor(
 	"flowui.memory.development", MemoryDomain::ManagerCpu,
@@ -32,10 +44,22 @@ inline constexpr auto kDevelopment = makeMemorySourceDescriptor(
 inline constexpr auto kMonitoring = makeMemorySourceDescriptor(
 	"flowui.memory.development.monitoring", MemoryDomain::ManagerCpu,
 	MemorySourceKind::Development, MemoryAccuracy::AllocatorRequested, kDevelopment.id);
+/** Developer mirror of accepted renderer events. */
+inline constexpr auto kRendererEventEvidence = makeMemorySourceDescriptor(
+	"flowui.memory.development.monitoring.renderer_events", MemoryDomain::ManagerCpu,
+	MemorySourceKind::Development, MemoryAccuracy::AllocatorRequested, kMonitoring.id);
 /** Static source descriptor for developer tooling overhead. */
 inline constexpr auto kDevTooling = makeMemorySourceDescriptor(
 	"flowui.memory.development.tooling", MemoryDomain::ManagerCpu,
 	MemorySourceKind::Development, MemoryAccuracy::Estimate, kDevelopment.id);
+/** Replay, overlay and inspection data owned by a window. */
+inline constexpr auto kWindowInspection = makeMemorySourceDescriptor(
+	"flowui.memory.development.tooling.window_inspection", MemoryDomain::ManagerCpu,
+	MemorySourceKind::Development, MemoryAccuracy::Estimate, kDevTooling.id);
+/** Owned replay packets and pins retained by inspection consumers. */
+inline constexpr auto kReplayPublications = makeMemorySourceDescriptor(
+	"flowui.memory.development.tooling.replay_publications", MemoryDomain::ManagerCpu,
+	MemorySourceKind::Development, MemoryAccuracy::Estimate, kDevTooling.id);
 /** Static source descriptor for memory workbench overhead. */
 inline constexpr auto kMemoryWorkbench = makeMemorySourceDescriptor(
 	"flowui.memory.development.memory_workbench", MemoryDomain::ManagerCpu,
@@ -64,6 +88,14 @@ FLOWUI_STORAGE_CLASS_SOURCE(kStoragePersistent, "flowui.memory.storage.cpu.persi
 /** Static source descriptor for interned string pool. */
 FLOWUI_STORAGE_CLASS_SOURCE(kStorageStringPool, "flowui.memory.storage.cpu.string_pool", kStorageCpu,
 	"flowui.tuning.storage.initial_string_bytes");
+/** Individual occupied allocations in the persistent pool; pool backing belongs to its parent. */
+inline constexpr auto kStoragePersistentAllocationLifetimes = makeMemorySourceDescriptor(
+	"flowui.memory.storage.cpu.persistent.allocations", MemoryDomain::StorageCpu,
+	MemorySourceKind::Allocator, MemoryAccuracy::Exact, kStoragePersistent.id);
+/** Individual occupied allocations in the string pool; pool backing belongs to its parent. */
+inline constexpr auto kStorageStringAllocationLifetimes = makeMemorySourceDescriptor(
+	"flowui.memory.storage.cpu.string_pool.allocations", MemoryDomain::StorageCpu,
+	MemorySourceKind::Allocator, MemoryAccuracy::Exact, kStorageStringPool.id);
 /** Static source descriptor for per-window frame arenas. */
 FLOWUI_STORAGE_CLASS_SOURCE(kStorageFrameTransient, "flowui.memory.storage.cpu.frame_transient", kStorageTransient,
 	"flowui.tuning.storage.transient_bytes_per_frame_per_window");
@@ -82,6 +114,30 @@ FLOWUI_STORAGE_CLASS_SOURCE(kStorageUploadStaging, "flowui.memory.storage.cpu.up
 inline constexpr auto kManagers = makeMemorySourceDescriptor(
 	"flowui.memory.managers", MemoryDomain::ManagerCpu, MemorySourceKind::Manager,
 	MemoryAccuracy::Estimate);
+/** Application and window objects and their owned runtime containers. */
+inline constexpr auto kAppRuntime = makeMemorySourceDescriptor(
+	"flowui.memory.managers.app_runtime", MemoryDomain::ManagerCpu, MemorySourceKind::Manager,
+	MemoryAccuracy::Estimate, kManagers.id);
+/** Provider-owned host runtime data and native owner counts. */
+inline constexpr auto kPlatformRuntime = makeMemorySourceDescriptor(
+	"flowui.memory.managers.platform_runtime", MemoryDomain::ManagerCpu, MemorySourceKind::Manager,
+	MemoryAccuracy::Estimate, kManagers.id);
+/** Provider-owned per-window host state and known backing. */
+inline constexpr auto kPlatformWindow = makeMemorySourceDescriptor(
+	"flowui.memory.managers.platform_window", MemoryDomain::ManagerCpu, MemorySourceKind::Manager,
+	MemoryAccuracy::Estimate, kManagers.id);
+/** App-wide normalized input ingress, routing and pointer capture. */
+inline constexpr auto kInputRouter = makeMemorySourceDescriptor(
+	"flowui.memory.managers.input_router", MemoryDomain::ManagerCpu, MemorySourceKind::Manager,
+	MemoryAccuracy::AllocatorRequested, kManagers.id);
+/** Owned per-window semantic input buffers and synthetic input state. */
+inline constexpr auto kInputWindow = makeMemorySourceDescriptor(
+	"flowui.memory.managers.input_window", MemoryDomain::ManagerCpu, MemorySourceKind::Manager,
+	MemoryAccuracy::AllocatorRequested, kManagers.id);
+/** Image catalogue metadata held outside registered storage resources. */
+inline constexpr auto kImages = makeMemorySourceDescriptor(
+	"flowui.memory.managers.images", MemoryDomain::ManagerCpu, MemorySourceKind::Manager,
+	MemoryAccuracy::Estimate, kManagers.id);
 /** Static source descriptor for element state/resource metadata. */
 inline constexpr auto kElements = makeMemorySourceDescriptor(
 	"flowui.memory.managers.elements", MemoryDomain::ManagerCpu, MemorySourceKind::Manager,
@@ -146,6 +202,22 @@ inline constexpr auto kUiLayout = makeMemorySourceDescriptor(
 inline constexpr auto kRenderer = makeMemorySourceDescriptor(
 	"flowui.memory.managers.renderer", MemoryDomain::ManagerCpu, MemorySourceKind::Manager,
 	MemoryAccuracy::Estimate, kManagers.id, makeMemorySourceId("flowui.tuning.renderer"));
+/** Native window, swapchain and frame-slot CPU metadata. */
+inline constexpr auto kVulkanWindowMetadata = makeMemorySourceDescriptor(
+	"flowui.memory.managers.renderer.vulkan_window", MemoryDomain::ManagerCpu,
+	MemorySourceKind::Container, MemoryAccuracy::Estimate, kRenderer.id);
+/** Nonadditive native renderer work-report queue occupancy. */
+inline constexpr auto kVulkanReportQueue = makeMemorySourceDescriptor(
+	"flowui.memory.managers.renderer.vulkan_report_queue", MemoryDomain::ManagerCpu,
+	MemorySourceKind::Container, MemoryAccuracy::Estimate, kRenderer.id);
+/** Nonadditive native encoder demand within the storage-owned frame arena. */
+inline constexpr auto kVulkanPacketDemand = makeMemorySourceDescriptor(
+	"flowui.memory.managers.renderer.vulkan_packet_demand", MemoryDomain::ManagerCpu,
+	MemorySourceKind::Container, MemoryAccuracy::Estimate, kRenderer.id);
+/** Nonadditive CPU recording provider report-queue occupancy. */
+inline constexpr auto kRecordingReportQueue = makeMemorySourceDescriptor(
+	"flowui.memory.managers.renderer.recording_report_queue", MemoryDomain::ManagerCpu,
+	MemorySourceKind::Container, MemoryAccuracy::AllocatorRequested, kRenderer.id);
 /** Vulkan instance descriptor cache metadata; excludes registered native group backing. */
 inline constexpr auto kVulkanInstanceDescriptors = makeMemorySourceDescriptor(
 	"flowui.memory.renderer.vulkan.instance_descriptors", MemoryDomain::ManagerCpu,
@@ -176,26 +248,54 @@ inline constexpr auto kRendererFramePayload = makeMemorySourceDescriptor(
 inline constexpr auto kTemporaries = makeMemorySourceDescriptor(
 	"flowui.memory.temporaries", MemoryDomain::TransientCpu, MemorySourceKind::Arena,
 	MemoryAccuracy::AllocatorRequested);
+/** Static source descriptor for encoded file bytes held through image decoding. */
+inline constexpr auto kImageEncoded = makeMemorySourceDescriptor(
+	"flowui.memory.temporaries.image_encoded", MemoryDomain::TransientCpu,
+	MemorySourceKind::Resource, MemoryAccuracy::AllocatorRequested, kTemporaries.id, 0u, true);
 /** Static source descriptor for decoded image RGBA buffers. */
 inline constexpr auto kImageDecode = makeMemorySourceDescriptor(
 	"flowui.memory.temporaries.image_decode_rgba", MemoryDomain::TransientCpu,
-	MemorySourceKind::Resource, MemoryAccuracy::Exact, kTemporaries.id);
-/** Static source descriptor for temporary SVG raster bytes. */
+	MemorySourceKind::Resource, MemoryAccuracy::Exact, kTemporaries.id, 0u, true);
+/** Native SVG raster surface pixels, including its row pitch. */
+inline constexpr auto kIconRasterSurface = makeMemorySourceDescriptor(
+	"flowui.memory.temporaries.icon_raster_surface", MemoryDomain::TransientCpu,
+	MemorySourceKind::Resource, MemoryAccuracy::AllocatorRequested, kTemporaries.id, 0u, true);
+/** Static source descriptor for temporary SVG conversion output. */
 inline constexpr auto kIconRaster = makeMemorySourceDescriptor(
 	"flowui.memory.temporaries.icon_raster", MemoryDomain::TransientCpu,
-	MemorySourceKind::Resource, MemoryAccuracy::Exact, kTemporaries.id);
+	MemorySourceKind::Resource, MemoryAccuracy::AllocatorRequested, kTemporaries.id, 0u, true);
 /** Static source descriptor for temporary packed icon upload buffers. */
 inline constexpr auto kIconTightUpload = makeMemorySourceDescriptor(
 	"flowui.memory.temporaries.icon_tight_upload", MemoryDomain::TransientCpu,
-	MemorySourceKind::Resource, MemoryAccuracy::AllocatorRequested, kTemporaries.id);
+	MemorySourceKind::Resource, MemoryAccuracy::AllocatorRequested, kTemporaries.id, 0u, true);
 /** Static source descriptor for temporary font decode buffers. */
 inline constexpr auto kFontDecode = makeMemorySourceDescriptor(
 	"flowui.memory.temporaries.font_decode", MemoryDomain::TransientCpu,
-	MemorySourceKind::Resource, MemoryAccuracy::Exact, kTemporaries.id);
+	MemorySourceKind::Resource, MemoryAccuracy::Exact, kTemporaries.id, 0u, true);
+/** Font file bytes owned by the application load operation. */
+inline constexpr auto kFontEncoded = makeMemorySourceDescriptor(
+	"flowui.memory.temporaries.font_encoded", MemoryDomain::TransientCpu,
+	MemorySourceKind::Resource, MemoryAccuracy::AllocatorRequested, kTemporaries.id, 0u, true);
+/** PNG decode or generated atlas pixels awaiting Core publication. */
+inline constexpr auto kFontDecodedAtlas = makeMemorySourceDescriptor(
+	"flowui.memory.temporaries.font_decoded_atlas", MemoryDomain::TransientCpu,
+	MemorySourceKind::Resource, MemoryAccuracy::AllocatorRequested, kTemporaries.id, 0u, true);
+/** Font baker glyph geometry backing, excluding opaque FreeType or geometry internals. */
+inline constexpr auto kFontBakeGeometry = makeMemorySourceDescriptor(
+	"flowui.memory.temporaries.font_bake_geometry", MemoryDomain::TransientCpu,
+	MemorySourceKind::Resource, MemoryAccuracy::Estimate, kTemporaries.id, 0u, true);
+/** Font baker bitmap from which an independent returned atlas is copied. */
+inline constexpr auto kFontBakeBitmap = makeMemorySourceDescriptor(
+	"flowui.memory.temporaries.font_bake_bitmap", MemoryDomain::TransientCpu,
+	MemorySourceKind::Resource, MemoryAccuracy::AllocatorRequested, kTemporaries.id, 0u, true);
+/** Padded atlas-page pixels used during Core publication. */
+inline constexpr auto kFontAtlasPadding = makeMemorySourceDescriptor(
+	"flowui.memory.temporaries.font_atlas_padding", MemoryDomain::TransientCpu,
+	MemorySourceKind::Resource, MemoryAccuracy::AllocatorRequested, kTemporaries.id, 0u, true);
 /** Static source descriptor for temporary combined atlas pixels. */
 inline constexpr auto kFontAtlasCombine = makeMemorySourceDescriptor(
 	"flowui.memory.temporaries.font_atlas_combine", MemoryDomain::TransientCpu,
-	MemorySourceKind::Resource, MemoryAccuracy::AllocatorRequested, kTemporaries.id);
+	MemorySourceKind::Resource, MemoryAccuracy::AllocatorRequested, kTemporaries.id, 0u, true);
 
 /** Static source descriptor for process-wide platform accounting. */
 inline constexpr auto kProcess = makeMemorySourceDescriptor(
@@ -212,18 +312,32 @@ inline constexpr StaticMemorySourceDescriptor kAll[] = {
 	kStorageMetadata,
 	kStorageTransient,
 	kStorageGpu,
+	kStorageBufferLifetimes,
+	kStorageImageLifetimes,
+	kStorageNativeGroupLifetimes,
 	kDevelopment,
 	kMonitoring,
+	kRendererEventEvidence,
 	kDevTooling,
+	kWindowInspection,
+	kReplayPublications,
 	kDevTreeCapture,
 	kMemoryWorkbench,
 	kStoragePersistent,
 	kStorageStringPool,
+	kStoragePersistentAllocationLifetimes,
+	kStorageStringAllocationLifetimes,
 	kStorageFrameTransient,
 	kStorageWorkerTransient,
 	kStorageDecodeTransient,
 	kStorageUploadStaging,
 	kManagers,
+	kAppRuntime,
+	kPlatformRuntime,
+	kPlatformWindow,
+	kInputRouter,
+	kInputWindow,
+	kImages,
 	kElements,
 	kInputFields,
 	kInputTextPayload,
@@ -239,15 +353,26 @@ inline constexpr StaticMemorySourceDescriptor kAll[] = {
 	kThemes,
 	kUiLayout,
 	kRenderer,
+	kVulkanWindowMetadata,
+	kVulkanReportQueue,
+	kVulkanPacketDemand,
+	kRecordingReportQueue,
 	kTemporaries,
 	kRendererFramePayload,
 	kRenderCompiler,
 	kRenderCompilerResources,
 	kRenderCompilerResourceIndex,
+	kImageEncoded,
 	kImageDecode,
+	kIconRasterSurface,
 	kIconRaster,
 	kIconTightUpload,
 	kFontDecode,
+	kFontEncoded,
+	kFontDecodedAtlas,
+	kFontBakeGeometry,
+	kFontBakeBitmap,
+	kFontAtlasPadding,
 	kFontAtlasCombine,
 	kProcess,
 	kGraphicsHeaps,

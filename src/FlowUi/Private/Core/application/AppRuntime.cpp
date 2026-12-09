@@ -85,6 +85,21 @@
 
 namespace {
 
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+constexpr auto kShutdownPrepareTiming = FlowUi::devSystems::makeTimingDescriptor(
+	FlowUi::devSystems::TimingCategory::Lifecycle, FlowUi::devSystems::TimingZoneRole::Work,
+	"flowui.app.shutdown_prepare");
+constexpr auto kShutdownDisposeTiming = FlowUi::devSystems::makeTimingDescriptor(
+	FlowUi::devSystems::TimingCategory::Lifecycle, FlowUi::devSystems::TimingZoneRole::Work,
+	"flowui.app.shutdown_dispose");
+#if FLOWUI_DEV_TIMING_LEVEL >= 2
+constexpr auto kDeliverRendererReportsTiming = FlowUi::devSystems::makeTimingDescriptor(
+	FlowUi::devSystems::TimingCategory::RendererCpu, FlowUi::devSystems::TimingZoneRole::Work,
+	"flowui.renderer.deliver_reports", FlowUi::devSystems::TimingSourceLocation::current(),
+	FlowUi::devSystems::CpuTimingLevel::Balanced);
+#endif
+#endif
+
 /** A runtime callback cannot destroy the enclosing operation's borrowed implementation. */
 class RuntimeOperationScope final {
 public:
@@ -351,6 +366,9 @@ template <typename Application, typename Value>
 struct DevReplayStorageContext {
 	std::mutex mutex{};
 	storage::ActiveStorageSystem* storage = nullptr;
+#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+	std::atomic<uint64_t> publicationBackingBytes{0};
+#endif
 };
 
 class DevReplayRetainedResources final : public detail::render::RetainedPacketResources {
@@ -358,6 +376,9 @@ public:
 	explicit DevReplayRetainedResources(std::shared_ptr<DevReplayStorageContext> context)
 		: context_(std::move(context)) {}
 	~DevReplayRetainedResources() override {
+#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+		context_->publicationBackingBytes.fetch_sub(backingBytes_, std::memory_order_relaxed);
+#endif
 		const std::lock_guard lock(context_->mutex);
 		if (!context_->storage)
 			return;
@@ -370,9 +391,22 @@ public:
 		}
 	}
 	std::vector<TextureHandle> textures{};
+#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+	/** Account backing until the last reader releases this publication. */
+	void accountPublication(const detail::render::RetainedRenderPacket& packet) noexcept {
+		backingBytes_ = sizeof(*this) + sizeof(packet) + textures.capacity() * sizeof(TextureHandle) +
+			packet.primitives.capacity() * sizeof(detail::render::RenderPrimitive) +
+			packet.clipIntervals.capacity() * sizeof(detail::render::ClipInterval) +
+			packet.resources.capacity() * sizeof(detail::render::PacketResource);
+		context_->publicationBackingBytes.fetch_add(backingBytes_, std::memory_order_relaxed);
+	}
+#endif
 
 private:
 	std::shared_ptr<DevReplayStorageContext> context_;
+#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+	uint64_t backingBytes_ = 0;
+#endif
 };
 #endif
 using detail::app_runtime::requireSuccess;
@@ -496,8 +530,9 @@ AppConfig makeUiManagerConfig(const AppConfig& appDefaults, const AppWindowConfi
 
 #if FLOW_UI_DEV_MODE
 
-void captureDevUiReplayPacket(const DevUiReplayRequest& request,
-							  const Clay_RenderCommandArray& source, DevUiReplayPacket& packet) {
+[[nodiscard]] detail::InputFieldFrameOverrides captureDevUiReplayPacket(
+	const DevUiReplayRequest& request, const Clay_RenderCommandArray& source,
+	const detail::InputFieldFrameOverrides& sourceOverrides, DevUiReplayPacket& packet) {
 	if (packet.captureSerial == std::numeric_limits<uint64_t>::max())
 		throw FlowUiException(
 			makeError(ErrorCode::IdentitySpaceExhausted, ErrorSite::ViewportPublish));
@@ -506,7 +541,7 @@ void captureDevUiReplayPacket(const DevUiReplayRequest& request,
 	packet.requestKey = request.key;
 	++packet.captureSerial;
 	if (request.commandIds.empty() || source.length <= 0 || !source.internalArray)
-		return;
+		return {};
 
 	if (request.rootCommandId != 0u) {
 		for (int32_t commandIndex = 0; commandIndex < source.length; ++commandIndex) {
@@ -559,11 +594,36 @@ void captureDevUiReplayPacket(const DevUiReplayRequest& request,
 	for (const uint8_t isSelected : selected)
 		selectedCount += isSelected != 0u ? 1u : 0u;
 	packet.commands.reserve(selectedCount);
+	std::vector<int32_t> replayIndices(static_cast<size_t>(source.length) + 1);
 	for (int32_t commandIndex = 0; commandIndex < source.length; ++commandIndex) {
-		if (selected[static_cast<size_t>(commandIndex)] != 0u) {
+		replayIndices[commandIndex] = static_cast<int32_t>(packet.commands.size());
+		if (selected[commandIndex] != 0u) {
 			packet.commands.push_back(source.internalArray[commandIndex]);
 		}
 	}
+	replayIndices.back() = static_cast<int32_t>(packet.commands.size());
+	detail::InputFieldFrameOverrides overrides{};
+	overrides.rects.reserve(sourceOverrides.rects.size());
+	for (const auto& sourceRect : sourceOverrides.rects) {
+		if (!requestedIds.contains(sourceRect.replayElementId) ||
+			sourceRect.insertBeforeCommandIndex < 0 ||
+			sourceRect.insertBeforeCommandIndex > source.length)
+			continue;
+		auto& rect = overrides.rects.emplace_back(sourceRect);
+		rect.insertBeforeCommandIndex = replayIndices[rect.insertBeforeCommandIndex];
+	}
+	const auto remapTextOverrides = [&](const auto& sourceValues, auto& replayValues) {
+		replayValues.reserve(sourceValues.size());
+		for (const auto& sourceValue : sourceValues) {
+			if (sourceValue.commandIndex < 0 || sourceValue.commandIndex >= source.length ||
+				selected[sourceValue.commandIndex] == 0u)
+				continue;
+			auto& value = replayValues.emplace_back(sourceValue);
+			value.commandIndex = replayIndices[value.commandIndex];
+		}
+	};
+	remapTextOverrides(sourceOverrides.textColorOverrides, overrides.textColorOverrides);
+	remapTextOverrides(sourceOverrides.textLayoutOverrides, overrides.textLayoutOverrides);
 	packet.textByCommand.resize(packet.commands.size());
 	packet.textureByCommand.resize(packet.commands.size());
 	for (size_t commandIndex = 0u; commandIndex < packet.commands.size(); ++commandIndex) {
@@ -582,14 +642,15 @@ void captureDevUiReplayPacket(const DevUiReplayRequest& request,
 	}
 
 	packet.rebindPayloads();
+	return overrides;
 }
 
 [[nodiscard]] Status
 freezeDevUiReplayPacket(AppWindow& window, DevUiReplayPacket& packet,
+						const detail::InputFieldFrameOverrides& overrides,
 						const std::shared_ptr<DevReplayStorageContext>& context) noexcept try {
 	auto snapshot = std::make_shared<detail::render::RetainedRenderPacket>();
 	auto retained = std::make_unique<DevReplayRetainedResources>(context);
-	const detail::InputFieldFrameOverrides overrides{};
 	const auto capacity =
 		requireValue(detail::render::measureUiPacketCapacity(packet.commandArray, overrides));
 	snapshot->primitives.resize(capacity.primitives);
@@ -631,21 +692,21 @@ freezeDevUiReplayPacket(AppWindow& window, DevUiReplayPacket& packet,
 			resource.texture = retained->textures[sourceIndex];
 			continue;
 		}
-		if (resource.role == detail::render::PacketResourceRole::GlyphDistanceFieldAtlas) {
-			const auto source =
-				requireValue(window.storageSystem->nativeTextureSource(resource.texture));
-			if (source.state != storage::ResourceState::Ready || source.pendingTransfers != 0u)
-				return unexpectedError(
-					makeError(ErrorCode::FrameNotReady, ErrorSite::ViewportPublish));
-		}
+		// A separate preview window can consume the replay before queued uploads complete.
+		const auto source = requireValue(window.storageSystem->nativeTextureSource(resource.texture));
+		if (source.state != storage::ResourceState::Ready || source.pendingTransfers != 0u)
+			return unexpectedError(makeError(ErrorCode::FrameNotReady, ErrorSite::ViewportPublish));
 		const TextureHandle frozen =
 			requireValue(window.storageSystem->snapshotTexture(resource.texture));
 		retained->textures.emplace_back(frozen);
 		resource.texture = frozen;
 	}
 	requireSuccess(captureSources.seal());
-	snapshot->retainedResources = std::move(retained);
 	requireSuccess(snapshot->finalize(canonicalIndices));
+#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+	retained->accountPublication(*snapshot);
+#endif
+	snapshot->retainedResources = std::move(retained);
 	packet.publication = std::move(snapshot);
 	return {};
 } catch (...) {
@@ -832,6 +893,56 @@ void App::Impl::sample_app_memory(const void* owner,
 								  devSystems::MemoryProbeContext& context) noexcept {
 	const auto& app = *static_cast<const Impl*>(owner);
 	app.rendererService.appendDomainMemorySamples(context.sink);
+	app.inputService.appendDevMemorySamples(context.sink);
+	app.imageManager.appendDevMemorySamples(context.sink);
+	devSystems::DevContainerMemoryAccumulator appMemory{};
+	appMemory.addNodeContainer(app.windows);
+	appMemory.add(app.managedWindows);
+	appMemory.add(app.dispatch_order);
+	appMemory.add(app.pending_window_operations);
+#if FLOWUI_DEV_ERROR_LEVEL >= 2
+	devSystems::DevContainerMemoryAccumulator diagnosticsMemory{};
+	diagnosticsMemory.add(app.rendererEventEvidence);
+	devSystems::appendManagerSample(context.sink, devSystems::memory_sources::kRendererEventEvidence.id,
+									diagnosticsMemory);
+#endif
+	appMemory.liveBytes += sizeof(Impl);
+	appMemory.capacityBytes += sizeof(Impl);
+	const auto sampleWindowOwner = [&](const AppWindow& window) noexcept {
+		appMemory.liveBytes += sizeof(window);
+		appMemory.capacityBytes += sizeof(window);
+		const auto& title = window.config.native.title;
+		// The inline string buffer is already included in the allocated window object.
+		const auto bytes = reinterpret_cast<std::uintptr_t>(title.data());
+		const auto object = reinterpret_cast<std::uintptr_t>(&title);
+		if (bytes < object || bytes - object >= sizeof(title))
+			appMemory.add(title);
+	};
+	[&]<typename Platform>(const Platform& platform) {
+		if constexpr (requires { platform.appendDevDomainMemorySamples(context.sink); })
+			platform.appendDevDomainMemorySamples(context.sink);
+		const auto sampleWindow = [&](const AppWindow& window) {
+			sampleWindowOwner(window);
+			if constexpr (requires {
+				platform.appendDevWindowMemorySamples(window.platformState, context.sink, window.id);
+			})
+				platform.appendDevWindowMemorySamples(window.platformState, context.sink, window.id);
+		};
+		for (const auto& entry : app.windows)
+			sampleWindow(*entry.second);
+		if (app.pendingWindow)
+			sampleWindow(*app.pendingWindow);
+	}(app.platformService);
+	devSystems::appendManagerSample(context.sink, devSystems::memory_sources::kAppRuntime.id,
+									appMemory);
+	if (app.replayStorageContext) {
+		(void)context.sink.append(devSystems::MemoryValueSample{
+			.source = devSystems::memory_sources::kReplayPublications.id,
+			.backingAllocatedBytes =
+				app.replayStorageContext->publicationBackingBytes.load(std::memory_order_relaxed),
+			.value_fields = uint16_t(devSystems::MemoryValueField::Backing),
+		});
+	}
 	devSystems::append_capacity_demand(context.sink,
 									   FlowUi::detail::InitialCapacityTarget::app_windows,
 									   app.windows, app.capacity_demand);
@@ -906,37 +1017,43 @@ void App::Impl::sampleDevToolingMemory(const void* owner,
 void App::Impl::sampleWindowMemory(const void* owner,
 								   devSystems::MemoryProbeContext& context) noexcept {
 	const auto& window = *static_cast<const AppWindow*>(owner);
+	window.inputState.appendDevMemorySamples(context.sink, window.id);
 	window.ui.appendDevMemorySamples(context.sink);
-	window.viewPorts.appendDevMemorySamples(context.sink);
-	window.rendererService->appendWindowMemorySamples(window.graphics, context.sink,
+	devSystems::DevEncoderMemorySampleSink rendererSink(context.sink);
+	window.viewPorts.appendDevMemorySamples(rendererSink);
+	window.rendererService->appendWindowMemorySamples(window.graphics, rendererSink,
 													  &window.preparedUi);
+	rendererSink.flush();
 	devSystems::DevContainerMemoryAccumulator compilerMemory{};
-	compilerMemory.liveBytes = window.uiTextLayoutService.cacheBytes();
-	for (const auto* packet : {&window.devReplayPacket, &window.devReplayCandidate}) {
-		if (!packet->publication)
-			continue;
-		const auto& replay = *packet->publication;
-		compilerMemory.liveBytes +=
-			replay.primitives.size() * sizeof(detail::render::RenderPrimitive) +
-			replay.clipIntervals.size() * sizeof(detail::render::ClipInterval) +
-			replay.resources.size() * sizeof(detail::render::PacketResource);
-		compilerMemory.capacityBytes +=
-			replay.primitives.capacity() * sizeof(detail::render::RenderPrimitive) +
-			replay.clipIntervals.capacity() * sizeof(detail::render::ClipInterval) +
-			replay.resources.capacity() * sizeof(detail::render::PacketResource);
-	}
-	compilerMemory.capacityBytes += window.uiTextLayoutService.cache_backing_bytes();
+	compilerMemory.liveBytes = window.uiTextLayoutService.retainedLayoutBytes();
+	compilerMemory.capacityBytes = window.uiTextLayoutService.cache_backing_bytes();
 	compilerMemory.objectCount = window.uiTextLayoutService.cacheEntryCount();
 	compilerMemory.capacityCount = window.uiTextLayoutService.cache_entry_capacity();
-	compilerMemory.add(window.devOverlay.primitives);
-	compilerMemory.add(window.devOverlay.compiledPrimitives);
-	compilerMemory.add(window.devOverlay.clipIntervals);
-	compilerMemory.add(window.devOverlay.resources);
-	compilerMemory.add(window.devOverlay.canonicalIndices);
-	for (const auto& primitive : window.devOverlay.primitives)
-		compilerMemory.add(primitive.textLabel);
 	devSystems::appendManagerSample(context.sink, devSystems::memory_sources::kRenderCompiler.id,
 									compilerMemory, window.id);
+
+	devSystems::DevContainerMemoryAccumulator inspectionMemory{};
+	inspectionMemory.add(window.devReplayRequest.commandIds);
+	for (const auto* packet : {&window.devReplayPacket, &window.devReplayCandidate}) {
+		inspectionMemory.add(packet->commands);
+		inspectionMemory.add(packet->textByCommand);
+		inspectionMemory.add(packet->textureByCommand);
+		for (const auto& text : packet->textByCommand) {
+			const auto bytes = reinterpret_cast<std::uintptr_t>(text.data());
+			const auto object = reinterpret_cast<std::uintptr_t>(&text);
+			if (bytes < object || bytes - object >= sizeof(text))
+				inspectionMemory.add(text);
+		}
+	}
+	inspectionMemory.add(window.devOverlay.primitives);
+	inspectionMemory.add(window.devOverlay.compiledPrimitives);
+	inspectionMemory.add(window.devOverlay.clipIntervals);
+	inspectionMemory.add(window.devOverlay.resources);
+	inspectionMemory.add(window.devOverlay.canonicalIndices);
+	for (const auto& primitive : window.devOverlay.primitives)
+		inspectionMemory.add(primitive.textLabel);
+	devSystems::appendManagerSample(context.sink, devSystems::memory_sources::kWindowInspection.id,
+									inspectionMemory, window.id);
 	(void)context.sink.append(devSystems::MemoryValueSample{
 		.source = devSystems::memory_sources::kRenderCompilerResources.id,
 		.window = window.id,
@@ -993,7 +1110,8 @@ void App::Impl::sample_agentic_memory(const void* owner,
 	context.sink.append(devSystems::MemoryValueSample{
 		.source = devSystems::memory_sources::kAgenticReadback.id,
 		.backingAllocatedBytes = application.rendererService.readbackSnapshot().pendingBytes,
-		.flags = devSystems::MemorySampleFlag::OverlapsProcessResident,
+			.flags = devSystems::MemorySampleFlag::OverlapsProcessResident |
+					 devSystems::MemorySampleFlag::TuningAggregate,
 		.value_fields = static_cast<uint16_t>(devSystems::MemoryValueField::Backing)});
 }
 #endif
@@ -1002,6 +1120,20 @@ void App::Impl::sample_agentic_memory(const void* owner,
 
 #if FLOW_UI_DEV_MODE
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
+namespace {
+void registerMemoryProbe(devSystems::DevMemory& memory,
+						 const devSystems::RegisteredMemoryProbe& probe) noexcept try {
+	if (!memory.registerProbe(probe)) {
+		detail::reportErrorEvent({
+			.error = makeError(ErrorCode::ResourceCreationFailed, ErrorSite::AppInitialize),
+			.kind = ErrorEventKind::Reported});
+	}
+} catch (...) {
+	detail::reportErrorEvent({.error = detail::currentExceptionError(ErrorSite::AppInitialize),
+							  .kind = ErrorEventKind::Reported});
+}
+} // namespace
+
 void App::Impl::registerAppMemoryProbes() {
 	auto& memory = devMonitoring.memory();
 #if FLOW_UI_AGENTIC_WORKFLOW
@@ -1013,22 +1145,22 @@ void App::Impl::registerAppMemoryProbes() {
 			.error = makeError(ErrorCode::AgenticBudgetExhausted, ErrorSite::AgenticConfigure),
 			.kind = ErrorEventKind::Reported});
 #endif
-	(void)memory.registerProbe(
+	registerMemoryProbe(memory,
 		{FlowUi::detail::initial_capacity_definitions
 			 [static_cast<size_t>(FlowUi::detail::InitialCapacityTarget::app_windows)]
 				 .id(),
 		 this, &sample_app_memory});
-	(void)memory.registerProbe(
+	registerMemoryProbe(memory,
 		{devSystems::memory_sources::kElements.id, &elementManager, &sampleElementMemory});
-	(void)memory.registerProbe({devSystems::memory_sources::kFonts.id, &fonts, &sampleFontMemory});
+	registerMemoryProbe(memory, {devSystems::memory_sources::kFonts.id, &fonts, &sampleFontMemory});
 #if FLOWUI_INCLUDE_ICON_MANAGER
-	(void)memory.registerProbe({devSystems::memory_sources::kIcons.id, &icons, &sampleIconMemory});
+	registerMemoryProbe(memory, {devSystems::memory_sources::kIcons.id, &icons, &sampleIconMemory});
 #endif
-	(void)memory.registerProbe(
+	registerMemoryProbe(memory,
 		{devSystems::memory_sources::kActions.id, &actionManager, &sampleActionMemory});
-	(void)memory.registerProbe(
+	registerMemoryProbe(memory,
 		{devSystems::memory_sources::kThemes.id, &themeManager, &sampleThemeMemory});
-	(void)memory.registerProbe(
+	registerMemoryProbe(memory,
 		{devSystems::memory_sources::kDevTooling.id, &devTooling, &sampleDevToolingMemory});
 }
 #endif
@@ -1037,7 +1169,7 @@ void App::Impl::registerAppMemoryProbes() {
 #if FLOW_UI_DEV_MODE
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
 void App::Impl::registerWindowMemoryProbe(AppWindow& window) {
-	(void)devMonitoring.memory().registerProbe(
+	registerMemoryProbe(devMonitoring.memory(),
 		{devSystems::memory_sources::kUiLayout.id, &window, &sampleWindowMemory});
 }
 #endif
@@ -1065,6 +1197,11 @@ void App::Impl::unregisterAppMemoryProbes() noexcept {
 #endif
 	memory.unregisterProbe(devSystems::memory_sources::kActions.id, &actionManager);
 	memory.unregisterProbe(devSystems::memory_sources::kThemes.id, &themeManager);
+	memory.unregisterProbe(devSystems::memory_sources::kDevTooling.id, &devTooling);
+	memory.unregisterProbe(
+		FlowUi::detail::initial_capacity_definitions
+			[static_cast<size_t>(FlowUi::detail::InitialCapacityTarget::app_windows)].id(),
+		this);
 }
 #endif
 #endif
@@ -1199,6 +1336,13 @@ void App::Impl::init(App& owner) {
 #if FLOW_UI_DEV_MODE
 	FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::Lifecycle,
 						   devSystems::TimingZoneRole::Work, "flowui.app.init");
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
+	timingRecorder().prepareDescriptor(kShutdownPrepareTiming);
+	timingRecorder().prepareDescriptor(kShutdownDisposeTiming);
+#if FLOWUI_DEV_TIMING_LEVEL >= 2
+	timingRecorder().prepareDescriptor(kDeliverRendererReportsTiming);
+#endif
+#endif
 #endif
 	auto main = std::make_unique<AppWindow>(MainWindowId, makeMainWindowConfig(config), config);
 	AppWindow* const mainPointer = main.get();
@@ -1209,11 +1353,17 @@ void App::Impl::init(App& owner) {
 	previousInputTickTimestamp = std::chrono::steady_clock::now();
 	initializeWindowPlatform(*mainPointer);
 #if FLOW_UI_DEV_MODE
-	rendererService.configureDiagnostics(devMonitoring.timing().config().gpuTimingEnabled,
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
-										 devMonitoring.memory().config().gpuMemory
+	rendererService.configureDiagnostics(
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
+		devMonitoring.timing().config().gpuTimingEnabled,
 #else
-										 false
+		false,
+#endif
+#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+		devMonitoring.memory().config().level >= devSystems::MemoryMonitoringLevel::StorageSummary &&
+			devMonitoring.memory().config().gpuMemory
+#else
+		false
 #endif
 	);
 #endif
@@ -1291,6 +1441,18 @@ void App::Impl::init(App& owner) {
 	storageConfig.memory_demand_control = devMonitoring.memory().demand_control();
 	capacity_demand.bind(storageConfig.memory_demand_control);
 #endif
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+	storageConfig.devMemoryObserver = {
+		.state = &devMonitoring.memory().recorder(),
+		.accepts = [](const void* state, uint32_t minimumLevel) noexcept {
+			return static_cast<const devSystems::DevMemoryRecorder*>(state)->accepts(
+				static_cast<devSystems::MemoryMonitoringLevel>(minimumLevel));
+		},
+		.record = [](void* state, const devSystems::MemoryOperationRecord& event) noexcept {
+			(void)static_cast<devSystems::DevMemoryRecorder*>(state)->tryRecord(event);
+		},
+	};
+#endif
 	const auto storageConfigurationStatus =
 		storage::validateStorageConfiguration<storage::ActiveStorageSystem>(storageConfig);
 	if (!storageConfigurationStatus)
@@ -1356,6 +1518,7 @@ void App::Impl::init(App& owner) {
 #endif
 	mainPointer->ui.setThemeManager(&themeManager);
 	mainPointer->ui.setImageManager(&imageManager);
+	mainPointer->ui.setViewportManager(&mainPointer->viewPorts);
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	mainPointer->ui.setIconManager(&icons);
 #endif
@@ -1756,6 +1919,7 @@ WindowId App::Impl::createWindow(const WindowConfig& nativeConfig) {
 #endif
 		pending->ui.setThemeManager(&themeManager);
 		pending->ui.setImageManager(&imageManager);
+		pending->ui.setViewportManager(&pending->viewPorts);
 #if FLOWUI_INCLUDE_ICON_MANAGER
 		pending->ui.setIconManager(&icons);
 #endif
@@ -1890,37 +2054,112 @@ void App::Impl::pollEventsAndAdvanceSharedManagers() {
 						   devSystems::TimingZoneRole::Work, "flowui.app.poll_events");
 #endif
 	inputService.beginTick();
-	requireSuccess(platformService.pollEvents());
-	for (auto& [windowId, window] : windows) {
-		if (window->phase == AppWindow::Phase::Stopped || window->phase == AppWindow::Phase::Closing)
-			continue;
+	{
 #if FLOW_UI_DEV_MODE
-		if (window->dev_suspended)
-			continue;
+		FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::Input,
+							   devSystems::TimingZoneRole::Work, "flowui.platform.poll_events");
 #endif
-		requireSuccess(platformService.refreshInput(window->platformState));
+		requireSuccess(platformService.pollEvents());
+	}
+	{
+#if FLOW_UI_DEV_MODE
+		FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::Input,
+										devSystems::TimingZoneRole::Work, "flowui.platform.refresh_input");
+#endif
+		for (auto& [windowId, window] : windows) {
+			if (window->phase == AppWindow::Phase::Stopped || window->phase == AppWindow::Phase::Closing)
+				continue;
+#if FLOW_UI_DEV_MODE
+			if (window->dev_suspended)
+				continue;
+#endif
+			requireSuccess(platformService.refreshInput(window->platformState));
+		}
 	}
 	const auto inputTickTimestamp = std::chrono::steady_clock::now();
 	const double inputDeltaSeconds = std::max(
 		0.0,
 		std::chrono::duration<double>(inputTickTimestamp - previousInputTickTimestamp).count());
 	previousInputTickTimestamp = inputTickTimestamp;
-	requireSuccess(inputService.poll(inputDeltaSeconds));
-	themeManager.applyStagedMutations();
+	{
 #if FLOW_UI_DEV_MODE
-	devTooling.commitAtSafePoint(themeManager, &timingRecorder());
-	for (auto& [window_id, window] : windows)
-		if (window->phase != AppWindow::Phase::Stopped && window->phase != AppWindow::Phase::Closing)
-			window->viewPorts.collect_dev_captures();
+		FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::Input,
+										devSystems::TimingZoneRole::Work, "flowui.input.poll");
+#endif
+		requireSuccess(inputService.poll(inputDeltaSeconds));
+	}
+	{
+#if FLOW_UI_DEV_MODE
+		FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::Prepare,
+										devSystems::TimingZoneRole::Work, "flowui.theme.apply_staged");
+#endif
+		themeManager.applyStagedMutations();
+	}
+#if FLOW_UI_DEV_MODE
+	{
+		FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::DevTool,
+										devSystems::TimingZoneRole::DevToolWork, "flowui.dev.safe_point");
+		devTooling.commitAtSafePoint(themeManager, &timingRecorder());
+		for (auto& [window_id, window] : windows)
+			if (window->phase != AppWindow::Phase::Stopped && window->phase != AppWindow::Phase::Closing)
+				window->viewPorts.collect_dev_captures();
+	}
 #endif
 	progressRendererWork();
-	if (storageSystem)
+	if (storageSystem) {
+#if FLOW_UI_DEV_MODE
+		FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::Prepare,
+										devSystems::TimingZoneRole::Work, "flowui.storage.collect");
+#endif
 		storageSystem->collect();
+	}
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	if (lifecycle_flags.has_flag(LifecycleFlag::icons_initialized))
 		icons.beginAppTick();
 #endif
 }
+
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_ERROR_LEVEL >= 2
+void App::Impl::recordRendererEvidence(const detail::renderer::RuntimeEvent& event) noexcept {
+	if (!collectingRendererEvidence || rendererEventEvidence.capacity() <
+		detail::renderer::WorkReportQueue::capacity) {
+		rendererEvidenceMissingThroughTick = appTick;
+		return;
+	}
+	constexpr size_t retainedCapacity = detail::renderer::WorkReportQueue::capacity;
+	if (rendererEventEvidence.size() == retainedCapacity) {
+		auto& oldest = rendererEventEvidence[rendererEvidenceHead];
+		if (!rendererEvidenceMissingThroughTick ||
+			oldest.deliveryTick > *rendererEvidenceMissingThroughTick)
+			rendererEvidenceMissingThroughTick = oldest.deliveryTick;
+		oldest = DeliveredRendererEvent{event, appTick};
+		rendererEvidenceHead = (rendererEvidenceHead + 1) % retainedCapacity;
+		return;
+	}
+	rendererEventEvidence.emplace_back(DeliveredRendererEvent{event, appTick});
+}
+
+Result<bool> detail::AppConstructionBridge::visitRendererEvents(
+	const App& app, uint64_t firstAppTick, uint64_t endAppTickExclusive, void* state,
+	bool (*visit)(void*, uint64_t, const detail::renderer::RuntimeEvent&)) noexcept try {
+	if (!app.impl_)
+		return unexpectedError(makeError(ErrorCode::AppUnavailable, ErrorSite::RendererProgress));
+	app.impl_->requirePlatformThread();
+	const auto& runtime = *app.impl_;
+	const auto& evidence = runtime.rendererEventEvidence;
+	for (size_t offset = 0; offset < evidence.size(); ++offset) {
+		const auto& delivered = evidence[(runtime.rendererEvidenceHead + offset) % evidence.size()];
+		if (delivered.deliveryTick >= firstAppTick &&
+			delivered.deliveryTick < endAppTickExclusive &&
+			!visit(state, delivered.deliveryTick, delivered.event))
+			return false;
+	}
+	return !runtime.rendererEvidenceMissingThroughTick ||
+		*runtime.rendererEvidenceMissingThroughTick < firstAppTick;
+} catch (...) {
+	return unexpectedError(detail::currentExceptionError(ErrorSite::RendererProgress));
+}
+#endif
 
 bool App::Impl::acceptRendererEvent(void* state,
 									const detail::renderer::RuntimeEvent& event) noexcept {
@@ -1929,6 +2168,9 @@ bool App::Impl::acceptRendererEvent(void* state,
 	auto& snapshot = application.rendererDiagnostics;
 	if (event.sequence <= snapshot.lastEventSequence)
 		return true;
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_ERROR_LEVEL >= 2
+	application.recordRendererEvidence(event);
+#endif
 	snapshot.lastEventSequence = event.sequence;
 	snapshot.graphicsDomainIdentity = event.graphicsDomainIdentity;
 	snapshot.deviceEpoch = event.deviceEpoch;
@@ -1979,12 +2221,32 @@ bool App::Impl::acceptRendererEvent(void* state,
 #endif
 	return true;
 }
-void App::Impl::collectRendererReports() {
+void App::Impl::collectRendererReports(bool draining) {
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 2
+	devSystems::CpuTimingZone deliveryTiming(timingRecorder(), kDeliverRendererReportsTiming, {},
+		devSystems::TimingDescriptorPolicy::PreparedOnly);
+#endif
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_ERROR_LEVEL >= 2
+	collectingRendererEvidence =
+		devMonitoring.errors().config().level >= devSystems::DevErrorCaptureLevel::Causal;
+	if (collectingRendererEvidence && !draining && rendererEventEvidence.capacity() == 0) {
+		try {
+			rendererEventEvidence.reserve(detail::renderer::WorkReportQueue::capacity);
+		} catch (...) {
+			rendererEvidenceMissingThroughTick = appTick;
+		}
+	}
+#endif
 	detail::renderer::RuntimeEventSink sink{this, &acceptRendererEvent};
-	const auto collected = rendererService.collectWorkReports({.maximumCompletions = 256}, sink);
+	const auto budget = draining ? detail::renderer::WorkReportQueue::capacity : 256u;
+	const auto collected = rendererService.collectWorkReports({.maximumCompletions = budget}, sink);
 	if (!collected) {
 		observeRendererFailure(*this, collected.error());
 		throw FlowUiException(collected.error());
+	}
+	if (draining && collected->remaining) {
+		detail::reportErrorEvent({.error = makeError(ErrorCode::FrameNotReady, ErrorSite::RendererProgress),
+								  .kind = ErrorEventKind::Reported});
 	}
 }
 
@@ -1992,6 +2254,10 @@ void App::Impl::progressRendererWork() {
 	using Access = detail::renderer::ViewportManagerAccess;
 	if (!storageSystem)
 		return;
+#if FLOW_UI_DEV_MODE
+	FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::RendererCpu,
+									devSystems::TimingZoneRole::Work, "flowui.renderer.progress");
+#endif
 	collectRendererReports();
 	const auto transfers = rendererService.progressTransfers({});
 	if (!transfers) {
@@ -2015,12 +2281,21 @@ void App::Impl::progressRendererWork() {
 				 platformService.framebufferExtent(window.platformState)))
 			static_cast<void>(recreateSwapchainIfNeeded(window));
 		if (window.phase != AppWindow::Phase::Idle ||
-			!Access::hasPendingProduction(window.viewPorts))
+			!Access::selectOffscreenProduction(window.viewPorts))
 			continue;
+		struct OffscreenSelection {
+			ViewPortManager& viewports;
+			~OffscreenSelection() noexcept { Access::finishOffscreenProduction(viewports); }
+		} selection{window.viewPorts};
 		storage::FrameToken job{};
 		detail::renderer::ActiveRendererService::PreparedFrame prepared{};
 		storage::SubmissionToken accepted{};
 		try {
+#if FLOW_UI_DEV_MODE
+			FLOWUI_DEV_TIMING_ZONE_ENTITY(timingRecorder(), devSystems::TimingCategory::RendererCpu,
+				devSystems::TimingZoneRole::Work, "flowui.viewport.offscreen_job",
+				devSystems::TimingEntityRef::window(windowId));
+#endif
 			if (window.offscreenJobNumber == std::numeric_limits<uint64_t>::max())
 				throw FlowUiException(makeError(ErrorCode::IdentitySpaceExhausted,
 												ErrorSite::ViewportPrepare, windowId));
@@ -2036,17 +2311,17 @@ void App::Impl::progressRendererWork() {
 			const auto fontView = fonts.frameView(job);
 			Clay_RenderCommandArray noUiCommands{};
 			detail::renderer::ViewportManagerAccess::prepareTargets(window.viewPorts, noUiCommands,
-																	1.0f, 1.0f);
+																	1.0f, 1.0f, {}, job.epoch);
 			requireRendererSuccess(*this, rendererService.prepareCommonViewport(
 											  window.graphics, window.viewPorts, job));
 			const auto textures = detail::renderer::ViewportManagerAccess::prepareCommon(
 				window.viewPorts, job, fontView, imageManager,
 #if FLOWUI_INCLUDE_ICON_MANAGER
-				&icons
+				&icons,
 #else
-				nullptr
+				nullptr,
 #endif
-			);
+				&window.uiTextLayoutService);
 			for (const TextureHandle texture : textures) {
 				const std::array uses{storage::useOf(texture)};
 				storageSystem->trackUses(job, uses);
@@ -2112,6 +2387,7 @@ Status App::Impl::tryCancelStorageFrame(AppWindow& window
 										devSystems::TimingRecordFlag timingResult
 #endif
 										) noexcept try {
+	window.viewPorts.clearFrameDeclarations();
 	if (window.storageFrame) {
 #if FLOW_UI_DEV_MODE
 		devSystems::recordGlobalDevBreadcrumb(kDevStorageFrameCancel, window.id,
@@ -2146,6 +2422,8 @@ Status App::Impl::tryCancelStorageFrame(AppWindow& window
 		window.agentic_frame = {};
 	}
 #endif
+	if (auto* registry = detail::renderer::ViewportManagerAccess::registry(window.viewPorts))
+		registry->viewportInput.discard();
 	window.ui.cancelFrameState();
 	window.fontFrameView = {};
 	window.preparedUi = {};
@@ -2306,9 +2584,8 @@ void App::Impl::beginFrame(WindowId id) {
 
 		{
 #if FLOW_UI_DEV_MODE
-			FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::Wait,
-								   devSystems::TimingZoneRole::Wait,
-								   "flowui.wait.frame_slot_fence");
+			FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::RendererCpu,
+								   devSystems::TimingZoneRole::Work, "flowui.renderer.begin_frame");
 #endif
 			requireRendererSuccess(*this, rendererService.beginFrame(window.graphics));
 		}
@@ -2430,15 +2707,28 @@ void App::Impl::beginFrame(WindowId id) {
 			layoutInput.scrollX += layoutInput.scrollY;
 			layoutInput.scrollY = 0.0f;
 		}
+		bool inspectSuppressesViewportPointer = false;
 #if FLOW_UI_DEV_MODE
 		devTooling.inspect_interaction().set_interface_window(devInterface.windowId());
 		if (!devMonitoring.performance_capture().interface_work_suspended()
 #if FLOW_UI_AGENTIC_WORKFLOW
 			&& !(agentic_service && detail::requireApiValue(agentic_service->interaction_controls_window(window.id)))
 #endif
-		)
+		) {
+			const bool previouslySuppressed = window.inspect_pointer.consume_until_release;
+			const bool mayStartPick = window.inspect_pointer.observed_release &&
+				!window.inspect_pointer.previous_down &&
+				devTooling.inspect_interaction().eligible_window(window.id);
 			devTooling.inspect_interaction().filter_input(window.id, window.ui.devTreeSnapshot(),
 														  layoutInput, window.inspect_pointer);
+			const bool batchedPick = mayStartPick && devTooling.inspect_interaction().picking() &&
+				std::ranges::any_of(window.inputState.pointerEvents(), [](const auto& event) noexcept {
+					return event.kind == detail::input::PointerObservationKind::Press &&
+						event.button == PointerButton::Primary && event.pointer.valid && event.pointer.inside;
+				});
+			inspectSuppressesViewportPointer = previouslySuppressed ||
+				window.inspect_pointer.consume_until_release || batchedPick;
+		}
 #endif
 #if FLOW_UI_DEV_MODE
 		window.ui.set_dev_evidence_context(appTick, nextFrameNumber);
@@ -2447,8 +2737,15 @@ void App::Impl::beginFrame(WindowId id) {
 			agentic_service->prepare_window_collection(window.id);
 #endif
 #endif
+		window.viewPorts.beginFrameDeclarations(window.storageFrame.epoch);
 		window.ui.beginFrame(window.storageFrame, layoutInput, window.fontFrameView, layoutWidth,
 							 layoutHeight, inputService.primaryPointerCanceled(window.inputState));
+		if (auto* registry = detail::renderer::ViewportManagerAccess::registry(window.viewPorts))
+			requireSuccess(registry->viewportInput.begin(
+				window.inputState, inverseClampedUiScale, kBaseScrollSensitivity,
+				layoutInput.shift, layoutInput.windowFocused,
+				inspectSuppressesViewportPointer || window.ui.viewportPrimaryPointerSuppressed(),
+				window.ui.viewportSuppressedAnchor()));
 #if FLOW_UI_DEV_MODE
 		if (!devMonitoring.performance_capture().interface_work_suspended() &&
 #if FLOW_UI_AGENTIC_WORKFLOW
@@ -2495,6 +2792,7 @@ void App::Impl::endFrame(WindowId id) {
 											   devSystems::TimingEntityRef::window(window.id));
 #endif
 		window.renderCommands = window.ui.endFrame();
+		window.viewPorts.sealFrameDeclarations();
 #if FLOW_UI_AGENTIC_WORKFLOW
 		window.viewPorts.set_agentic_frame_context(window.timingAppTick, window.frameNumber);
 		window.agentic_frame.tree_generation =
@@ -2518,14 +2816,17 @@ void App::Impl::endFrame(WindowId id) {
 		}
 #endif
 #if FLOW_UI_DEV_MODE
+	if (window.memory_history_controller || window.timeline_controller) {
+		FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::DevTool,
+										devSystems::TimingZoneRole::DevToolWork,
+										"flowui.dev.charts.prepare");
+		const float textScale = std::max(0.01f, window.config.ui.fontScale) *
+								std::max(1.0f, window.config.ui.dpi) / 72.0f;
 		if (window.memory_history_controller)
-			window.memory_history_controller->prepare(
-				window.fontFrameView, std::max(0.01f, window.config.ui.fontScale) *
-										  std::max(1.0f, window.config.ui.dpi) / 72.0f);
+			window.memory_history_controller->prepare(window.fontFrameView, textScale);
 		if (window.timeline_controller)
-			window.timeline_controller->prepare(window.fontFrameView,
-												std::max(0.01f, window.config.ui.fontScale) *
-													std::max(1.0f, window.config.ui.dpi) / 72.0f);
+			window.timeline_controller->prepare(window.fontFrameView, textScale);
+	}
 #endif
 		{
 #if FLOW_UI_DEV_MODE
@@ -2533,13 +2834,21 @@ void App::Impl::endFrame(WindowId id) {
 											devSystems::TimingZoneRole::Work,
 											"flowui.viewport.prepare_targets");
 #endif
+			const auto targetExtent = rendererService.targetExtent(window.graphics);
 			detail::renderer::ViewportManagerAccess::prepareTargets(
 				window.viewPorts, window.renderCommands, window.uiToFramebufferScaleX,
-				window.uiToFramebufferScaleY);
-#if FLOW_UI_DEV_MODE
-			window.viewPorts.prepare_dev_captures(window.storageFrame);
-#endif
+				window.uiToFramebufferScaleY,
+				{static_cast<float>(targetExtent.width) / window.uiToFramebufferScaleX,
+				 static_cast<float>(targetExtent.height) / window.uiToFramebufferScaleY});
 		}
+#if FLOW_UI_DEV_MODE
+	{
+		FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::DevTool,
+										devSystems::TimingZoneRole::DevToolWork,
+										"flowui.dev.viewport_captures.prepare");
+		window.viewPorts.prepare_dev_captures(window.storageFrame);
+	}
+#endif
 #if FLOWUI_INCLUDE_ICON_MANAGER
 		{
 #if FLOW_UI_DEV_MODE
@@ -2555,23 +2864,43 @@ void App::Impl::endFrame(WindowId id) {
 													 rendererService.frameSlot(window.graphics));
 		requireRendererSuccess(*this, rendererService.prepareCommonViewport(
 										  window.graphics, window.viewPorts, window.storageFrame));
-		const auto commonTextures = detail::renderer::ViewportManagerAccess::prepareCommon(
+	const auto commonTextures = [&] {
+#if FLOW_UI_DEV_MODE
+		FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::Prepare,
+										devSystems::TimingZoneRole::Work,
+										"flowui.viewport.compile_common");
+#endif
+		return detail::renderer::ViewportManagerAccess::prepareCommon(
 			window.viewPorts, window.storageFrame, window.fontFrameView, imageManager,
 #if FLOWUI_INCLUDE_ICON_MANAGER
-			&icons
+			&icons,
 #else
-			nullptr
+			nullptr,
 #endif
-		);
+			&window.uiTextLayoutService);
+	}();
 #if FLOW_UI_DEV_MODE
 		if (!devMonitoring.performance_capture().interface_work_suspended() &&
 			!window.devReplayRequest.commandIds.empty()) {
+		const auto replay = detail::app_runtime::runLocalOperation([&] {
+			FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::DevTool,
+											devSystems::TimingZoneRole::DevToolWork,
+											"flowui.dev.replay.freeze");
 			window.devReplayCandidate.captureSerial = window.devReplayPacket.captureSerial;
-			captureDevUiReplayPacket(window.devReplayRequest, window.renderCommands,
-									 window.devReplayCandidate);
-			requireSuccess(
-				freezeDevUiReplayPacket(window, window.devReplayCandidate, replayStorageContext));
-			window.devReplayCandidatePending = true;
+			const auto replayOverrides = captureDevUiReplayPacket(
+				window.devReplayRequest, window.renderCommands, window.ui.inputFieldFrameOverrides(),
+				window.devReplayCandidate);
+			requireSuccess(freezeDevUiReplayPacket(
+				window, window.devReplayCandidate, replayOverrides, replayStorageContext));
+		}, ErrorSite::ViewportPublish);
+		window.devReplayCandidatePending = replay.has_value();
+		if (!replay) {
+			window.devReplayCandidate.clearCommands();
+			if (replay.error().code != ErrorCode::FrameNotReady) {
+				window.devReplayRequest = {};
+				detail::reportErrorEvent({.error = replay.error(), .kind = ErrorEventKind::Reported});
+			}
+		}
 		}
 		window.devOverlay.clear();
 		devSystems::tooling::DevOverlaySelectionSpec overlaySelection{};
@@ -2592,6 +2921,9 @@ void App::Impl::endFrame(WindowId id) {
 			(devTooling.inspect_interaction().overlay_selection(window.ui.devTreeSnapshot(),
 																overlaySelection) ||
 			 devTooling.overlaySelection(window.id, overlaySelection))) {
+		FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::DevTool,
+										devSystems::TimingZoneRole::DevToolWork,
+										"flowui.dev.overlay.generate");
 			const float scaleX = std::max(window.uiToFramebufferScaleX, 1.0e-6f);
 			const float scaleY = std::max(window.uiToFramebufferScaleY, 1.0e-6f);
 			devTooling.overlays().generateOverlayCommands(
@@ -2608,8 +2940,14 @@ void App::Impl::endFrame(WindowId id) {
 		requireRendererSuccess(
 			*this, rendererService.encodeCommonViewport(window.viewPorts, window.storageFrame));
 		const auto& overrides = window.ui.inputFieldFrameOverrides();
-		const auto packetCapacity = detail::app_runtime::requireValue(
-			detail::render::measureUiPacketCapacity(window.renderCommands, overrides));
+	const auto packetCapacity = [&] {
+#if FLOW_UI_DEV_MODE
+		FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::Prepare,
+										devSystems::TimingZoneRole::Work,
+										"flowui.compiler.measure_packet_capacity");
+#endif
+		return requireValue(detail::render::measureUiPacketCapacity(window.renderCommands, overrides));
+	}();
 		size_t resourceCapacity = packetCapacity.resources;
 #if FLOW_UI_DEV_MODE
 		const bool hasSidecar = !window.devOverlay.primitives.empty();
@@ -2676,17 +3014,23 @@ void App::Impl::endFrame(WindowId id) {
 #if FLOW_UI_DEV_MODE
 		detail::render::CheckedPacketBuilder sidecarBuilder(
 			sharedResources, window.devOverlay.compiledPrimitives, window.devOverlay.clipIntervals);
-		if (hasSidecar)
+	if (hasSidecar) {
+		FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::DevTool,
+										devSystems::TimingZoneRole::DevToolWork,
+										"flowui.dev.overlay.compile");
 			requireSuccess(devTooling.overlays().emitPacket(
 				window.devOverlay, window.fontFrameView, pointsToPixelsScale,
 				std::max(window.uiToFramebufferScaleX, 1.0e-6f),
 				std::max(window.uiToFramebufferScaleY, 1.0e-6f), sidecarBuilder));
+	}
 #endif
 		requireSuccess(sharedResources.seal());
 		const auto uiPacket = requireValue(uiBuilder.finish());
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
 		window.packetResourceCount = sharedResources.resourceCount();
 		window.packetResourceCapacity = resourceCapacity;
 		window.packetResourceBuckets = bucketCount;
+#endif
 		std::array<detail::render::FinalizedRenderPacket, 2> layers{uiPacket, uiPacket};
 		size_t layerCount = 1u;
 #if FLOW_UI_DEV_MODE
@@ -2708,7 +3052,7 @@ void App::Impl::endFrame(WindowId id) {
 #if FLOW_UI_DEV_MODE
 			FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::Prepare,
 											devSystems::TimingZoneRole::Work,
-											"flowui.storage.seal_frame");
+										"flowui.storage.read_lease");
 #endif
 			window.storageReadLease = window.preparedUi.readLease();
 #if FLOW_UI_DEV_MODE
@@ -2893,7 +3237,7 @@ void App::Impl::drawFrame(WindowId id) {
 	auto accepted = [&]() {
 #if FLOW_UI_DEV_MODE
 		FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::RendererCpu,
-							   devSystems::TimingZoneRole::Work, "flowui.renderer.queue_submit");
+							   devSystems::TimingZoneRole::Work, "flowui.renderer.submit_frame");
 #endif
 #if FLOW_UI_AGENTIC_WORKFLOW
 		rendererService.quarantineReadback(window.graphics, window.id);
@@ -2923,6 +3267,8 @@ void App::Impl::drawFrame(WindowId id) {
 	window.storageFrame = {};
 	{
 		window.viewPorts.commitFrameLayouts(submittedFrame.epoch);
+		if (auto* registry = detail::renderer::ViewportManagerAccess::registry(window.viewPorts))
+			registry->viewportInput.commit();
 		detail::renderer::ViewportManagerAccess::commitProduction(
 			window.viewPorts, submittedFrame.epoch, accepted.receipt);
 #if FLOW_UI_DEV_MODE
@@ -2958,8 +3304,8 @@ void App::Impl::drawFrame(WindowId id) {
 	detail::renderer::PresentationResult presentResult{};
 	{
 #if FLOW_UI_DEV_MODE
-		FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::Wait,
-							   devSystems::TimingZoneRole::Wait, "flowui.wait.present_call");
+		FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::RendererCpu,
+							   devSystems::TimingZoneRole::Work, "flowui.renderer.present_frame");
 #endif
 		const auto presented = rendererService.present(window.graphics, std::move(accepted.output));
 		if (!presented) {
@@ -3154,6 +3500,10 @@ Result<detail::renderer::TerminalReleasePermit> App::Impl::prepareCleanup() noex
 		bool& entered;
 		~Exit() { entered = false; }
 	} exit{cleanupEntered};
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+	devSystems::CpuTimingZone shutdownTiming(timingRecorder(), kShutdownPrepareTiming, {},
+		devSystems::TimingDescriptorPolicy::PreparedOnly);
+#endif
 	cleanupPhase = CleanupPhase::AdmissionStopped;
 	rendererService.beginShutdown();
 #if FLOW_UI_AGENTIC_WORKFLOW
@@ -3193,7 +3543,7 @@ Result<detail::renderer::TerminalReleasePermit> App::Impl::prepareCleanup() noex
 			return unexpectedError(quiesced.error());
 	}
 	auto prepared = rendererService.prepareTerminalRelease();
-	collectRendererReports();
+	collectRendererReports(true);
 	if (prepared)
 		cleanupPhase = CleanupPhase::Prepared;
 	return prepared;
@@ -3217,6 +3567,10 @@ Status App::Impl::disposePreparedCleanup(detail::renderer::TerminalReleasePermit
 		bool& entered;
 		~Exit() { entered = false; }
 	} exit{cleanupEntered};
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+	devSystems::ManualTimingZone shutdownTiming(timingRecorder(), kShutdownDisposeTiming, {},
+		devSystems::TimingDescriptorPolicy::PreparedOnly);
+#endif
 	if (cleanupPhase != CleanupPhase::Disposing) {
 		if (cleanupPhase != CleanupPhase::Prepared)
 			return unexpectedError(
@@ -3346,7 +3700,7 @@ Status App::Impl::disposePreparedCleanup(detail::renderer::TerminalReleasePermit
 	if (cleanupDisposalStep == 3) {
 		if (const auto destroyed = rendererService.destroyDrained(); !destroyed)
 			return destroyed;
-		collectRendererReports();
+		collectRendererReports(true);
 		cleanupDisposalStep = 4;
 	}
 	for (auto& [windowId, window] : windows)
@@ -3364,6 +3718,9 @@ Status App::Impl::disposePreparedCleanup(detail::renderer::TerminalReleasePermit
 #endif
 #if FLOW_UI_DEV_MODE
 	try {
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
+		shutdownTiming.end();
+#endif
 		devMonitoring.performance_capture().shutdown(appTick, devMonitoring.timing().nowNs());
 		devMonitoring.timingReporting().consumeThrough(appTick);
 		devMonitoring.memoryReporting().consume(appTick);
@@ -3379,6 +3736,19 @@ Status App::Impl::disposePreparedCleanup(detail::renderer::TerminalReleasePermit
 } catch (...) {
 	cleanupEntered = false;
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppDestroyWindow));
+}
+
+Status App::Impl::shutdownChecked() noexcept {
+	if (std::this_thread::get_id() != platformThread)
+		return unexpectedError(makeError(ErrorCode::WrongThread, ErrorSite::AppRequirePlatformThread));
+	if (cleanupPhase == CleanupPhase::Destroyed)
+		return {};
+	if (cleanupPhase == CleanupPhase::Disposing)
+		return disposePreparedCleanup({});
+	auto prepared = prepareCleanup();
+	if (!prepared)
+		return unexpectedError(prepared.error());
+	return disposePreparedCleanup(std::move(*prepared));
 }
 
 void App::Impl::cleanup() noexcept {
@@ -3413,16 +3783,7 @@ void App::Impl::cleanup() noexcept {
 			static_cast<unsigned>(error.site));
 		detail::terminateForFatalError(error);
 	};
-	if (cleanupPhase == CleanupPhase::Disposing) {
-		const auto disposed = disposePreparedCleanup({});
-		if (!disposed)
-			fatal(disposed.error());
-		return;
-	}
-	auto prepared = prepareCleanup();
-	if (!prepared)
-		fatal(prepared.error());
-	const auto disposed = disposePreparedCleanup(std::move(*prepared));
+	const auto disposed = shutdownChecked();
 	if (!disposed)
 		fatal(disposed.error());
 }

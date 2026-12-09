@@ -1,4 +1,5 @@
 #include "FlowUi.hpp"
+#include "TypedViewport.hpp"
 #include "FlowUi/Public/Core/managers/FontManager.hpp"
 #include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
@@ -10,10 +11,11 @@
 
 #if defined(FLOWUI_CONSUMER_EXPECT_RECORDING_RENDERER) && \
 	FLOWUI_CONSUMER_EXPECT_RECORDING_RENDERER &&          \
-	(FLOWUI_RENDERER_VULKAN || FLOWUI_VIEWPORT_INTEROP)
+	(FLOWUI_RENDERER_VULKAN || FLOWUI_PUBLIC_VULKAN_INTEROP)
 #error The installed consumer selected an unexpected graphics provider.
 #endif
-#if defined(VK_VERSION_1_0) || defined(GLFW_VERSION_MAJOR)
+#if defined(VK_VERSION_1_0) || defined(GLFW_VERSION_MAJOR) || \
+	defined(FLOWUI_CONFIG_RENDERER_NATIVE_FORWARD_HEADER)
 #error The installed consumer must remain independent of native SDK declarations.
 #endif
 
@@ -39,7 +41,7 @@ int main() {
 	if (!fonts || !fonts->get().getFontById(0))
 		return 2;
 	auto viewports = app.viewPorts();
-	if (!viewports)
+	if (!viewports || rendererBuildInformation().nativeViewportAvailable)
 		return 3;
 	const auto catalogue = fonts->get().glyphCatalogue(0);
 	if (!catalogue)
@@ -84,27 +86,11 @@ int main() {
 		(*source)->getKey().window != app.mainWindowId())
 		return 21;
 	const auto producer = (*source)->imageSource();
-	const std::array<ViewportImageSource, 1> inputs{producer};
-	if (!viewports->get().create(
-			"installed.canvas",
-			{.view = {.worldToLogical = {.xx = 0.9f, .yy = 0.9f, .tx = 3, .ty = 2}},
-			 .logicalExtent = {100, 60},
-			 .inputs = {inputs}},
-			[producer, placements,
-			 &preparedCanvasCount](CommonViewportContext& context) noexcept -> Status {
-				++preparedCanvasCount;
-				const auto image = context.resources().useViewport(producer);
-				if (!image)
-					return unexpectedError(image.error());
-				const auto glyphs = context.resources().useGlyphRun({.glyphs = placements});
-				if (!glyphs)
-					return unexpectedError(glyphs.error());
-				const std::array<ViewportCommand, 3> commands{
-					ViewportImage{.image = *image, .bounds = {0, 0, 46, 28}},
-					ViewportImage{.image = *image, .bounds = {50, 0, 46, 28}}, *glyphs};
-				return context.draw(commands);
-			}))
+	if (!FlowUi::test::registerInstalledCanvas(viewports->get(), producer, placements, preparedCanvasCount))
 		return 11;
+	const auto canvas = viewports->get().getCommon<FlowUi::test::InstalledCanvasPayload>("installed.canvas");
+	if (!canvas)
+		return 23;
 	uint32_t acceptedFrames = 0;
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (acceptedFrames < 2 && std::chrono::steady_clock::now() < deadline) {
@@ -123,11 +109,12 @@ int main() {
 			return 14;
 		Clay_ElementDeclaration image{};
 		image.layout.sizing = {CLAY_SIZING_FIXED(100), CLAY_SIZING_FIXED(60)};
-		const auto texture = viewports->get().getTexture("installed.canvas");
-		if (!texture)
+		const auto imageId = CLAY_ID("installed.canvas.output");
+		const auto imageData = ui->get().imageData(*canvas, FlowUi::test::InstalledCanvasPayload{3}, imageId);
+		if (!imageData)
 			return 15;
-		image.image.imageData = ui->get().imageData(*texture);
-		CLAY(CLAY_ID("installed.canvas.output"), image) {}
+		image.image.imageData = *imageData;
+		CLAY(imageId, image) {}
 		const auto ended = app.endFrame();
 		if (!ended) {
 			if (ended.error().code == ErrorCode::FrameNotReady)

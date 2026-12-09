@@ -46,6 +46,7 @@ layout(location = 3) out vec4 vRadius;
 layout(location = 4) flat out uint vSolidMode;
 layout(location = 5) flat out vec4 vUvBounds;
 layout(location = 6) flat out uint vTexIndex;
+layout(location = 7) flat out vec4 vDestinationMask;
 
 
 vec3 srgbToLinear(vec3 srgb) {
@@ -93,4 +94,7 @@ void main() {
 	vSolidMode = instance.solidMode;
 	vUvBounds = vec4(uvMin, uvMax);
 	vTexIndex = instance.texIndex;
+	vec2 maskHalf = vec2(instance.borderR, instance.borderB) * 0.5;
+	vDestinationMask = vec4(vec2(instance.borderL - instance.x, instance.borderT - instance.y)
+		+ maskHalf - vHalf, maskHalf);
 }

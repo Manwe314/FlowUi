@@ -1,8 +1,9 @@
 #pragma once
 #include "devSystems/devMonitoringAndReporting/timing/DevGpuTiming.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
 #include <vulkan/vulkan.h>
 struct VulkanContext;
+namespace FlowUi::detail::renderer { struct WorkReport; }
 namespace FlowUi::devSystems {
 /** One planned GPU timestamp pair within a reusable frame slot. */
 struct GpuTimingZonePlan {
@@ -52,6 +53,11 @@ struct GpuTimingFrameSlot {
 	 * Opaque queue identity used to distinguish GPU timelines.
 	 */
 	uint64_t device_identity = 0, queue_identity = 0;
+	/** Accepted work and queue-lane provenance, available only after submission. */
+	uint64_t deviceEpoch = 0, targetGeneration = 0, frameEpoch = 0, attemptIdentity = 0;
+	WindowId window = InvalidWindowId;
+	uint32_t completionLane = 0u;
+	GpuTimingScope scope = GpuTimingScope::WindowFrame;
 	/** Number of timestamps supported by the current query pool. */
 	uint32_t queryCapacity = 0u;
 	/** Number of query indices reserved for this recording. */
@@ -64,6 +70,22 @@ struct GpuTimingFrameSlot {
 	bool submitted = false;
 	/** Whether zone detail exceeded the configured query capacity. */
 	bool detailTruncated = false;
+};
+
+/** A single-use query owner retained with an independent renderer submission. */
+struct VulkanIndependentGpuQueries {
+	GpuTimingFrameSlot slot{};
+	VkDevice device = VK_NULL_HANDLE;
+
+	VulkanIndependentGpuQueries() noexcept = default;
+	~VulkanIndependentGpuQueries() noexcept;
+	VulkanIndependentGpuQueries(VulkanIndependentGpuQueries&& other) noexcept;
+	VulkanIndependentGpuQueries& operator=(VulkanIndependentGpuQueries&& other) noexcept;
+	VulkanIndependentGpuQueries(const VulkanIndependentGpuQueries&) = delete;
+	VulkanIndependentGpuQueries& operator=(const VulkanIndependentGpuQueries&) = delete;
+
+	/** Release query storage after submission completion or abandonment before queue admission. */
+	void reset() noexcept;
 };
 
 /** Frame-slot-local token identifying a planned GPU timestamp pair. */
@@ -111,14 +133,19 @@ public:
 	[[nodiscard]] GpuTimingCommandContext
 	beginFrameRecording(VulkanContext& vk, GpuTimingFrameSlot& slot, VkCommandBuffer commandBuffer,
 						WindowFrameKey frame, AppTickId appTick) noexcept;
+	/** Begin a single submission pair for an app-scoped transfer or readback. */
+	[[nodiscard]] GpuTimingCommandContext beginIndependentRecording(
+		VulkanContext& vk, VulkanIndependentGpuQueries& queries, VkCommandBuffer commandBuffer,
+		AppTickId appTick, GpuTimingScope scope) noexcept;
 	/**
 	 * Finish outstanding timestamp scopes for this command recording and invalidate its borrowed
 	 * context.
 	 */
 	void endFrameRecording(GpuTimingCommandContext& context,
 						   VkCommandBuffer commandBuffer) noexcept;
-	/** Mark a recorded frame slot as awaiting completion under the supplied submission sequence. */
-	void markSubmitted(GpuTimingFrameSlot& slot, uint64_t submissionSerial) noexcept;
+	/** Mark the recorded timestamp plan under its accepted work receipt. */
+	void markSubmitted(GpuTimingFrameSlot& slot,
+					   const ::FlowUi::detail::renderer::WorkReport& report) noexcept;
 	/** Discard unsubmitted timing plans and return the slot to the idle state. */
 	void cancelRecording(GpuTimingFrameSlot& slot) noexcept;
 
@@ -136,7 +163,12 @@ public:
 				 GpuTimingZoneToken token) noexcept;
 
 private:
-	[[nodiscard]] bool ensureQueryPool(VulkanContext& vk, GpuTimingFrameSlot& slot) noexcept;
+	[[nodiscard]] GpuTimingCommandContext beginRecording(
+		VulkanContext& vk, GpuTimingFrameSlot& slot, VkCommandBuffer commandBuffer,
+		WindowFrameKey frame, AppTickId appTick, const TimingZoneDescriptor& descriptor,
+		uint32_t queryCapacity) noexcept;
+	[[nodiscard]] bool ensureQueryPool(VulkanContext& vk, GpuTimingFrameSlot& slot,
+									   uint32_t desiredCapacity) noexcept;
 	[[nodiscard]] GpuTimingZoneToken beginZoneUnchecked(GpuTimingFrameSlot& slot,
 														VkCommandBuffer commandBuffer,
 														const TimingZoneDescriptor& descriptor,
@@ -147,7 +179,6 @@ private:
 	const uint64_t queueIdentity_;
 	std::atomic<uint64_t> nextCalibrationId_{1u};
 	VkTimeDomainEXT hostTimeDomain_ = VK_TIME_DOMAIN_DEVICE_EXT;
-	bool capabilityChecked_ = false;
 };
 
 /**

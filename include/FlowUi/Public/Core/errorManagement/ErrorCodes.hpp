@@ -762,6 +762,11 @@ namespace FlowUi {
 	case ErrorCode::ViewportConfigurationInvalid:
 		return localDescriptor(code, "ViewportConfigurationInvalid",
 							   "The viewport configuration is invalid.");
+	case ErrorCode::ViewportPayloadMissing:
+		return {code, ErrorDomain::Viewport, ErrorCategory::Unwind, ErrorBoundary::WindowFrame,
+				ErrorResolvability::CallerResolvable, ErrorImpact::FrameCanceled,
+				ErrorResolutionPolicy::CallerDefined, ErrorResolution::Propagated,
+				"ViewportPayloadMissing", "A demanded viewport has no payload for this frame."};
 	case ErrorCode::ViewportNotFound:
 		return {code,
 				ErrorDomain::Viewport,

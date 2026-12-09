@@ -5,6 +5,7 @@
 #include "FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp"
 #endif
 #include "TestHarness.hpp"
+#include "devSystems/devAgenticWorkflow/AgenticAdapters.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticLocalTransport.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticManifest.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticService.hpp"
@@ -13,6 +14,10 @@
 #include "devSystems/devMonitoringAndReporting/errors/DevError.hpp"
 #include "devSystems/devMonitoringAndReporting/reporting/DevPerformanceCapture.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
+#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#include "devSystems/devInterface/Memory/Analysis/DevMemorySession.hpp"
+#include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -297,6 +302,52 @@ void test_capture_retention(const std::filesystem::path& store) {
 	FLOWUI_CHECK(read_manifest(original_manifest));
 }
 
+#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+void test_memory_checkpoint_point() {
+	using namespace FlowUi::devSystems;
+	DevMonitoringAndReporting monitoring(DevMonitoringConfig{
+		.memory = {.level = MemoryMonitoringLevel::StorageSummary,
+				   .gpuMemory = false,
+				   .processMemory = false}});
+	auto& reporting = monitoring.memoryReporting();
+	const AgenticProducerBaseline baseline{.memory = reporting.status()};
+	constexpr AppTickId sample_tick = 41;
+	reporting.consume(sample_tick);
+	const auto checkpoint = reporting.status();
+	FLOWUI_CHECK(checkpoint.last_consumed_ns > 0);
+
+	AgenticCaptureSnapshot snapshot;
+	snapshot.request.performance = SectionRequirement::omit;
+	snapshot.request.runtime_diagnostics = SectionRequirement::omit;
+	snapshot.request.memory = SectionRequirement::required;
+	snapshot.request.visual = SectionRequirement::omit;
+	snapshot.first_app_tick = sample_tick;
+	snapshot.end_app_tick_exclusive = sample_tick + 1;
+	snapshot.measurement_begin_ns = checkpoint.last_consumed_ns - 1;
+	snapshot.measurement_end_ns = checkpoint.last_consumed_ns + 1;
+	interface_elements::MemoryDataset dataset;
+	FLOWUI_CHECK(materialize_reporting(snapshot, monitoring, baseline, &dataset));
+	const auto sample = std::ranges::find_if(dataset.segments, [](const MemorySampleSegment& segment) {
+		return segment.value.source == memory_sources::kMonitoring.id;
+	});
+	FLOWUI_CHECK(sample != dataset.segments.end());
+	FLOWUI_CHECK(sample->beginTick == sample_tick && sample->endTickExclusive == sample_tick + 1);
+	FLOWUI_CHECK(sample->beginNs == checkpoint.last_consumed_ns && sample->endNs == sample->beginNs);
+	const auto artifact = std::ranges::find_if(snapshot.artifacts, [](const auto& candidate) {
+		return candidate.artifact_id == "memory_samples";
+	});
+	FLOWUI_CHECK(artifact != snapshot.artifacts.end());
+	const auto row_prefix = '\n' + std::to_string(sample->value.source) + ',' +
+		std::to_string(sample->value.window) + ',' + std::to_string(sample->sequence) + ',' +
+		std::to_string(sample->history_epoch) + ',' + std::to_string(sample->beginTick) + ',' +
+		std::to_string(sample->endTickExclusive) + ',' + std::to_string(sample->beginNs) + ',' +
+		std::to_string(sample->endNs) + ',';
+	const auto csv = std::string_view(reinterpret_cast<const char*>(artifact->bytes.data()),
+									 artifact->bytes.size());
+	FLOWUI_CHECK(csv.find(row_prefix) != std::string_view::npos);
+}
+#endif
+
 void test_live_capture(const std::filesystem::path& store) {
 	std::uint64_t setup_calls = 0;
 	std::uint64_t step_calls = 0;
@@ -492,40 +543,45 @@ void test_live_capture(const std::filesystem::path& store) {
 				 capabilities->run_id);
 
 #if FLOWUI_PUBLIC_VULKAN_INTEROP
+	auto& viewportManager = FlowUi::test::requireValue(application.viewPorts()).get();
 	const auto viewport_created =
-		::FlowUi::test::requireValue(application.viewPorts())
-			.get()
-			.createNativeViewPort(
-				ResourceKey{"retained_agentic_viewport"},
-				VulkanViewportCreateInfo{
-					.common = {.clearColor = {0.1f, 0.4f, 0.7f, 1.0f}, .clearEveryFrame = false}},
-				[](const ViewPortRenderContext&) noexcept -> Status { return {}; });
+		FlowUi::vulkan::createNativeViewport(viewportManager, ResourceKey{"retained_agentic_viewport"}, {},
+			FlowUi::vulkan::VulkanNativeViewportSettings{.outputContents = FlowUi::vulkan::OutputContents::Load,
+				.clearColor = {0.1f, 0.4f, 0.7f, 1.0f}},
+			[](FlowUi::vulkan::PrepareContext& frame) noexcept { return frame.sampledFontAtlas(); },
+			[](const FlowUi::vulkan::InPassContext&, const FlowUi::vulkan::SampledFontAtlas& atlas)
+				noexcept -> Status {
+				if (!atlas.image.view || !atlas.image.sampler || !atlas.image.revision ||
+					!atlas.layersUsed || atlas.layersUsed > atlas.layersCapacity)
+					return unexpectedError(makeError(ErrorCode::RendererNativeResourceInvalid, ErrorSite::ViewportRecord));
+				return {};
+			});
 	FLOWUI_CHECK(viewport_created && *viewport_created);
 	const auto frames_in_flight =
 		::FlowUi::test::requireValue(
-			::FlowUi::test::requireValue(application.viewPorts()).get().getVulkanInterop())
+			FlowUi::vulkan::getNativeResources(viewportManager))
 			.get()
 			.framesInFlight;
 	for (std::uint32_t warmup_frame = 0; warmup_frame <= frames_in_flight; ++warmup_frame)
 		frame(application);
-	auto& viewportManager = FlowUi::test::requireValue(application.viewPorts()).get();
 	const auto& viewportInterop =
-		FlowUi::test::requireValue(viewportManager.getVulkanInterop()).get();
+		FlowUi::test::requireValue(FlowUi::vulkan::getNativeResources(viewportManager)).get();
 	FLOWUI_CHECK(vkDeviceWaitIdle(viewportInterop.device) == VK_SUCCESS);
 	auto* viewportRegistry =
 		::FlowUi::detail::renderer::ViewportManagerAccess::registry(viewportManager);
 	FLOWUI_CHECK(viewportRegistry);
 	auto& retainedViewport =
 		viewportRegistry->records.at(FlowUi::ResourceKey{"retained_agentic_viewport"}.value);
-	FLOWUI_CHECK(retainedViewport.state.native && retainedViewport.state.nativeProducer);
+	FLOWUI_CHECK(retainedViewport.state.native && retainedViewport.state.nativeBinding);
 	FLOWUI_CHECK(!retainedViewport.active.images.empty());
 	for (const auto& retainedImage : retainedViewport.active.images)
 		FLOWUI_CHECK(retainedImage.initialized);
 	// A registered callback produces on every referenced frame, even without clearing.
 	// Detach this empty fixture callback after completed warmup; its initialized native
 	// slots now retain content and must report the earlier producer's exact stamp.
-	retainedViewport.state.nativeProducer->setReleaseReason(NativeViewportReleaseReason::Removed);
-	retainedViewport.state.nativeProducer.reset();
+	retainedViewport.state.nativeBinding.get<VulkanViewportProducer>()->setReleaseReason(
+		NativeViewportReleaseReason::Removed);
+	retainedViewport.state.nativeBinding = {};
 	auto viewport_request = request;
 	viewport_request.scenario_id.clear();
 	viewport_request.idempotency_key = "prior-viewport-service-pass";
@@ -813,10 +869,14 @@ int main(int argument_count, char** arguments) {
 	else if (selected == "dormant")
 		runner.run("dormant app creates no agentic store",
 				   [&] { test_dormancy(directory.root / "dormant"); });
-	else if (selected == "capture")
+	else if (selected == "capture") {
+#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+		runner.run("checkpoint sample preserves its tick and zero elapsed duration",
+				   test_memory_checkpoint_point);
+#endif
 		runner.run("live capture, scenario cleanup and correlated evidence",
 				   [&] { test_live_capture(directory.root / "enabled"); });
-	else if (selected == "capture_retention")
+	} else if (selected == "capture_retention")
 		runner.run("capture retry identity and terminal status survive heavy history eviction",
 				   [&] { test_capture_retention(directory.root / "retention"); });
 	else if (selected == "ipc")

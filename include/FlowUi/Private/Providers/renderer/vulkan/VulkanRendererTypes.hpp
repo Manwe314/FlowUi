@@ -32,14 +32,13 @@ struct VulkanRendererManifest final {
 	static constexpr uint32_t commonViewportRevision = commonViewportContractRevision;
 	static constexpr uint32_t resourceOpsRevision = 1u;
 	static constexpr RendererFeature requiredFeatures =
-		requiredRendererFeatures | RendererFeature::Readback |
-		(FLOWUI_VIEWPORT_INTEROP ? nativeViewportFeatures : RendererFeature::None);
+		requiredRendererFeatures | RendererFeature::Readback;
 	static constexpr RendererFeature supportedFeatures = requiredFeatures;
 	static constexpr std::uint32_t storageBridgeRevision = rendererStorageBridgeContractRevision;
 	static constexpr std::uint32_t platformBridgeRevision = 1;
 	static constexpr std::string_view providerIdentity = "FlowUi.Vulkan";
 	static constexpr bool visualRenderingAvailable = true;
-	static constexpr bool nativeViewportAvailable = FLOWUI_VIEWPORT_INTEROP != 0;
+	static constexpr bool nativeViewportAvailable = true;
 	static constexpr RendererInitializationModel initializationModel =
 		RendererInitializationModel::Immediate;
 };

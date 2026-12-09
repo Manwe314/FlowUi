@@ -231,7 +231,6 @@ def main():
         config = {name: macros.get(name) for name in factNames}
         custom = macros.get("FLOWUI_CONFIG_CUSTOM_RENDERER", "0") != "0"
         developer = macros.get("FLOW_UI_DEV_MODE", "0") != "0"
-        native = macros.get("FLOWUI_VIEWPORT_INTEROP", "0") != "0"
         serviceSpelling = (macros["FLOWUI_CONFIG_RENDERER_SERVICE_HEADER"].strip('"') if custom
                            else "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererService.hpp")
         serviceHeader = locateHeader(serviceSpelling, directories)
@@ -277,15 +276,6 @@ def main():
             mutations.append(("accepted-" + member, serviceSpelling,
                               renamedAcceptedField(serviceText, member),
                               "RendererSubmissionAuthorityConcept"))
-        if native:
-            controllerSpelling = "FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/ViewportStorageController.hpp"
-            controllerHeader = locateHeader(controllerSpelling, directories)
-            fingerprints[str(controllerHeader.relative_to(sourceDirectory))] = hashlib.sha256(
-                controllerHeader.read_bytes()).hexdigest()
-            for name in ("commitNativeAccesses", "cancelNativeAccesses"):
-                mutations.append((name, controllerSpelling,
-                                  renamedMember(controllerHeader.read_text(), name),
-                                  "RendererViewportConcept"))
         for name, header, changedText, domain in mutations:
             caseName = "missing-" + name
             shadow = temporaryDirectory / caseName

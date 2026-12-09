@@ -19,7 +19,7 @@ struct TextLayoutCacheKey {
 	FontId fontId = 0;
 	uint32_t pointsToPixelsScaleBits = 0;
 	uint16_t fontSize = 0;
-	uint16_t letterSpacing = 0;
+	uint32_t letterSpacingBits = 0;
 	uint8_t tabWidth = 4;
 	bool includeGlyphGeometry = false;
 
@@ -56,17 +56,27 @@ public:
 	}
 	[[nodiscard]] size_t cacheEntryCount() const noexcept { return cache_.size(); }
 	[[nodiscard]] size_t cacheBytes() const noexcept { return cacheBytes_; }
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	/** Logical layout bytes, including the uncached result retained to the next mutation. */
+	[[nodiscard]] size_t retainedLayoutBytes() const noexcept {
+		return cacheBytes_ + resultByteCost({}, uncachedResult_);
+	}
+#endif
+#if FLOW_UI_DEV_MODE
 	/* Estimated retained STL backing, separate from logical eviction cost. */
 	[[nodiscard]] size_t cache_backing_bytes() const noexcept {
 		size_t bytes = cache_.capacity() * sizeof(CacheEntry);
+		const auto resultBacking = [](const TextLayoutResult& result) noexcept {
+			return result.glyphs.capacity() * sizeof(TextLayoutGlyph) +
+				   result.clusters.capacity() * sizeof(TextLayoutCluster) +
+				   result.lines.capacity() * sizeof(TextLayoutLine) +
+				   result.caretStops.capacity() * sizeof(TextCaretStop);
+		};
 		for (const auto& entry : cache_)
-			bytes += entry.text.capacity() +
-					 entry.result.glyphs.capacity() * sizeof(TextLayoutGlyph) +
-					 entry.result.clusters.capacity() * sizeof(TextLayoutCluster) +
-					 entry.result.lines.capacity() * sizeof(TextLayoutLine) +
-					 entry.result.caretStops.capacity() * sizeof(TextCaretStop);
-		return bytes;
+			bytes += entry.text.capacity() + resultBacking(entry.result);
+		return bytes + resultBacking(uncachedResult_);
 	}
+#endif
 
 private:
 	struct CacheEntry {

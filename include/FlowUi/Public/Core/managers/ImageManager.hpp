@@ -28,7 +28,10 @@ namespace storage {
 class StorageBinding;
 }
 } // namespace detail
-namespace devSystems { class DevMemoryRecorder; }
+namespace devSystems {
+class DevMemoryRecorder;
+class MemorySampleSink;
+}
 
 class App;
 
@@ -198,6 +201,8 @@ public:
 	Result<bool> visitDevImages(void* userData, DevImageVisitor visitor) const noexcept;
 #endif
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	/** @brief Report owned image catalogue metadata independently of registered texture backing. */
+	void appendDevMemorySamples(devSystems::MemorySampleSink& sink) const noexcept;
 	/** @brief Attach a borrowed development memory recorder; null disables recording. */
 	void setDevMemoryRecorder(devSystems::DevMemoryRecorder* recorder) noexcept { devMemoryRecorder_ = recorder; }
 #endif

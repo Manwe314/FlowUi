@@ -2,6 +2,7 @@
 
 #include "FlowUi/Private/Core/managers/viewports/ViewportManagerAccess.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/ViewportStorageController.hpp"
+#include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
 
 #include <cmath>
 
@@ -11,6 +12,9 @@ Status VulkanRendererService::initializeViewportManager(ViewPortManager& viewpor
 														WindowId window, uint32_t frames,
 														MissingVisualPolicy policy) noexcept try {
 	ViewportManagerAccess::initialize(viewports, binding, context_, window, frames, policy);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+	ViewportManagerAccess::registry(viewports)->bindTimingRecorder(timingRecorder_);
+#endif
 	return {};
 } catch (...) {
 	return unexpectedError(detail::currentExceptionError(ErrorSite::ViewportManagerInitialize));
@@ -26,8 +30,8 @@ Status VulkanRendererService::destroyViewportManager(ViewPortManager& viewports)
 	if (context_.authoritativeDeviceLost()) {
 		if (auto* registry = ViewportManagerAccess::registry(viewports))
 			for (auto& [key, record] : registry->records)
-				if (record.state.nativeProducer)
-					record.state.nativeProducer->setReleaseReason(
+				if (auto* producer = record.state.nativeBinding.get<VulkanViewportProducer>())
+					producer->setReleaseReason(
 						NativeViewportReleaseReason::DeviceLost);
 	}
 	ViewportManagerAccess::destroy(viewports, context_);
@@ -46,6 +50,9 @@ RendererViewportCapabilities VulkanRendererService::viewportCapabilities() const
 	capabilities.rectangles = capabilities.sampledImages = true;
 	capabilities.positionedGlyphs = capabilities.axisAlignedTransforms =
 		capabilities.rectangularClips = true;
+	capabilities.nativeViewports = FLOWUI_VIEWPORT_INTEROP && snapshot_.storageAttached &&
+		context_.nativeViewportAdmissionOpen && context_.dynamicRenderingEnabled &&
+		!context_.authoritativeDeviceLost();
 	return capabilities;
 }
 Status VulkanRendererService::validateViewport(const ViewPortCreateInfo& settings,
@@ -82,6 +89,8 @@ Status VulkanRendererService::validateViewport(const ViewPortCreateInfo& setting
 }
 Status VulkanRendererService::prepareCommonViewport(WindowState& window, ViewPortManager& viewports,
 													const storage::FrameToken& frame) noexcept try {
+	FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::RendererCpu,
+		devSystems::TimingZoneRole::Work, "flowui.viewport.prepare_native_encoder");
 	if (const auto valid = validateWindowDomain(window); !valid)
 		return valid;
 	if (snapshot_.state != RendererDomainState::Ready || !storage_ ||
@@ -93,7 +102,11 @@ Status VulkanRendererService::prepareCommonViewport(WindowState& window, ViewPor
 	if (admittedArena.epoch != frame.epoch || admittedArena.allocateFunction == nullptr)
 		return unexpectedError(
 			makeError(ErrorCode::RendererGenerationStale, ErrorSite::ViewportPrepare));
-	const auto observations = progressReadbacks({.maximumCompletions = 64});
+	const auto observations = [&] {
+		FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
+			devSystems::TimingZoneRole::DevToolWork, "flowui.dev.progress_independent_readbacks");
+		return progressReadbacks({.maximumCompletions = 64});
+	}();
 	if (!observations)
 		return unexpectedError(observations.error());
 	if (auto* registry = ViewportManagerAccess::registry(viewports))
@@ -108,6 +121,8 @@ Status VulkanRendererService::prepareCommonViewport(WindowState& window, ViewPor
 }
 Status VulkanRendererService::encodeCommonViewport(ViewPortManager& viewports,
 												   const storage::FrameToken& frame) noexcept try {
+	FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::RendererCpu,
+		devSystems::TimingZoneRole::Work, "flowui.viewport.encode_common");
 	if (snapshot_.state != RendererDomainState::Ready || !storage_)
 		return unexpectedError(
 			makeError(ErrorCode::ObjectNotInitialized, ErrorSite::ViewportPrepare));

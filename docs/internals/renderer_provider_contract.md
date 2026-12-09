@@ -1,6 +1,6 @@
 # Renderer provider contract
 
-The selected renderer is one coherent package per compiled FlowUi library. Service contract revision **4** and full storage bridge revision **2** describe the application integration surface. Packet revision 3, common viewport revision 2, native viewport revision 1, allocation revision 1, and platform bridge revision 1 retain their existing meaning. Storage contract 4 and storage interface 11 are unchanged.
+The selected renderer is one coherent package per compiled FlowUi library. Service contract revision **4** and full storage bridge revision **2** describe the application integration surface. Packet revision **4** and common viewport revision **3** carry the typed coverage rules below. The optional native viewport extension is revision 2. Allocation and platform bridge remain revision 1. Storage contract 4 and storage interface 11 are unchanged.
 
 Implement the selected package's existing roles rather than introducing a runtime renderer selector. Core owns visual meaning, resource identity, painter order, and viewport planning. The provider owns native preparation, encoding, execution, and native observations. Registered storage controls retained resource interests and retirement.
 
@@ -15,7 +15,7 @@ Implement the selected package's existing roles rather than introducing a runtim
 | `RendererServiceWorkConcept` | Semantic and offscreen preparation, ordinary/job recording, cancellation, exact prepared epoch/read lease, and escaped-work observation. |
 | `RendererStorageBridgeConcept<ResourceOps, GraphicsTypes, Renderer>` | Resource allocation/transfer adapters, pinned writes, selected native views, mapping facts, configured memory properties, and service shared-resource initialization/release. All three template arguments are required. |
 | `RendererViewportTypesConcept<ViewportTypes, GraphicsTypes>` | Shared viewport payload shapes, logical handles, selected opaque access state, configured capture/provenance fields, and actual value lifetime operations. |
-| `RendererViewportConcept<Renderer, Storage>` | Common facade execution, viewport-manager lifecycle, shared controller integration, configured captures/encoder observations, and enabled native journal hooks. |
+| `RendererViewportConcept<Renderer, Storage>` | Common facade execution, viewport-manager lifecycle, shared controller integration, and configured captures and encoder observations. |
 | `RendererDiagnosticConcept` | Configured service diagnostics, detailed memory observations, and agentic readback integration. |
 | `RendererPlatformBridgeConcept` | Typed host requirements, attachment, observation, refresh, and release. A declared refresh operation alone does not connect replaceable host targets to App. |
 
@@ -43,7 +43,9 @@ Required viewport fields and the service's captured epoch are instance members. 
 
 The controller extends the common CPU registry and supports shared target negotiation/build/discard/retirement, preparation, common encoding, and configured capture operations. Internal fallible controller methods may throw inside the service's checked wrappers; do not make a blanket `noexcept` promise they cannot honor.
 
-Native profiles require nonthrowing access-journal commit/cancel hooks. Non-native providers may omit them. Native callback preparation/recording and typed API family checks remain separate native-extension obligations.
+Typed producer callbacks still lower to the same neutral packet. `RenderPrimitive::explicitCoverage` enables the typed inside-border and asymmetric rounded-corner rules. For images it also enables `imageMaskBounds`, which is the rounded destination in surface pixels. Sample the UV range using `bounds`, then intersect its coverage with the destination mask. Legacy primitives keep their existing coverage with the flag clear. Both paths preserve painter order and the exact resource table.
+
+Common viewport preparation and execution are mandatory. Native viewports are optional. Providers that advertise and expose the native extension satisfy its typed family and checked-resource query contract. Core stores an opaque binding and the provider-negotiated output. Provider callback scopes and any native journals stay with the provider. The same acceptance and cancellation boundaries determine whether a candidate output is published.
 
 ## Configured profiles
 
@@ -52,7 +54,7 @@ Use the library's generated build configuration. Do not redefine profile macros 
 - Development builds supply actual timing-pointer arguments to drain, reconfiguration, and preparation, and monitoring/frame/tick arguments to ordinary recording.
 - Development storage memory properties are compiled at every development memory level. Detailed service and viewport encoder samples require level 2 or above.
 - Agentic workflow requires development mode and adds readback lifecycle observations and eight image provenance/pending fields.
-- Native viewport interop requires a complete native package. Recording remains explicitly non-native and nonvisual; unsupported visual requests return an explicit error or unavailable result, not fabricated successful pixels or measurements.
+- `FLOWUI_VIEWPORT_INTEROP` permits an implemented extension to be exposed. A provider with common viewports only can build with that option enabled. The SDK-free capability query reports whether the live selected renderer offers native viewports. Published native APIs and native detail queries belong in the selected provider namespace. The normal Recording profile is common-only and nonvisual.
 
 ## Header and package integration
 

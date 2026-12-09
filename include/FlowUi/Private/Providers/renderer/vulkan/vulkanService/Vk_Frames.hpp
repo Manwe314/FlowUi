@@ -6,7 +6,7 @@
 #include "FlowUi/Private/Contracts/renderer/RendererWorkReports.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Context.hpp"
 #include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanGpuTiming.hpp"
 #endif
 
@@ -22,7 +22,7 @@ struct FrameVk {
 		FlowUi::detail::renderer::WorkReport workReport{};
 		bool submissionPending = false;
 		bool acquisitionPending = false;
-#if FLOW_UI_DEV_MODE
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
 		FlowUi::devSystems::GpuTimingFrameSlot gpuTiming{};
 #endif
 	};

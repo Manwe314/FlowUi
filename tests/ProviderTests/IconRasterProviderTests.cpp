@@ -10,6 +10,7 @@
 #include <limits>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -41,9 +42,32 @@ void testOwnedDocumentMoveAndExactRaster() {
 	FLOWUI_CHECK(dimensions.width == 12 && dimensions.height == 6);
 	const auto extents = provider.contentSize(moved);
 	FLOWUI_CHECK(extents.width == 12 && extents.height == 6);
-	const auto raster = test::requireValue(provider.rasterize(moved, {24, 12}));
+	IconRasterRequest request{.width = 24, .height = 12};
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	struct AllocationLog {
+		std::array<std::pair<IconRasterAllocation, uint64_t>, 3> samples{};
+		size_t count = 0;
+	} allocations;
+	request.allocationContext = &allocations;
+	request.observeAllocation = [](void* context, IconRasterAllocation source, uint64_t bytes) noexcept {
+		auto& log = *static_cast<AllocationLog*>(context);
+		if (log.count < log.samples.size())
+			log.samples[log.count] = {source, bytes};
+		++log.count;
+	};
+#endif
+	const auto raster = test::requireValue(provider.rasterize(moved, request));
 	FLOWUI_CHECK(raster.width == 24 && raster.height == 12);
 	FLOWUI_CHECK(raster.pixels.size() == 24u * 12u * 4u);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	FLOWUI_CHECK(allocations.count == 3);
+	FLOWUI_CHECK(allocations.samples[0].first == IconRasterAllocation::Surface);
+	FLOWUI_CHECK(allocations.samples[0].second >= raster.pixels.size());
+	FLOWUI_CHECK(allocations.samples[1].first == IconRasterAllocation::Output);
+	FLOWUI_CHECK(allocations.samples[1].second == raster.pixels.capacity());
+	FLOWUI_CHECK(allocations.samples[2].first == IconRasterAllocation::Surface);
+	FLOWUI_CHECK(allocations.samples[2].second == 0u);
+#endif
 	for (size_t pixelIndex = 0; pixelIndex < raster.pixels.size(); pixelIndex += 4) {
 		FLOWUI_CHECK(raster.pixels[pixelIndex] == std::byte{0x12});
 		FLOWUI_CHECK(raster.pixels[pixelIndex + 1] == std::byte{0x34});

@@ -19,6 +19,9 @@ constexpr Mapping mappings[] = {
 	{Node::StringPool, memory_sources::kStorageStringPool.id, Recipe::Pool},
 	{Node::StorageMetadata, memory_sources::kStorageMetadata.id, Recipe::Container},
 	{Node::FrameArenas, memory_sources::kStorageFrameTransient.id, Recipe::Arena},
+	{Node::RenderCompilerResources, memory_sources::kRenderCompilerResources.id, Recipe::ActiveOnly},
+	{Node::RenderCompilerResourceIndex, memory_sources::kRenderCompilerResourceIndex.id,
+	 Recipe::ActiveOnly},
 	{Node::WorkerArenas, memory_sources::kStorageWorkerTransient.id, Recipe::Arena},
 	{Node::DecodeScratch, memory_sources::kStorageDecodeTransient.id, Recipe::Arena},
 	{Node::UploadStaging, memory_sources::kStorageUploadStaging.id, Recipe::Arena},
@@ -36,16 +39,45 @@ constexpr Mapping mappings[] = {
 	{Node::Actions, memory_sources::kActions.id, Recipe::Container},
 	{Node::Themes, memory_sources::kThemes.id, Recipe::Container},
 	{Node::UiLayout, memory_sources::kUiLayout.id, Recipe::Container},
+	{Node::ApplicationRuntime, memory_sources::kAppRuntime.id, Recipe::Container},
+	{Node::PlatformRuntime, memory_sources::kPlatformRuntime.id, Recipe::Container},
+	{Node::PlatformWindow, memory_sources::kPlatformWindow.id, Recipe::Container},
+	{Node::InputRouter, memory_sources::kInputRouter.id, Recipe::Container},
+	{Node::InputWindow, memory_sources::kInputWindow.id, Recipe::Container},
+	{Node::Images, memory_sources::kImages.id, Recipe::Container},
+	{Node::RenderCompiler, memory_sources::kRenderCompiler.id, Recipe::Container},
 	{Node::Renderer, memory_sources::kRenderer.id, Recipe::Independent},
+	{Node::RendererDomain, memory_sources::kRenderer.id, Recipe::Independent},
+	{Node::VulkanWindowMetadata, memory_sources::kVulkanWindowMetadata.id, Recipe::Container},
+	{Node::VulkanReportQueue, memory_sources::kVulkanReportQueue.id, Recipe::Independent},
+	{Node::RecordingReportQueue, memory_sources::kRecordingReportQueue.id, Recipe::Independent},
+	{Node::VulkanPacketDemand, memory_sources::kVulkanPacketDemand.id, Recipe::ActiveOnly},
+	{Node::VulkanInstanceDescriptors, memory_sources::kVulkanInstanceDescriptors.id,
+	 Recipe::Container},
+	{Node::VulkanSampledDescriptors, memory_sources::kVulkanSampledDescriptors.id, Recipe::Container},
 	{Node::FramePayload, memory_sources::kRendererFramePayload.id, Recipe::ActiveOnly},
 	{Node::ImageDecodeRgba, memory_sources::kImageDecode.id, Recipe::ActiveOnly},
+	{Node::ImageEncoded, memory_sources::kImageEncoded.id, Recipe::ActiveOnly},
 	{Node::IconRaster, memory_sources::kIconRaster.id, Recipe::ActiveOnly},
+	{Node::IconRasterSurface, memory_sources::kIconRasterSurface.id, Recipe::ActiveOnly},
 	{Node::IconUploadBuffer, memory_sources::kIconTightUpload.id, Recipe::ActiveOnly},
 	{Node::FontDecode, memory_sources::kFontDecode.id, Recipe::ActiveOnly},
+	{Node::FontEncoded, memory_sources::kFontEncoded.id, Recipe::ActiveOnly},
+	{Node::FontAtlasPadding, memory_sources::kFontAtlasPadding.id, Recipe::ActiveOnly},
+	{Node::FontDecodedAtlas, memory_sources::kFontDecodedAtlas.id, Recipe::ActiveOnly},
+	{Node::FontBakeGeometry, memory_sources::kFontBakeGeometry.id, Recipe::ActiveOnly},
+	{Node::FontBakeBitmap, memory_sources::kFontBakeBitmap.id, Recipe::ActiveOnly},
 	{Node::FontAtlasCombine, memory_sources::kFontAtlasCombine.id, Recipe::ActiveOnly},
 	{Node::ProcessMemory, memory_sources::kProcess.id, Recipe::Independent},
 	{Node::Monitoring, memory_sources::kMonitoring.id, Recipe::Container},
+	{Node::RendererEventEvidence, memory_sources::kRendererEventEvidence.id, Recipe::Container},
 	{Node::Tooling, memory_sources::kDevTooling.id, Recipe::Container},
+	{Node::WindowInspection, memory_sources::kWindowInspection.id, Recipe::Container},
+	{Node::ReplayPublications, memory_sources::kReplayPublications.id, Recipe::Container},
+#if FLOW_UI_AGENTIC_WORKFLOW
+	{Node::AgenticCpu, memory_sources::kAgenticCpu.id, Recipe::Independent},
+	{Node::AgenticReadback, memory_sources::kAgenticReadback.id, Recipe::Independent},
+#endif
 	{Node::TreeCapture, memory_sources::kDevTreeCapture.id, Recipe::Container}};
 uint64_t sum(uint64_t left, uint64_t right) noexcept {
 	return left > UINT64_MAX - right ? UINT64_MAX : left + right;
@@ -84,9 +116,17 @@ void append_leaf(DevMemoryWorkbenchState& state, Node node, const DevMemorySelec
 	track.recipe = entry->recipe;
 	track.history_sources = {entry->source};
 	track.window_scoped = !descriptor->application_wide;
-	track.included = included;
+	track.tuning_only = node == Node::VulkanReportQueue || node == Node::VulkanPacketDemand ||
+		node == Node::RecordingReportQueue || node == Node::RenderCompilerResources ||
+		node == Node::RenderCompilerResourceIndex || node == Node::VulkanInstanceDescriptors ||
+		node == Node::VulkanSampledDescriptors;
+	track.included = included || track.tuning_only;
+#if FLOW_UI_AGENTIC_WORKFLOW
+	track.included = track.included || node == Node::AgenticReadback;
+#endif
 	track.estimated = entry->recipe == Recipe::Container || entry->recipe == Recipe::Independent;
-	track.note = included ? "Included/overlapping slice — do not add to parent" : "";
+	track.note = track.tuning_only ? "Nonadditive capacity demand"
+								  : track.included ? "Included/overlapping slice" : "";
 
 	const bool storage_source = entry->recipe == Recipe::Arena || entry->recipe == Recipe::Pool ||
 								node == Node::StorageMetadata;
@@ -96,7 +136,8 @@ void append_leaf(DevMemoryWorkbenchState& state, Node node, const DevMemorySelec
 		 read.status.runtimeLevel >= MemoryMonitoringLevel::SubsystemCapacity);
 	for (const auto& source : read.sources) {
 		if (source.key.source != entry->source ||
-			(uint16_t(source.value.flags) & uint16_t(MemorySampleFlag::TuningAggregate)))
+			(!track.tuning_only &&
+			 (uint16_t(source.value.flags) & uint16_t(MemorySampleFlag::TuningAggregate))))
 			continue;
 		if (!descriptor->application_wide &&
 			(source.key.window == InvalidWindowId ||
@@ -464,7 +505,8 @@ void append_node(DevMemoryWorkbenchState& state, Node node, const DevMemorySelec
 		}
 		for (const auto& child : memory_selector_nodes)
 			if (child.parent == node)
-				append_leaf(state, child.id, selection, read, true);
+				append_leaf(state, child.id, selection, read, child.id != Node::VulkanWindowMetadata &&
+							child.id != Node::RendererEventEvidence);
 		return;
 	}
 	if (node == Node::RendererObjects) {
@@ -532,7 +574,7 @@ void append_node(DevMemoryWorkbenchState& state, Node node, const DevMemorySelec
 					   "a simultaneous peak";
 		for (size_t index = begin; index < state.tracks.size(); ++index) {
 			const auto& child = state.tracks[index];
-			if (child.included)
+			if (child.included || child.parent_identity != uint64_t(node))
 				continue;
 			summary.available &= child.available;
 			accumulate(summary.value, child.value);
@@ -846,7 +888,8 @@ void resolve_memory_history_tracks(DevMemoryWorkbenchState& state, DevMemoryRepo
 				 std::ranges::find(track.keys,
 								   MemorySourceKey{segment.value.source, segment.value.window}) !=
 					 track.keys.end()) &&
-				!(uint16_t(segment.value.flags) & uint16_t(MemorySampleFlag::TuningAggregate)) &&
+				(track.tuning_only ||
+				 !(uint16_t(segment.value.flags) & uint16_t(MemorySampleFlag::TuningAggregate))) &&
 				std::ranges::find(track.history_sources, segment.value.source) !=
 					track.history_sources.end() &&
 				(!track.window_scoped ||
@@ -901,7 +944,8 @@ void build_memory_history(DevMemoryWorkbenchState& state, DevMemoryReporting& re
 	const auto matches = [&](const MemoryWorkbenchTrack& track,
 							 const MemorySampleSegment& segment) {
 		const MemorySourceKey key{segment.value.source, segment.value.window};
-		return !(uint16_t(segment.value.flags) & uint16_t(MemorySampleFlag::TuningAggregate)) &&
+		return (track.tuning_only ||
+				!(uint16_t(segment.value.flags) & uint16_t(MemorySampleFlag::TuningAggregate))) &&
 			   std::ranges::find(track.history_sources, key.source) !=
 				   track.history_sources.end() &&
 			   (!track.window_scoped ||
@@ -923,6 +967,7 @@ void build_memory_history(DevMemoryWorkbenchState& state, DevMemoryReporting& re
 				if (sources.size() == 128)
 					continue;
 				MemoryHistoryLane lane;
+				lane.tuning_only = targets[lane_index].tuning_only;
 				lane.key = key;
 				lane.label = targets[lane_index].title;
 				for (const auto& mapping : mappings)
@@ -1029,7 +1074,8 @@ void build_memory_history(DevMemoryWorkbenchState& state, DevMemoryReporting& re
 		for (auto& lane : state.lanes) {
 			if (lane.key != MemorySourceKey{segment.value.source, segment.value.window})
 				continue;
-			if (uint16_t(segment.value.flags) & uint16_t(MemorySampleFlag::TuningAggregate))
+			if (!lane.tuning_only &&
+				(uint16_t(segment.value.flags) & uint16_t(MemorySampleFlag::TuningAggregate)))
 				continue;
 			const bool counts = lane.metric == 1;
 			const uint64_t active =

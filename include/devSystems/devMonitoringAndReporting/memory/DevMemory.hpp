@@ -61,6 +61,8 @@ public:
 
 	/** Return an owned copy of registered source metadata. */
 	[[nodiscard]] std::vector<MemorySourceDescriptor> descriptorSnapshot() const;
+	/** Return whether external acquire/release events supply this source's live bytes. */
+	[[nodiscard]] bool tracksExternalLifetime(MemorySourceId source) const noexcept;
 	/** Return an owned copy of registered capacity target metadata. */
 	[[nodiscard]] std::vector<MemoryTuningTargetDescriptor> tuningTargetSnapshot() const;
 	/** Copy probe registrations; copied owner pointers remain borrowed and do not extend owner lifetimes. */

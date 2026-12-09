@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import csv
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import math
 import os
@@ -75,6 +77,7 @@ class LiveMcpSuite:
         self.visual_capture = ""
         self.endpoint: Path | None = None
         self.timeout = arguments.timeout
+        self.observability_mode = arguments.observability_mode
         self.owners: dict[str, str] = {}
         self.operations: dict[str, dict] = {}
         self.tool_schemas: dict[str, dict] = {}
@@ -118,9 +121,12 @@ class LiveMcpSuite:
     async def start_demo(self) -> None:
         log = (self.logs / "demo.log").open("wb")
         try:
-            self.process = subprocess.Popen([str(self.demo), "--agentic-store", str(self.store),
+            arguments = [str(self.demo), "--agentic-store", str(self.store),
                 "--agentic-visual", "--agentic-input", "--agentic-actions",
-                "--agentic-changes", str(self.changes)], cwd=self.workspace,
+                "--agentic-changes", str(self.changes)]
+            if self.observability_mode:
+                arguments.append(f"--d03-observability={self.observability_mode}")
+            self.process = subprocess.Popen(arguments, cwd=self.workspace,
                 stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         finally:
             log.close()
@@ -434,6 +440,8 @@ class LiveMcpSuite:
             "sections": {"performance": "required", "runtime_diagnostics": "omit", "memory": "omit", "visual": "required"},
             "visual_sources": {"window": True, "viewports": False}, "limits": {"maximum_images": "4"},
             "idempotency_key": "mcp_live_combined_capture"}
+        if self.observability_mode:
+            request["sections"]["memory"] = "required"
         planned = await self.result("capture.plan", request, live=True)
         assert planned["feasible"] and not planned["rejected_reasons"], planned
         unsupported = await self.result("capture.plan", {**request, "mode": "offscreen_vulkan"}, live=True)
@@ -450,6 +458,30 @@ class LiveMcpSuite:
         timing = await self.result("query.performance", {"capture": self.visual_capture,
             "artifact": "performance_timing", "limit": 4, "max_bytes": 262144})
         assert timing["records"], "Explicit performance collection in the visual profile produced no native CSV records"
+        if self.observability_mode:
+            assert manifest["provenance"]["dev_interface_memory_dataset"], manifest["provenance"]
+            checkpoint = await self.result("artifact.read", {"capture": self.visual_capture,
+                "artifact": "memory_checkpoint", "max_bytes": 1048576})
+            header = json.loads(checkpoint["content"].splitlines()[0])
+            assert header["capture_id"] == self.visual_capture
+            assert header["end_app_tick_exclusive"] == manifest["measurement"]["end_app_tick_exclusive"]
+            artifact = await self.result("artifact.read", {"capture": self.visual_capture,
+                "artifact": "performance_timing", "max_bytes": 1048576})
+            cpu_rows = [row for row in csv.DictReader(io.StringIO(artifact["content"]))
+                if row["record_kind"] == "cpu_sample"]
+            cpu_by_invocation = {row["invocation_id"]: row for row in cpu_rows}
+            draw_waits = [row for row in cpu_rows if row["zone_name"] in {
+                "flowui.wait.acquire_image", "flowui.wait.present_call", "flowui.wait.swapchain_image_fence"}]
+            assert {"flowui.wait.acquire_image", "flowui.wait.present_call"}.issubset(
+                row["zone_name"] for row in draw_waits)
+            for wait in draw_waits:
+                parent = cpu_by_invocation[wait["parent_invocation_id"]]
+                if wait["zone_name"] == "flowui.wait.present_call":
+                    assert parent["zone_name"] == "flowui.renderer.present_frame"
+                    parent = cpu_by_invocation[parent["parent_invocation_id"]]
+                assert parent["zone_name"] == "flowui.frame.draw", parent
+                assert (wait["app_tick"], wait["window_id"], wait["frame_number"]) == (
+                    parent["app_tick"], parent["window_id"], parent["frame_number"])
         frames = await self.result("query.visual", {"capture": self.visual_capture, "kind": "frames", "limit": 100, "max_bytes": 262144})
         assert frames["records"] and all(row["capture_id"] == self.visual_capture for row in frames["records"])
         artifact_ids = {artifact["artifact_id"] for artifact in manifest["artifacts"]}
@@ -541,6 +573,13 @@ class LiveMcpSuite:
         records = await self.result("query.diagnostics", {"capture": diagnostic["capture_id"], "domain": "runtime", "limit": 100, "max_bytes": 262144})
         assert isinstance(records["records"], list)
         assert any(artifact["path"] == "diagnostics/runtime.json" for artifact in diagnostic["artifacts"])
+        if self.observability_mode:
+            event_artifact = await self.result("artifact.read", {"capture": diagnostic["capture_id"],
+                "artifact": "renderer_events", "max_bytes": 262144})
+            events = [json.loads(line) for line in event_artifact["content"].splitlines()]
+            sequences = [int(event["sequence"]) for event in events]
+            assert sequences and sequences == sorted(set(sequences)), events
+            assert any(event.get("receipt", {}).get("serial") not in {None, "0"} for event in events), events
         await self.call("query.diagnostics", {"capture": diagnostic["capture_id"], "domain": "build"}, failure=True)
         memory_request = {"profile": "memory_diagnose", "mode": "windowed", "window_ids": [self.window_id],
             "duration_ns": "2000000000", "maximum_expected_tick_cadence": 240,
@@ -553,6 +592,22 @@ class LiveMcpSuite:
         memory_capture = retained["capture_id"]
         memory = await self.result("query.memory", {"capture": memory_capture, "kind": "samples", "limit": 100, "max_bytes": 262144})
         assert memory["records"] and any("logical_live_bytes" in row and "backing_bytes" in row for row in memory["records"]), memory
+        if self.observability_mode:
+            checkpoint = await self.result("artifact.read", {"capture": memory_capture,
+                "artifact": "memory_checkpoint", "max_bytes": 1048576})
+            rows = [json.loads(line) for line in checkpoint["content"].splitlines()]
+            assert rows[0]["record_kind"] == "checkpoint" and rows[0]["capture_id"] == memory_capture
+            assert int(rows[0]["last_consumed_tick"]) <= int(rows[0]["end_app_tick_exclusive"]), rows[0]
+            assert all(int(row["sequence"]) <= int(rows[0]["sample_sequence_cutoff"])
+                for row in memory["records"]), rows[0]
+            source_artifact = await self.result("artifact.read", {"capture": memory_capture,
+                "artifact": "memory_sources", "max_bytes": 262144})
+            sources = {source["source_id"]: source["name"]
+                for source in json.loads(source_artifact["content"])["sources"]}
+            measured = {sources[row["source_id"]] for row in rows
+                if row["record_kind"] == "source" and int(row["value"]["value_fields"]) & 2}
+            assert "flowui.memory.managers.app_runtime" in measured, sorted(measured)
+            assert "flowui.memory.managers.render_compiler" in measured, sorted(measured)
         interval = next(row for row in memory["records"] if int(row["end_app_tick_exclusive"]) > int(row["first_app_tick"]))
         identity_fields = ["source_id", "window_id", "sequence", "epoch"]
         same_interval = lambda row: all(row.get(key) == interval[key] for key in identity_fields)
@@ -749,6 +804,8 @@ def main() -> int:
     parser.add_argument("--output-directory", type=Path,
         help="Evidence destination; defaults to WORKSPACE/.flowui/agentic/verification/live-mcp")
     parser.add_argument("--timeout", type=float, default=90)
+    parser.add_argument("--observability-mode", choices=("fifo", "immediate"),
+        help="Exercise native D03 wait, renderer event, and memory checkpoint evidence")
     arguments = parser.parse_args()
     if not 0 < arguments.timeout <= 240:
         parser.error("--timeout must be between zero and 240 seconds")

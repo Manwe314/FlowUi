@@ -6,11 +6,15 @@
 #include "FSEL/RadioChoice.hpp"
 #include "FlowUi/Public/Core/application/Flow.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
+#include "devSystems/devInterface/Memory/Workbench/DevMemoryHistoryViewport.hpp"
 #include "devSystems/devInterface/Memory/Workbench/DevMemoryWorkbench.hpp"
 #include "devSystems/devInterface/Memory/Workbench/DevMemoryWorkbenchControls.hpp"
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #if defined(FLOWUI_TEST_RECORDING_RENDERER)
 #include "recording/RecordingRendererService.hpp"
+namespace FlowUi::test::recording_resources {
+void rejectNextRecordingForTest() noexcept;
+}
 #endif
 #include <algorithm>
 #include <cassert>
@@ -48,7 +52,7 @@ int main() {
 						  bool plot_gesture = false, FlowElementID child_control = {},
 						  float pointer_fraction = .5f, float pointer_vertical = .5f,
 						  float scroll = 0, int mouse_button = 0, bool shift = false,
-						  int keyboard_key = -1) {
+						  int keyboard_key = -1, void (*beforeSubmit)() = nullptr) {
 		++drawn_frames;
 #if defined(FLOWUI_TEST_RECORDING_RENDERER)
 		FlowUi::test::recording_resources::RendererService::activeService()->advanceCompletions();
@@ -126,7 +130,13 @@ int main() {
 			Clay_GetElementData(::FlowUi::test::requireValue(app.ui()).get().toClayEID(FlowElementID{.value = workbench_id.value}))
 				.boundingBox;
 		assert(workbench_bounds.width <= width + 1);
-		assert(app.drawFrame());
+		if (beforeSubmit)
+			beforeSubmit();
+		const auto submitted = app.drawFrame();
+		if (beforeSubmit)
+			assert(!submitted && submitted.error().code == ErrorCode::ViewportRecordingFailed);
+		else
+			assert(submitted);
 	};
 	const auto click = [&](uint64_t action) {
 		draw(action, 1);
@@ -186,6 +196,41 @@ int main() {
 	assert(session.memory_workbench.held_data->segments.size() == held.size());
 	for (size_t index = 0; index < held.size(); ++index)
 		assert(session.memory_workbench.held_data->segments[index].endNs == held[index].endNs);
+#if defined(FLOWUI_TEST_RECORDING_RENDERER)
+	auto& ui = ::FlowUi::test::requireValue(app.ui()).get();
+	const auto* controller = ui.memory_history_controller();
+	const auto chartId = ::FlowUi::detail::element_id::resolveLocal(
+		FlowElementID{.value = workbench_id.value}, DevMemoryWorkbench::definitionId,
+		LocalElementName{"history-image"}.token);
+	const auto chartBounds = Clay_GetElementData(ui.toClayEID(chartId)).boundingBox;
+	FrameInput acceptedPointer{};
+	acceptedPointer.mouseX = chartBounds.x + chartBounds.width * .9f;
+	acceptedPointer.mouseY = chartBounds.y + chartBounds.height * .5f;
+	assert(controller->owns_scroll(acceptedPointer));
+	const auto* renderer = FlowUi::test::recording_resources::RendererService::activeService();
+	const auto acceptedTraceCount = renderer->traces().size();
+	const auto frozenBegin = session.memory_workbench.view_begin_ns;
+	const auto frozenEnd = session.memory_workbench.view_end_ns;
+	draw(0, 0, 420, false, {}, .5f, .5f, 0, 0, false, -1,
+		 FlowUi::test::recording_resources::rejectNextRecordingForTest);
+	assert(controller->owns_scroll(acceptedPointer));
+	assert(renderer->traces().size() == acceptedTraceCount);
+	assert(session.memory_workbench.view_begin_ns == frozenBegin &&
+		   session.memory_workbench.view_end_ns == frozenEnd);
+	draw(0, 0, 420);
+	assert(!controller->owns_scroll(acceptedPointer));
+	draw();
+	assert(controller->owns_scroll(acceptedPointer));
+	draw();
+	draw();
+	const auto warmCapacity = controller->capacity_bytes();
+	for (uint32_t frame = 0; frame < 5; ++frame) {
+		draw();
+		assert(controller->capacity_bytes() == warmCapacity);
+	}
+	std::cout << "Rejected Memory History resize retains the accepted frozen plot and hit bounds; "
+			  << "warm chart capacity stays at " << warmCapacity << " bytes\n";
+#endif
 	// Wheel zoom and navigator scrubbing work without a mode or modifier.
 	const auto original_duration =
 		session.memory_workbench.view_end_ns - session.memory_workbench.view_begin_ns;

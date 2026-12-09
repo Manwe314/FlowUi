@@ -93,6 +93,33 @@ struct Label {
 	Clay_Color color{};
 	bool right = false;
 };
+struct MemoryHistoryViewportPayload {
+	uint64_t revision = 0;
+};
+struct MemoryHistoryViewportModel {
+	std::vector<MemoryHistoryLane> lanes{};
+	std::string message{};
+	uint64_t view_begin_ns = 0, view_end_ns = 0, retained_begin_ns = 0, retained_end_ns = 0;
+	uint64_t selected_ns = 0, range_begin_ns = 0, range_end_ns = 0;
+	uint64_t scope = 0, window = 0, history_settings_key = 0;
+	bool decimal = false;
+
+	void capture(const DevMemoryWorkbenchState& state) {
+		lanes = state.lanes;
+		message = state.message;
+		view_begin_ns = state.view_begin_ns;
+		view_end_ns = state.view_end_ns;
+		retained_begin_ns = state.retained_begin_ns;
+		retained_end_ns = state.retained_end_ns;
+		selected_ns = state.selected_ns;
+		range_begin_ns = state.range_begin_ns;
+		range_end_ns = state.range_end_ns;
+		scope = state.scope;
+		window = state.window;
+		history_settings_key = state.history_settings_key;
+		decimal = state.decimal;
+	}
+};
 
 } // namespace
 struct DevMemoryHistoryController::Impl {
@@ -100,6 +127,7 @@ struct DevMemoryHistoryController::Impl {
 	std::vector<Label> labels{};
 	CommonViewportDrawList geometry{};
 	std::vector<MemoryHistoryLane> presented_lanes{};
+	MemoryHistoryViewportModel candidate{};
 	::FlowUi::detail::text::TextLayoutService text{};
 	ViewPortManager* viewports = nullptr;
 	DevMemoryWorkbenchState* state = nullptr;
@@ -108,6 +136,8 @@ struct DevMemoryHistoryController::Impl {
 	Clay_ElementId image{};
 	Clay_BoundingBox bounds{}, presented_bounds{};
 	std::string key = "flowui.memory.history";
+	CommonViewportHandle<MemoryHistoryViewportPayload> viewport{};
+	uint64_t candidateRevision = 0;
 	uint64_t presented_begin = 0, presented_end = 0, presented_retained_begin = 0,
 			 presented_retained_end = 0;
 	uint64_t presented_settings = 0, presented_scope = 0, presented_window = 0;
@@ -117,21 +147,22 @@ struct DevMemoryHistoryController::Impl {
 	size_t hover_lane = 0;
 	int drag_button = -1;
 	bool navigator_drag = false;
-	bool seen = false, was_seen = false, created = false, recorded = false, replay_failed = false,
-		 dragged = false, keyboard_focus = false;
+	bool seen = false, presentedSeen = false, created = false, recorded = false, replay_failed = false,
+		 dragged = false, keyboard_focus = false, geometryReady = false;
 	void pause() {
 		if (state && reporting) {
 			hold_memory_history(*state, *reporting);
 			state->following = false;
 		}
 	}
-	[[nodiscard]] Status record(CommonViewportContext& context) {
+	[[nodiscard]] Status record(ViewportContext& context, const MemoryHistoryViewportPayload& payload) {
 		recorded = false;
-		const auto extent = context.metrics().pixelExtent;
-		if (!seen || !fonts || !extent.width || !extent.height || bounds.width <= gutter ||
-			bounds.height <= navigator_height)
+		const auto extent = context.surfaceExtent();
+		if (!seen || payload.revision != candidateRevision || !fonts || !extent.drawable())
 			return unexpectedError(
 				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
+		if (!geometryReady)
+			return {};
 		const auto* face = ::FlowUi::detail::text::resolveFontFace(fonts, 0);
 		if (!face)
 			return unexpectedError(
@@ -181,11 +212,8 @@ struct DevMemoryHistoryController::Impl {
 		}
 		auto drawn = geometry.draw(context);
 		replay_failed = !drawn;
-		if (!drawn) {
-			if (state)
-				state->viewport_error = "History preparation failed";
+		if (!drawn)
 			return drawn;
-		}
 		recorded = true;
 		return {};
 	}
@@ -195,7 +223,7 @@ DevMemoryHistoryController::~DevMemoryHistoryController() = default;
 void DevMemoryHistoryController::begin_frame(ViewPortManager& viewports) {
 	auto& controller = *impl_;
 	controller.viewports = &viewports;
-	if (!controller.seen) {
+	if (!controller.presentedSeen) {
 		if (controller.state) {
 			controller.state->following = controller.state->analysis.dataset == 0;
 			controller.state->held_data.reset();
@@ -210,9 +238,9 @@ void DevMemoryHistoryController::begin_frame(ViewPortManager& viewports) {
 		controller.presented_bounds = {};
 		controller.drag_button = -1;
 	}
-	controller.was_seen = controller.seen;
 	controller.seen = false;
 	controller.recorded = false;
+	controller.geometryReady = false;
 	controller.fonts = nullptr;
 }
 void DevMemoryHistoryController::draw(UiManager& manager, Clay_ElementId image,
@@ -475,38 +503,45 @@ void DevMemoryHistoryController::draw(UiManager& manager, Clay_ElementId image,
 		}
 	}
 	if (!controller.created) {
-		const auto result = controller.viewports->create(
-			FlowUi::ResourceKey::fromName(controller.key),
-			ViewPortCreateInfo{
-				.clearColor = {0, 0, 0, 1},
-				// Three 2048-column lanes, retained event marks, overview and labels.
-				.preparationLimits = {.maximumPrimitives = 131072}});
+		auto render = [candidate = impl_.get()](ViewportContext& context,
+												const MemoryHistoryViewportPayload& payload) noexcept
+			-> Result<std::span<const ViewportPrimitive>> {
+			try {
+				const auto rendered = candidate->record(context, payload);
+				candidate->replay_failed = !rendered;
+				if (!rendered)
+					return unexpectedError(rendered.error());
+				return context.buffer().finish();
+			} catch (...) {
+				candidate->replay_failed = true;
+				candidate->recorded = false;
+				return unexpectedError(makeError(ErrorCode::ViewportRecordingFailed,
+												 ErrorSite::ViewportRecord));
+			}
+		};
+		const auto result = controller.viewports->registerCommon(
+			CommonViewportDefinition<MemoryHistoryViewportPayload, decltype(render)>{
+				.settings = {.clearColor = {0, 0, 0, 1},
+							 // Three 2048-column lanes, retained events, overview and labels.
+							 .preparationLimits = {.maximumPrimitives = 131072}},
+				.key = FlowUi::ResourceKey::fromName(controller.key),
+				.render = std::move(render)});
 		controller.created = result.has_value();
 		if (controller.created)
-			FlowUi::ValueOrThrow(
-				FlowUi::ValueOrThrow(controller.viewports->getViewPort(
-										 FlowUi::ResourceKey::fromName(controller.key)))
-					->setPrepareCallback([this](CommonViewportContext& context) noexcept -> Status {
-						try {
-							return impl_->record(context);
-						} catch (...) {
-							impl_->replay_failed = true;
-							impl_->recorded = false;
-							return unexpectedError(makeError(ErrorCode::ViewportRecordingFailed,
-															 ErrorSite::ViewportRecord));
-						}
-					}));
+			controller.viewport = *result;
 	}
 	if (!controller.created) {
 		state.viewport_error = "History viewport creation failed";
 		return;
 	}
 	state.viewport_error = controller.replay_failed ? "History replay failed; retrying" : "";
+	controller.candidate.capture(state);
+	++controller.candidateRevision;
 	Clay_ElementDeclaration declaration{};
 	declaration.layout.sizing = {.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_GROW(0)};
-	declaration.image.imageData =
-		manager.imageData(FlowUi::ValueOrThrow(
-		controller.viewports->getTexture(FlowUi::ResourceKey::fromName(controller.key))));
+	declaration.image.imageData = FlowUi::ValueOrThrow(manager.imageData(
+		controller.viewport, MemoryHistoryViewportPayload{controller.candidateRevision}, image,
+		ViewportPresentation{.fit = TextureFitMode::Contain, .capturePointerOnPress = false}));
 	CLAY(image, declaration) {}
 }
 void DevMemoryHistoryController::prepare(
@@ -514,15 +549,15 @@ void DevMemoryHistoryController::prepare(
 	auto& controller = *impl_;
 	controller.fonts = &fonts;
 	controller.font_scale = font_scale;
-	if (!controller.seen || !controller.state)
+	if (!controller.seen)
 		return;
 	controller.bounds = Clay_GetElementData(controller.image).boundingBox;
 	const auto bounds = controller.bounds;
-	if (bounds.width <= gutter + 8 || bounds.height <= navigator_height)
-		return;
-	auto& state = *controller.state;
 	controller.pending.clear();
 	controller.labels.clear();
+	if (bounds.width <= gutter + 8 || bounds.height <= navigator_height)
+		return;
+	const auto& state = controller.candidate;
 	controller.pending.reserve(state.lanes.size() * 4096 + 128);
 	controller.labels.reserve(state.lanes.size() * 10 + 8);
 	const auto rectangle = [&](float left, float top, float width, float height, Clay_Color color) {
@@ -727,26 +762,28 @@ void DevMemoryHistoryController::prepare(
 		rectangle(left, nav_top + 1, 1, 17, interface_theme::kAccentSeaGlass);
 		rectangle(right, nav_top + 1, 1, 17, interface_theme::kAccentSeaGlass);
 	}
+	controller.geometryReady = true;
 }
 void DevMemoryHistoryController::submitted() {
 	auto& controller = *impl_;
-	if (!controller.recorded || !controller.state)
+	controller.presentedSeen = controller.seen;
+	if (!controller.recorded) {
+		controller.presented_bounds = {};
 		return;
+	}
 	controller.presented_bounds = controller.bounds;
-	controller.presented_lanes = controller.state->lanes;
-	controller.presented_scope = controller.state->scope;
-	controller.presented_window = controller.state->window;
-	controller.presented_settings = controller.state->history_settings_key;
-	controller.presented_begin = controller.state->view_begin_ns;
-	controller.presented_end = controller.state->view_end_ns;
-	controller.presented_retained_begin = controller.state->retained_begin_ns;
-	controller.presented_retained_end = controller.state->retained_end_ns;
+	controller.presented_lanes.swap(controller.candidate.lanes);
+	controller.presented_scope = controller.candidate.scope;
+	controller.presented_window = controller.candidate.window;
+	controller.presented_settings = controller.candidate.history_settings_key;
+	controller.presented_begin = controller.candidate.view_begin_ns;
+	controller.presented_end = controller.candidate.view_end_ns;
+	controller.presented_retained_begin = controller.candidate.retained_begin_ns;
+	controller.presented_retained_end = controller.candidate.retained_end_ns;
 }
 void DevMemoryHistoryController::destroy_drained() {
 	if (impl_->created && impl_->viewports)
-		FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(impl_->viewports->getViewPort(
-													  FlowUi::ResourceKey::fromName(impl_->key)))
-								 ->clearPrepareCallback());
+		FlowUi::ValueOrThrow(impl_->viewports->remove(impl_->viewport));
 	impl_->geometry.clear();
 	impl_->state = nullptr;
 	impl_->reporting = nullptr;
@@ -764,7 +801,8 @@ uint64_t DevMemoryHistoryController::capacity_bytes() const noexcept {
 				lane.events.capacity() * sizeof(MemoryOperationRecord) + lane.label.capacity();
 		return bytes;
 	};
-	result += lanes_capacity(impl_->presented_lanes);
+	result += lanes_capacity(impl_->presented_lanes) + lanes_capacity(impl_->candidate.lanes) +
+			  impl_->candidate.message.capacity();
 	if (impl_->state) {
 		result += lanes_capacity(impl_->state->lanes) + lanes_capacity(impl_->state->all_lanes) +
 				  impl_->state->tracks.capacity() * sizeof(MemoryWorkbenchTrack);
@@ -778,7 +816,7 @@ uint64_t DevMemoryHistoryController::capacity_bytes() const noexcept {
 	return result;
 }
 bool DevMemoryHistoryController::owns_scroll(const FrameInput& input) const noexcept {
-	return impl_->was_seen &&
+	return impl_->presentedSeen &&
 		   (!impl_->state ||
 			!impl_->state->history_settings_open && !impl_->state->history_window_open) &&
 		   contains(impl_->presented_bounds, input.mouseX, input.mouseY);

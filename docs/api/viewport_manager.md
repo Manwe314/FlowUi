@@ -1,10 +1,53 @@
 # Viewport Manager API
 
-[Public manager](include/FlowUi/Public/Core/managers/ViewPortManager.hpp) · [Common values and commands](include/FlowUi/Public/Contracts/renderer/ViewportTypes.hpp) · [Runnable common example](tests/demo/CommonViewportDemo.cpp) · [Explicit Vulkan extension](include/FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp)
+[Public manager](../../include/FlowUi/Public/Core/managers/ViewPortManager.hpp) · [Common values and commands](../../include/FlowUi/Public/Contracts/renderer/ViewportTypes.hpp) · [Runnable common example](../../tests/demo/CommonViewportDemo.cpp) · [Explicit Vulkan extension](../../include/FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp)
 
 The common viewport API is available with every selected renderer, including builds with `FLOWUI_VIEWPORT_INTEROP=OFF`. It uses logical coordinates, `PixelExtent`, managed resource identities and owned preparation callbacks. Ordinary application headers do not require Vulkan, GLFW or VMA declarations.
 
 A viewport is a window-local producer with one physical output per frame slot. Reacquire its `TextureRef` when constructing each UI frame. The selected renderer owns output allocation, encoding, submission and completion. A recording renderer can execute preparation and retain command traces without claiming rasterized pixels.
+
+## Declare a typed common viewport
+
+Register a `CommonViewportDefinition<Payload, RenderCallback>` through `ViewPortManager::registerCommon`. It owns the nonthrowing callback and returns a window-local `CommonViewportHandle<Payload>`. The callback receives the resolved `ViewportContext` and a const reference to the frame's payload. Return `Result<std::span<const ViewportPrimitive>>` or a checked owning contiguous result such as `Result<std::array<ViewportPrimitive, N>>`.
+
+```cpp
+#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
+#include <array>
+
+struct IndicatorPayload {
+    float position = 0;
+};
+
+[[nodiscard]] auto registerIndicator(FlowUi::ViewPortManager& viewports) noexcept
+    -> FlowUi::Result<FlowUi::CommonViewportHandle<IndicatorPayload>> {
+    using namespace FlowUi;
+    auto render = [](ViewportContext& viewport, const IndicatorPayload& payload) noexcept
+        -> Result<std::array<ViewportPrimitive, 2>> {
+        return std::array<ViewportPrimitive, 2>{
+            ViewportSolid{
+                .placement = {.bounds = {payload.position, -8, 12, 16}},
+                .fillRgba8 = 0xff70bc30u},
+            ViewportSolid{
+                .placement = {.bounds = {0, 0, viewport.surfaceBounds().width, 2},
+                              .space = ViewportSpace::SurfacePixels},
+                .fillRgba8 = 0xff604020u}};
+    };
+    return viewports.registerCommon(CommonViewportDefinition<IndicatorPayload, decltype(render)>{
+        .key = "example/indicator", .render = render});
+}
+```
+
+At the home element, attach `ui.imageData(handle, payload, elementId)`. Other image elements can attach `ui.imageData(handle, elementId)` in any branch, even before the home. The first successfully supplied payload in UI build order wins for the current frame. The manager owns the value through preparation. Any views or pointers inside it follow their own borrowing rules. Copy values from FlowElement state while its build callback can access the state. Use `ui.supplyPayload(handle, payload)` for a dependency that has no image occurrence. Use `std::monostate` for payload-free definitions.
+
+Clay finishes layout before the producer is called. Every drawable image use contributes to `FollowLargestUiUse`, and each producer renders once per attempt. A demanded producer with no required value returns `ViewportPayloadMissing` from frame preparation. An unused producer needs no data that frame. Each image keeps its own fit and input mapping, including an explicit outside result for positions in letterboxing.
+
+The default `{0, 0}` camera extent resolves from the selected target width and height independently. At `zoom = 1`, each auto axis maps one world unit to one output pixel. Larger targets then show more world. A positive fixed extent keeps the world range fixed through resize at the same zoom. Zoom divides both visible extents around the camera center. `Expand` preserves aspect when both configured extents are fixed. Surface coordinates always use fractional pixels with X right and Y down from the top left. Configure the world Y direction independently and select `World` or `SurfacePixels` per primitive.
+
+Use the context's bounded buffer to append rounded solids, fitted managed images, and singular managed glyphs. `finish()` returns the contiguous result. A borrowed span must remain valid through the ingestion immediately after callback return. Return a local array by value or copy it to context storage before returning. Camera bounds and intersection helpers support application culling. Resource and output failures latch for the candidate. Keep managed keys and catalogue references between frames and resolve fresh use tokens during preparation. The optional text facade uses the selected provider and emits the same glyph primitives as explicit placement.
+
+Read `pointerEvents()` for ordered observations mapped against the last accepted presentation and `pointers()` for current candidate and presented mappings. Each observation identifies its Clay occurrence. Capture can deliver release outside its image. Build new payloads and update the camera through ordinary element logic. Rendering callbacks can run again and should use observations without consuming application actions.
+
+For a complete typed source, producer composition and nested mirror, see the runnable [common viewport demo](../../tests/demo/CommonViewportDemo.cpp). The `Status(CommonViewportContext&) noexcept` authoring path below remains available for existing applications.
 
 ## Register a common producer
 
@@ -87,14 +130,31 @@ The default policy is `FollowLargestUiUse`: all references contribute their fram
 
 `requestProduction(source, extent)` schedules an explicit root and its declared dependencies even when its window is minimized or unavailable for presentation. The manager bounds outstanding ticket metadata. Observation and capture queries alone never schedule production.
 
+A typed producer with a required payload can use `requestProduction(handle, payload, extent)` when its dependencies need no payloads. For a graph with payload-bearing dependencies, bind each required producer in an owning request and submit its root. The following code belongs in a function returning `Result<ViewportProductionTicket>`. Here `producer` and `preview` are typed handles and the preview declares the producer in its inputs.
+
+```cpp
+auto request = viewports.productionRequest();
+if (!request)
+    return FlowUi::unexpectedError(request.error());
+const auto sourceBinding = request->bind(producer, sourcePayload);
+if (!sourceBinding)
+    return FlowUi::unexpectedError(sourceBinding.error());
+const auto rootBinding = request->bind(preview, previewPayload);
+if (!rootBinding)
+    return FlowUi::unexpectedError(rootBinding.error());
+return request->submit(*rootBinding, {640, 480});
+```
+
+The source binding establishes its payload through the request builder. Binding tokens remain local to the builder and only the root token is passed to `submit()`. An incomplete closure reports `ViewportPayloadMissing`. A duplicate binding is rejected before moving its payload. The manager snapshots the closure's settings when it queues the request. Later camera changes apply to later requests. Hidden production uses its own payloads and submits separately from visible work and other typed requests. The callback has no Clay occurrence or accepted interaction for a hidden job. Keep the manager live while constructing or submitting the builder.
+
 `pollProduction(ticket)` distinguishes Pending, Accepted, Completed, Canceled and Failed. Accepted metadata includes the actual extent, target generation, physical output content revision and submission serial. Completed requires the exact accepted work's completion proof. A transient `FrameNotReady` attempt remains Pending and may retry through the normal event pump.
 
 `cancelProduction()` cancels the caller's pending interest; already accepted work remains owned through its completion. `releaseProduction()` releases ticket metadata and does not cancel or release accepted GPU work. Callers must release ticket metadata after consuming it.
 
 ## Native extension
 
-Native authoring is an explicit selected-provider extension. For Vulkan, enable `FLOWUI_VIEWPORT_INTEROP`, link `FlowUi::VulkanInterop`, and include `FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp`. See the [native tutorial](docs/tutorials/viewports_vulkan_interop.md) for both execution modes and registered resource ownership.
+Common viewports are a required renderer contract. `ViewPortManager::capabilities().nativeViewports` reports live native extension availability. Providers document concrete settings and callback types under their own namespace. For Vulkan, enable `FLOWUI_VIEWPORT_INTEROP`, link `FlowUi::VulkanInterop`, and include `FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp`. [Vulkan tutorial](../tutorials/viewports_vulkan_interop.md)
 
-`ViewPortCreateInfo` is the common semantic configuration, stored in `VulkanViewportCreateInfo::common` for native producers. Native format/mode/usage settings belong to the native fields. Register native producers with `createNativeViewPort()`, supplying an exact nonthrowing native callback or a uniquely owned advanced producer. In-pass callbacks return `Status`; separate-pass callbacks return `Result<VulkanViewportPassResult>`. Public App methods report failures through `Status`.
+Pass `NativeViewportUiSettings` for shared sizing and producer edges, and `vulkan::VulkanNativeViewportSettings` for Vulkan settings. Register through `vulkan::createNativeViewport()`. Use `getTexture()` and `imageData()` the same way for UI composition. For a hidden native root with typed common dependencies, bind its `ViewportImageSource` as the root in `productionRequest()` and bind the dependencies with their typed payloads. Application-created native assets remain app-owned through retirement. FlowUi retains borrowed managed inputs and owns submission and output publication.
 
 Developer catalogues, timing, memory and capture continue observing the same registry and selected execution. Observation does not schedule hidden work. Native allocation cost distinguishes measured, estimated and unavailable values; unavailable cost is never presented as measured zero.

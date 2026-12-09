@@ -65,6 +65,8 @@ struct TimingAppTickReport {
 	bool boundary_open = false;
 	/** CPU spans attributed to the application tick rather than a window frame. */
 	std::vector<CpuTimingRecord> applicationCpuZones{};
+	/** Resolved GPU spans for work submitted outside a presented window frame. */
+	std::vector<GpuTimingRecord> applicationGpuZones{};
 	/** Owned window reports belonging to this application tick. */
 	std::vector<TimingWindowReport> windows{};
 	/** Capture configuration effective for the reported tick. */

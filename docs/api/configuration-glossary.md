@@ -444,10 +444,10 @@ These change the compiled library or package and cannot be replaced with runtime
 | `FLOWUI_DEV_ERROR_LEVEL` | `2` | Maximum compiled error detail, 0–4. |
 | `AGENTIC_WORKFLOW` | `OFF` | Compile agentic services/tools; requires development mode. Generates `FLOW_UI_AGENTIC_WORKFLOW`. |
 | `FLOWUI_INCLUDE_ICON_MANAGER` | `ON` | Include SVG icon support. |
-| `FLOWUI_VIEWPORT_INTEROP` | `ON` | Expose the selected native viewport extension; common manager/commands/observation remain available when off. |
+| `FLOWUI_VIEWPORT_INTEROP` | `ON` | Permit the selected renderer to expose its native viewport extension if it implements one. Common viewports remain available in either setting. |
 | `FLOWUI_PUBLIC_VULKAN_INTEROP` | alias | Compatibility CMake spelling; the canonical option takes precedence. |
 | `FLOWUI_RENDERER_MANIFEST_HEADER` / `FLOWUI_RENDERER_MANIFEST_TYPE` | empty / empty | Coherent whole-library renderer selection; empty selects Vulkan. |
-| `FLOWUI_RENDERER_SERVICE_HEADER`, `FLOWUI_RENDERER_RESOURCE_OPS_HEADER`, `FLOWUI_RENDERER_FORWARD_HEADER`, `FLOWUI_RENDERER_NATIVE_FORWARD_HEADER`, `FLOWUI_RENDERER_PLATFORM_BRIDGE_HEADER` | empty | Required complete role/header selection for a custom manifest. |
+| `FLOWUI_RENDERER_SERVICE_HEADER`, `FLOWUI_RENDERER_RESOURCE_OPS_HEADER`, `FLOWUI_RENDERER_FORWARD_HEADER`, `FLOWUI_RENDERER_PLATFORM_BRIDGE_HEADER` | empty | Required complete role/header selection for a custom manifest. |
 | `FLOWUI_ENABLE_RUNTIME_FONT_BAKING` | `OFF` | Include runtime TTF-to-MSDF generation. |
 | `FLOWUI_BUILD_FONT_BAKER` | `ON` | Build offline font baker tool. |
 | `FLOWUI_PLATFORM_PROVIDER_HEADER` / `FLOWUI_PLATFORM_PROVIDER_TYPE` | empty / empty | Source-build custom complete provider selection; both must be set together, otherwise GLFW is selected. |

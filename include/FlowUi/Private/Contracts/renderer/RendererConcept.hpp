@@ -23,12 +23,13 @@ template <typename Renderer, typename Storage>
 concept RendererServiceConcept =
 	RendererServiceRuntimeConcept<Renderer, Storage> && RendererServiceWorkConcept<Renderer>;
 
-/** Enabled native access must be part of the same checked selected package. */
+/** A provider may opt in to a checked native extension within the selected package. */
 template <typename Renderer>
 concept RendererNativeExtensionConcept =
 #if FLOWUI_VIEWPORT_INTEROP
-	requires { typename Renderer::NativeViewportApi; } &&
-	NativeViewportApiConcept<typename Renderer::NativeViewportApi, Renderer>;
+	(!Renderer::Manifest::nativeViewportAvailable) ||
+	(requires { typename Renderer::NativeViewportApi; } &&
+	 NativeViewportApiConcept<typename Renderer::NativeViewportApi, Renderer>);
 #else
 	true;
 #endif

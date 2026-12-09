@@ -55,19 +55,20 @@ void VulkanUiRenderer::appendDevMemorySamples(FlowUi::devSystems::MemorySampleSi
 			sampledSample.flags | FlowUi::devSystems::MemorySampleFlag::TuningAggregate;
 		(void)sink.append(sampledSample);
 
-		if (prepared) {
-			memory.liveBytes += static_cast<uint64_t>(prepared->runs.size()) * sizeof(UiRun);
-			memory.capacityBytes += static_cast<uint64_t>(prepared->runs.size()) * sizeof(UiRun);
-			memory.liveBytes +=
-				static_cast<uint64_t>(prepared->bindings.size()) * sizeof(PreparedUiBinding);
-			memory.capacityBytes +=
-				static_cast<uint64_t>(prepared->bindings.size()) * sizeof(PreparedUiBinding);
-			memory.objectCount += prepared->runs.size() + prepared->bindings.size();
-			memory.capacityCount += prepared->runs.size() + prepared->bindings.size();
-		}
 		FlowUi::devSystems::appendManagerSample(
 			sink, FlowUi::devSystems::memory_sources::kRenderer.id, memory, windowId_);
 		if (prepared) {
+			// Runs and packet bindings borrow an arena owned by storage.
+			(void)sink.append(FlowUi::devSystems::MemoryValueSample{
+				.source = FlowUi::devSystems::memory_sources::kVulkanPacketDemand.id,
+				.window = windowId_,
+				.logicalLiveBytes = static_cast<uint64_t>(prepared->runs.size()) * sizeof(UiRun) +
+					static_cast<uint64_t>(prepared->bindings.size()) * sizeof(PreparedUiBinding),
+				.objectCount = prepared->runs.size() + prepared->bindings.size(),
+				.flags = FlowUi::devSystems::MemorySampleFlag::TuningAggregate,
+				.value_fields = uint16_t(FlowUi::devSystems::MemoryValueField::LogicalLive) |
+					uint16_t(FlowUi::devSystems::MemoryValueField::Objects),
+			});
 			FlowUi::devSystems::MemoryValueSample framePayload{
 				.source = FlowUi::devSystems::memory_sources::kRendererFramePayload.id,
 				.window = windowId_,
@@ -1105,9 +1106,16 @@ void packPrimitiveRange(std::span<const FlowUi::detail::render::RenderPrimitive>
 				encoded.solidMode |= 8u;
 			else if (primitive.samplingFilter == render::SamplingFilter::LinearClamp)
 				encoded.solidMode |= 16u;
+			if (primitive.explicitCoverage) {
+				// Images use the border lanes to deliver their independent destination mask.
+				std::memcpy(nativeBytes.data() + offsetof(UiInstance, borderL),
+							&primitive.imageMaskBounds, sizeof(primitive.imageMaskBounds));
+			}
 			textureIndex = preparedResource.colorDescriptorIndex;
 		} else
 			encoded.solidMode = static_cast<uint32_t>(primitive.border);
+		if (primitive.explicitCoverage)
+			encoded.solidMode |= 32u;
 		encoded.texIndex = textureIndex;
 	}
 }
@@ -1743,6 +1751,18 @@ VulkanUiRenderer::prepareFrame(VulkanContext& context, storage::ActiveStorageSys
 							  FlowUi::ErrorSite::RendererConvertCommands));
 
 	// Admit the active mutable storage epoch before native allocations or descriptor writes.
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 2
+	FlowUi::devSystems::ManualTimingZone preparePhase{};
+	const auto beginPhase = [&](const FlowUi::devSystems::TimingZoneDescriptor& descriptor) noexcept {
+		preparePhase.end();
+		if (timingRecorder)
+			preparePhase.begin(*timingRecorder, descriptor);
+	};
+	beginPhase(FlowUi::devSystems::makeTimingDescriptor(
+		FlowUi::devSystems::TimingCategory::RendererCpu, FlowUi::devSystems::TimingZoneRole::Work,
+		"flowui.renderer.measure_packet_capacity", FlowUi::devSystems::TimingSourceLocation::current(),
+		FlowUi::devSystems::CpuTimingLevel::Balanced));
+#endif
 	auto arena = storageSystem.frameArena(frame, storage::MemoryClass::FrameTransient);
 	struct ResourceTable {
 		std::span<const render::PacketResource> resources{};
@@ -1781,6 +1801,9 @@ VulkanUiRenderer::prepareFrame(VulkanContext& context, storage::ActiveStorageSys
 		throw FlowUi::FlowUiException(
 			FlowUi::makeError(FlowUi::ErrorCode::RendererCapacityExceeded,
 							  FlowUi::ErrorSite::RendererConvertCommands));
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 2
+	preparePhase.end();
+#endif
 	if (instanceCapacity == 0u)
 		return {.epoch = frame.epoch, .originatingFrameSlot = frameSlot, .originatingScope = frame.scope};
 
@@ -1794,8 +1817,20 @@ VulkanUiRenderer::prepareFrame(VulkanContext& context, storage::ActiveStorageSys
 	bindingCacheCounters_.lastFrameSlot = frameSlot;
 	bindingCacheCounters_.lastFrameEpoch = frame.epoch;
 	const uint64_t requiredBytes = static_cast<uint64_t>(instanceCapacity) * sizeof(UiInstance);
-	EnsureInstanceBufferCapacity(*this, frameSlot, requiredBytes, frame.scope);
-	EnsureGlobalsGeneration(context, *this, slot, frame.scope);
+	{
+#if FLOW_UI_DEV_MODE
+		FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder, FlowUi::devSystems::TimingCategory::RendererCpu,
+			FlowUi::devSystems::TimingZoneRole::Work, "flowui.renderer.ensure_instance_buffer");
+#endif
+		EnsureInstanceBufferCapacity(*this, frameSlot, requiredBytes, frame.scope);
+		EnsureGlobalsGeneration(context, *this, slot, frame.scope);
+	}
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 2
+	beginPhase(FlowUi::devSystems::makeTimingDescriptor(
+		FlowUi::devSystems::TimingCategory::RendererCpu, FlowUi::devSystems::TimingZoneRole::Work,
+		"flowui.renderer.prepare_packet_bindings", FlowUi::devSystems::TimingSourceLocation::current(),
+		FlowUi::devSystems::CpuTimingLevel::Balanced));
+#endif
 	auto& primary = SelectSampledGeneration(context, *this, frame.scope, frame.epoch,
 											sharedByteResources_->placeholderFontView,
 											sharedByteResources_->linearSampler, true);
@@ -1894,6 +1929,12 @@ VulkanUiRenderer::prepareFrame(VulkanContext& context, storage::ActiveStorageSys
 		}
 	}
 
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 2
+	beginPhase(FlowUi::devSystems::makeTimingDescriptor(
+		FlowUi::devSystems::TimingCategory::RendererCpu, FlowUi::devSystems::TimingZoneRole::Work,
+		"flowui.renderer.pack_packet_instances", FlowUi::devSystems::TimingSourceLocation::current(),
+		FlowUi::devSystems::CpuTimingLevel::Balanced));
+#endif
 	const auto write = storageSystem.beginBufferWrite(frame, slot.instanceBuffer, 0u, requiredBytes,
 													  storage::BufferWriteMode::DirectMapped);
 	std::span<UiInstance> instances{reinterpret_cast<UiInstance*>(write.data), instanceCapacity};
@@ -1911,7 +1952,16 @@ VulkanUiRenderer::prepareFrame(VulkanContext& context, storage::ActiveStorageSys
 		instanceCount += static_cast<uint32_t>(packet.primitives.size());
 		runCount += *layerRunCount;
 	}
-	storageSystem.commitBufferWrite(frame, write, requiredBytes);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 2
+	preparePhase.end();
+#endif
+	{
+#if FLOW_UI_DEV_MODE
+		FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder, FlowUi::devSystems::TimingCategory::RendererCpu,
+			FlowUi::devSystems::TimingZoneRole::Work, "flowui.renderer.commit_instance_write");
+#endif
+		storageSystem.commitBufferWrite(frame, write, requiredBytes);
+	}
 	slot.preparedEpoch = frame.epoch;
 	return {.runs = runs.first(runCount),
 			.bindings = bindings.first(bindingCount),
@@ -1950,7 +2000,7 @@ void VulkanUiRenderer::recordPreparedFrame(VulkanContext& vk, VkCommandBuffer cm
 			FlowUi::makeError(FlowUi::ErrorCode::RendererGenerationStale,
 							  FlowUi::ErrorSite::RendererConvertCommands));
 
-#if FLOW_UI_DEV_MODE
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
 	FlowUi::devSystems::GpuCommandTimingZone gpuZone(gpuTiming, cmd,
 													 FlowUi::devSystems::gpu_timing_zones::kUiPass);
 #endif

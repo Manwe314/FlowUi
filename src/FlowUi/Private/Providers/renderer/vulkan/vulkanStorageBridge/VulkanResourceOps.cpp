@@ -9,6 +9,7 @@
 #include "FlowUi/Public/Core/errorManagement/ErrorSites.hpp"
 
 #include "FlowUi/Private/Core/errorManagement/ErrorReporting.hpp"
+#include "../vulkanService/VulkanTransferTiming.hpp"
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -153,6 +154,9 @@ VulkanResourceOps::prepareTransfer(const storage::UploadRequest& request,
 	result = vkBeginCommandBuffer(transfer.commandBuffer_, &beginInfo);
 	if (result != VK_SUCCESS)
 		return unexpectedError(nativeError(context_, result, ErrorSite::ResourceFlushUploads));
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+	VulkanTransferTiming::begin(context_, transfer.commandBuffer_);
+#endif
 	if (request.destination == storage::UploadDestination::Buffer) {
 		const auto destination = nativeView(*buffer);
 		if (destination.buffer == VK_NULL_HANDLE ||
@@ -213,6 +217,9 @@ VulkanResourceOps::prepareTransfer(const storage::UploadRequest& request,
 							 VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1,
 							 &toRead);
 	}
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+	VulkanTransferTiming::end(context_, transfer.commandBuffer_);
+#endif
 	result = vkEndCommandBuffer(transfer.commandBuffer_);
 	if (result != VK_SUCCESS)
 		return unexpectedError(nativeError(context_, result, ErrorSite::ResourceFlushUploads));

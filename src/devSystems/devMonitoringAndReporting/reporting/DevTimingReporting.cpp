@@ -38,6 +38,7 @@ void clearReport(TimingAppTickReport& report) {
 	report.boundary_start_ns = report.boundary_end_ns = 0;
 	report.boundary_open = false;
 	report.applicationCpuZones.clear();
+	report.applicationGpuZones.clear();
 	for (TimingWindowReport& window : report.windows) {
 		window.window = InvalidWindowId;
 		window.occupied = false;
@@ -102,6 +103,7 @@ void clearReport(TimingAppTickReport& report) {
 		.boundary_end_ns = source.boundary_end_ns,
 		.boundary_open = source.boundary_open,
 		.applicationCpuZones = source.applicationCpuZones,
+		.applicationGpuZones = source.applicationGpuZones,
 		.captureConfig = source.captureConfig,
 		.cpuQuality = source.cpuQuality,
 		.gpuQuality = source.gpuQuality,
@@ -403,10 +405,13 @@ void DevTimingReporting::consumeThrough(AppTickId completedThroughAppTick) noexc
 		for (const GpuTimingRecord& record : gpuRecords) {
 			impl_->appendRolling({record.typeId, TimingSampleDomain::Gpu}, record.durationNs);
 			TimingAppTickReport* tick = impl_->writable(record.appTick);
-			if (!tick || !record.frame) {
+			if (!tick) {
 				continue;
 			}
-			findOrAddFrame(*tick, record.frame).gpuZones.push_back(record);
+			if (record.frame)
+				findOrAddFrame(*tick, record.frame).gpuZones.push_back(record);
+			else
+				tick->applicationGpuZones.push_back(record);
 			impl_->revise(*tick);
 		}
 		for (const ElementDefinitionTimingAggregate& aggregate : elementAggregates) {
@@ -613,7 +618,8 @@ DevTimingReporting::owned_capture_snapshot(uint64_t expected_generation,
 		for (uint64_t offset = 0; offset < impl_->retainedTickCount; ++offset) {
 			const auto& report = impl_->ring[(impl_->head + offset) % impl_->ring.size()];
 			if (!account(sizeof(TimingAppTickReport) +
-						 report.applicationCpuZones.size() * sizeof(CpuTimingRecord)))
+						 report.applicationCpuZones.size() * sizeof(CpuTimingRecord) +
+						 report.applicationGpuZones.size() * sizeof(GpuTimingRecord)))
 				return unexpectedError(
 					makeError(ErrorCode::AgenticBudgetExhausted, ErrorSite::AgenticSnapshot));
 			for (const auto& window : report.windows) {

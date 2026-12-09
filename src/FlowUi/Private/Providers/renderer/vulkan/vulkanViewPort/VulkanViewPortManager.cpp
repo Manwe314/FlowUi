@@ -22,6 +22,7 @@
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/ViewportStorageController.hpp"
 #include "FlowUi/Private/Core/managers/storage/ManagerStateAccess.hpp"
 #include "FlowUi/Private/Core/managers/storage/ResourceKeyNormalization.hpp"
+#include "FlowUi/Private/Core/managers/viewports/ViewportManagerAccess.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
 #if FLOW_UI_DEV_MODE
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanGpuTiming.hpp"
@@ -113,6 +114,55 @@ void transitionViewportImageLayout(VkCommandBuffer commandBuffer, VkImage image,
 	vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 }
 
+void recordOutputDependency(VkCommandBuffer commands, VkImage image,
+							const FlowUi::VulkanNativeResourceState& source,
+							const FlowUi::VulkanNativeResourceState& destination) noexcept {
+	const VkImageMemoryBarrier barrier{
+		.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+		.srcAccessMask = source.access,
+		.dstAccessMask = destination.access,
+		.oldLayout = source.layout,
+		.newLayout = destination.layout,
+		.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+		.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+		.image = image,
+		.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+	};
+	vkCmdPipelineBarrier(commands, source.stages, destination.stages, 0, 0, nullptr,
+						 0, nullptr, 1, &barrier);
+}
+
+constexpr FlowUi::VulkanNativeResourceState colorOutput{
+	VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+	VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+	VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL};
+constexpr FlowUi::VulkanNativeResourceState transferOutput{
+	VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL};
+constexpr FlowUi::VulkanNativeResourceState transferSource{
+	VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL};
+constexpr FlowUi::VulkanNativeResourceState sampledOutput{
+	VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT,
+	VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+
+[[nodiscard]] bool
+validRawBoundary(const FlowUi::vulkan::OutputBoundary& boundary,
+				 const FlowUi::vulkan::VulkanNativeViewportSettings& settings) noexcept {
+	const auto stages = boundary.finalStages;
+	const auto access = boundary.finalAccess;
+	if (boundary.finalLayout == VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL ||
+		boundary.finalLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+		constexpr VkPipelineStageFlags stagesWithColorWrites =
+			VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT |
+			VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+		return (stages & stagesWithColorWrites) && (access & VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT) &&
+			!(access & ~colorOutput.access);
+	}
+	return boundary.finalLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL &&
+		(settings.outputUsage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) &&
+		(stages & (VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_ALL_COMMANDS_BIT)) &&
+		access == VK_ACCESS_TRANSFER_WRITE_BIT;
+}
+
 void recordPreservedTargetCopies(FlowUi::detail::manager_storage::ViewportRecord& record,
 								 VkCommandBuffer commands, uint64_t frameEpoch) {
 	if (!record.preservePreviousTargets)
@@ -159,65 +209,159 @@ namespace manager_storage = detail::manager_storage;
 namespace storage = detail::storage;
 
 #if FLOWUI_VIEWPORT_INTEROP
+namespace vulkan::viewport_detail {
 Result<bool>
-ViewPortManager::registerNativeProducer(ResourceKey key, const NativeViewportCreateInfo& info,
-										std::unique_ptr<NativeViewportProducer> producer) noexcept
+registerLegacyViewport(ViewPortManager& manager, ResourceKey key,
+					   const VulkanViewportCreateInfo& info,
+					   std::unique_ptr<VulkanViewportProducer> producer) noexcept
 	try {
-	if (!producer)
+	using detail::renderer::NativeViewportBinding;
+	using detail::renderer::ViewportManagerAccess;
+	auto* controller = ViewportManagerAccess::registry(manager);
+	if (!controller)
+		return unexpectedError(makeError(ErrorCode::ObjectNotInitialized, ErrorSite::ViewportCreate));
+	if (controller->owningThread != std::this_thread::get_id())
+		return unexpectedError(makeError(ErrorCode::WrongThread, ErrorSite::ViewportCreate));
+	if (!producer || controller->vk->authoritativeDeviceLost())
 		return unexpectedError(
 			makeError(ErrorCode::ViewportConfigurationInvalid, ErrorSite::ViewportCreate));
-	const auto nameValue = key.value;
+	const auto configuration = controller->negotiateViewport(info.colorFormat, info.outputUsage);
+	if (!configuration)
+		return unexpectedError(configuration.error());
 	std::vector<ViewportImageSource> declaredInputs(info.common.inputs.viewports.begin(),
 													info.common.inputs.viewports.end());
 	declaredInputs.reserve(declaredInputs.size() + producer->inputs.size());
 	producer->viewportInputs.resize(producer->inputs.size());
+	const auto storageDomain = controller->storage->storageDomainIdentity();
 	for (size_t inputIndex = 0; inputIndex < producer->inputs.size(); ++inputIndex) {
 		const auto& input = producer->inputs[inputIndex];
-		if (!input.handle)
+		if (!input.handle || (input.storageDomainIdentity && input.storageDomainIdentity != storageDomain))
 			return unexpectedError(
 				makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ViewportCreate));
-		if (!controller_)
-			return unexpectedError(
-				makeError(ErrorCode::ObjectNotInitialized, ErrorSite::ViewportCreate));
-		const auto owner = controller_->textureOwners.find(input.handle.packed());
-		if (owner == controller_->textureOwners.end())
+		const auto owner = controller->textureOwners.find(input.handle.packed());
+		if (owner == controller->textureOwners.end())
 			continue;
-		const auto* record = owner->second.producer.index < controller_->recordSlots.size()
-								 ? controller_->recordSlots[owner->second.producer.index]
+		const auto* record = owner->second.producer.index < controller->recordSlots.size()
+								 ? controller->recordSlots[owner->second.producer.index]
 								 : nullptr;
 		if (!record || record->state.id != owner->second.producer)
 			return unexpectedError(
 				makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ViewportCreate));
 		producer->viewportInputs[inputIndex] = ViewportImageSource{
-			windowId_, record->state.id, storage_->system().storageDomainIdentity()};
+			controller->window, record->state.id, storageDomain};
 		declaredInputs.emplace_back(producer->viewportInputs[inputIndex]);
 	}
 	auto copiedInfo = info;
 	copiedInfo.common.inputs.viewports = declaredInputs;
-	const auto created = createInternal(key, copiedInfo.common, &copiedInfo);
-	if (!created)
-		return unexpectedError(created.error());
-	const auto record = controller_->records.find(nameValue);
-	if (record == controller_->records.end())
-		detail::terminateForFatalError(
-			makeError(ErrorCode::InternalInvariantBroken, ErrorSite::ViewportCreate));
-	record->second.state.nativeProducer = std::move(producer);
-	record->second.state.nativeProducer->markRegistered();
-	return *created;
+	auto* registered = producer.get();
+	const auto created = ViewportManagerAccess::registerNative(
+		manager, key, copiedInfo.common, *configuration, NativeViewportBinding::take(std::move(producer)));
+	if (created && *created)
+		registered->markRegistered();
+	return created;
 } catch (...) {
 	return unexpectedError(detail::currentExceptionError(ErrorSite::ViewportCreate));
 }
-#endif
-#if FLOWUI_VIEWPORT_INTEROP
-Result<std::reference_wrapper<const ViewPortVulkanInterop>>
-ViewPortManager::getVulkanInterop() const noexcept {
-	if (!controller_)
+
+Result<bool> registerViewport(ViewPortManager& manager, ResourceKey key,
+	const NativeViewportUiSettings& ui, const VulkanNativeViewportSettings& native,
+	std::unique_ptr<RecordingCallbacks> callbacks) noexcept try {
+	using detail::renderer::NativeViewportBinding;
+	using detail::renderer::ViewportManagerAccess;
+	const auto roots = getNativeResources(manager);
+	if (!roots)
+		return unexpectedError(roots.error());
+	const bool inPass = native.mode == VulkanViewportMode::InPass;
+	const bool separatePass = native.mode == VulkanViewportMode::SeparatePass;
+	const bool clear = native.outputContents == OutputContents::Clear;
+	const bool load = native.outputContents == OutputContents::Load;
+	const bool discard = native.outputContents == OutputContents::Discard;
+	const bool attachment = native.initialAccess == OutputAccess::ColorAttachment;
+	const bool transfer = native.initialAccess == OutputAccess::TransferDestination;
+	if (!callbacks || (!inPass && !separatePass) || (!clear && !load && !discard) ||
+		(!attachment && !transfer) || (discard && !separatePass) ||
+		(transfer && (!discard || !(native.outputUsage & VK_IMAGE_USAGE_TRANSFER_DST_BIT))) ||
+		(native.outputUsage & VK_IMAGE_USAGE_STORAGE_BIT))
 		return unexpectedError(
-			makeError(ErrorCode::ObjectNotInitialized, ErrorSite::ViewportLookup));
-	return std::cref(controller_->interop);
+			makeError(ErrorCode::ViewportConfigurationInvalid, ErrorSite::ViewportConfigure));
+	if (!discard &&
+		(!std::ranges::all_of(native.clearColor, [](float channel) noexcept {
+			return std::isfinite(channel) && channel >= 0.0f && channel <= 1.0f;
+		}) || std::ranges::any_of(std::span(native.clearColor).first<3>(),
+			 [&](float channel) noexcept { return channel > native.clearColor[3]; })))
+		return unexpectedError(
+			makeError(ErrorCode::ViewportConfigurationInvalid, ErrorSite::ViewportConfigure));
+	const auto* controller = ViewportManagerAccess::registry(manager);
+	const auto configuration = controller->negotiateViewport(native.colorFormat, native.outputUsage);
+	if (!configuration)
+		return unexpectedError(configuration.error());
+	const ViewPortCreateInfo common{
+		.clearColor = native.clearColor,
+		.inputs = ui.inputs,
+		.pixelExtent = ui.pixelExtent,
+		.sizingPolicy = ui.sizingPolicy,
+		.limitPolicy = ui.limitPolicy,
+		.resizeHysteresisPixels = ui.resizeHysteresisPixels,
+		.clearEveryFrame = !load,
+	};
+	return ViewportManagerAccess::registerNative(manager, key, common, *configuration,
+		NativeViewportBinding::take(VulkanViewportProducer::createRaw(native, std::move(callbacks))));
+} catch (...) {
+	return unexpectedError(detail::currentExceptionError(ErrorSite::ViewportCreate));
+}
+} // namespace vulkan::viewport_detail
+#endif
+
+namespace vulkan {
+Result<std::reference_wrapper<const VulkanResources>>
+getNativeResources(const ViewPortManager& manager) noexcept {
+	const auto* controller = detail::renderer::ViewportManagerAccess::registry(manager);
+	if (!controller)
+		return unexpectedError(makeError(ErrorCode::ObjectNotInitialized, ErrorSite::ViewportLookup));
+	if (controller->owningThread != std::this_thread::get_id())
+		return unexpectedError(makeError(ErrorCode::WrongThread, ErrorSite::ViewportLookup));
+	if (!controller->nativeViewportsAvailable())
+		return unexpectedError(makeError(ErrorCode::RendererGenerationStale, ErrorSite::ViewportLookup));
+	return std::cref(controller->interop);
+}
+Result<VulkanNativeViewportCapabilities>
+nativeViewportCapabilities(const ViewPortManager& manager) noexcept {
+	const auto roots = getNativeResources(manager);
+	if (!roots)
+		return unexpectedError(roots.error());
+	const auto* controller = detail::renderer::ViewportManagerAccess::registry(manager);
+	return VulkanNativeViewportCapabilities{controller->maximumExtent, true, true};
 }
 
+#if FLOWUI_VIEWPORT_INTEROP
+Result<NativeRetirementReceipt>
+detachNativeViewport(ViewPortManager& manager, ResourceKey key) noexcept {
+	auto* controller = detail::renderer::ViewportManagerAccess::registry(manager);
+	if (!controller)
+		return unexpectedError(makeError(ErrorCode::ObjectNotInitialized, ErrorSite::ViewportDestroy));
+	if (controller->owningThread != std::this_thread::get_id())
+		return unexpectedError(makeError(ErrorCode::WrongThread, ErrorSite::ViewportDestroy));
+	const auto selected = manager.getViewPort(key);
+	if (!selected)
+		return unexpectedError(selected.error());
+	if (!*selected)
+		return unexpectedError(makeError(ErrorCode::ViewportNotFound, ErrorSite::ViewportDestroy));
+	const auto source = (*selected)->imageSource();
+	const auto* record = source.producer.index < controller->recordSlots.size()
+		? controller->recordSlots[source.producer.index] : nullptr;
+	const auto* producer = record ? record->state.nativeBinding.get<VulkanViewportProducer>() : nullptr;
+	if (!producer || !producer->rawSettings())
+		return unexpectedError(makeError(ErrorCode::ViewportConfigurationInvalid, ErrorSite::ViewportDestroy));
+	const auto removed = manager.remove(key);
+	if (!removed)
+		return unexpectedError(removed.error());
+	if (!*removed)
+		return unexpectedError(makeError(ErrorCode::ViewportNotFound, ErrorSite::ViewportDestroy));
+	return controller->vk->nativeViewportUses.detached(
+		source, controller->interop.graphicsDomainIdentity, controller->interop.deviceEpoch);
+}
 #endif
+} // namespace vulkan
 
 void ViewPortManager::recordFramePasses(VulkanContext& vk, VkCommandBuffer primary,
 										uint32_t frameIndex
@@ -240,12 +384,13 @@ void ViewPortManager::recordFramePasses(VulkanContext& vk, VkCommandBuffer prima
 		const VkFormat viewportFormat = storage::toVkFormat(record.state.colorFormat);
 		if (!record.flags.has_flag(ViewportRecordFlag::referenced_this_frame))
 			continue;
-#if FLOW_UI_DEV_MODE
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
 		devSystems::GpuCommandTimingZone gpuZone(
 			gpuTiming, primary, devSystems::gpu_timing_zones::kViewportPass,
 			devSystems::TimingEntityRef{
 				.kind = devSystems::TimingEntityKind::Viewport,
 				.primaryId = key.value,
+					.secondaryId = record.active.generation,
 			});
 #endif
 		FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder, devSystems::TimingCategory::RendererCpu,
@@ -265,9 +410,10 @@ void ViewPortManager::recordFramePasses(VulkanContext& vk, VkCommandBuffer prima
 				makeError(ErrorCode::FramePhaseViolation, ErrorSite::ViewportRecord));
 		VkImageLayout recordingLayout =
 			image.pendingFrameEpoch ? image.pendingLayout : image.layout;
-		const bool separatePass =
-			record.state.nativeProducer &&
-			record.state.nativeProducer->mode == VulkanViewportMode::SeparatePass;
+		auto* producer = record.state.nativeBinding.get<VulkanViewportProducer>();
+		const auto* raw = producer ? producer->rawSettings() : nullptr;
+		const bool separatePass = producer && producer->mode == VulkanViewportMode::SeparatePass;
+		const bool discard = raw && raw->outputContents == vulkan::OutputContents::Discard;
 		if (record.state.native && !separatePass) {
 			vkCheck(vkResetCommandPool(vk.device, frame.pool, 0), vk);
 			VkCommandBufferInheritanceRenderingInfo inheritanceRendering{
@@ -283,7 +429,7 @@ void ViewPortManager::recordFramePasses(VulkanContext& vk, VkCommandBuffer prima
 						  VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
 			begin.pInheritanceInfo = &inheritance;
 			vkCheck(vkBeginCommandBuffer(frame.commandBuffer, &begin), vk);
-			if (record.state.nativeProducer) {
+			if (producer) {
 				const ViewPortRenderContext context{
 					.commandBuffer = frame.commandBuffer,
 					.extent = {image.width, image.height},
@@ -291,12 +437,12 @@ void ViewPortManager::recordFramePasses(VulkanContext& vk, VkCommandBuffer prima
 					.frameIndex = slot,
 					.key = record.state.key,
 					.vulkan = &controller_->interop,
-					.inputs = record.state.nativeProducer->preparedInputs,
+					.inputs = producer->preparedInputs,
 				};
 				FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder, devSystems::TimingCategory::User,
 												   devSystems::TimingZoneRole::Work,
 												   "flowui.viewport.callback");
-				const auto status = record.state.nativeProducer->record(context);
+				const auto status = producer->record(context);
 				if (!status)
 					throw FlowUiException(status.error());
 			}
@@ -309,72 +455,87 @@ void ViewPortManager::recordFramePasses(VulkanContext& vk, VkCommandBuffer prima
 #if FLOW_UI_AGENTIC_WORKFLOW
 		mark_agentic_recorded(record.state.id, slot);
 #endif
-		controller_->recordNativeAccessBarriers(record, primary, true);
-		transitionViewportImageLayout(primary, image.nativeImage, recordingLayout,
-									  VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
-		recordingLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
-		VkRenderingAttachmentInfo attachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-		attachment.imageView = image.nativeView;
-		attachment.imageLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
-		attachment.loadOp =
-			record.state.clearEveryFrame || previousLayout == VK_IMAGE_LAYOUT_UNDEFINED
-				? VK_ATTACHMENT_LOAD_OP_CLEAR
-				: VK_ATTACHMENT_LOAD_OP_LOAD;
-		attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-		std::copy(record.state.clearColor.begin(), record.state.clearColor.end(),
-				  attachment.clearValue.color.float32);
-		VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
-		rendering.flags = record.state.native && !separatePass
-							  ? VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT
-							  : 0;
-		rendering.renderArea.extent = {image.width, image.height};
-		rendering.layerCount = 1;
-		rendering.colorAttachmentCount = 1;
-		rendering.pColorAttachments = &attachment;
-		vkCmdBeginRendering(primary, &rendering);
-		if (record.state.nativeProducer && !separatePass)
-			vkCmdExecuteCommands(primary, 1, &frame.commandBuffer);
-		vkCmdEndRendering(primary);
+		if (producer && !raw)
+			controller_->recordNativeAccessBarriers(record, primary, true);
+		if (discard) {
+			auto source = VulkanNativeResourceState{};
+			if (previousLayout != VK_IMAGE_LAYOUT_UNDEFINED)
+				source = {VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+						  VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, previousLayout};
+			const auto& destination = raw->initialAccess == vulkan::OutputAccess::TransferDestination
+				? transferOutput : colorOutput;
+			recordOutputDependency(primary, image.nativeImage, source, destination);
+			recordingLayout = destination.layout;
+		} else {
+			transitionViewportImageLayout(primary, image.nativeImage, recordingLayout, colorOutput.layout);
+			recordingLayout = colorOutput.layout;
+			VkRenderingAttachmentInfo attachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+			attachment.imageView = image.nativeView;
+			attachment.imageLayout = colorOutput.layout;
+			attachment.loadOp =
+				record.state.clearEveryFrame || previousLayout == VK_IMAGE_LAYOUT_UNDEFINED
+					? VK_ATTACHMENT_LOAD_OP_CLEAR
+					: VK_ATTACHMENT_LOAD_OP_LOAD;
+			attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+			const auto& clearColor = record.productionInput ? record.productionInput->clearColor
+														   : record.state.clearColor;
+			std::copy(clearColor.begin(), clearColor.end(), attachment.clearValue.color.float32);
+			VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+			rendering.flags = record.state.native && !separatePass
+								  ? VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT
+								  : 0;
+			rendering.renderArea.extent = {image.width, image.height};
+			rendering.layerCount = 1;
+			rendering.colorAttachmentCount = 1;
+			rendering.pColorAttachments = &attachment;
+			vkCmdBeginRendering(primary, &rendering);
+			if (producer && !separatePass)
+				vkCmdExecuteCommands(primary, 1, &frame.commandBuffer);
+			vkCmdEndRendering(primary);
+		}
+		std::optional<VulkanNativeResourceState> rawBoundary;
 		if (separatePass) {
-			VkMemoryBarrier preparationDependency{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-			preparationDependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-			preparationDependency.dstAccessMask =
-				VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-			vkCmdPipelineBarrier(primary, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-								 VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &preparationDependency,
-								 0, nullptr, 0, nullptr);
+			if (!discard) {
+				VkMemoryBarrier preparationDependency{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+				preparationDependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+				preparationDependency.dstAccessMask =
+					VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+				vkCmdPipelineBarrier(primary, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+					VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &preparationDependency, 0, nullptr, 0,
+					nullptr);
+			}
 			VulkanSeparatePassContext context{.commandBuffer = primary,
 											  .outputImage = image.nativeImage,
 											  .outputView = image.nativeView,
 											  .extent = {image.width, image.height},
 											  .colorFormat = viewportFormat,
+											  .initialLayout = recordingLayout,
 											  .frameIndex = slot,
 											  .key = record.state.key,
 											  .vulkan = &controller_->interop,
-											  .inputs =
-												  record.state.nativeProducer->preparedInputs};
-			const auto result = record.state.nativeProducer->record(context);
+											  .inputs = producer->preparedInputs};
+			const auto result = [&] {
+				FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder, devSystems::TimingCategory::User,
+					devSystems::TimingZoneRole::Work, "flowui.viewport.separate_callback");
+				return producer->record(context);
+			}();
 			if (!result)
 				throw FlowUiException(result.error());
 			if (!controller_->nativeStagesSupported(result->finalStages) ||
 				result->finalLayout == VK_IMAGE_LAYOUT_UNDEFINED ||
 				result->finalLayout == VK_IMAGE_LAYOUT_PREINITIALIZED ||
-				result->finalLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)
+				result->finalLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR ||
+				(raw && !validRawBoundary(*result, *raw)))
 				throw FlowUiException(
 					makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
-			VkImageMemoryBarrier finalDependency{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-			finalDependency.srcAccessMask = result->finalAccess;
-			finalDependency.dstAccessMask =
-				VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-			finalDependency.oldLayout = result->finalLayout;
-			finalDependency.newLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
-			finalDependency.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			finalDependency.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			finalDependency.image = image.nativeImage;
-			finalDependency.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-			vkCmdPipelineBarrier(primary, result->finalStages,
-								 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0,
-								 nullptr, 1, &finalDependency);
+			const VulkanNativeResourceState boundary{
+				result->finalStages, result->finalAccess, result->finalLayout};
+			if (raw) {
+				rawBoundary = boundary;
+				recordingLayout = boundary.layout;
+			} else {
+				recordOutputDependency(primary, image.nativeImage, boundary, colorOutput);
+			}
 		}
 		if (!record.state.native && record.commonRenderer) {
 			VkMemoryBarrier dependency{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -392,14 +553,20 @@ void ViewPortManager::recordFramePasses(VulkanContext& vk, VkCommandBuffer prima
 #endif
 			);
 		}
-		controller_->recordNativeAccessBarriers(record, primary, false);
+		if (producer && !raw)
+			controller_->recordNativeAccessBarriers(record, primary, false);
 #if FLOW_UI_DEV_MODE
 		auto& capture = record.pending_capture;
 		if (capture.texture && !capture.recorded && !capture.submission &&
 			capture.frame_slot == slot && capture.source_generation == record.active.generation) {
-			transitionViewportImageLayout(primary, image.nativeImage, recordingLayout,
-										  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-			recordingLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+			if (rawBoundary) {
+				recordOutputDependency(primary, image.nativeImage, *rawBoundary, transferSource);
+				rawBoundary.reset();
+			} else {
+				transitionViewportImageLayout(primary, image.nativeImage, recordingLayout,
+											  transferSource.layout);
+			}
+			recordingLayout = transferSource.layout;
 			transitionViewportImageLayout(primary, capture.image.nativeImage,
 										  VK_IMAGE_LAYOUT_UNDEFINED,
 										  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -418,13 +585,15 @@ void ViewPortManager::recordFramePasses(VulkanContext& vk, VkCommandBuffer prima
 			capture.recorded = true;
 		}
 #endif
-		transitionViewportImageLayout(primary, image.nativeImage, recordingLayout,
-									  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-		recordingLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		if (rawBoundary)
+			recordOutputDependency(primary, image.nativeImage, *rawBoundary, sampledOutput);
+		else
+			transitionViewportImageLayout(primary, image.nativeImage, recordingLayout, sampledOutput.layout);
+		recordingLayout = sampledOutput.layout;
 		image.pendingLayout = recordingLayout;
 		image.pendingFrameEpoch = controller_->currentFrameEpoch;
 #if FLOW_UI_AGENTIC_WORKFLOW
-		const devSystems::agentic::AgenticImageProducerStamp producer{
+		const devSystems::agentic::AgenticImageProducerStamp producerStamp{
 			.source_image_revision = image.agentic_pending_revision
 										 ? image.agentic_pending_revision
 										 : image.agentic_content_revision,
@@ -442,7 +611,7 @@ void ViewPortManager::recordFramePasses(VulkanContext& vk, VkCommandBuffer prima
 		static_cast<void>(devSystems::agentic::frame_capture::record(
 			vk, primary, image.nativeImage, {image.width, image.height}, viewportFormat,
 			recordingLayout, windowId_, slot, "viewport", key, VK_COLOR_SPACE_MAX_ENUM_KHR,
-			producer));
+			producerStamp));
 #endif
 	}
 }

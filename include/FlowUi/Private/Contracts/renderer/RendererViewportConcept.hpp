@@ -5,7 +5,6 @@
 #include "FlowUi/Public/Contracts/renderer/ViewportTypes.hpp"
 #include "FlowUi/Public/Core/errorManagement/ErrorPolicy.hpp"
 #include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
-#include "FlowUi/Public/Core/providerSelection/renderer/NativeViewportFwd.hpp"
 
 #include <concepts>
 #include <functional>
@@ -28,14 +27,15 @@ class MemorySampleSink;
 }
 namespace FlowUi::detail::renderer {
 
-inline constexpr uint32_t rendererViewportContractRevision = 2;
-inline constexpr uint32_t nativeViewportContractRevision = 1;
+inline constexpr uint32_t rendererViewportContractRevision = 4;
+inline constexpr uint32_t nativeViewportContractRevision = 2;
 
 /** Neutral target properties negotiated before native allocation. */
 struct ViewportOutputConfiguration {
 	storage::PixelFormat format = storage::PixelFormat::Rgba8Srgb;
 	storage::ImageUsage extraUsage = storage::ImageUsage::None;
 	bool native = false;
+	PixelExtent maximumExtent{};
 };
 
 /** Semantic common vocabulary and concrete target limits supported by this device. */
@@ -47,16 +47,7 @@ struct RendererViewportCapabilities {
 	bool positionedGlyphs = false;
 	bool axisAlignedTransforms = false;
 	bool rectangularClips = false;
-};
-/** Native integration features of the selected live domain, independent of application callback
- * types. */
-struct NativeViewportCapabilities {
-	PixelExtent maximumExtent{};
-	bool inPass = false;
-	bool separatePass = false;
-	bool registeredGroups = false;
-	bool registeredRanges = false;
-	bool borrowedReadOnlyImages = false;
+	bool nativeViewports = false;
 };
 
 /** Complete selected viewport execution role on the owning renderer facade. */
@@ -102,11 +93,8 @@ concept RendererViewportConcept =
 			 const typename Renderer::Manifest::ViewportController& observed,
 			 typename Renderer::Manifest::ViewportTypes::TargetGeneration&& targets,
 			 manager_storage::ViewportRecord& record, const storage::FrameToken& frame,
-			 const NativeViewportCreateInfo* nativeInfo, uint32_t width, uint32_t height,
+				 uint32_t width, uint32_t height,
 			 storage::PixelFormat format, storage::ImageUsage extraUsage) {
-		{
-			observed.viewportConfiguration(nativeInfo)
-		} noexcept -> std::same_as<Result<ViewportOutputConfiguration>>;
 		{
 			controller.buildTargets(width, height, format, extraUsage)
 		} -> std::same_as<typename Renderer::Manifest::ViewportTypes::TargetGeneration>;
@@ -116,7 +104,6 @@ concept RendererViewportConcept =
 		{ controller.collectRetired() } -> std::same_as<void>;
 		{ controller.destroyEncoder(record) } -> std::same_as<void>;
 		{ controller.prepareTargetCommands(record, frame) } -> std::same_as<void>;
-		{ controller.prepareNativeInputs(record, frame) } -> std::same_as<void>;
 		{ controller.encodeCommon(record, frame) } -> std::same_as<void>;
 	}
 #if FLOW_UI_DEV_MODE
@@ -142,61 +129,22 @@ concept RendererViewportConcept =
 	}
 #endif
 #endif
-#if FLOWUI_VIEWPORT_INTEROP
-	&&
-	requires(typename Renderer::Manifest::ViewportController& controller, uint64_t frameEpoch) {
-		{ controller.commitNativeAccesses(frameEpoch) } noexcept -> std::same_as<void>;
-		{ controller.cancelNativeAccesses(frameEpoch) } noexcept -> std::same_as<void>;
-	}
-#endif
 ;
 
-/** Checked application native boundaries for selected extension contexts. */
-template <typename Callback, typename Api>
-concept NativeInPassCallbackConcept =
-	requires(Callback& callback, const typename Api::InPassContext& context) {
-		{ std::invoke(callback, context) } noexcept -> std::same_as<Status>;
-	};
-template <typename Callback, typename Api>
-concept NativeSeparatePassCallbackConcept =
-	requires(Callback& callback, typename Api::SeparatePassContext& context) {
-		{
-			std::invoke(callback, context)
-		} noexcept -> std::same_as<Result<typename Api::PassResult>>;
-	};
-/** Advanced native preparation and complete use declaration with a mode-specific recording
- * operation. */
-template <typename Producer, typename Api>
-concept NativeViewportProducerConcept = requires(Producer& producer, const Producer& observer,
-	typename Api::PreparationContext& preparation, typename Api::ReleaseReason reason) {
-	{ producer.prepare(preparation) } noexcept -> std::same_as<Status>;
-	{ observer.describeUses() } noexcept -> std::same_as<std::span<const typename Api::ResourceUse>>;
-	{ observer.describeAccesses() } noexcept -> std::same_as<std::span<const typename Api::ResourceAccess>>;
-	{ producer.release(reason) } noexcept -> std::same_as<void>;
-} && (requires(Producer& producer, const typename Api::InPassContext& context) {
-	{ producer.record(context) } noexcept -> std::same_as<Status>;
-} || requires(Producer& producer, typename Api::SeparatePassContext& context) {
-	{ producer.record(context) } noexcept -> std::same_as<Result<typename Api::PassResult>>;
-});
-/** Complete typed selected native extension, required only when native interop is enabled. */
+template <typename> inline constexpr bool isNativeResourcesResult = false;
+template <typename Resources>
+inline constexpr bool isNativeResourcesResult<Result<Resources>> = !std::is_void_v<Resources>;
+
+/** Checked optional extension for a provider's own resource borrow and live availability. */
 template <typename Api, typename Renderer>
 concept NativeViewportApiConcept =
 	std::same_as<typename Api::Renderer, Renderer> &&
 	std::same_as<typename Api::GraphicsTypes, typename Renderer::GraphicsTypes> &&
 	std::same_as<std::remove_cv_t<decltype(Api::contractRevision)>, uint32_t> &&
 	(Api::contractRevision == nativeViewportContractRevision) &&
-	requires(Api& api, const Api& observer, ViewPortManager& manager, ResourceKey key,
-			 const typename Api::CreateInfo& settings,
-			 std::unique_ptr<typename Api::Producer> producer, const storage::FrameToken& frame,
-			 typename Api::ReleaseReason reason) {
-		{
-			observer.nativeViewportCapabilities()
-		} noexcept -> std::same_as<NativeViewportCapabilities>;
-		{ observer.validateNativeViewport(settings) } noexcept -> std::same_as<Status>;
-		{
-			api.registerNativeProducer(manager, key, settings, std::move(producer))
-		} noexcept -> std::same_as<Result<bool>>;
-		{ api.prepareNativeViewport(manager, frame) } noexcept -> std::same_as<Status>;
-		{ api.detachNativeViewport(manager, key, reason) } noexcept -> std::same_as<Result<bool>>;
+	requires(const Api& observer, const ViewPortManager& manager) {
+		{ observer.getNativeResources(manager) } noexcept;
+		requires isNativeResourcesResult<decltype(observer.getNativeResources(manager))>;
+		{ observer.nativeViewportsAvailable() } noexcept -> std::same_as<bool>;
 	};
 } // namespace FlowUi::detail::renderer

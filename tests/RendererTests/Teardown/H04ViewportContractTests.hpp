@@ -6,7 +6,9 @@
 #include "FlowUi/Private/Core/managers/viewports/ViewportRegistry.hpp"
 
 #include <cstdint>
+#include <cstddef>
 #include <memory>
+#include <span>
 #include <type_traits>
 #include <vector>
 
@@ -354,8 +356,6 @@ using Targets = TypesFixture<>::TargetGeneration;
 using Capture = TypesFixture<>::DevCapture;
 /** Explicit test controller interface; implementations are never invoked. */
 struct ControllerOperationsFixture {
-	[[nodiscard]] Result<renderer::ViewportOutputConfiguration>
-	viewportConfiguration(const NativeViewportCreateInfo*) const noexcept;
 	[[nodiscard]] Targets buildTargets(uint32_t, uint32_t, storage::PixelFormat,
 									   storage::ImageUsage);
 	void discardUnpublished(Targets&&) noexcept;
@@ -364,17 +364,12 @@ struct ControllerOperationsFixture {
 	void collectRetired();
 	void destroyEncoder(managers::ViewportRecord&);
 	void prepareTargetCommands(managers::ViewportRecord&, const storage::FrameToken&);
-	void prepareNativeInputs(managers::ViewportRecord&, const storage::FrameToken&);
 	void encodeCommon(managers::ViewportRecord&, const storage::FrameToken&);
 	[[nodiscard]] bool supports_dev_capture(storage::PixelFormat) const noexcept;
 	[[nodiscard]] Capture create_dev_capture(uint32_t, uint32_t, storage::PixelFormat);
 	[[nodiscard]] bool retire_dev_capture(Capture&) noexcept;
 	void discard_dev_capture(Capture&) noexcept;
 	void collect_dev_captures() noexcept;
-#if FLOWUI_VIEWPORT_INTEROP
-	void commitNativeAccesses(uint64_t) noexcept;
-	void cancelNativeAccesses(uint64_t) noexcept;
-#endif
 };
 struct ControllerFixture : managers::ViewportRegistry, ControllerOperationsFixture {
 	ControllerFixture(StorageFixture&, DeviceFixture&, WindowId, uint32_t);
@@ -458,18 +453,6 @@ FLOWUI_H04_VIEWPORT_BAD_RENDERER(ForeignServiceEncoder, using UiEncoder = Storag
 		declaration;                                              \
 	};                                                            \
 	static_assert(!renderer::RendererViewportConcept<RendererFixture<typeName>, StorageFixture>)
-FLOWUI_H04_VIEWPORT_BAD_CONTROLLER(MissingNegotiation,
-								   void viewportConfiguration(const NativeViewportCreateInfo*)
-									   const = delete);
-FLOWUI_H04_VIEWPORT_BAD_CONTROLLER(WrongNegotiation,
-								   int viewportConfiguration(const NativeViewportCreateInfo*)
-									   const noexcept);
-FLOWUI_H04_VIEWPORT_BAD_CONTROLLER(
-	ThrowingNegotiation, Result<renderer::ViewportOutputConfiguration> viewportConfiguration(
-							 const NativeViewportCreateInfo*) const);
-FLOWUI_H04_VIEWPORT_BAD_CONTROLLER(
-	MutableNegotiation, Result<renderer::ViewportOutputConfiguration> viewportConfiguration(
-							const NativeViewportCreateInfo*) noexcept);
 FLOWUI_H04_VIEWPORT_BAD_CONTROLLER(MissingTargetBuild,
 								   void buildTargets(uint32_t, uint32_t, storage::PixelFormat,
 													 storage::ImageUsage) = delete);
@@ -500,12 +483,6 @@ FLOWUI_H04_VIEWPORT_BAD_CONTROLLER(MissingTargetCommands,
 FLOWUI_H04_VIEWPORT_BAD_CONTROLLER(WrongTargetCommands,
 								   int prepareTargetCommands(managers::ViewportRecord&,
 															 const storage::FrameToken&));
-FLOWUI_H04_VIEWPORT_BAD_CONTROLLER(MissingNativeInputs,
-								   void prepareNativeInputs(managers::ViewportRecord&,
-															const storage::FrameToken&) = delete);
-FLOWUI_H04_VIEWPORT_BAD_CONTROLLER(WrongNativeInputs,
-								   int prepareNativeInputs(managers::ViewportRecord&,
-														   const storage::FrameToken&));
 FLOWUI_H04_VIEWPORT_BAD_CONTROLLER(MissingCommonEncode,
 								   void encodeCommon(managers::ViewportRecord&,
 													 const storage::FrameToken&) = delete);
@@ -557,17 +534,6 @@ FLOWUI_H04_VIEWPORT_BAD_CONTROLLER(WrongCaptureCollect, int collect_dev_captures
 FLOWUI_H04_VIEWPORT_BAD_CONTROLLER(ThrowingCaptureCollect, void collect_dev_captures());
 
 #endif
-#if FLOWUI_VIEWPORT_INTEROP
-FLOWUI_H04_VIEWPORT_BAD_CONTROLLER(MissingNativeCommit,
-								   void commitNativeAccesses(uint64_t) = delete);
-FLOWUI_H04_VIEWPORT_BAD_CONTROLLER(WrongNativeCommit, int commitNativeAccesses(uint64_t) noexcept);
-FLOWUI_H04_VIEWPORT_BAD_CONTROLLER(ThrowingNativeCommit, void commitNativeAccesses(uint64_t));
-FLOWUI_H04_VIEWPORT_BAD_CONTROLLER(MissingNativeCancel,
-								   void cancelNativeAccesses(uint64_t) = delete);
-FLOWUI_H04_VIEWPORT_BAD_CONTROLLER(WrongNativeCancel, int cancelNativeAccesses(uint64_t) noexcept);
-FLOWUI_H04_VIEWPORT_BAD_CONTROLLER(ThrowingNativeCancel, void cancelNativeAccesses(uint64_t));
-
-#endif
 #undef FLOWUI_H04_VIEWPORT_BAD_CONTROLLER
 
 struct MissingEncoderObservation {};
@@ -605,25 +571,24 @@ static_assert(FLOWUI_H04_VIEWPORT_ENCODER_OBSERVATION(MutableEncoderObservation)
 #endif
 #undef FLOWUI_H04_VIEWPORT_ENCODER_OBSERVATION
 
+struct NativeApiFixture;
 struct AssociatedNativeRenderer {
 	using GraphicsTypes = GraphicsFixture;
+	using NativeViewportApi = NativeApiFixture;
+	struct Manifest {
+		static constexpr bool nativeViewportAvailable = true;
+	};
 };
 struct NativeApiFixture {
 	using Renderer = AssociatedNativeRenderer;
 	using GraphicsTypes = GraphicsFixture;
 	static constexpr uint32_t contractRevision = renderer::nativeViewportContractRevision;
-	struct CreateInfo {};
-	struct Producer {};
-	enum class ReleaseReason : uint8_t { Removed };
-	[[nodiscard]] renderer::NativeViewportCapabilities nativeViewportCapabilities() const noexcept;
-	[[nodiscard]] Status validateNativeViewport(const CreateInfo&) const noexcept;
-	[[nodiscard]] Result<bool> registerNativeProducer(ViewPortManager&, ::FlowUi::ResourceKey,
-													  const CreateInfo&,
-													  std::unique_ptr<Producer>) noexcept;
-	[[nodiscard]] Status prepareNativeViewport(ViewPortManager&,
-											   const storage::FrameToken&) noexcept;
-	[[nodiscard]] Result<bool> detachNativeViewport(ViewPortManager&, ::FlowUi::ResourceKey,
-													ReleaseReason) noexcept;
+	struct Resources {
+		std::span<std::byte> pixels;
+		uint32_t rowStride;
+	};
+	[[nodiscard]] Result<Resources> getNativeResources(const ViewPortManager&) const noexcept;
+	[[nodiscard]] bool nativeViewportsAvailable() const noexcept;
 };
 static_assert(renderer::NativeViewportApiConcept<NativeApiFixture, AssociatedNativeRenderer>);
 struct ForeignNativeRendererApi : NativeApiFixture {
@@ -636,6 +601,38 @@ static_assert(
 	!renderer::NativeViewportApiConcept<ForeignNativeRendererApi, AssociatedNativeRenderer>);
 static_assert(
 	!renderer::NativeViewportApiConcept<ForeignNativeGraphicsApi, AssociatedNativeRenderer>);
+struct ObsoleteNativeApi : NativeApiFixture {
+	static constexpr uint32_t contractRevision = 1u;
+};
+struct MissingNativeResources : NativeApiFixture {
+	Result<Resources> getNativeResources(const ViewPortManager&) const = delete;
+};
+struct ThrowingNativeResources : NativeApiFixture {
+	Result<Resources> getNativeResources(const ViewPortManager&) const;
+};
+struct UncheckedNativeResources : NativeApiFixture {
+	Resources getNativeResources(const ViewPortManager&) const noexcept;
+};
+struct MissingNativeAvailability : NativeApiFixture {
+	bool nativeViewportsAvailable() const = delete;
+};
+static_assert(!renderer::NativeViewportApiConcept<ObsoleteNativeApi, AssociatedNativeRenderer>);
+static_assert(!renderer::NativeViewportApiConcept<MissingNativeResources, AssociatedNativeRenderer>);
+static_assert(!renderer::NativeViewportApiConcept<ThrowingNativeResources, AssociatedNativeRenderer>);
+static_assert(!renderer::NativeViewportApiConcept<UncheckedNativeResources, AssociatedNativeRenderer>);
+static_assert(!renderer::NativeViewportApiConcept<MissingNativeAvailability, AssociatedNativeRenderer>);
+
+struct CommonOnlyRenderer {
+	struct Manifest {
+		static constexpr bool nativeViewportAvailable = false;
+	};
+};
+struct AdvertisedWithoutApi {
+	using Manifest = AssociatedNativeRenderer::Manifest;
+};
+static_assert(renderer::RendererNativeExtensionConcept<CommonOnlyRenderer>);
+static_assert(renderer::RendererNativeExtensionConcept<AssociatedNativeRenderer>);
+static_assert(renderer::RendererNativeExtensionConcept<AdvertisedWithoutApi> == !FLOWUI_VIEWPORT_INTEROP);
 
 struct ManifestFixture {
 	using Service = typename SelectedService::Manifest::Service;

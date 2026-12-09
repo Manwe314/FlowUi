@@ -78,14 +78,6 @@ struct GlyphQuad {
 	return firstStart < secondEnd && firstEnd > secondStart;
 }
 
-struct TexturedImagePlacement {
-	RenderRect drawBounds{};
-	float uv0x = 0.0f;
-	float uv0y = 0.0f;
-	float uv1x = 1.0f;
-	float uv1y = 1.0f;
-};
-
 [[nodiscard]] static const FlowUi::TextureRef&
 resolveTextureReference(const Clay_RenderCommand& command) noexcept {
 	static const FlowUi::TextureRef kDefaultTextureRef{};
@@ -97,9 +89,10 @@ resolveTextureReference(const Clay_RenderCommand& command) noexcept {
 [[nodiscard]] static bool hasValidSourceDimensions(const FlowUi::TextureRef& textureRef) noexcept {
 	return textureRef.sourceWidth > 0 && textureRef.sourceHeight > 0;
 }
+} // namespace
 
-[[nodiscard]] static TexturedImagePlacement
-resolveTexturedImagePlacement(const RenderRect& bounds, const FlowUi::TextureRef& textureRef) {
+TexturedImagePlacement
+resolveTexturedImagePlacement(const RenderRect& bounds, const TextureRef& textureRef) noexcept {
 	TexturedImagePlacement placement{};
 	placement.drawBounds = bounds;
 	placement.uv0x = textureRef.uv0x;
@@ -164,6 +157,8 @@ resolveTexturedImagePlacement(const RenderRect& bounds, const FlowUi::TextureRef
 
 	return placement;
 }
+
+namespace {
 
 struct PrimitiveWriter {
 	CheckedPacketBuilder& builder;
@@ -424,7 +419,7 @@ static void emitTextGlyphs(const Clay_RenderCommand& command,
 			.fontId = static_cast<FlowUi::FontId>(textData.fontId),
 			.pointsToPixelsScale = pointsToPixelsScale,
 			.fontSize = textData.fontSize,
-			.letterSpacing = textData.letterSpacing,
+			.letterSpacing = static_cast<float>(textData.letterSpacing),
 			.tabWidth = tabWidth,
 			.includeGlyphGeometry = true,
 		});
@@ -704,6 +699,9 @@ thread_local uint64_t validationScanCount = 0u;
 [[nodiscard]] bool validPrimitive(const RenderPrimitive& primitive,
 								  std::span<const PacketResource> resources) noexcept {
 	if (!validKind(primitive.kind) || !finiteRect(primitive.bounds) ||
+		(primitive.explicitCoverage &&
+		 (primitive.kind == PrimitiveKind::Glyph ||
+		  (primitive.kind == PrimitiveKind::Image && !finiteRect(primitive.imageMaskBounds)))) ||
 		static_cast<uint8_t>(primitive.samplingFilter) >
 			static_cast<uint8_t>(SamplingFilter::NearestClamp) ||
 		!std::isfinite(primitive.uv.left) || !std::isfinite(primitive.uv.top) ||

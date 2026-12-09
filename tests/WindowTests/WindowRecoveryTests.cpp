@@ -331,7 +331,7 @@ void verifyNativeRecordingRejectionRetries(FlowUi::VulkanViewportMode mode) {
 		.mode = mode,
 		.outputUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
 					   VK_IMAGE_USAGE_TRANSFER_DST_BIT};
-	FLOWUI_CHECK(manager.createNativeViewPort(ResourceKey{"recovery.native"}, configuration,
+	FLOWUI_CHECK(FlowUi::vulkan::createLegacyNativeViewport(manager, ResourceKey{"recovery.native"}, configuration,
 											  NativeRetryCallback{std::move(state)}));
 	auto* viewport = test::requireValue(manager.getViewPort("recovery.native"));
 	FLOWUI_CHECK(viewport);
@@ -371,6 +371,177 @@ void verifyNativeRecordingRejectionRetries(FlowUi::VulkanViewportMode mode) {
 	FLOWUI_CHECK(app.runFrame(second, [](UiManager&, WindowId) {}));
 	FLOWUI_CHECK(!test::requireValue(app.shouldClose()) &&
 				 !test::requireValue(app.shouldClose(second)));
+}
+
+void verifyRawNativeReceiptsAcrossFailureAndDetach() {
+	using namespace FlowUi;
+	struct AppObjects {
+		VulkanContext* context = nullptr;
+		VkDevice device = VK_NULL_HANDLE;
+		VkEvent completionMarker = VK_NULL_HANDLE;
+		uint32_t cleanups = 0;
+	};
+	AppObjects objects{};
+	auto app = test::requireValue(application(1));
+	const auto window = test::requireValue(app.createWindowLikeMain());
+	auto& manager = test::requireValue(app.viewPorts(window)).get();
+	const auto roots = test::requireValue(vulkan::getNativeResources(manager));
+	objects.device = roots.get().device;
+	objects.context = latestCreatedContext;
+	FLOWUI_CHECK(objects.context && objects.context->device == objects.device);
+	FLOWUI_CHECK(vulkan::registerNativeCleanup(app, {&objects, +[](void* user) noexcept -> Status {
+		auto& live = *static_cast<AppObjects*>(user);
+		if (live.context->device != live.device || !live.context->allocator)
+			return unexpectedError(makeError(ErrorCode::InternalInvariantBroken, ErrorSite::AppDestroyWindow));
+		++live.cleanups;
+		if (live.completionMarker)
+			vkDestroyEvent(live.device, std::exchange(live.completionMarker, VK_NULL_HANDLE), nullptr);
+		return {};
+	}}));
+	const VkEventCreateInfo markerRequest{.sType = VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
+	FLOWUI_CHECK(vkCreateEvent(objects.device, &markerRequest, nullptr, &objects.completionMarker) ==
+				 VK_SUCCESS);
+
+	constexpr ResourceKey key{"recovery.native.raw"};
+	const NativeViewportUiSettings settings{
+		.pixelExtent = {96, 64}, .sizingPolicy = ViewportSizingPolicy::FixedPixels};
+	const vulkan::VulkanNativeViewportSettings native{
+		.mode = VulkanViewportMode::SeparatePass, .outputContents = vulkan::OutputContents::Discard,
+		.initialAccess = vulkan::OutputAccess::TransferDestination,
+		.outputUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+					   VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+	std::array<vulkan::NativeUseReceipt, 2> uses{};
+	size_t callbacks = 0;
+	FLOWUI_CHECK(vulkan::createNativeViewport(manager, key, settings, native,
+		[&](const vulkan::RawViewportContext& recording) noexcept -> Result<vulkan::OutputBoundary> {
+			if (callbacks >= uses.size() || recording.initialLayout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+				return unexpectedError(makeError(ErrorCode::InternalInvariantBroken, ErrorSite::ViewportRecord));
+			const auto retained = vulkan::retainNativeUse(app, recording.useReceipt);
+			if (!retained)
+				return unexpectedError(retained.error());
+			uses[callbacks++] = recording.useReceipt;
+			vkCmdSetEvent(recording.commandBuffer, objects.completionMarker, VK_PIPELINE_STAGE_TRANSFER_BIT);
+			const VkClearColorValue color{{0.25f, 0.5f, 0.75f, 1.0f}};
+			const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+			vkCmdClearColorImage(recording.commandBuffer, recording.outputImage, recording.initialLayout,
+								 &color, 1, &range);
+			if (callbacks == 1)
+				return unexpectedError(makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
+			return vulkan::OutputBoundary{.finalLayout = recording.initialLayout,
+				.finalStages = VK_PIPELINE_STAGE_TRANSFER_BIT, .finalAccess = VK_ACCESS_TRANSFER_WRITE_BIT};
+		}));
+	auto draw = [&]() {
+		return app.runFrame(window, [&](UiManager& ui, WindowId) {
+			Clay_ElementDeclaration image{};
+			image.layout.sizing = {CLAY_SIZING_FIXED(96), CLAY_SIZING_FIXED(64)};
+			image.image.imageData = ui.imageData(test::requireValue(manager.getTexture(key)));
+			CLAY(CLAY_ID("recovery.native.raw.output"), image) {}
+		});
+	};
+	const auto submissionsBeforeFailure = queueSubmitCalls;
+	const auto failed = draw();
+	FLOWUI_CHECK(!failed && failed.error().code == ErrorCode::ViewportRecordingFailed);
+	FLOWUI_CHECK(queueSubmitCalls == submissionsBeforeFailure && callbacks == 1);
+	FLOWUI_CHECK(test::requireValue(vulkan::pollNativeUse(app, uses.front())).state ==
+				 vulkan::NativeUseState::Discarded);
+	FLOWUI_CHECK(vkGetEventStatus(objects.device, objects.completionMarker) == VK_EVENT_RESET);
+	for (uint32_t attempt = 0; callbacks < uses.size() && attempt != 8; ++attempt) {
+		FLOWUI_CHECK(app.pollEvents());
+		FLOWUI_CHECK(draw());
+	}
+	FLOWUI_CHECK(callbacks == 2 && uses[0] != uses[1]);
+	auto retired = test::requireValue(vulkan::detachNativeViewport(manager, key));
+	FLOWUI_CHECK(app.destroyWindow(window));
+	FLOWUI_CHECK(test::requireValue(vulkan::pollNativeRetirement(app, retired)));
+	FLOWUI_CHECK(test::requireValue(vulkan::pollNativeUse(app, uses.back())).state ==
+				 vulkan::NativeUseState::Completed);
+	FLOWUI_CHECK(vkGetEventStatus(objects.device, objects.completionMarker) == VK_EVENT_SET);
+	FLOWUI_CHECK(vulkan::releaseNativeUse(app, uses.front()));
+	auto moved = std::move(app);
+	FLOWUI_CHECK(!vulkan::pollNativeUse(app, uses.back()));
+	FLOWUI_CHECK(test::requireValue(vulkan::pollNativeUse(moved, uses.back())).retired());
+	FLOWUI_CHECK(vulkan::releaseNativeUse(moved, uses.back()));
+	FLOWUI_CHECK(vulkan::shutdownApplication(moved));
+	FLOWUI_CHECK(objects.cleanups == 1 && !objects.completionMarker);
+	std::puts("D02PASS B05/B07 raw viewport cancellation, exact detach proof and public cleanup");
+}
+
+void verifyRawNativeUncertainSubmitMaintainsReceipt(bool offscreen) {
+	using namespace FlowUi;
+	struct AppObjects {
+		App* app = nullptr;
+		VkDevice device = VK_NULL_HANDLE;
+		VkEvent completionMarker = VK_NULL_HANDLE;
+		vulkan::NativeUseReceipt use{};
+		uint32_t cleanups = 0;
+		bool authorizedAtCleanup = false;
+	};
+	AppObjects objects{};
+	auto app = test::requireValue(application(1));
+	auto& manager = test::requireValue(app.viewPorts()).get();
+	objects.app = &app;
+	objects.device = test::requireValue(vulkan::getNativeResources(manager)).get().device;
+	FLOWUI_CHECK(vulkan::registerNativeCleanup(app, {&objects, +[](void* user) noexcept -> Status {
+		auto& live = *static_cast<AppObjects*>(user);
+		if (live.use) {
+			const auto use = vulkan::pollNativeUse(*live.app, live.use);
+			live.authorizedAtCleanup = use && use->state == vulkan::NativeUseState::TerminalCleanupAuthorized;
+		}
+		++live.cleanups;
+		if (live.completionMarker)
+			vkDestroyEvent(live.device, std::exchange(live.completionMarker, VK_NULL_HANDLE), nullptr);
+		return {};
+	}}));
+	const VkEventCreateInfo markerRequest{.sType = VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
+	FLOWUI_CHECK(vkCreateEvent(objects.device, &markerRequest, nullptr, &objects.completionMarker) ==
+				 VK_SUCCESS);
+	constexpr ResourceKey key{"recovery.native.uncertain"};
+	const NativeViewportUiSettings settings{
+		.pixelExtent = {64, 48}, .sizingPolicy = ViewportSizingPolicy::FixedPixels};
+	const vulkan::VulkanNativeViewportSettings native{
+		.mode = VulkanViewportMode::SeparatePass, .outputContents = vulkan::OutputContents::Discard,
+		.initialAccess = vulkan::OutputAccess::TransferDestination,
+		.outputUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+					   VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+	FLOWUI_CHECK(vulkan::createNativeViewport(manager, key, settings, native,
+		[&](const vulkan::RawViewportContext& recording) noexcept -> Result<vulkan::OutputBoundary> {
+			const auto retained = vulkan::retainNativeUse(app, recording.useReceipt);
+			if (!retained)
+				return unexpectedError(retained.error());
+			objects.use = recording.useReceipt;
+			vkCmdSetEvent(recording.commandBuffer, objects.completionMarker, VK_PIPELINE_STAGE_TRANSFER_BIT);
+			const VkClearColorValue color{{0.25f, 0.5f, 0.75f, 1.0f}};
+			const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+			vkCmdClearColorImage(recording.commandBuffer, recording.outputImage, recording.initialLayout,
+								 &color, 1, &range);
+			return vulkan::OutputBoundary{.finalLayout = recording.initialLayout,
+				.finalStages = VK_PIPELINE_STAGE_TRANSFER_BIT, .finalAccess = VK_ACCESS_TRANSFER_WRITE_BIT};
+		}));
+	if (offscreen) {
+		const auto viewport = test::requireValue(manager.getViewPort(key));
+		FLOWUI_CHECK(viewport && manager.requestProduction(viewport->imageSource()));
+	}
+	const auto submitsBefore = queueSubmitCalls;
+	nextQueueSubmit = VK_ERROR_DEVICE_LOST;
+	const auto submitted = offscreen ? app.pollEvents() : app.runFrame([&](UiManager& ui, WindowId) {
+		Clay_ElementDeclaration image{};
+		image.layout.sizing = {CLAY_SIZING_FIXED(64), CLAY_SIZING_FIXED(48)};
+		image.image.imageData = ui.imageData(test::requireValue(manager.getTexture(key)));
+		CLAY(CLAY_ID("recovery.native.uncertain.output"), image) {}
+	});
+	FLOWUI_CHECK(!submitted && submitted.error().code == ErrorCode::VulkanDeviceLost);
+	FLOWUI_CHECK(nextQueueSubmit == VK_SUCCESS && queueSubmitCalls == submitsBefore + 1);
+	const auto pending = test::requireValue(vulkan::pollNativeUse(app, objects.use));
+	FLOWUI_CHECK(pending.state == vulkan::NativeUseState::Uncertain && pending.offscreen == offscreen);
+	FLOWUI_CHECK(!pending.retired() && objects.completionMarker && objects.cleanups == 0);
+	FLOWUI_CHECK(!vulkan::getNativeResources(manager));
+	FLOWUI_CHECK(vulkan::shutdownApplication(app));
+	FLOWUI_CHECK(!objects.completionMarker && objects.cleanups == 1 && objects.authorizedAtCleanup);
+	const auto authorized = test::requireValue(vulkan::pollNativeUse(app, objects.use));
+	FLOWUI_CHECK(authorized.state == vulkan::NativeUseState::TerminalCleanupAuthorized);
+	FLOWUI_CHECK(vulkan::releaseNativeUse(app, objects.use));
+	std::printf("D02PASS B06 %s uncertain raw submission through certified disposal\n",
+				offscreen ? "offscreen" : "visible");
 }
 #endif
 
@@ -1204,6 +1375,9 @@ int main(int argumentCount, char** arguments) {
 #if FLOWUI_VIEWPORT_INTEROP
 		verifyNativeRecordingRejectionRetries(FlowUi::VulkanViewportMode::InPass);
 		verifyNativeRecordingRejectionRetries(FlowUi::VulkanViewportMode::SeparatePass);
+			verifyRawNativeReceiptsAcrossFailureAndDetach();
+			verifyRawNativeUncertainSubmitMaintainsReceipt(false);
+			verifyRawNativeUncertainSubmitMaintainsReceipt(true);
 #endif
 		verifyShaderFactoryRollback(VK_ERROR_OUT_OF_HOST_MEMORY,
 									FlowUi::ErrorCode::AllocationFailed);

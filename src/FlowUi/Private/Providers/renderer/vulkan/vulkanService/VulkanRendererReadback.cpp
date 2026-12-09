@@ -4,6 +4,7 @@
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/StorageFormatConversions.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/Vma.hpp"
 #include "FlowUi/Private/Core/memory/StorageCalculations.hpp"
+#include "VulkanCpuTiming.hpp"
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -74,6 +75,7 @@ void requireReadbackNative(VulkanRendererService& service, VkResult result) {
 			.error = error,
 			.graphicsDomainIdentity = domain,
 			.deviceEpoch = epoch,
+			.attemptIdentity = record.reports.attemptIdentity(),
 			.window = record.resourceOwner,
 			.scope = storage::FrameScope::IndependentJob,
 			.operation = WorkOperation::Observation,
@@ -284,8 +286,13 @@ Result<ProgressReport> VulkanRendererService::progressReadbacks(ProgressBudget b
 																: ErrorCode::VulkanNativeCallFailed,
 															status));
 					}
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+					resolveIndependentGpuTiming(record.gpuQueries);
+#endif
 					if (record.state != ReadbackState::Cancelled) {
 						try {
+								FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
+									devSystems::TimingZoneRole::DevToolWork, "flowui.dev.readback_host_copy");
 							requireReadbackNative(*this, vmaInvalidateAllocation(context_.allocator,
 																				 group->allocation,
 																				 0, VK_WHOLE_SIZE));
@@ -371,6 +378,14 @@ Result<ProgressReport> VulkanRendererService::progressReadbacks(ProgressBudget b
 			VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
 			begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 			requireReadbackNative(*this, vkBeginCommandBuffer(candidate.commandBuffer, &begin));
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+			const auto appTick = timingRecorder_ ? timingRecorder_->currentAppTick() : 0u;
+			devSystems::GpuTimingCommandContext gpuRecording{};
+			if (gpuTiming_ && appTick != 0u)
+				gpuRecording = gpuTiming_->beginIndependentRecording(
+					context_, record.gpuQueries, candidate.commandBuffer, appTick,
+					devSystems::GpuTimingScope::Readback);
+#endif
 			VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
 			barrier.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
 			barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
@@ -406,6 +421,10 @@ Result<ProgressReport> VulkanRendererService::progressReadbacks(ProgressBudget b
 			vkCmdPipelineBarrier(candidate.commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
 								 VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &hostVisibility, 0, nullptr, 0,
 								 nullptr);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+			if (gpuRecording.timing)
+				gpuRecording.timing->endFrameRecording(gpuRecording, candidate.commandBuffer);
+#endif
 			requireReadbackNative(*this, vkEndCommandBuffer(candidate.commandBuffer));
 			const std::array dependencies{storage::useOf(record.frozen)};
 			auto group =
@@ -429,8 +448,9 @@ Result<ProgressReport> VulkanRendererService::progressReadbacks(ProgressBudget b
 			record.frozen = {};
 			context_.nativeWorkMayHaveEscaped.store(true, std::memory_order_release);
 			nativeGraphicsRetired_ = false;
-			const VkResult submitted =
-				vkQueueSubmit(context_.graphicsQ, 1, &submit, native->completion);
+				const VkResult submitted = FLOWUI_VULKAN_TIMED_CALL(timingRecorder_, receipt.window,
+					DevTool, DevToolWork, "flowui.dev.readback_queue_submit",
+					vkQueueSubmit(context_.graphicsQ, 1, &submit, native->completion));
 			context_.observeNativeResult(submitted, ErrorSite::ResourceFlushUploads);
 			record.receipt = receipt;
 			if (submitted != VK_SUCCESS) {
@@ -457,9 +477,13 @@ Result<ProgressReport> VulkanRendererService::progressReadbacks(ProgressBudget b
 				throw FlowUiException(committed.error());
 			}
 			record.accepted = true;
-			record.reports.publish(
-				readbackReport(record, snapshot_.domainIdentity, snapshot_.deviceEpoch,
-							   WorkReportOutcome::Accepted, WorkReportStage::Submission));
+			const auto accepted = readbackReport(record, snapshot_.domainIdentity, snapshot_.deviceEpoch,
+				WorkReportOutcome::Accepted, WorkReportStage::Submission);
+			record.reports.publish(accepted);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+			if (gpuTiming_)
+				gpuTiming_->markSubmitted(record.gpuQueries.slot, accepted);
+#endif
 			report.remaining = true;
 		} catch (...) {
 			if (snapshot_.state == RendererDomainState::Lost) {
@@ -485,6 +509,9 @@ Result<ProgressReport> VulkanRendererService::progressReadbacks(ProgressBudget b
 				storage_->releaseNativeGroup(record.group);
 				record.group = {};
 			}
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+			record.gpuQueries.reset();
+#endif
 			record.reports.publish(readbackReport(
 				record, snapshot_.domainIdentity, snapshot_.deviceEpoch,
 				WorkReportOutcome::RejectedNoWork, WorkReportStage::Preparation, record.error));
@@ -541,8 +568,9 @@ Status VulkanRendererService::drainReadbacks() noexcept {
 			const auto* group = storage_->nativeGroup(record->group);
 			if (!group)
 				return unexpectedError(readbackError(ErrorCode::ResourceHandleInvalid));
-			const VkResult waited =
-				vkWaitForFences(context_.device, 1, &group->completion, VK_TRUE, UINT64_MAX);
+			const VkResult waited = FLOWUI_VULKAN_WAIT(timingRecorder_, record->receipt.window,
+				"flowui.wait.readback_fence",
+				vkWaitForFences(context_.device, 1, &group->completion, VK_TRUE, UINT64_MAX));
 			context_.observeNativeResult(waited, ErrorSite::ResourceFlushUploads);
 			if (waited != VK_SUCCESS) {
 				markLost();

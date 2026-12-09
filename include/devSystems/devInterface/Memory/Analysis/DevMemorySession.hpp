@@ -12,6 +12,9 @@ struct MemoryDataset {
 	uint64_t identity = 0, begin_ns = 0, end_ns = 0;
 	uint32_t sample_every_ticks = 1;
 	bool snapshot = false, complete = false;
+#if FLOW_UI_AGENTIC_WORKFLOW && FLOWUI_DEV_MEMORY_LEVEL >= 1
+	bool agentic_capture = false;
+#endif
 };
 /* One staged public configuration target and the evidence used to reevaluate a shared factor. */
 struct MemorySettingDraft {

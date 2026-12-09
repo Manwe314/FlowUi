@@ -3,6 +3,7 @@
 #include "FlowUi/Private/Contracts/renderer/RendererCompletionProof.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererService.hpp"
 #include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
+#include "VulkanCpuTiming.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/timing/DevTiming.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
@@ -91,7 +92,8 @@ Status VulkanRendererService::beginFrame(WindowState& window) noexcept {
 	auto& frame = window.frames.getCurrentFrame();
 	if (frame.acquisitionPending) {
 		const auto completed = nativeStatus(
-			vkWaitForFences(context_.device, 1, &frame.imageAcquired, VK_TRUE, UINT64_MAX),
+			FLOWUI_VULKAN_WAIT(timingRecorder_, window.windowId, "flowui.wait.frame_slot_acquire_fence",
+				vkWaitForFences(context_.device, 1, &frame.imageAcquired, VK_TRUE, UINT64_MAX)),
 			ErrorSite::AppAcquireFrame, frame.storageSubmission.window, [this]() noexcept {
 				context_.observeNativeResult(VK_ERROR_DEVICE_LOST, ErrorSite::AppAcquireFrame);
 				markLost();
@@ -102,7 +104,8 @@ Status VulkanRendererService::beginFrame(WindowState& window) noexcept {
 	}
 	if (frame.submissionPending) {
 		const auto completed = nativeStatus(
-			vkWaitForFences(context_.device, 1, &frame.inFlight, VK_TRUE, UINT64_MAX),
+			FLOWUI_VULKAN_WAIT(timingRecorder_, window.windowId, "flowui.wait.frame_slot_fence",
+				vkWaitForFences(context_.device, 1, &frame.inFlight, VK_TRUE, UINT64_MAX)),
 			ErrorSite::AppAcquireFrame, frame.storageSubmission.window, [this]() noexcept {
 				context_.observeNativeResult(VK_ERROR_DEVICE_LOST, ErrorSite::AppAcquireFrame);
 				markLost();
@@ -111,13 +114,20 @@ Status VulkanRendererService::beginFrame(WindowState& window) noexcept {
 			return completed;
 		frame.submissionPending = false;
 	}
-#if FLOW_UI_DEV_MODE
-	if (monitoring_ != nullptr)
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+	if (gpuTiming_) {
+		FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
+			devSystems::TimingZoneRole::DevToolWork, "flowui.dev.resolve_gpu_timing");
 		gpuTiming_->resolveCompleted(context_, frame.gpuTiming);
+	}
 #endif
 #if FLOW_UI_AGENTIC_WORKFLOW
-	devSystems::agentic::frame_capture::complete_slot(context_, window.windowId,
-													  window.frames.currentFrame);
+	{
+		FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
+			devSystems::TimingZoneRole::DevToolWork, "flowui.dev.complete_frame_readback");
+		devSystems::agentic::frame_capture::complete_slot(context_, window.windowId,
+														  window.frames.currentFrame);
+	}
 #endif
 	adoptPendingNativeLoss();
 	if (snapshot_.state == RendererDomainState::Lost)
@@ -126,6 +136,7 @@ Status VulkanRendererService::beginFrame(WindowState& window) noexcept {
 	if (storage_ != nullptr && frame.storageSubmission) {
 		try {
 			storage_->noteCompleted(CompletionProofAuthority::observe(frame.storageSubmission));
+			context_.nativeViewportUses.complete(frame.storageSubmission);
 		} catch (...) {
 			return unexpectedError(detail::currentExceptionError(ErrorSite::AppAcquireFrame));
 		}
@@ -159,9 +170,9 @@ Result<FrameAcquisition> VulkanRendererService::acquireFrame(WindowState& window
 	std::uint32_t imageIndex = 0;
 	context_.nativeWorkMayHaveEscaped.store(true, std::memory_order_release);
 	nativeGraphicsRetired_ = false;
-	const VkResult result =
+	const VkResult result = FLOWUI_VULKAN_WAIT(timingRecorder_, id, "flowui.wait.acquire_image",
 		vkAcquireNextImageKHR(context_.device, window.swapchain.swapchain.swapchain, UINT64_MAX,
-							  frame.imageAvailable, frame.imageAcquired, &imageIndex);
+							  frame.imageAvailable, frame.imageAcquired, &imageIndex));
 	context_.observeNativeResult(result, ErrorSite::AppAcquireFrame);
 	frame.acquisitionPending = result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;
 	window.acquiredForAttempt = frame.acquisitionPending;
@@ -186,8 +197,9 @@ Result<FrameAcquisition> VulkanRendererService::acquireFrame(WindowState& window
 										 ErrorSite::AppAcquireFrame, id, imageIndex));
 	if (window.swapchain.imageInFlight[imageIndex] != VK_NULL_HANDLE) {
 		const auto completed = nativeStatus(
-			vkWaitForFences(context_.device, 1, &window.swapchain.imageInFlight[imageIndex],
-							VK_TRUE, UINT64_MAX),
+			FLOWUI_VULKAN_WAIT(timingRecorder_, id, "flowui.wait.swapchain_image_fence",
+				vkWaitForFences(context_.device, 1, &window.swapchain.imageInFlight[imageIndex],
+								VK_TRUE, UINT64_MAX)),
 			ErrorSite::AppAcquireFrame, id, [this]() noexcept {
 				context_.observeNativeResult(VK_ERROR_DEVICE_LOST, ErrorSite::AppAcquireFrame);
 				markLost();
@@ -197,6 +209,25 @@ Result<FrameAcquisition> VulkanRendererService::acquireFrame(WindowState& window
 	}
 	window.swapchain.imageInFlight[imageIndex] = frame.inFlight;
 	return acquisition;
+}
+
+Status VulkanRendererService::beginCommandRecording(FrameVk::Frame& frame, WindowId window) noexcept {
+#if FLOW_UI_DEV_MODE
+	FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::RendererCpu,
+		devSystems::TimingZoneRole::Work, "flowui.renderer.command_buffer_begin");
+#endif
+	const auto onLoss = [this]() noexcept {
+		context_.observeNativeResult(VK_ERROR_DEVICE_LOST, ErrorSite::AppDrawFrame);
+		markLost();
+	};
+	const auto reset = nativeStatus(vkResetCommandPool(context_.device, frame.pool, 0),
+		ErrorSite::AppDrawFrame, window, onLoss);
+	if (!reset)
+		return reset;
+	VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+	beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+	return nativeStatus(vkBeginCommandBuffer(frame.cmd, &beginInfo),
+		ErrorSite::AppDrawFrame, window, onLoss);
 }
 
 Result<FrameRecordingResult>
@@ -224,29 +255,15 @@ VulkanRendererService::recordFrame(WindowState& window, WindowId id, std::uint32
 	window.recordingPrepared = false;
 	try {
 		auto& frame = window.frames.getCurrentFrame();
-		const auto reset = nativeStatus(vkResetCommandPool(context_.device, frame.pool, 0),
-										ErrorSite::AppDrawFrame, id, [this]() noexcept {
-											context_.observeNativeResult(VK_ERROR_DEVICE_LOST,
-																		 ErrorSite::AppDrawFrame);
-											markLost();
-										});
-		if (!reset)
-			return unexpectedError(reset.error());
-		VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-		beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-		const auto begun = nativeStatus(vkBeginCommandBuffer(frame.cmd, &beginInfo),
-										ErrorSite::AppDrawFrame, id, [this]() noexcept {
-											context_.observeNativeResult(VK_ERROR_DEVICE_LOST,
-																		 ErrorSite::AppDrawFrame);
-											markLost();
-										});
-		if (!begun)
+		if (const auto begun = beginCommandRecording(frame, id); !begun)
 			return unexpectedError(begun.error());
 #if FLOW_UI_DEV_MODE
 		auto* recorder = timingRecorder_;
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
 		auto gpuTiming = gpuTiming_ ? gpuTiming_->beginFrameRecording(context_, frame.gpuTiming,
 																	  frame.cmd, timingFrame, tick)
 									: devSystems::GpuTimingCommandContext{};
+#endif
 #endif
 		transitionSwapchainImageLayout(frame.cmd, window.swapchain.swapchain.images[imageIndex],
 									   window.swapchain.layouts[imageIndex],
@@ -260,8 +277,11 @@ VulkanRendererService::recordFrame(WindowState& window, WindowId id, std::uint32
 									   .frameSlot = window.frames.currentFrame
 #if FLOW_UI_DEV_MODE
 									   ,
-									   .timing = recorder,
+										   .timing = recorder
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
+										   ,
 									   .gpuTiming = &gpuTiming
+#endif
 #endif
 									  });
 		if (!viewportStatus)
@@ -271,7 +291,10 @@ VulkanRendererService::recordFrame(WindowState& window, WindowId id, std::uint32
 											window.frames.currentFrame, prepared
 #if FLOW_UI_DEV_MODE
 											,
-											recorder, &gpuTiming
+												recorder
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
+												, &gpuTiming
+#endif
 #endif
 		);
 		FrameRecordingResult outcome{};
@@ -284,6 +307,8 @@ VulkanRendererService::recordFrame(WindowState& window, WindowId id, std::uint32
 #if FLOW_UI_AGENTIC_WORKFLOW
 		if (devSystems::agentic::frame_capture::requested(context_) &&
 			devSystems::agentic::frame_capture::supports_surface(context_, window.surface)) {
+			FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
+				devSystems::TimingZoneRole::DevToolWork, "flowui.dev.record_frame_readback");
 			const auto captured = devSystems::agentic::frame_capture::record(
 				context_, frame.cmd, window.swapchain.swapchain.images[imageIndex],
 				window.swapchain.swapchain.extent, window.swapchain.swapchain.format,
@@ -292,20 +317,26 @@ VulkanRendererService::recordFrame(WindowState& window, WindowId id, std::uint32
 			outcome.observationInterrupted = outcome.observationInterrupted || !captured;
 		}
 #endif
-		transitionSwapchainImageLayout(frame.cmd, window.swapchain.swapchain.images[imageIndex],
+		{
+#if FLOW_UI_DEV_MODE
+			FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(recorder, devSystems::TimingCategory::RendererCpu,
+				devSystems::TimingZoneRole::Work, "flowui.renderer.command_buffer_end");
+#endif
+			transitionSwapchainImageLayout(frame.cmd, window.swapchain.swapchain.images[imageIndex],
 									   VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
 									   VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-#if FLOW_UI_DEV_MODE
-		if (gpuTiming_)
-			gpuTiming_->endFrameRecording(gpuTiming, frame.cmd);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+			if (gpuTiming_)
+				gpuTiming_->endFrameRecording(gpuTiming, frame.cmd);
 #endif
-		const auto ended = nativeStatus(
-			vkEndCommandBuffer(frame.cmd), ErrorSite::AppDrawFrame, id, [this]() noexcept {
-				context_.observeNativeResult(VK_ERROR_DEVICE_LOST, ErrorSite::AppDrawFrame);
-				markLost();
-			});
-		if (!ended)
-			return unexpectedError(ended.error());
+			const auto ended = nativeStatus(
+				vkEndCommandBuffer(frame.cmd), ErrorSite::AppDrawFrame, id, [this]() noexcept {
+					context_.observeNativeResult(VK_ERROR_DEVICE_LOST, ErrorSite::AppDrawFrame);
+					markLost();
+				});
+			if (!ended)
+				return unexpectedError(ended.error());
+		}
 		window.prospectiveLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 		window.recordingImageIndex = imageIndex;
 		window.recordingPrepared = true;
@@ -457,7 +488,13 @@ VulkanRendererService::prepare(WindowState& window, ViewPortManager& viewports,
 				makeError(ErrorCode::VulkanDeviceLost, ErrorSite::AppSubmitFrame, frame.window));
 		PreparedSubmission prepared{};
 		static_cast<PreparedUiFrame&>(prepared) = encoded;
-		prepared.lease_ = storage_->sealFrame(frame);
+		{
+#if FLOW_UI_DEV_MODE
+			FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder, devSystems::TimingCategory::Prepare,
+				devSystems::TimingZoneRole::Work, "flowui.storage.seal_frame");
+#endif
+			prepared.lease_ = storage_->sealFrame(frame);
+		}
 		prepared.owner_ = this;
 		prepared.window_ = &window;
 		prepared.viewports_ = &viewports;
@@ -501,7 +538,8 @@ Status VulkanRendererService::cancelAcquisition(WindowState& window) noexcept {
 			makeError(ErrorCode::PreparedFrameStale, ErrorSite::AppAcquireFrame, window.windowId));
 	auto& slot = window.frames.frames[resourceSlot];
 	const auto acquired = nativeStatus(
-		vkWaitForFences(context_.device, 1, &slot.imageAcquired, VK_TRUE, UINT64_MAX),
+		FLOWUI_VULKAN_WAIT(timingRecorder_, window.windowId, "flowui.wait.cancel_acquire_fence",
+			vkWaitForFences(context_.device, 1, &slot.imageAcquired, VK_TRUE, UINT64_MAX)),
 		ErrorSite::AppAcquireFrame, window.windowId, [this]() noexcept {
 			context_.observeNativeResult(VK_ERROR_DEVICE_LOST, ErrorSite::AppAcquireFrame);
 			markLost();
@@ -574,6 +612,7 @@ Status VulkanRendererService::cancelFrame(WindowState& window, const storage::Fr
 		storage_->cancelFrame(frame);
 		window.canceledFrameEpoch = frame.epoch;
 		window.recordingPrepared = false;
+		context_.nativeViewportUses.discard(frame);
 		return {};
 	} catch (...) {
 		return unexpectedError(detail::currentExceptionError(ErrorSite::AppSubmitFrame));
@@ -715,7 +754,13 @@ VulkanRendererService::prepareJobs(WindowState& window, ViewPortManager& viewpor
 
 		PreparedSubmission prepared{};
 		prepared.epoch = frame.epoch;
-		prepared.lease_ = storage_->sealJob(frame);
+		{
+#if FLOW_UI_DEV_MODE
+			FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::Prepare,
+				devSystems::TimingZoneRole::Work, "flowui.storage.seal_job");
+#endif
+			prepared.lease_ = storage_->sealJob(frame);
+		}
 		prepared.owner_ = this;
 		prepared.window_ = &window;
 		prepared.viewports_ = &viewports;
@@ -751,43 +796,51 @@ VulkanRendererService::recordJobs(WindowState& window, const PreparedFrame& prep
 			makeError(ErrorCode::PreparedFrameStale, ErrorSite::AppDrawFrame, window.windowId));
 	try {
 		auto& frame = window.frames.frames[prepared.lease_.frame.frameSlot];
-		const auto reset = nativeStatus(
-			vkResetCommandPool(context_.device, frame.pool, 0), ErrorSite::AppDrawFrame,
-			window.windowId, [this]() noexcept {
-				context_.observeNativeResult(VK_ERROR_DEVICE_LOST, ErrorSite::AppDrawFrame);
-				markLost();
-			});
-		if (!reset)
-			return unexpectedError(reset.error());
-		VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-		beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-		const auto begun = nativeStatus(
-			vkBeginCommandBuffer(frame.cmd, &beginInfo), ErrorSite::AppDrawFrame, window.windowId,
-			[this]() noexcept {
-				context_.observeNativeResult(VK_ERROR_DEVICE_LOST, ErrorSite::AppDrawFrame);
-				markLost();
-			});
-		if (!begun)
+		if (const auto begun = beginCommandRecording(frame, window.windowId); !begun)
 			return unexpectedError(begun.error());
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+		const auto appTick = timingRecorder_ ? timingRecorder_->currentAppTick() : 0u;
+		devSystems::GpuTimingCommandContext gpuTiming{};
+		if (gpuTiming_) {
+			if (appTick != 0u)
+				gpuTiming = gpuTiming_->beginFrameRecording(context_, frame.gpuTiming, frame.cmd,
+														   {}, appTick);
+			else
+				gpuTiming_->cancelRecording(frame.gpuTiming);
+		}
+#endif
 		const auto recorded =
 			recordViewport(viewports, {.commandBuffer = frame.cmd,
 									   .frameSlot = prepared.lease_.frame.frameSlot
 #if FLOW_UI_DEV_MODE
 									   ,
-									   .timing = timingRecorder_,
-									   .gpuTiming = nullptr
+										   .timing = timingRecorder_
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
+										   ,
+										   .gpuTiming = &gpuTiming
+#endif
 #endif
 									  });
 		if (!recorded)
 			return unexpectedError(recorded.error());
-		const auto ended = nativeStatus(vkEndCommandBuffer(frame.cmd), ErrorSite::AppDrawFrame,
-										window.windowId, [this]() noexcept {
-											context_.observeNativeResult(VK_ERROR_DEVICE_LOST,
-																		 ErrorSite::AppDrawFrame);
-											markLost();
-										});
-		if (!ended)
-			return unexpectedError(ended.error());
+		{
+#if FLOW_UI_DEV_MODE
+			FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::RendererCpu,
+				devSystems::TimingZoneRole::Work, "flowui.renderer.job_command_buffer_end");
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
+			if (gpuTiming_)
+				gpuTiming_->endFrameRecording(gpuTiming, frame.cmd);
+#endif
+#endif
+			const auto ended = nativeStatus(vkEndCommandBuffer(frame.cmd), ErrorSite::AppDrawFrame,
+											window.windowId, [this]() noexcept {
+												context_.observeNativeResult(VK_ERROR_DEVICE_LOST,
+																			 ErrorSite::AppDrawFrame);
+												markLost();
+											});
+			if (!ended)
+				return unexpectedError(ended.error());
+		}
 		window.recordingPrepared = true;
 		return FrameRecordingResult{};
 	} catch (...) {

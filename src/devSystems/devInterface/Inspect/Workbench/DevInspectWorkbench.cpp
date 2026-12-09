@@ -216,12 +216,26 @@ void resetPreviewCamera(DevPreviewState& state) {
 	state.camera.panY = state.elementHeight * 0.5f;
 }
 
+[[nodiscard]] Point2D previewSurfaceToHost(const DevPreviewState& state) noexcept {
+	if (!state.presentedSurface.drawable() || state.canvasWidth <= 0 || state.canvasHeight <= 0)
+		return {1, 1};
+	return {state.canvasWidth / static_cast<float>(state.presentedSurface.width),
+			state.canvasHeight / static_cast<float>(state.presentedSurface.height)};
+}
+
+[[nodiscard]] Point2D previewWorldToHostScale(const DevPreviewState& state) noexcept {
+	const auto fit = previewSurfaceToHost(state);
+	const float zoom = std::max(state.camera.zoomScale, 1.0e-6f);
+	return {zoom * fit.x, zoom * fit.y};
+}
+
 void fitPreviewCamera(DevPreviewState& state) {
 	constexpr float margin = 24.0f;
 	const float availableWidth = std::max(10.0f, state.canvasWidth - margin * 2.0f);
 	const float availableHeight = std::max(10.0f, state.canvasHeight - margin * 2.0f);
-	const float scaleX = availableWidth / std::max(1.0f, state.elementWidth);
-	const float scaleY = availableHeight / std::max(1.0f, state.elementHeight);
+	const auto fit = previewSurfaceToHost(state);
+	const float scaleX = availableWidth / (std::max(1.0f, state.elementWidth) * fit.x);
+	const float scaleY = availableHeight / (std::max(1.0f, state.elementHeight) * fit.y);
 	setZoom(state, std::min(scaleX, scaleY));
 	state.camera.panX = state.elementWidth * 0.5f;
 	state.camera.panY = state.elementHeight * 0.5f;
@@ -287,6 +301,26 @@ PreviewSelection resolvePreviewSelection(const DevInspectContentParameters& para
 }
 
 #if FLOW_UI_DEV_CAPTURE_CLAY
+[[nodiscard]] bool selectsRawClay(const DevInspectContentParameters& parameters) noexcept {
+	return parameters.interfaceState &&
+		   parameters.interfaceState->inspectSelectedNodeKind == kDevInterfaceClayNodeKind &&
+		   parameters.interfaceState->inspectSelectedNodeKey != 0u;
+}
+
+[[nodiscard]] std::span<const tooling::DevClayNode>
+previewSubtree(const PreviewSelection& selection, bool rawClay) noexcept {
+	if (!selection.snapshot || !selection.clay)
+		return {};
+	if (!rawClay)
+		return tooling::fullClaySubtree(*selection.snapshot, selection.flowIndex);
+	const std::span<const tooling::DevClayNode> nodes{selection.snapshot->clay.nodes};
+	const auto first = static_cast<size_t>(selection.clay - nodes.data());
+	const auto end = selection.clay->subtreeEnd;
+	if (end <= first || end > nodes.size())
+		return {};
+	return nodes.subspan(first, end - first);
+}
+
 [[nodiscard]] uint32_t previewClayDerivedId(uint32_t offset, uint32_t seed) noexcept {
 	uint32_t hash = seed;
 	hash += offset + 48u;
@@ -311,11 +345,9 @@ PreviewSelection resolvePreviewSelection(const DevInspectContentParameters& para
 }
 
 [[nodiscard]] std::vector<uint32_t> previewReplayCommandIds(
-	const PreviewSelection& selection) {
+	const PreviewSelection& selection, bool rawClay) {
 	std::vector<uint32_t> commandIds{};
-	if (!selection) return commandIds;
-	const std::span<const tooling::DevClayNode> nodes =
-		tooling::fullClaySubtree(*selection.snapshot, selection.flowIndex);
+	const auto nodes = previewSubtree(selection, rawClay);
 	commandIds.reserve(nodes.size() * 2u);
 	for (const tooling::DevClayNode& node : nodes) {
 		commandIds.push_back(node.clayId);
@@ -343,20 +375,19 @@ PreviewSelection resolvePreviewSelection(const DevInspectContentParameters& para
 
 Clay_Vector2 worldToCanvas(
 	const DevPreviewState& state, float worldX, float worldY) {
+	const auto scale = previewWorldToHostScale(state);
 	return Clay_Vector2{
-		state.canvasWidth * 0.5f +
-			(worldX - state.camera.panX) * state.camera.zoomScale,
-		state.canvasHeight * 0.5f +
-			(worldY - state.camera.panY) * state.camera.zoomScale,
+		state.canvasWidth * 0.5f + (worldX - state.camera.panX) * scale.x,
+		state.canvasHeight * 0.5f + (worldY - state.camera.panY) * scale.y,
 	};
 }
 
 Clay_Vector2 canvasPointerToWorld(
 	const DevPreviewState& state, float canvasX, float canvasY) {
-	const float zoom = std::max(state.camera.zoomScale, 1.0e-6f);
+	const auto scale = previewWorldToHostScale(state);
 	return Clay_Vector2{
-		state.camera.panX + (canvasX - state.canvasWidth * 0.5f) / zoom,
-		state.camera.panY + (canvasY - state.canvasHeight * 0.5f) / zoom,
+		state.camera.panX + (canvasX - state.canvasWidth * 0.5f) / scale.x,
+		state.camera.panY + (canvasY - state.canvasHeight * 0.5f) / scale.y,
 	};
 }
 
@@ -1621,6 +1652,68 @@ void DevPreviewControl::buildElement(BuildContext& context) {
 	}
 }
 
+namespace {
+
+[[nodiscard]] ViewPortManager* previewViewports(const DevInspectContentParameters& parameters,
+												 WindowId window) noexcept {
+	if (!parameters.app)
+		return nullptr;
+	const auto viewports = parameters.app->viewPorts(window);
+	return viewports ? &viewports->get() : nullptr;
+}
+
+void updatePreviewSurface(DevPreviewState& state, ViewPortManager& viewports) noexcept {
+	const auto viewport = viewports.getViewPort(ResourceKey::fromName(kPreviewViewportKey));
+	if (viewport && *viewport && (*viewport)->hasValidSize()) {
+		const auto extent = (*viewport)->getSize();
+		// A newly registered following-size producer starts with a 1px placeholder.
+		if (extent.width > 1 && extent.height > 1)
+			state.presentedSurface = extent;
+	}
+}
+
+void updatePreviewHost(DevPreviewCanvas::InteractionContext& context, DevPreviewState& state,
+					   const Clay_ElementData& canvas) noexcept {
+	if (canvas.found) {
+		state.canvasWidth = std::max(0.0f, canvas.boundingBox.width);
+		state.canvasHeight = std::max(0.0f, canvas.boundingBox.height);
+	}
+	if (auto* viewports = previewViewports(context.params.inspect, context.uiManager.windowId()))
+		updatePreviewSurface(state, *viewports);
+}
+
+[[nodiscard]] ViewportInputSnapshot previewInput(DevPreviewCanvas::InteractionContext& context) noexcept {
+	auto* viewports = previewViewports(context.params.inspect, context.uiManager.windowId());
+	if (!viewports)
+		return {};
+	const auto viewport = viewports->getCommon<DevPreviewViewportPayload>(
+		ResourceKey::fromName(kPreviewViewportKey));
+	const auto image = context.clayID(kPreviewViewportImage);
+	if (!viewport || !image)
+		return {};
+	const auto input = viewports->input(*viewport, *image);
+	return input ? *input : ViewportInputSnapshot{};
+}
+
+[[nodiscard]] std::optional<ViewportPointerEvent> previewInputEvent(
+	ViewportInputSnapshot input, ViewportPointerEventKind kind) noexcept {
+	for (auto event = input.events.rbegin(); event != input.events.rend(); ++event)
+		if (event->kind == kind &&
+			(kind == ViewportPointerEventKind::Scroll || event->button == PointerButton::Primary) &&
+			event->presentedPosition && event->presentedPosition->inside)
+			return *event;
+	return std::nullopt;
+}
+
+[[nodiscard]] Clay_Vector2 actionWorld(const DevPreviewState& state, const FrameInput& input,
+	Clay_BoundingBox canvas, std::optional<Point2D> world) noexcept {
+	if (world)
+		return {world->x, world->y};
+	return canvasPointerToWorld(state, input.mouseX - canvas.x, input.mouseY - canvas.y);
+}
+
+} // namespace
+
 void DevPreviewCanvas::onHovered(InteractionContext& context) {
 	DevPreviewState* state = context.params.preview;
 	if (!state) return;
@@ -1631,14 +1724,15 @@ void DevPreviewCanvas::onHovered(InteractionContext& context) {
 		25);
 	const FrameInput& input = context.uiManager.getCurrentFrameInput();
 	const Clay_ElementData canvas = Clay_GetElementData(context.clayID());
-	if (canvas.found) {
-		state->canvasWidth = std::max(0.0f, canvas.boundingBox.width);
-		state->canvasHeight = std::max(0.0f, canvas.boundingBox.height);
-	}
+	updatePreviewHost(context, *state, canvas);
 	if (input.scrollY != 0.0f && canvas.found) {
-		const float localX = input.mouseX - canvas.boundingBox.x;
-		const float localY = input.mouseY - canvas.boundingBox.y;
-		const Clay_Vector2 anchoredWorld = canvasPointerToWorld(*state, localX, localY);
+		auto event = previewInputEvent(previewInput(context), ViewportPointerEventKind::Scroll);
+		if (event && event->scroll.y != input.scrollY)
+			event.reset();
+		const float localX = (event ? event->position.x : input.mouseX) - canvas.boundingBox.x;
+		const float localY = (event ? event->position.y : input.mouseY) - canvas.boundingBox.y;
+		const Clay_Vector2 anchoredWorld = actionWorld(*state, input, canvas.boundingBox,
+			event ? std::optional{event->presentedPosition->world} : std::nullopt);
 		// App input converts one conventional wheel notch to roughly 20 layout
 		// units. Normalize that transport-scale delta back to a 10 percentage-point
 		// zoom step while preserving smaller high-resolution trackpad deltas.
@@ -1648,10 +1742,11 @@ void DevPreviewCanvas::onHovered(InteractionContext& context) {
 			input.scrollY / kLayoutScrollUnitsPerStep, -4.0f, 4.0f) *
 			kZoomScalePerStep;
 		setZoom(*state, state->camera.zoomScale + zoomDelta);
+		const auto scale = previewWorldToHostScale(*state);
 		state->camera.panX = anchoredWorld.x -
-			(localX - state->canvasWidth * 0.5f) / state->camera.zoomScale;
+			(localX - state->canvasWidth * 0.5f) / scale.x;
 		state->camera.panY = anchoredWorld.y -
-			(localY - state->canvasHeight * 0.5f) / state->camera.zoomScale;
+			(localY - state->canvasHeight * 0.5f) / scale.y;
 	}
 	if (state->activeTool == DevPreviewToolMode::Ruler &&
 		state->ruler.pointAValid && !state->ruler.pointBValid && canvas.found) {
@@ -1670,6 +1765,7 @@ void DevPreviewCanvas::onPressed(InteractionContext& context) {
 	const FrameInput& input = context.uiManager.getCurrentFrameInput();
 	const Clay_ElementData canvas = Clay_GetElementData(context.clayID());
 	if (!canvas.found) return;
+	updatePreviewHost(context, *state, canvas);
 	if (state->activeTool == DevPreviewToolMode::PanInspect) {
 		state->isDraggingPan = true;
 		state->dragStartMouseX = input.mouseX;
@@ -1678,10 +1774,8 @@ void DevPreviewCanvas::onPressed(InteractionContext& context) {
 		state->dragStartPanY = state->camera.panY;
 		return;
 	}
-	const Clay_Vector2 world = canvasPointerToWorld(
-		*state,
-		input.mouseX - canvas.boundingBox.x,
-		input.mouseY - canvas.boundingBox.y);
+	const Clay_Vector2 world = actionWorld(*state, context.uiManager.getPreviousFrameInput(),
+		canvas.boundingBox, state->pressedWorld);
 	if (!state->ruler.pointAValid || state->ruler.pointBValid) {
 		state->ruler = {
 			.pointAValid = true,
@@ -1707,16 +1801,18 @@ void DevPreviewCanvas::onReleased(InteractionContext& context) {
 			input.mouseY - state->dragStartMouseY) < 3.0f;
 	state->isDraggingPan = false;
 #if FLOW_UI_DEV_CAPTURE_CLAY
-	if (!wasClick || state->activeTool != DevPreviewToolMode::PanInspect) return;
+	if (!wasClick || state->activeTool != DevPreviewToolMode::PanInspect ||
+		selectsRawClay(context.params.inspect)) return;
 	const PreviewSelection selection = resolvePreviewSelection(context.params.inspect);
 	const Clay_ElementData canvas = Clay_GetElementData(context.clayID());
 	if (!selection || !canvas.found) return;
-	const Clay_Vector2 world = canvasPointerToWorld(
-		*state,
-		input.mouseX - canvas.boundingBox.x,
-		input.mouseY - canvas.boundingBox.y);
-	const float sourceX = selection.clay->bounds.x + world.x;
-	const float sourceY = selection.clay->bounds.y + world.y;
+	updatePreviewHost(context, *state, canvas);
+	const Clay_Vector2 world = actionWorld(*state, context.uiManager.getPreviousFrameInput(),
+		canvas.boundingBox, state->releasedWorld);
+	const auto origin = state->retainedReplay
+		? state->retainedReplay.sourceRootBounds : selection.clay->bounds;
+	const float sourceX = origin.x + world.x;
+	const float sourceY = origin.y + world.y;
 	tooling::DevFlowNodeIndex hit = selection.flowIndex;
 	const uint32_t end = std::min<uint32_t>(
 		selection.flow->subtreeEnd, selection.snapshot->flow.nodes.size());
@@ -1741,17 +1837,24 @@ void DevPreviewCanvas::onReleased(InteractionContext& context) {
 
 void DevPreviewCanvas::runLogic(InteractionContext& context) {
 	DevPreviewState* state = context.params.preview;
-	if (!state || !state->isDraggingPan) return;
+	if (!state) return;
+	// The Clay hooks above consume the previous frame's interaction snapshot.
+	const auto observed = previewInput(context);
+	const auto pressed = previewInputEvent(observed, ViewportPointerEventKind::Press);
+	const auto released = previewInputEvent(observed, ViewportPointerEventKind::Release);
+	state->pressedWorld = pressed ? std::optional{pressed->presentedPosition->world} : std::nullopt;
+	state->releasedWorld = released ? std::optional{released->presentedPosition->world} : std::nullopt;
+	if (!state->isDraggingPan) return;
 	const FrameInput& input = context.uiManager.getCurrentFrameInput();
 	if (!input.mouseDown[0]) {
 		state->isDraggingPan = false;
 		return;
 	}
-	const float zoom = std::max(state->camera.zoomScale, 1.0e-6f);
+	const auto scale = previewWorldToHostScale(*state);
 	state->camera.panX = state->dragStartPanX -
-		(input.mouseX - state->dragStartMouseX) / zoom;
+		(input.mouseX - state->dragStartMouseX) / scale.x;
 	state->camera.panY = state->dragStartPanY -
-		(input.mouseY - state->dragStartMouseY) / zoom;
+		(input.mouseY - state->dragStartMouseY) / scale.y;
 }
 
 namespace {
@@ -1893,15 +1996,14 @@ void drawPreviewSidecars(
 	DevPreviewState& state,
 	IndexedElementIDSequence& ids) {
 	const Clay_BoundingBox origin = selection.clay->bounds;
-	const std::span<const tooling::DevClayNode> nodes =
-		tooling::fullClaySubtree(*selection.snapshot, selection.flowIndex);
-	const float zoom = state.camera.zoomScale;
+	const auto nodes = previewSubtree(selection, selectsRawClay(context.params.inspect));
+	const auto scale = previewWorldToHostScale(state);
 	if (tooling::hasFlag(state.sidecarFlags, tooling::DevOverlayModeFlags::TreeHierarchy)) {
 		for (const tooling::DevClayNode& node : nodes) {
 			const Clay_Vector2 p = worldToCanvas(
 				state, node.bounds.x - origin.x, node.bounds.y - origin.y);
 			drawPreviewRect(context, state, ids, p.x, p.y,
-				node.bounds.width * zoom, node.bounds.height * zoom, {},
+				node.bounds.width * scale.x, node.bounds.height * scale.y, {},
 				interface_theme::kAccentSeaGlass,
 				Clay_BorderWidth{1, 1, 1, 1, 0}, {}, 0);
 		}
@@ -1910,15 +2012,15 @@ void drawPreviewSidecars(
 		const Clay_Vector2 p = worldToCanvas(state, 0.0f, 0.0f);
 		const Clay_Padding padding = selection.clay->declaration.layout.padding;
 		drawPreviewRect(context, state, ids, p.x, p.y,
-			selection.clay->bounds.width * zoom,
-			selection.clay->bounds.height * zoom,
+			selection.clay->bounds.width * scale.x,
+			selection.clay->bounds.height * scale.y,
 			Flow_Color("#27AE6020"), interface_theme::kStatusAmber,
 			Clay_BorderWidth{2, 2, 2, 2, 0}, {}, 0);
-		const float innerX = p.x + padding.left * zoom;
-		const float innerY = p.y + padding.top * zoom;
+		const float innerX = p.x + padding.left * scale.x;
+		const float innerY = p.y + padding.top * scale.y;
 		drawPreviewRect(context, state, ids, innerX, innerY,
-			std::max(0.0f, (selection.clay->bounds.width - padding.left - padding.right) * zoom),
-			std::max(0.0f, (selection.clay->bounds.height - padding.top - padding.bottom) * zoom),
+			std::max(0.0f, (selection.clay->bounds.width - padding.left - padding.right) * scale.x),
+			std::max(0.0f, (selection.clay->bounds.height - padding.top - padding.bottom) * scale.y),
 			Flow_Color("#2F80ED20"), interface_theme::kAccentSignalBlue,
 			Clay_BorderWidth{1, 1, 1, 1, 0}, {}, 0);
 	}
@@ -1928,9 +2030,9 @@ void drawPreviewSidecars(
 			const Clay_Vector2 p = worldToCanvas(
 				state, node.bounds.x - origin.x, node.bounds.y - origin.y);
 			const float baseline = p.y +
-				std::min(node.bounds.height, node.textConfig.fontSize * 0.8f) * zoom;
+				std::min(node.bounds.height, node.textConfig.fontSize * 0.8f) * scale.y;
 			drawPreviewRect(context, state, ids, p.x, baseline,
-				node.bounds.width * zoom, 1.0f, Flow_Color("#56CCF2FF"), {}, {}, {}, 0);
+				node.bounds.width * scale.x, 1.0f, Flow_Color("#56CCF2FF"), {}, {}, {}, 0);
 		}
 	}
 	if (tooling::hasFlag(state.sidecarFlags, tooling::DevOverlayModeFlags::ScissorAndClip)) {
@@ -1939,15 +2041,15 @@ void drawPreviewSidecars(
 			const Clay_Vector2 p = worldToCanvas(
 				state, node.bounds.x - origin.x, node.bounds.y - origin.y);
 			drawPreviewRect(context, state, ids, p.x, p.y,
-				node.bounds.width * zoom, node.bounds.height * zoom, {},
+				node.bounds.width * scale.x, node.bounds.height * scale.y, {},
 				interface_theme::kStatusRed,
 				Clay_BorderWidth{2, 2, 2, 2, 0}, {}, 0);
 		}
 	}
 	if (tooling::hasFlag(state.sidecarFlags, tooling::DevOverlayModeFlags::RulersAndDistance)) {
 		const Clay_Vector2 p = worldToCanvas(state, 0.0f, 0.0f);
-		const float right = p.x + selection.clay->bounds.width * zoom;
-		const float bottom = p.y + selection.clay->bounds.height * zoom;
+		const float right = p.x + selection.clay->bounds.width * scale.x;
+		const float bottom = p.y + selection.clay->bounds.height * scale.y;
 		drawPreviewRect(context, state, ids, p.x, 0.0f, 1.0f, state.canvasHeight,
 			Flow_Color("#56CCF280"), {}, {}, {}, 0);
 		drawPreviewRect(context, state, ids, right, 0.0f, 1.0f, state.canvasHeight,
@@ -1968,7 +2070,7 @@ void drawPreviewSidecars(
 			const Clay_Vector2 p = worldToCanvas(
 				state, node.bounds.x - origin.x, node.bounds.y - origin.y);
 			drawPreviewRect(context, state, ids, p.x, p.y,
-				node.bounds.width * zoom, node.bounds.height * zoom,
+				node.bounds.width * scale.x, node.bounds.height * scale.y,
 				Flow_Color("#00FF0012"), {}, {}, {}, 0);
 		}
 	}
@@ -2024,53 +2126,50 @@ void DevPreviewCanvas::buildElement(BuildContext& context) {
 			state->canvasWidth = std::max(0.0f, previous.boundingBox.width);
 			state->canvasHeight = std::max(0.0f, previous.boundingBox.height);
 		}
+		auto* viewPorts = previewViewports(context.params.inspect, context.uiManager.windowId());
+		if (viewPorts)
+			updatePreviewSurface(*state, *viewPorts);
 		if (state->pendingAutoFit && state->canvasWidth > 0.0f &&
 			state->canvasHeight > 0.0f) {
 			fitPreviewCamera(*state);
 			state->pendingAutoFit = false;
 		}
 
-		TextureRef texture{};
-		if (context.params.inspect.app && context.params.viewportRenderer) {
-			ViewPortManager& viewPorts = FlowUi::ValueOrThrow(context.params.inspect.app->viewPorts(
-				context.uiManager.windowId())).get();
-			if (FlowUi::ValueOrThrow(ensureDevPreviewViewport(viewPorts, kPreviewViewportKey))) {
-				if (ViewPort* viewport = FlowUi::ValueOrThrow(viewPorts.getViewPort(
-						FlowUi::ResourceKey::fromName(kPreviewViewportKey)))) {
-					FlowUi::ValueOrThrow(viewport->setPrepareCallback(
-						[renderer = context.params.viewportRenderer,
-						 inspect = context.params.inspect,
-						 state](CommonViewportContext& renderContext) noexcept -> Status {
-							const WindowId sourceWindow = inspect.interfaceState
-								? inspect.interfaceState->selectedWindowId
-								: InvalidWindowId;
-							const DevUiReplaySource replay = inspect.app && sourceWindow != InvalidWindowId
-								? inspect.app->devUiReplaySource(sourceWindow)
-								: DevUiReplaySource{};
-							return renderer->prepare(renderContext, *state, replay);
-						}));
-				}
+		const auto imageId = FlowUi::ValueOrThrow(context.clayID(kPreviewViewportImage));
+		TextureRef* imageData = nullptr;
+		if (viewPorts && context.params.viewportRenderer) {
+			const auto key = FlowUi::ResourceKey::fromName(kPreviewViewportKey);
+			const auto handle = FlowUi::ValueOrThrow(DevPreviewViewPortRenderer::ensure(
+				*viewPorts, key, context.params.viewportRenderer));
+			const auto& inspect = context.params.inspect;
+			const WindowId sourceWindow = inspect.interfaceState
+				? inspect.interfaceState->selectedWindowId : InvalidWindowId;
+			if (state->retainedReplayWindow != sourceWindow ||
+				state->retainedReplay.requestKey != state->lastSelectedNodeKey) {
+				state->retainedReplay = {};
+				state->retainedReplayWindow = sourceWindow;
 			}
-			texture = FlowUi::ValueOrThrow(
-				viewPorts.getTexture(FlowUi::ResourceKey::fromName(kPreviewViewportKey)));
-			if (const ViewPort* viewport = FlowUi::ValueOrThrow(
-					viewPorts.getViewPort(FlowUi::ResourceKey::fromName(kPreviewViewportKey)));
-				viewport && viewport->hasValidSize()) {
-				const PixelExtent activeSize = viewport->getSize();
-				state->canvasWidth = static_cast<float>(activeSize.width);
-				state->canvasHeight = static_cast<float>(activeSize.height);
+			if (sourceWindow != InvalidWindowId && state->lastSelectedNodeKey != 0u) {
+				auto replay = inspect.app->devUiReplaySource(sourceWindow);
+				if (replay && replay.requestKey == state->lastSelectedNodeKey)
+					state->retainedReplay = std::move(replay);
 			}
+			FlowUi::ValueOrThrow(viewPorts->setCamera(handle, ViewportCamera{
+				.center = {state->camera.panX, state->camera.panY},
+				.zoom = std::max(state->camera.zoomScale, 1.0e-6f)}));
+			imageData = FlowUi::ValueOrThrow(context.uiManager.imageData(
+				handle, DevPreviewViewportPayload{state->retainedReplay}, imageId,
+				ViewportPresentation{.fit = TextureFitMode::Stretch, .capturePointerOnPress = false}));
 		}
 		IndexedElementIDSequence overlayIds{kPreviewOverlay};
 		Clay_ElementDeclaration image{};
 		image.layout.sizing = {
 			.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_GROW(0)};
-		texture.fitMode = TextureFitMode::Stretch;
-		image.image.imageData = context.uiManager.imageData(texture);
-		CLAY(FlowUi::ValueOrThrow(context.clayID(kPreviewViewportImage)), image) {}
+		image.image.imageData = imageData ? imageData : context.uiManager.imageData(TextureRef{});
+		CLAY(imageId, image) {}
 #if FLOW_UI_DEV_CAPTURE_CLAY
 		const PreviewSelection selection = resolvePreviewSelection(context.params.inspect);
-		if (selection) {
+		if (selection.snapshot && selection.clay) {
 			drawPreviewSidecars(context, selection, *state, overlayIds);
 		}
 #endif
@@ -2080,26 +2179,40 @@ void DevPreviewCanvas::buildElement(BuildContext& context) {
 
 void DevPreview::buildElement(BuildContext& context) {
 	DevPreviewState& state = context.state();
-	const PreviewSelection selection = resolvePreviewSelection(context.params);
 #if FLOW_UI_DEV_CAPTURE_CLAY
+	const PreviewSelection selection = resolvePreviewSelection(context.params);
+	const auto* inspect = context.params.interfaceState;
+	const WindowId sourceWindow = inspect ? inspect->selectedWindowId : InvalidWindowId;
+	const bool rawClay = selectsRawClay(context.params);
+	const uint64_t selectionKey = !inspect ? 0u : rawClay
+		? stableNodeKey(inspect->inspectSelectedNodeKey, kDevInterfaceClayNodeKind)
+		: inspect->selectedElementId.value;
+	if (selectionKey != state.lastSelectedNodeKey || sourceWindow != state.retainedReplayWindow) {
+		if (sourceWindow != state.retainedReplayWindow && state.lastSelectedNodeKey != 0u &&
+			context.params.app && context.params.app->hasWindow(state.retainedReplayWindow)) {
+			const auto replay = context.params.app->devUiReplaySource(state.retainedReplayWindow);
+			if (replay.requestKey == 0u || replay.requestKey == state.lastSelectedNodeKey)
+				FlowUi::ValueOrThrow(context.params.app->requestDevUiReplay(
+					state.retainedReplayWindow, 0u, {}, {}));
+		}
+		state.lastSelectedNodeKey = selectionKey;
+		state.retainedReplayWindow = sourceWindow;
+		state.retainedReplay = {};
+		state.pendingAutoFit = selectionKey != 0u;
+		clearRuler(state);
+	}
 	if (selection.clay) {
 		state.elementWidth = std::max(0.0f, selection.clay->bounds.width);
 		state.elementHeight = std::max(0.0f, selection.clay->bounds.height);
 	}
-	if (context.params.app && context.params.interfaceState) {
-		const std::vector<uint32_t> commandIds = previewReplayCommandIds(selection);
-		FlowUi::ValueOrThrow(context.params.app->requestDevUiReplay(
-			context.params.interfaceState->selectedWindowId,
-			selection.flow ? selection.flow->instance.value : 0u,
-			commandIds,
-			selection.clay ? selection.clay->bounds : Clay_BoundingBox{}));
+	if (context.params.app && context.params.app->hasWindow(sourceWindow)) {
+		const auto commandIds = previewReplayCommandIds(selection, rawClay);
+		if (selectionKey == 0u || !commandIds.empty())
+			FlowUi::ValueOrThrow(context.params.app->requestDevUiReplay(
+				sourceWindow, selectionKey, commandIds,
+				selection.clay ? selection.clay->bounds : Clay_BoundingBox{}));
 	}
 #endif
-	if (selection.flow && state.lastSelectedNodeKey != selection.flow->instance.value) {
-		state.lastSelectedNodeKey = selection.flow->instance.value;
-		clearRuler(state);
-		state.pendingAutoFit = true;
-	}
 	synchronizeZoom(state);
 
 	Clay_ElementDeclaration root{};

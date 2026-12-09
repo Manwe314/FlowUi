@@ -209,8 +209,10 @@ struct AppWindow {
 
 	detail::renderer::ActiveRendererService::WindowState graphics;
 	detail::text::TextLayoutService uiTextLayoutService;
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
 	/** Shared packet/index demand sampled once per window without duplicate arena ownership. */
 	size_t packetResourceCount = 0u, packetResourceCapacity = 0u, packetResourceBuckets = 0u;
+#endif
 	detail::input::InputState inputState;
 	detail::platform::ActivePlatformProviderService::WindowState platformState;
 	detail::platform::WindowPlatformServices platformServices;
@@ -322,6 +324,17 @@ struct App::Impl {
 #if FLOW_UI_DEV_MODE
 	devSystems::DevTimingThreadAttachment platformTimingAttachment;
 	devSystems::AppTickId appTick = 0u;
+#if FLOWUI_DEV_ERROR_LEVEL >= 2
+	struct DeliveredRendererEvent {
+		detail::renderer::RuntimeEvent event;
+		devSystems::AppTickId deliveryTick;
+	};
+	std::vector<DeliveredRendererEvent> rendererEventEvidence;
+	size_t rendererEvidenceHead = 0;
+	std::optional<devSystems::AppTickId> rendererEvidenceMissingThroughTick;
+	bool collectingRendererEvidence = false;
+	void recordRendererEvidence(const detail::renderer::RuntimeEvent& event) noexcept;
+#endif
 #endif
 	AppConfig config{};
 	RendererDiagnosticsSnapshot rendererDiagnostics{};
@@ -465,7 +478,7 @@ struct App::Impl {
 
 	void pollEventsAndAdvanceSharedManagers();
 	void progressRendererWork();
-	void collectRendererReports();
+	void collectRendererReports(bool draining = false);
 	[[nodiscard]] static bool
 	acceptRendererEvent(void* state, const detail::renderer::RuntimeEvent& event) noexcept;
 
@@ -507,6 +520,7 @@ struct App::Impl {
 	void cleanup() noexcept;
 	/** Prepare terminal disposal without destroying unresolved dependencies. */
 	[[nodiscard]] Result<detail::renderer::TerminalReleasePermit> prepareCleanup() noexcept;
+	[[nodiscard]] Status shutdownChecked() noexcept;
 	/** Consume prepared eligibility and release children before their prerequisites. */
 	[[nodiscard]] Status
 	disposePreparedCleanup(detail::renderer::TerminalReleasePermit&& permit) noexcept;

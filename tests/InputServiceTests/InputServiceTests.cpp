@@ -1,5 +1,9 @@
 #include "FlowUi/Private/Core/input/InputService.hpp"
+#include "FlowUi/Private/Core/managers/viewports/ViewportFrameInput.hpp"
+#include "FlowUi/Private/Core/renderPreparation/CommonViewportCompiler.hpp"
 #include "TestHarness.hpp"
+#include <clay.h>
+#include <algorithm>
 #include <atomic>
 #include <limits>
 #include <memory>
@@ -437,6 +441,258 @@ void cancellationIsSeparateFromOrdinaryRelease() {
 	service.shutdown();
 }
 
+void eventTimeViewportPointerSamples() {
+	InputState state;
+	InputService service;
+	FLOWUI_CHECK(service.initialize());
+	FLOWUI_CHECK(service.registerTarget(MainWindowId, state));
+	FLOWUI_CHECK(state.sink().pointerMove({.device = 12, .contact = 8, .kind = PointerKind::Touch,
+		.x = 9, .y = 23}));
+	FLOWUI_CHECK(state.sink().pointerButton({.device = 12, .contact = 8, .kind = PointerKind::Touch,
+		.pressed = true}));
+	FLOWUI_CHECK(state.sink().pointerMove({.device = 12, .contact = 8, .kind = PointerKind::Touch,
+		.x = 42, .y = 61, .inside = false}));
+	FLOWUI_CHECK(state.sink().pointerButton({.device = 12, .contact = 8, .kind = PointerKind::Touch}));
+	FLOWUI_CHECK(service.frameInput(state, .01));
+	const auto events = state.pointerEvents();
+	FLOWUI_CHECK(events.size() == 4);
+	FLOWUI_CHECK(events[1].kind == PointerObservationKind::Press);
+	FLOWUI_CHECK(events[1].pointer.horizontal == 9 && events[1].pointer.vertical == 23);
+	FLOWUI_CHECK(events[1].pointer.buttons == 1 && events[1].pointer.inside);
+	FLOWUI_CHECK(events[3].kind == PointerObservationKind::Release);
+	FLOWUI_CHECK(events[3].pointer.horizontal == 42 && events[3].pointer.vertical == 61);
+	FLOWUI_CHECK(events[3].pointer.contact == 8 && events[3].pointer.valid && !events[3].pointer.inside);
+	FLOWUI_CHECK(state.pointers().empty());
+	FLOWUI_CHECK(service.frameInput(state, .01));
+	FLOWUI_CHECK(state.pointerEvents().empty());
+	FLOWUI_CHECK(state.sink().pointerButton({.device = 21, .pressed = true}));
+	FLOWUI_CHECK(state.sink().pointerButton({.device = 21}));
+	FLOWUI_CHECK(service.frameInput(state, .01));
+	const auto unpositioned = state.pointerEvents();
+	FLOWUI_CHECK(unpositioned.size() == 2);
+	FLOWUI_CHECK(!unpositioned.front().pointer.valid && !unpositioned.back().pointer.valid);
+	service.shutdown();
+}
+
+void viewportPointerPresentationAndCapture() {
+	using FlowUi::detail::renderer::resolveViewportCamera;
+	using FlowUi::detail::viewport_input::ViewportFrameInput;
+	InputState state;
+	InputService service;
+	FLOWUI_CHECK(service.initialize());
+	FLOWUI_CHECK(service.registerTarget(MainWindowId, state));
+	std::vector<std::byte> clayMemory(Clay_MinMemorySize());
+	const auto arena = Clay_CreateArenaWithCapacityAndMemory(clayMemory.size(), clayMemory.data());
+	struct ContextReset {
+		Clay_Context* previous;
+		~ContextReset() { Clay_SetCurrentContext(previous); }
+	} reset{Clay_GetCurrentContext()};
+	FLOWUI_CHECK(Clay_Initialize(arena, {220, 100}, {}) != nullptr);
+	const auto image = CLAY_ID("viewport-pointer-test");
+	const auto overlay = CLAY_ID("viewport-pointer-overlay");
+	const auto build = [&](bool blockWithFloatingRoot) {
+		Clay_BeginLayout();
+		Clay_ElementDeclaration declaration{};
+		declaration.layout.sizing = {CLAY_SIZING_FIXED(100), CLAY_SIZING_FIXED(100)};
+		CLAY(image, declaration) {}
+		if (blockWithFloatingRoot) {
+			declaration.floating.attachTo = CLAY_ATTACH_TO_ROOT;
+			declaration.floating.pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_CAPTURE;
+			declaration.floating.zIndex = 5;
+			CLAY(overlay, declaration) {}
+		}
+		static_cast<void>(Clay_EndLayout(0));
+	};
+	const auto viewport = ViewportId{1, 1};
+	const std::array occurrences{ViewportImageOccurrence{
+		.bounds = {0, 0, 100, 100}, .clip = {0, 0, 100, 100}, .occurrence = image.id}};
+	const auto lens = FlowUi::test::requireValue(resolveViewportCamera(
+		ViewportCamera{.center = {50, 25}}, ViewportWorldYAxis::Down, {100, 50}, 1));
+	const auto panned = FlowUi::test::requireValue(resolveViewportCamera(
+		ViewportCamera{.center = {150, 25}}, ViewportWorldYAxis::Down, {100, 50}, 2));
+	ViewportFrameInput router;
+	const auto begin = [&] {
+		const auto frame = FlowUi::test::requireValue(service.frameInput(state, .01));
+		FLOWUI_CHECK(router.begin(state, 1, 1, false, frame.windowFocused, false, 0));
+	};
+	FLOWUI_CHECK(state.sink().pointerMove({.x = 32, .y = 40}));
+	begin();
+	build(false);
+	const auto first = FlowUi::test::requireValue(router.stage(viewport, lens, 1, occurrences));
+	FLOWUI_CHECK(first.events.empty() && first.pointers.size() == 1);
+	FLOWUI_CHECK(!first.pointers[0].presentedPosition);
+	FLOWUI_CHECK(first.pointers[0].routedToOccurrence);
+	FLOWUI_CHECK(first.pointers[0].candidatePosition->world == Point2D{32, 15});
+	router.commit();
+
+	begin();
+	build(false);
+	const auto stationary = FlowUi::test::requireValue(router.stage(viewport, panned, 2, occurrences));
+	FLOWUI_CHECK(stationary.events.empty() && stationary.pointers.size() == 1);
+	FLOWUI_CHECK(stationary.pointers[0].presentedPosition->world == Point2D{32, 15});
+	FLOWUI_CHECK(stationary.pointers[0].candidatePosition->world == Point2D{132, 15});
+	router.discard();
+
+	FLOWUI_CHECK(state.sink().pointerMove({.x = 30, .y = 40}));
+	FLOWUI_CHECK(state.sink().pointerButton({.pressed = true}));
+	FLOWUI_CHECK(state.sink().pointerMove({.x = 150, .y = 40}));
+	FLOWUI_CHECK(state.sink().pointerButton({}));
+	begin();
+	const auto input = router.input(viewport, image.id);
+	FLOWUI_CHECK(input.events.size() == 4);
+	FLOWUI_CHECK(input.events[1].kind == ViewportPointerEventKind::Press);
+	FLOWUI_CHECK(input.events[1].presentedPosition->inside);
+	FLOWUI_CHECK(input.events[1].presentedPosition->world == Point2D{30, 15});
+	FLOWUI_CHECK(input.events[3].kind == ViewportPointerEventKind::Release);
+	FLOWUI_CHECK(input.events[3].presentedPosition && !input.events[3].presentedPosition->inside);
+	FLOWUI_CHECK(input.events[1].sequence < input.events[3].sequence);
+	build(true);
+	FLOWUI_CHECK(router.stage(viewport, panned, 2, occurrences));
+	router.discard();
+
+	FLOWUI_CHECK(state.sink().pointerMove({.x = 30, .y = 40}));
+	FLOWUI_CHECK(state.sink().pointerButton({.pressed = true}));
+	begin();
+	const auto resumed = router.input(viewport, image.id);
+	FLOWUI_CHECK(resumed.events.size() == 2);
+	FLOWUI_CHECK(resumed.events[1].presentedPosition->configurationRevision == 1);
+	FLOWUI_CHECK(resumed.events[1].presentedPosition->world == Point2D{30, 15});
+	build(true);
+	const auto candidate = FlowUi::test::requireValue(router.stage(viewport, panned, 2, occurrences));
+	FLOWUI_CHECK(candidate.pointers.size() == 1);
+	FLOWUI_CHECK(candidate.pointers[0].candidatePosition->world == Point2D{130, 15});
+	router.commit();
+
+	FLOWUI_CHECK(state.sink().focus({.focused = false}));
+	begin();
+	const auto canceled = router.input(viewport, image.id);
+	FLOWUI_CHECK(canceled.events.size() == 1);
+	FLOWUI_CHECK(canceled.events[0].kind == ViewportPointerEventKind::Cancel);
+	FLOWUI_CHECK(state.sink().focus({.focused = true}));
+	FLOWUI_CHECK(state.sink().pointerMove({.x = 30, .y = 40}));
+	FLOWUI_CHECK(state.sink().pointerButton({.pressed = true}));
+	begin();
+	FLOWUI_CHECK(router.input(viewport, image.id).events.empty());
+
+	build(false);
+	FLOWUI_CHECK(router.stage(viewport, panned, 3, occurrences));
+	router.commit();
+	FLOWUI_CHECK(state.sink().pointerButton({}));
+	FLOWUI_CHECK(state.sink().pointerButton({.pressed = true}));
+	begin();
+	router.commit();
+	begin();
+	const auto absent = router.input(viewport, image.id);
+	FLOWUI_CHECK(absent.events.size() == 1);
+	FLOWUI_CHECK(absent.events[0].kind == ViewportPointerEventKind::Cancel);
+	FLOWUI_CHECK(absent.events[0].presentedPosition->contentRevision == 3);
+	service.shutdown();
+}
+
+void viewportPointerNestedClipAndIndependentCapture() {
+	using FlowUi::detail::renderer::resolveViewportCamera;
+	using namespace FlowUi::detail::viewport_input;
+	InputState state;
+	InputService service;
+	FLOWUI_CHECK(service.initialize());
+	FLOWUI_CHECK(service.registerTarget(MainWindowId, state));
+	std::vector<std::byte> clayMemory(Clay_MinMemorySize());
+	const auto arena = Clay_CreateArenaWithCapacityAndMemory(clayMemory.size(), clayMemory.data());
+	struct ContextReset {
+		Clay_Context* previous;
+		~ContextReset() { Clay_SetCurrentContext(previous); }
+	} reset{Clay_GetCurrentContext()};
+	FLOWUI_CHECK(Clay_Initialize(arena, {220, 100}, {}) != nullptr);
+	const auto image = CLAY_ID("viewport-nested-image");
+	const auto outer = CLAY_ID("viewport-outer-clip");
+	const auto inner = CLAY_ID("viewport-inner-clip");
+	const auto overlay = CLAY_ID("viewport-modal-root");
+	const auto build = [&](bool modal) {
+		Clay_BeginLayout();
+		Clay_ElementDeclaration declaration{};
+		declaration.layout.sizing = {CLAY_SIZING_FIXED(70), CLAY_SIZING_FIXED(90)};
+		declaration.clip = {.horizontal = true, .vertical = true};
+		CLAY(outer, declaration) {
+			declaration.layout.sizing = {CLAY_SIZING_FIXED(95), CLAY_SIZING_FIXED(60)};
+			CLAY(inner, declaration) {
+				declaration.layout.sizing = {CLAY_SIZING_FIXED(100), CLAY_SIZING_FIXED(100)};
+				declaration.clip = {};
+				CLAY(image, declaration) {}
+			}
+		}
+		declaration.floating.attachTo = CLAY_ATTACH_TO_ROOT;
+		declaration.floating.pointerCaptureMode = modal
+			? CLAY_POINTER_CAPTURE_MODE_CAPTURE : CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH;
+		declaration.floating.zIndex = 5;
+		CLAY(overlay, declaration) {}
+		static_cast<void>(Clay_EndLayout(0));
+	};
+	const auto viewport = ViewportId{2, 1};
+	const std::array occurrences{ViewportImageOccurrence{
+		.bounds = {0, 0, 100, 100}, .clip = {0, 0, 70, 60}, .occurrence = image.id}};
+	const auto camera = FlowUi::test::requireValue(resolveViewportCamera(
+		ViewportCamera{.center = {50, 50}}, ViewportWorldYAxis::Down, {100, 100}, 1));
+	ViewportFrameInput router;
+	const auto begin = [&] {
+		const auto frame = FlowUi::test::requireValue(service.frameInput(state, .01));
+		FLOWUI_CHECK(router.begin(state, 1, 1, false, frame.windowFocused, false, 0));
+	};
+	begin();
+	build(false);
+	ClayHitSnapshot hits{};
+	std::vector<int32_t> traversal{};
+	FLOWUI_CHECK(captureClayHits(hits, traversal));
+	const auto imageHit = std::ranges::find(hits.regions, image.id, &ClayHitRegion::occurrence);
+	FLOWUI_CHECK(imageHit != hits.regions.end() && imageHit->clipped);
+	FLOWUI_CHECK(imageHit->clip.x == 0 && imageHit->clip.y == 0 &&
+		imageHit->clip.width == 70 && imageHit->clip.height == 60);
+	FLOWUI_CHECK(router.stage(viewport, camera, 1, occurrences));
+	router.commit();
+
+	const auto move = [&](InputContactId contact, float x, float y) {
+		FLOWUI_CHECK(state.sink().pointerMove({.device = 12, .contact = contact,
+			.kind = PointerKind::Touch, .x = x, .y = y}));
+	};
+	const auto button = [&](InputContactId contact, bool pressed) {
+		FLOWUI_CHECK(state.sink().pointerButton({.device = 12, .contact = contact,
+			.kind = PointerKind::Touch, .pressed = pressed}));
+	};
+	move(1, 30, 40);
+	button(1, true);
+	move(2, 40, 35);
+	button(2, true);
+	move(3, 80, 56);
+	button(3, true);
+	move(4, 56, 70);
+	button(4, true);
+	begin();
+	const auto pressed = router.input(viewport, image.id);
+	FLOWUI_CHECK(pressed.events.size() == 4);
+	FLOWUI_CHECK(pressed.events[1].pointer.contact == 1 && pressed.events[3].pointer.contact == 2);
+	FLOWUI_CHECK(pressed.events[1].kind == ViewportPointerEventKind::Press &&
+		pressed.events[3].kind == ViewportPointerEventKind::Press);
+	build(true);
+	FLOWUI_CHECK(router.stage(viewport, camera, 2, occurrences));
+	router.commit();
+
+	move(1, 85, 40);
+	button(2, false);
+	button(1, false);
+	move(5, 35, 38);
+	button(5, true);
+	button(5, false);
+	begin();
+	const auto released = router.input(viewport, image.id);
+	FLOWUI_CHECK(released.events.size() == 3);
+	FLOWUI_CHECK(released.events[1].kind == ViewportPointerEventKind::Release &&
+		released.events[1].pointer.contact == 2 && released.events[1].presentedPosition->inside);
+	FLOWUI_CHECK(released.events[2].kind == ViewportPointerEventKind::Release &&
+		released.events[2].pointer.contact == 1 && !released.events[2].presentedPosition->inside);
+	begin();
+	FLOWUI_CHECK(router.input(viewport, image.id).events.empty());
+	service.shutdown();
+}
+
 } // namespace
 
 int main() {
@@ -458,5 +714,10 @@ int main() {
 			   targetRegistrationGrowsOutsidePolling);
 	runner.run("pointer cancellation differs from release and preserves other held sources",
 			   cancellationIsSeparateFromOrdinaryRelease);
+	runner.run("viewport event-time touch positions survive contact erasure", eventTimeViewportPointerSamples);
+	runner.run("viewport input uses the accepted camera, capture and floating hit order",
+			   viewportPointerPresentationAndCapture);
+	runner.run("viewport input respects nested clips, modal roots and independent touch captures",
+			   viewportPointerNestedClipAndIndependentCapture);
 	return runner.finish();
 }

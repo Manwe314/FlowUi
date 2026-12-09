@@ -15,7 +15,7 @@ namespace storage = FlowUi::detail::storage;
 using Service = renderer::ActiveRendererService;
 
 static_assert(renderer::rendererServiceContractRevision == 4u);
-static_assert(storage::storageContractRevision == 4u);
+static_assert(storage::storageContractRevision == 5u);
 static_assert(storage::currentStorageInterfaceVersion == 11u);
 static_assert(!std::is_copy_constructible_v<renderer::TerminalReleasePermit>);
 static_assert(!std::is_copy_assignable_v<renderer::TerminalReleasePermit>);

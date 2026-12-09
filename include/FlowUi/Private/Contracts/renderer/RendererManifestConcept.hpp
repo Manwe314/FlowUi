@@ -52,9 +52,6 @@ concept RendererManifestConcept = requires {
 	typename std::enable_if_t<!Manifest::visualRenderingAvailable ||
 							  supportsRendererFeatures(Manifest::supportedFeatures,
 													   RendererFeature::Readback)>;
-	typename std::enable_if_t<!Manifest::nativeViewportAvailable ||
-							  supportsRendererFeatures(Manifest::supportedFeatures,
-													   nativeViewportFeatures)>;
 	typename std::enable_if_t<
 		Manifest::initializationModel == RendererInitializationModel::Immediate ||
 		Manifest::initializationModel == RendererInitializationModel::Deferred>;

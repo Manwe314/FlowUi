@@ -144,6 +144,8 @@ struct MemorySourceDescriptor {
 	MemorySourceKind kind = MemorySourceKind::Allocator;
 	/** Accuracy expected from the accounting method. */
 	MemoryAccuracy accuracy = MemoryAccuracy::Exact;
+	/** Whether external acquire/release events supply this source's live bytes. */
+	bool activeOnly = false;
 };
 
 /**
@@ -165,6 +167,8 @@ struct StaticMemorySourceDescriptor {
 	MemorySourceKind kind = MemorySourceKind::Allocator;
 	/** Accuracy expected from the accounting method. */
 	MemoryAccuracy accuracy = MemoryAccuracy::Exact;
+	/** Whether external acquire/release events supply this source's live bytes. */
+	bool activeOnly = false;
 };
 
 /**
@@ -443,6 +447,7 @@ inline constexpr uint64_t kHashPrime = 1099511628211ull;
  * @param accuracy Accounting accuracy.
  * @param parent Optional parent identity.
  * @param tuningTarget Optional capacity-target identity.
+ * @param activeOnly Derive live bytes and peaks from external acquire/release pairs.
  * @return Allocation-free source descriptor. */
 [[nodiscard]] consteval StaticMemorySourceDescriptor makeMemorySourceDescriptor(
 	std::string_view stableName,
@@ -450,7 +455,8 @@ inline constexpr uint64_t kHashPrime = 1099511628211ull;
 	MemorySourceKind kind,
 	MemoryAccuracy accuracy = MemoryAccuracy::Exact,
 	MemorySourceId parent = 0u,
-	MemoryTuningTargetId tuningTarget = 0u) {
+	MemoryTuningTargetId tuningTarget = 0u,
+	bool activeOnly = false) {
 	return StaticMemorySourceDescriptor{
 		.name = stableName,
 		.id = makeMemorySourceId(stableName),
@@ -459,6 +465,7 @@ inline constexpr uint64_t kHashPrime = 1099511628211ull;
 		.domain = domain,
 		.kind = kind,
 		.accuracy = accuracy,
+		.activeOnly = activeOnly,
 	};
 }
 

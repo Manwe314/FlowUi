@@ -1,6 +1,10 @@
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Swapchain.hpp"
 #include "TestHarness.hpp"
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
+#endif
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -57,6 +61,52 @@ struct Fixture {
 		return reinterpret_cast<VkSwapchainKHR>(&nativeTokens[index]);
 	}
 };
+
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+void testPresentWaitReportsWindowAndResult() {
+	using namespace FlowUi::devSystems;
+	Fixture fixture;
+	DevTiming timing({.cpuLevel = CpuTimingLevel::Summary});
+	auto attached = timing.attachCurrentThread("Vulkan retirement timing");
+	FLOWUI_CHECK(attached);
+	auto& recorder = attached.recorder();
+	constexpr WindowFrameKey frame{.window = 7u, .frameNumber = 23u};
+	recorder.setFrameContext(frame, 31u);
+
+	SwapchainGeneration generation;
+	generation.swapchain.swapchain = fixture.swapchain(0);
+	generation.lastPresentId = 2u;
+	{
+		CpuTimingZone draw(recorder, timing_zones::kWindowFrameDraw);
+		fixture.probe.result = VK_TIMEOUT;
+		FLOWUI_CHECK(generation.waitForPresentCompletion(fixture.context, &recorder, frame.window) ==
+			VK_TIMEOUT);
+		fixture.probe.result = VK_SUCCESS;
+		FLOWUI_CHECK(generation.waitForPresentCompletion(fixture.context, &recorder, frame.window) ==
+			VK_SUCCESS);
+		// The cached present proof avoids a native call and therefore a third Wait record.
+		FLOWUI_CHECK(generation.waitForPresentCompletion(fixture.context, &recorder, frame.window) ==
+			VK_SUCCESS);
+	}
+	FLOWUI_CHECK(fixture.probe.requestCount == 2u);
+	const auto descriptors = timing.descriptorSnapshot();
+	const auto descriptor = std::ranges::find(descriptors, "flowui.wait.retire_present_id",
+		&TimingZoneDescriptor::name);
+	FLOWUI_CHECK(descriptor != descriptors.end());
+	FLOWUI_CHECK(descriptor->category == TimingCategory::Wait && descriptor->role == TimingZoneRole::Wait);
+	const auto records = timing.drainCompletedRecords();
+	FLOWUI_CHECK(records.size() == 3u);
+	const auto& draw = records.back();
+	FLOWUI_CHECK(draw.typeId == timing_zones::kWindowFrameDraw.typeId);
+	for (const auto& wait : std::span(records).first(2)) {
+		FLOWUI_CHECK(wait.typeId == descriptor->typeId && wait.parentInvocationId == draw.invocationId);
+		FLOWUI_CHECK(wait.frame == frame && wait.appTick == 31u && wait.primaryEntityId == frame.window);
+	}
+	FLOWUI_CHECK(records.front().flags == timingRecordFlags(TimingRecordFlag::Incomplete));
+	FLOWUI_CHECK(records[1].flags == timingRecordFlags(TimingRecordFlag::Completed));
+	generation.destroy(fixture.context);
+}
+#endif
 
 void testProofCachingAndMonotonicIds() {
 	Fixture fixture;
@@ -377,6 +427,10 @@ int main() {
 			   testGenerationMoveKeepsProofWithItsOwner);
 	runner.run("unsupported completion and fence modes never invent KHR evidence",
 			   testNoUnsupportedCompletionSubstitution);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+	runner.run("D03 measures each native present wait and attributes its real outcome",
+			   testPresentWaitReportsWindowAndResult);
+#endif
 #if FLOWUI_TEST_WRAP_DEVICE_WAIT_IDLE
 	runner.run("H03 W02/W03 present-fence timeout preserves exact failed requests",
 			   [] { testPresentFenceRetainsExactPendingRequest(VK_TIMEOUT); });

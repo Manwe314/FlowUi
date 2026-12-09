@@ -86,7 +86,7 @@ def main():
     cases = []
     for domain in ("Text", "Font", "Icon"):
         cases.extend([
-            fixture(domain, "wrong-revision", "static constexpr uint32_t contractRevision = 2;"),
+            fixture(domain, "wrong-revision", f"static constexpr uint32_t contractRevision = Complete{domain}::contractRevision + 1;"),
             fixture(domain, "wrong-revision-type", "static constexpr uint64_t contractRevision = 1;"),
             fixture(domain, "runtime-revision", "inline static uint32_t contractRevision = 1;"),
             fixture(domain, "missing-revision", f"private: using Complete{domain}::contractRevision;"),

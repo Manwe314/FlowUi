@@ -21,7 +21,10 @@
 #include "FlowUi/Public/Contracts/elementSystem/ElementStatePolicy.hpp"
 #include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
 
-namespace FlowUi::devSystems { class MemorySampleSink; }
+namespace FlowUi::devSystems {
+class MemorySampleSink;
+struct DevContainerMemoryAccumulator;
+}
 namespace FlowUi::detail::manager_storage {
 
 enum class ElementResourceState : uint8_t {
@@ -118,6 +121,10 @@ public:
 	void clear() noexcept;
 	[[nodiscard]] size_t size() const noexcept;
 	[[nodiscard]] storage::MemoryBlock takeReadyResourceForDestroy() noexcept;
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	/** Collect registry nodes and definition owners; registered resource blocks remain in storage. */
+	void appendDevOwnedMemory(devSystems::DevContainerMemoryAccumulator& memory) const;
+#endif
 
 private:
 	mutable std::mutex mutex_{};

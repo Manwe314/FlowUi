@@ -96,7 +96,7 @@ src/
    - **`ViewPortManager`**: Shared producer registry, demand/dependency planning, common commands, camera/input mapping and explicit hidden production, plus the selected native extension when enabled.
 
 4. **Selected Renderer**
-   - Shared `UiRenderCompiler`/`CommonViewportCompiler` produce checked revision-3 packets with mixed-kind clip intervals and explicit color/atlas declarations. The provider receives neutral finalized layers and independent target context, prepares exact resource bindings, derives native runs, and records them.
+   - Shared `UiRenderCompiler`/`CommonViewportCompiler` produce checked revision-4 packets with mixed-kind clip intervals, explicit color/atlas declarations, and typed destination coverage. The provider receives neutral finalized layers and independent target context, prepares exact resource bindings, derives native runs, and records them.
    - One service owns device roots, acquisition/presentation, frame/job/transfer/readback submission, completion authority and attributed reporting.
    - The Vulkan provider owns native contexts, bindings, shader packing, pipelines, viewport passes and diagnostics under `Providers/renderer/vulkan`. Generic platform/storage code uses semantic contracts and associated types.
    - A recording provider executes the actual shared planner and default storage with noninteger handles and retained command traces; it does not claim pixels.

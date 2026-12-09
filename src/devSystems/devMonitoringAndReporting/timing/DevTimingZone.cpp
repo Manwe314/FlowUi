@@ -9,9 +9,10 @@ namespace FlowUi::devSystems {
 CpuTimingZone::CpuTimingZone(
 	DevTimingRecorder& recorder,
 	const TimingZoneDescriptor& descriptor,
-	TimingEntityRef entity) noexcept
+	TimingEntityRef entity,
+	TimingDescriptorPolicy policy) noexcept
 	: recorder_(&recorder),
-	  token_(recorder.tryBegin(descriptor, entity)) {}
+	  token_(recorder.tryBegin(descriptor, entity, policy)) {}
 
 CpuTimingZone::CpuTimingZone(
 	DevTimingRecorder* recorder,
@@ -27,9 +28,9 @@ CpuTimingZone::~CpuTimingZone() noexcept {
 ManualTimingZone::ManualTimingZone(
 	DevTimingRecorder& recorder,
 	const TimingZoneDescriptor& descriptor,
-	TimingEntityRef entity) noexcept {
-	begin(recorder, descriptor, entity);
-}
+	TimingEntityRef entity,
+	TimingDescriptorPolicy policy) noexcept
+	: recorder_(&recorder), token_(recorder.tryBegin(descriptor, entity, policy)) {}
 
 ManualTimingZone::~ManualTimingZone() noexcept { abandon(); }
 

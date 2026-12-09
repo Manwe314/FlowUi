@@ -190,7 +190,10 @@ void ViewportStorageController::admitNativeAccesses(ViewportRecord& record,
 			return !storage->nativeGroupRegistrationAlive(entry.access.owner);
 		});
 	}
-	const auto accesses = record.state.nativeProducer->describeAccesses();
+	const auto* producer = record.state.nativeBinding.get<VulkanViewportProducer>();
+	if (!producer)
+		return;
+	const auto accesses = producer->describeAccesses();
 	if (accesses.size() > 4096 - pendingNativeAccesses_.size())
 		throw FlowUiException(
 			makeError(ErrorCode::StorageCapacityExceeded, ErrorSite::ViewportPrepare));

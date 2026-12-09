@@ -30,8 +30,7 @@ DevMemoryRecorder::DevMemoryRecorder(uint32_t capacity)
 DevMemoryRecorder::~DevMemoryRecorder() = default;
 
 bool DevMemoryRecorder::tryRecord(const MemoryOperationRecord& record) noexcept {
-	if (static_cast<uint8_t>(record.detailLevel) >
-		impl_->runtimeLevel.load(std::memory_order_relaxed)) {
+	if (!accepts(record.detailLevel)) {
 		noteSuppressed();
 		return false;
 	}
@@ -63,6 +62,10 @@ void DevMemoryRecorder::setAppTickContext(AppTickId appTick) noexcept {
 
 void DevMemoryRecorder::setLevel(MemoryMonitoringLevel level) noexcept {
 	impl_->runtimeLevel.store(static_cast<uint8_t>(level), std::memory_order_relaxed);
+}
+
+bool DevMemoryRecorder::accepts(MemoryMonitoringLevel minimumLevel) const noexcept {
+	return static_cast<uint8_t>(minimumLevel) <= impl_->runtimeLevel.load(std::memory_order_relaxed);
 }
 
 void DevMemoryRecorder::noteSuppressed() noexcept {

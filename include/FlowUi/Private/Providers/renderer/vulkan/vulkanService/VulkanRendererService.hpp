@@ -22,6 +22,7 @@
 #endif
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
+#include "devSystems/devMonitoringAndReporting/timing/DevTimingTypes.hpp"
 #endif
 
 namespace FlowUi {
@@ -220,6 +221,20 @@ public:
 	[[nodiscard]] RendererRuntimeSnapshot runtimeSnapshot() const noexcept;
 	/** Borrow roots for explicit selected native integration. */
 	[[nodiscard]] DeviceContext& deviceContext() noexcept;
+	/** Observe or retain exact receipts independently of an individual viewport manager. */
+	[[nodiscard]] const VulkanNativeViewportUses& nativeViewportUses() const noexcept {
+		return context_.nativeViewportUses;
+	}
+	[[nodiscard]] VulkanNativeViewportUses& nativeViewportUses() noexcept {
+		return context_.nativeViewportUses;
+	}
+	/** Check whether the exact detached native viewport generation has retired. */
+	[[nodiscard]] Result<bool> nativeViewportRetired(vulkan::NativeRetirementReceipt receipt) const noexcept;
+	/** Enroll a device-scoped app cleanup action while ordinary admission remains open. */
+	[[nodiscard]] Result<vulkan::NativeCleanupRegistration>
+	registerNativeCleanup(vulkan::NativeCleanupAction action) noexcept;
+	/** Remove an app cleanup action after the caller has destroyed its dependent children. */
+	[[nodiscard]] Status unregisterNativeCleanup(vulkan::NativeCleanupRegistration registration) noexcept;
 	/** Borrow resource operations; storage must detach before roots are destroyed. */
 	[[nodiscard]] ResourceOps& resourceOps() noexcept;
 	/** Borrow the one shared UI backing, owned and retired through storage. */
@@ -465,7 +480,16 @@ public:
 	[[nodiscard]] Status destroyViewportManager(ViewPortManager& viewports) noexcept;
 
 private:
+	/** Reset the command pool and begin the window or viewport-job recording. */
+	[[nodiscard]] Status beginCommandRecording(FrameVk::Frame& frame, WindowId window) noexcept;
+	/** Retire presentation on the selected native target with its window attribution. */
+	[[nodiscard]] VkResult waitForTargetPresentation(SwapchainGeneration& generation,
+												 WindowId window) noexcept;
 	[[nodiscard]] Status releaseReadbackOwners() noexcept;
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+	/** Resolve a timing submission once the service has proved native completion. */
+	void resolveIndependentGpuTiming(devSystems::VulkanIndependentGpuQueries& queries) noexcept;
+#endif
 	[[nodiscard]] TerminalReleaseBinding terminalBinding() const noexcept;
 	[[nodiscard]] Status registerOwnedWindow(WindowState& window) noexcept;
 	[[nodiscard]] Status retireWindow(WindowState& window, WindowId windowId,
@@ -486,6 +510,7 @@ private:
 	std::vector<WindowState*> ownedWindows_{};
 	uint64_t ownedWindowRevision_ = 0;
 	uint64_t storageAttachmentGeneration_ = 0;
+	uint64_t nativeViewportStorageIdentity_ = 0;
 	uint64_t terminalAttempt_ = 0;
 	TerminalReleaseState terminalState_{};
 	TerminalReleaseSnapshot terminalSnapshot_{};
@@ -505,7 +530,9 @@ private:
 #if FLOW_UI_DEV_MODE
 	devSystems::DevMonitoringAndReporting* monitoring_ = nullptr;
 	devSystems::DevTimingRecorder* timingRecorder_ = nullptr;
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
 	std::optional<devSystems::VulkanGpuTiming> gpuTiming_{};
+#endif
 #if FLOWUI_DEV_MEMORY_LEVEL >= 1
 	std::optional<VulkanGpuMemoryProbe> gpuMemoryProbe_{};
 #endif
@@ -517,6 +544,9 @@ private:
 		WorkReportReservation reports{};
 		WorkReport report{};
 		bool accepted = false;
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+		devSystems::VulkanIndependentGpuQueries gpuQueries{};
+#endif
 	};
 	std::vector<PendingTransferCompletion> pendingTransfers_{};
 	size_t transferProgressCursor_ = 0;

@@ -2,6 +2,9 @@
 
 #include "FlowUi/Public/Core/managers/FontManager.hpp"
 #include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
+#if FLOWUI_PUBLIC_VULKAN_INTEROP
+#include "FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp"
+#endif
 
 #include <concepts>
 #include <type_traits>
@@ -54,7 +57,7 @@ static_assert(!noexcept(std::declval<ViewPort&>().setClearColor(0, 0, 0, 1)));
 static_assert(!noexcept(std::declval<ViewPort&>().setClearEveryFrame(true)));
 static_assert(noexcept(std::declval<const ViewPort&>().getSize()));
 static_assert(noexcept(std::declval<const ViewPort&>().clearEveryFrame()));
-static_assert(noexcept(std::declval<const ViewPortManager&>().getVulkanInterop()));
+static_assert(noexcept(vulkan::getNativeResources(std::declval<const ViewPortManager&>())));
 
 struct CallableCopyFailure {
 	int marker = 73;
@@ -107,7 +110,8 @@ void verifyViewportConfigurationChannels() {
 	FLOWUI_CHECK(!viewport.hasPrepareCallback());
 
 	ViewPortManager viewports;
-	const auto interop = viewports.getVulkanInterop();
+	FLOWUI_CHECK(!viewports.capabilities().nativeViewports);
+	const auto interop = vulkan::getNativeResources(viewports);
 	FLOWUI_CHECK(!interop);
 	FLOWUI_CHECK(interop.error().code == ErrorCode::ObjectNotInitialized);
 	FLOWUI_CHECK(interop.error().site == ErrorSite::ViewportLookup);

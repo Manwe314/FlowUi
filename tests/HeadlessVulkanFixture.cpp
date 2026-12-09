@@ -286,6 +286,7 @@ void HeadlessVulkanFixture::create(bool rendererFeatures) {
 	allocatorInfo.device = context_.device;
 	allocatorInfo.vulkanApiVersion = VK_API_VERSION_1_3;
 	requireVk(vmaCreateAllocator(&allocatorInfo, &context_.allocator), "vmaCreateAllocator");
+	context_.nativeViewportAdmissionOpen = rendererFeatures;
 
 	VkPhysicalDeviceMemoryProperties memoryProperties{};
 	vkGetPhysicalDeviceMemoryProperties(context_.phys, &memoryProperties);

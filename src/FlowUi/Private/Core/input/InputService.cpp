@@ -5,7 +5,29 @@
 #include <stdexcept>
 #include <type_traits>
 
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#include "devSystems/devMonitoringAndReporting/memory/DevContainerMemory.hpp"
+#include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
+#endif
+
 namespace FlowUi::detail::input {
+
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+void InputService::appendDevMemorySamples(devSystems::MemorySampleSink& sink) const noexcept {
+	devSystems::DevContainerMemoryAccumulator memory{};
+	memory.flags = devSystems::MemorySampleFlag::None;
+	memory.add(ingress_);
+	memory.add(targets_);
+	memory.add(routingTargets_);
+	memory.add(captures_);
+	const auto pending = translatorSink_.devStorage();
+	memory.liveBytes += pending.events * sizeof(InputEvent);
+	memory.capacityBytes += pending.capacity * sizeof(InputEvent);
+	memory.objectCount += pending.events;
+	memory.capacityCount += pending.capacity;
+	devSystems::appendManagerSample(sink, devSystems::memory_sources::kInputRouter.id, memory);
+}
+#endif
 
 InputTranslatorContext InputService::context(double deltaSeconds) noexcept {
 	routingTargets_.clear();
@@ -222,9 +244,7 @@ Status InputService::drainNative(InputState& state) noexcept {
 			state.pendingPrimaryPointerCanceled_ || state.lastConsumedPrimaryPointerDown_;
 		state.cancel();
 		state.ingress_.clear();
-		state.pendingEvents_.clear();
-		if (state.pendingEvents_.capacity() != 0)
-			state.pendingEvents_.emplace_back(DeviceResetEvent{.target = state.target_});
+		state.replacePendingWithReset();
 		removeCaptures(state.target_);
 		return unexpectedError(makeError(ErrorCode::PlatformInputQueueOverflow,
 										 ErrorSite::InputQueueEvent, state.target_));
@@ -268,6 +288,7 @@ Status InputService::poll(double deltaSeconds) {
 		for (auto& target : targets_) {
 			translators_.resetTarget(target.id, translatorSink_);
 			target.state->cancel();
+			target.state->replacePendingWithReset();
 		}
 		translatorSink_.clear();
 		captures_.clear();
@@ -279,6 +300,7 @@ Status InputService::poll(double deltaSeconds) {
 		for (auto& target : targets_) {
 			translators_.resetTarget(target.id, translatorSink_);
 			target.state->cancel();
+			target.state->replacePendingWithReset();
 		}
 		translatorSink_.clear();
 		captures_.clear();

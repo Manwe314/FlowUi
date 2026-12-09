@@ -15,7 +15,8 @@
 
 #include "FlowUi/Private/Core/managers/storage/ResourceKeyNormalization.hpp"
 #include "FlowUi/Private/Core/providerSelection/storage/StorageSystemSelection.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#include "devSystems/devMonitoringAndReporting/memory/DevContainerMemory.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevExternalMemoryScope.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
 #endif
@@ -51,6 +52,16 @@ struct CandidateImage {
 };
 
 } // namespace
+
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+void ImageManager::appendDevMemorySamples(devSystems::MemorySampleSink& sink) const noexcept {
+	devSystems::DevContainerMemoryAccumulator memory{};
+	memory.add(devImages_);
+	for (const auto& image : devImages_)
+		memory.add(image.sourcePath);
+	devSystems::appendManagerSample(sink, devSystems::memory_sources::kImages.id, memory);
+}
+#endif
 
 void ImageManager::init(storage::StorageBinding& storageBinding,
 						MissingVisualPolicy missingPolicy) {
@@ -94,6 +105,10 @@ Result<bool> ImageManager::register_image_file(ResourceKey key, const std::files
 	int channels = 0;
 	const auto encoded = read_file_bytes(path);
 	if (!encoded) return unexpectedError(encoded.error());
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	devSystems::DevExternalMemoryScope encodedMemory(
+		devMemoryRecorder_, devSystems::memory_sources::kImageEncoded.id, encoded->capacity());
+#endif
 	if (encoded->size() > static_cast<size_t>(std::numeric_limits<int>::max()))
 		return unexpectedError(makeError(ErrorCode::AssetReadFailed, ErrorSite::ImageLoad));
 	std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> decodedOwner(
@@ -109,10 +124,6 @@ Result<bool> ImageManager::register_image_file(ResourceKey key, const std::files
 		return unexpectedError(makeError(ErrorCode::ImageSizeOverflow, ErrorSite::ImageDecode));
 	}
 	const size_t byteCount = static_cast<size_t>(pixelCount * 4u);
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
-	devSystems::DevExternalMemoryScope decodeMemory(
-		devMemoryRecorder_, devSystems::memory_sources::kImageDecode.id, byteCount);
-#endif
 	const bool inserted = !static_cast<bool>(storage_->system().findTexture(normalized));
 
 	CandidateImage candidate{};
@@ -122,13 +133,18 @@ Result<bool> ImageManager::register_image_file(ResourceKey key, const std::files
 #if FLOW_UI_DEV_MODE
 		debugName = storage_->system().intern(key.debugName);
 #endif
-		const auto decodedPixels =
-			std::span<std::byte>(reinterpret_cast<std::byte*>(decoded), byteCount);
-		if (!detail::premultiplySrgbRgba8(decodedPixels))
-			return unexpectedError(makeError(ErrorCode::ImageDecodeFailed, ErrorSite::ImageDecode));
-		candidate.pixels = storage_->system().createBlob(decodedPixels, debugName);
-		decodedOwner.reset();
-		decoded = nullptr;
+		{
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+			devSystems::DevExternalMemoryScope decodeMemory(
+				devMemoryRecorder_, devSystems::memory_sources::kImageDecode.id, byteCount);
+#endif
+			const auto decodedPixels =
+				std::span<std::byte>(reinterpret_cast<std::byte*>(decoded), byteCount);
+			if (!detail::premultiplySrgbRgba8(decodedPixels))
+				return unexpectedError(makeError(ErrorCode::ImageDecodeFailed, ErrorSite::ImageDecode));
+			candidate.pixels = storage_->system().createBlob(decodedPixels, debugName);
+			decodedOwner.reset();
+		}
 
 		candidate.image = storage_->system().createImage(storage::ImageDesc{
 			.width = static_cast<uint32_t>(width),

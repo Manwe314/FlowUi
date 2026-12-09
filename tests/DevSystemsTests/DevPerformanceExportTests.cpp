@@ -167,6 +167,20 @@ int main() {
 	reporting.note_tick_boundary(12, 300);
 	reporting.admit_tick(12, 300);
 	reporting.note_tick_boundary(13, 400);
+	GpuTimingProviderAccess::state(gpu).completedRecords_.emplace_back(GpuTimingRecord{
+		.durationNs = 50u,
+		.submissionSerial = 99u,
+		.device_identity = 9u,
+		.queue_identity = 5u,
+		.typeId = gpu_timing_zones::kSubmission.typeId,
+		.appTick = 12u,
+		.window = 2,
+		.deviceEpoch = 3u,
+		.targetGeneration = 11u,
+		.completionLane = 4u,
+		.scope = GpuTimingScope::ViewportJob,
+	});
+	reporting.consumeThrough(12);
 	reporting.stop_capture(13);
 	reporting.seal_capture();
 	const auto directory =
@@ -193,6 +207,19 @@ int main() {
 			retained_ticks.emplace_back(
 				retained_rows[row_index][size_t(tick_column - retained_rows.front().begin())]);
 	assert((retained_ticks == std::vector<std::string>{"11", "12"}));
+	const auto job_row = std::ranges::find_if(retained_rows, [&](const auto& row) {
+		return row[size_t(kind_column - retained_rows.front().begin())] == "gpu_sample";
+	});
+	assert(job_row != retained_rows.end());
+	const auto job_value = [&](std::string_view column) -> const std::string& {
+		const auto found = std::ranges::find(retained_rows.front(), column);
+		assert(found != retained_rows.front().end());
+		return (*job_row)[size_t(found - retained_rows.front().begin())];
+	};
+	assert(job_value("app_tick") == "12" && job_value("scope") == "application");
+	assert(job_value("frame_number") == "0" && job_value("window_id") == "2");
+	assert(job_value("submission_serial") == "99" && job_value("device_epoch") == "3");
+	assert(job_value("target_generation") == "11" && job_value("completion_lane") == "4");
 	assert(!std::filesystem::exists(saved->string() + ".tmp"));
 	std::filesystem::remove(*saved);
 	std::filesystem::remove(directory);

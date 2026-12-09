@@ -116,7 +116,9 @@ class TimelineHoverVerification(ProbeVerification):
                 "visual": "required"}, "visual_sources": {"window": True, "viewports": False},
             "content": {"include_tree_text": True, "include_interaction_labels": True,
                 "include_interaction_outcomes": True}, "limits": {"maximum_images": "8",
-                "maximum_image_bytes": "33554432", "maximum_snapshot_bytes": "134217728"}}
+                # The retained RGB frames and in-flight Vulkan staging share this budget.
+                "maximum_image_bytes": str(64 * 1024 * 1024),
+                "maximum_snapshot_bytes": "134217728"}}
         admitted = await self.call("interaction.start", {"plan": plan, "capture": capture,
             "idempotency_key": name + "-" + uuid.uuid4().hex})
         deadline = time.monotonic() + 45

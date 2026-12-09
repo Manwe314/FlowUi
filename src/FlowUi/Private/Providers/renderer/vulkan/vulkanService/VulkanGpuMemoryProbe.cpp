@@ -56,7 +56,7 @@ void VulkanGpuMemoryProbe::advanceFrameIndex(uint32_t frameIndex) noexcept {
 	if (context_.allocator)
 		vmaSetCurrentFrameIndex(context_.allocator, frameIndex);
 }
-Status VulkanGpuMemoryProbe::sample(const DevMemoryConfig& config, uint64_t nowNs, bool detailed,
+Status VulkanGpuMemoryProbe::sample(const DevMemoryConfig& config, uint64_t nowNs, [[maybe_unused]] bool detailed,
 									GpuMemorySnapshot& result) noexcept try {
 	if (!config.gpuMemory || !context_.allocator || context_.phys == VK_NULL_HANDLE)
 		return unexpectedError(
@@ -66,14 +66,22 @@ Status VulkanGpuMemoryProbe::sample(const DevMemoryConfig& config, uint64_t nowN
 	vkGetPhysicalDeviceMemoryProperties(context_.phys, &properties);
 	std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
 	vmaGetHeapBudgets(context_.allocator, budgets.data());
+#if FLOWUI_DEV_MEMORY_LEVEL >= 4
+	const bool detailedStatistics = detailed && config.level >= MemoryMonitoringLevel::DeepAllocations;
 	VmaTotalStatistics detailedStats{};
-	if (detailed)
+	if (detailedStatistics)
 		vmaCalculateStatistics(context_.allocator, &detailedStats);
+#else
+	constexpr bool detailedStatistics = false;
+#endif
 	candidate_.heaps.clear();
 	candidate_.heaps.reserve(properties.memoryHeapCount);
 	for (uint32_t heapIndex = 0; heapIndex < properties.memoryHeapCount; ++heapIndex) {
-		const auto& statistics = detailed ? detailedStats.memoryHeap[heapIndex].statistics
-										  : budgets[heapIndex].statistics;
+		const auto& statistics =
+#if FLOWUI_DEV_MEMORY_LEVEL >= 4
+			detailedStatistics ? detailedStats.memoryHeap[heapIndex].statistics :
+#endif
+			budgets[heapIndex].statistics;
 		const auto classification = classifyHeap(heapIndex, properties);
 		auto flags = context_.flags.has_flag(VulkanContext::Flag::memory_budget_enabled)
 						 ? MemorySampleFlag::None
@@ -106,7 +114,7 @@ Status VulkanGpuMemoryProbe::sample(const DevMemoryConfig& config, uint64_t nowN
 	candidate_.sampleSequence = result.sampleSequence + 1u;
 	candidate_.budgetAvailable =
 		context_.flags.has_flag(VulkanContext::Flag::memory_budget_enabled);
-	candidate_.detailedStatisticsIncluded = detailed;
+	candidate_.detailedStatisticsIncluded = detailedStatistics;
 	candidate_.available = true;
 	std::swap(candidate_, result);
 	return {};

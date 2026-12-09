@@ -19,6 +19,7 @@ struct MemoryWorkbenchTrack {
 	uint64_t identity = 0, parent_identity = 0, sampled_tick = 0;
 	MemoryTrackRecipe recipe = MemoryTrackRecipe::Container;
 	bool available = false, included = false, estimated = false, window_scoped = false;
+	bool tuning_only = false;
 };
 /* Pixel envelope of one actual source, never a sum of independent maxima. */
 struct MemoryHistoryColumn {
@@ -54,6 +55,7 @@ struct MemoryHistoryLane {
 	uint64_t metric = 0;
 	uint64_t scale = 1;
 	bool independent = false, point_available = false;
+	bool tuning_only = false;
 };
 /* Persistent presentation state; inspection is independent of live collection. */
 struct DevMemoryWorkbenchState {

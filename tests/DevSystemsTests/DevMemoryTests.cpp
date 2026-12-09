@@ -1,12 +1,14 @@
 #include "TestHarness.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <chrono>
 #include <thread>
 #include <vector>
 
+#include "devSystems/devMonitoringAndReporting/memory/DevContainerMemory.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevExternalMemoryScope.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemory.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
@@ -188,6 +190,40 @@ void testTemporaryLiveReportingDuringFreeze() {
 #endif
 }
 
+void testRegisteredTemporarySourceRetainsSameTickPeak() {
+#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+	constexpr auto source = makeMemorySourceDescriptor(
+		"test.memory.scratch", MemoryDomain::TransientCpu, MemorySourceKind::Resource,
+		MemoryAccuracy::Exact, memory_sources::kTemporaries.id, 0u, true);
+	DevMemory memory(DevMemoryConfig{.level = MemoryMonitoringLevel::SubsystemCapacity,
+									 .gpuMemory = false, .processMemory = false});
+	FLOWUI_CHECK(memory.registerSource(source));
+	DevMemoryReporting reporting(memory);
+	MemoryOperationRecord transition{.source = source.id,
+									 .operation = MemoryOperation::ExternalAcquire,
+									 .detailLevel = MemoryMonitoringLevel::SubsystemCapacity,
+									 .appTick = 3u,
+									 .timestampNs = 100u,
+									 .bytesChanged = 4096u};
+	FLOWUI_CHECK(memory.recorder().tryRecord(transition));
+	transition.operation = MemoryOperation::ExternalRelease;
+	transition.timestampNs = 125u;
+	FLOWUI_CHECK(memory.recorder().tryRecord(transition));
+	reporting.consume(3u);
+	const auto segments = reporting.segmentSnapshot();
+	FLOWUI_CHECK(std::ranges::any_of(segments, [&](const auto& segment) {
+		return segment.value.source == source.id && segment.value.logicalLiveBytes == 4096u &&
+			   segment.beginTick == 3u && segment.endTickExclusive == 4u &&
+			   segment.beginNs == 100u && segment.endNs == 125u;
+	}));
+	const auto live = reporting.read_live();
+	const auto found = std::ranges::find(live.sources, source.id,
+		[](const auto& measured) { return measured.key.source; });
+	FLOWUI_CHECK(found != live.sources.end());
+	FLOWUI_CHECK(found->value.logicalLiveBytes == 0u && found->sessionPeak.logicalLiveBytes == 4096u);
+#endif
+}
+
 void testCoalescedWeightedHistoryAndOverwriteContract() {
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
 	DevMemory memory(DevMemoryConfig{.level = MemoryMonitoringLevel::SubsystemCapacity,
@@ -288,7 +324,7 @@ void testEventRingAndMultithreadedProducerDrain() {
 	DevMemory memory(DevMemoryConfig{.level = MemoryMonitoringLevel::DetailedLifetimes,
 		.producerEventCapacity = 1024u, .gpuMemory = false, .processMemory = false});
 	DevMemoryReporting reporting(memory, MemoryReportingConfig{
-		.segmentCapacity = 8u, .eventByteCapacity = 2u * sizeof(RetainedMemoryEvent),
+		.eventByteCapacity = 2u * sizeof(RetainedMemoryEvent), .segmentCapacity = 8u,
 		.managerSampleEveryTicks = 1u, .retainLifetimeEvents = true});
 	constexpr uint32_t threadCount = 4u;
 	constexpr uint32_t recordsPerThread = 100u;
@@ -386,6 +422,51 @@ void testManagerProbeAndTemporaryLifetime() {
 #endif
 }
 
+#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+void testWindowEncoderMemoryAggregatesDisjointBacking() {
+	struct Destination final : MemorySampleSink {
+		std::array<MemoryValueSample, 3u> samples{};
+		std::size_t count = 0u;
+
+		[[nodiscard]] bool append(const MemoryValueSample& sample) noexcept override {
+			if (count == samples.size())
+				return false;
+			samples[count++] = sample;
+			return true;
+		}
+	} destination;
+	DevEncoderMemorySampleSink aggregatingSink(destination);
+	DevContainerMemoryAccumulator mainEncoder{
+		.liveBytes = 18u, .capacityBytes = 40u, .objectCount = 2u, .capacityCount = 5u,
+	};
+	auto mainSample = mainEncoder.sample(memory_sources::kRenderer.id, 7u);
+	mainSample.value_fields |= uint16_t(MemoryValueField::PeakLogical);
+	mainSample.peakLogicalBytes = 25u;
+	FLOWUI_CHECK(aggregatingSink.append(mainSample));
+
+	DevContainerMemoryAccumulator viewportEncoder{
+		.liveBytes = 24u, .capacityBytes = 32u, .objectCount = 3u, .capacityCount = 4u,
+	};
+	FLOWUI_CHECK(aggregatingSink.append(viewportEncoder.sample(memory_sources::kRenderer.id, 7u)));
+	FLOWUI_CHECK(aggregatingSink.append(mainEncoder.sample(memory_sources::kVulkanWindowMetadata.id, 7u)));
+	FLOWUI_CHECK(destination.count == 1u);
+	aggregatingSink.flush();
+	aggregatingSink.flush();
+	FLOWUI_CHECK(destination.count == 2u);
+	FLOWUI_CHECK(destination.samples[0].source == memory_sources::kVulkanWindowMetadata.id);
+	const auto& combined = destination.samples[1];
+	FLOWUI_CHECK(combined.source == memory_sources::kRenderer.id);
+	FLOWUI_CHECK(combined.window == 7u);
+	FLOWUI_CHECK(combined.logicalLiveBytes == 42u);
+	FLOWUI_CHECK(combined.backingAllocatedBytes == 72u);
+	FLOWUI_CHECK(combined.reusableBytes == 30u);
+	FLOWUI_CHECK(combined.objectCount == 5u);
+	FLOWUI_CHECK(combined.capacityCount == 9u);
+	FLOWUI_CHECK((combined.value_fields & uint16_t(MemoryValueField::PeakLogical)) == 0u);
+	FLOWUI_CHECK(combined.peakLogicalBytes == 0u);
+}
+#endif
+
 void testProcessProbeAvailability() {
 #if FLOWUI_DEV_MEMORY_LEVEL >= 1
 	DevMemory memory(DevMemoryConfig{
@@ -411,9 +492,14 @@ int main() {
 	runner.run("bounded recorder and runtime level", testBoundedRecorderAndRuntimeLevel);
 	runner.run("stable source registry and collision detection", testStableSourceRegistryAndCollisionDetection);
 	runner.run("manager probe and temporary lifetime", testManagerProbeAndTemporaryLifetime);
+#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+	runner.run("window encoder memory aggregates disjoint backing", testWindowEncoderMemoryAggregatesDisjointBacking);
+#endif
 	runner.run("history freeze preserves retention while live advances",
 			   testHistoryFreezeRetainsWhileLiveAdvances);
 	runner.run("temporary live accounting while frozen", testTemporaryLiveReportingDuringFreeze);
+	runner.run("registered scratch retains its within-tick peak",
+			   testRegisteredTemporarySourceRetainsSameTickPeak);
 	runner.run("process probe availability", testProcessProbeAvailability);
 	runner.run("coalesced weighted history and overwrite contract", testCoalescedWeightedHistoryAndOverwriteContract);
 	runner.run("capture profile and production growth replay", testCaptureProfileAndProductionGrowthReplay);

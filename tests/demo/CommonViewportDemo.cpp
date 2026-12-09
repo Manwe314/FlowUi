@@ -55,72 +55,87 @@ void checked(Status status) {
 	return placements;
 }
 
-void registerScene(App& application, bool hasImage) {
+struct PreviewPayload {
+	float horizontalOffset = 0;
+};
+
+[[nodiscard]] CommonViewportHandle<PreviewPayload> registerScene(App& application, bool hasImage) {
 	auto& viewports = checked(application.viewPorts()).get();
 	auto placements = prepareLabel(checked(application.fonts()).get());
-	checked(viewports.create(
-		"common/source", ViewPortCreateInfo{.clearColor = {0.015f, 0.025f, 0.04f, 1},
-											.logicalExtent = {320, 200},
-											.pixelExtent = {320, 200},
-											.sizingPolicy = ViewportSizingPolicy::FixedPixels}));
-	auto* source = checked(viewports.getViewPort("common/source"));
-	checked(source->setPrepareCallback([glyphs = std::move(placements), hasImage](
-										   CommonViewportContext& context) noexcept -> Status {
-		const auto run = context.resources().useGlyphRun({.glyphs = glyphs});
-		if (!run)
-			return unexpectedError(run.error());
-		const std::array<ViewportCommand, 4> geometry{
-			ViewportRectangle{.bounds = {20, 20, 132, 88},
-							  .cornerRadii = {14, 14, 14, 14},
-							  .colorRgba8 = 0xff644020u},
-			ViewportRectangle{.bounds = {20, 20, 132, 88},
-							  .cornerRadii = {14, 14, 14, 14},
-							  .borderWidths = {2, 2, 2, 2},
-							  .colorRgba8 = 0xffd0a060u,
-							  .border = true},
-			ViewportRectangle{.bounds = {180, 24, 94, 82}, .colorRgba8 = 0xff0000ffu}, *run};
-		const auto drawn = context.draw(geometry);
-		if (!drawn)
-			return drawn;
+	auto renderSource = [glyphs = std::move(placements), hasImage](
+		ViewportContext& context, const std::monostate&) noexcept
+		-> Result<std::span<const ViewportPrimitive>> {
+		auto& output = context.buffer();
+		const auto panel = output.solid({.placement = {.bounds = {20, 20, 132, 88}},
+			.cornerRadii = {14, 14, 14, 14}, .borderWidths = {2, 2, 2, 2},
+			.fillRgba8 = 0xff644020u, .borderRgba8 = 0xffd0a060u});
+		if (!panel)
+			return unexpectedError(panel.error());
+		const auto block = output.solid({.placement = {.bounds = {180, 24, 94, 82}},
+			.fillRgba8 = 0xff0000ffu});
+		if (!block)
+			return unexpectedError(block.error());
+		for (const auto& glyph : glyphs) {
+			const auto use = context.resources().useGlyph(glyph.glyph);
+			if (!use)
+				return unexpectedError(use.error());
+			const auto placed = output.glyph({.placement = {.bounds = glyph.bounds}, .glyph = *use});
+			if (!placed)
+				return unexpectedError(placed.error());
+		}
 #if FLOWUI_INCLUDE_ICON_MANAGER
 		const auto icon = context.resources().useIcon(
 			ResourceKey{"common/check"}.withDomain(ResourceDomain::Icon), {32, 32});
 		if (!icon)
 			return unexpectedError(icon.error());
-		const std::array<ViewportCommand, 1> iconCommand{
-			ViewportImage{.image = *icon, .bounds = {250, 140, 32, 32}}};
-		const auto iconDrawn = context.draw(iconCommand);
+		const auto iconDrawn = output.image({.image = *icon, .placement = {.bounds = {250, 140, 32, 32}}});
 		if (!iconDrawn)
-			return iconDrawn;
+			return unexpectedError(iconDrawn.error());
 #endif
 		if (hasImage) {
 			const auto image = context.resources().useImage(
 				ResourceKey{"common/photo"}.withDomain(ResourceDomain::Image));
 			if (!image)
 				return unexpectedError(image.error());
-			const std::array<ViewportCommand, 1> imageCommand{
-				ViewportImage{.image = *image, .bounds = {176, 128, 64, 48}}};
-			return context.draw(imageCommand);
+			const auto drawn = output.image({.image = *image, .placement = {.bounds = {176, 128, 64, 48}}});
+			if (!drawn)
+				return unexpectedError(drawn.error());
 		}
-		return {};
-	}));
-	const std::array<ViewportImageSource, 1> inputs{source->imageSource()};
-	checked(viewports.create("common/composed",
-							 ViewPortCreateInfo{.logicalExtent = {360, 240}, .inputs = {inputs}}));
-	checked(
-		checked(viewports.getViewPort("common/composed"))
-			->setPrepareCallback([producer = source->imageSource()](
-									 CommonViewportContext& context) noexcept -> Status {
-				const auto image = context.resources().useViewport(producer);
-				if (!image)
-					return unexpectedError(image.error());
-				const std::array<ViewportCommand, 5> commands{
-					ViewportPushClip{{8, 8, 344, 224}},
-					ViewportPushTransform{{.xx = 0.9f, .yy = 0.9f, .tx = 24, .ty = 8}},
-					ViewportImage{.image = *image, .bounds = {0, 0, 320, 200}},
-					ViewportPopTransform{}, ViewportPopClip{}};
-				return context.draw(commands);
-			}));
+		return output.finish();
+	};
+	const auto source = checked(viewports.registerCommon(
+		CommonViewportDefinition<std::monostate, decltype(renderSource)>{
+			.settings = {.camera = {.center = {160, 100}}, .clearColor = {0.015f, 0.025f, 0.04f, 1},
+				.fixedPixelExtent = {320, 200}, .sizingPolicy = ViewportSizingPolicy::FixedPixels},
+			.key = "common/source", .render = std::move(renderSource)}));
+	const std::array inputs{source.imageSource()};
+	auto renderPreview = [producer = source.imageSource()](ViewportContext& context,
+		const PreviewPayload& payload) noexcept -> Result<std::span<const ViewportPrimitive>> {
+		const auto image = context.resources().useViewport(producer);
+		if (!image)
+			return unexpectedError(image.error());
+		const auto clip = context.worldToSurface(ViewportRect{8, 8, 344, 224});
+		if (!clip)
+			return unexpectedError(clip.error());
+		auto& output = context.buffer();
+		const auto drawn = output.image({.image = *image,
+			.placement = {.bounds = {24 + payload.horizontalOffset, 8, 288, 180}, .surfaceClip = *clip}});
+		if (!drawn)
+			return unexpectedError(drawn.error());
+		for (const auto& pointer : context.pointers()) {
+			if (!pointer.routedToOccurrence || !pointer.candidatePosition || !pointer.candidatePosition->inside)
+				continue;
+			const auto position = pointer.candidatePosition->surface;
+			const auto marker = output.solid({.placement = {.bounds = {position.x - 3, position.y - 3, 6, 6},
+				.space = ViewportSpace::SurfacePixels}, .fillRgba8 = 0xff80e8ffu});
+			if (!marker)
+				return unexpectedError(marker.error());
+		}
+		return output.finish();
+	};
+	return checked(viewports.registerCommon(CommonViewportDefinition<PreviewPayload, decltype(renderPreview)>{
+		.settings = {.camera = {.center = {180, 120}, .viewExtent = {360, 240}}, .inputs = {inputs}},
+		.key = "common/composed", .render = std::move(renderPreview)}));
 }
 } // namespace
 
@@ -151,7 +166,7 @@ int main(int argumentCount, char** arguments) {
 					"common/check",
 					R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M5 16l7 7L27 7" fill="none" stroke="#69e0b0" stroke-width="4"/></svg>)svg"));
 #endif
-		registerScene(application, !imagePath.empty());
+		const auto viewport = registerScene(application, !imagePath.empty());
 		uint32_t frames = 0;
 		const uint32_t frameLimit = stress ? 600u : 3u;
 		const bool bounded = smoke || stress;
@@ -164,11 +179,25 @@ int main(int argumentCount, char** arguments) {
 				continue;
 			checked(began);
 			auto& ui = checked(application.ui()).get();
-			Clay_ElementDeclaration preview{};
-			preview.layout.sizing = {.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_GROW(0)};
-			preview.image.imageData = ui.imageData(
-				checked(checked(application.viewPorts()).get().getTexture("common/composed")));
-			CLAY(ui.toClaySID("common-viewport-demo"), preview) {}
+			Clay_ElementDeclaration row{};
+			row.layout.sizing = {.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_GROW(0)};
+			row.layout.layoutDirection = CLAY_LEFT_TO_RIGHT;
+			CLAY(ui.toClaySID("common-viewport-demo"), row) {
+				Clay_ElementDeclaration mirrorBranch{};
+				mirrorBranch.layout.sizing = {.width = CLAY_SIZING_FIXED(176), .height = CLAY_SIZING_GROW(0)};
+				CLAY(ui.toClaySID("common-mirror-branch"), mirrorBranch) {
+					const auto id = ui.toClaySID("common-mirror");
+					Clay_ElementDeclaration mirror{};
+					mirror.layout.sizing = {.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_FIXED(116)};
+					mirror.image.imageData = checked(ui.imageData(viewport, id));
+					CLAY(id, mirror) {}
+				}
+				const auto id = ui.toClaySID("common-home");
+				Clay_ElementDeclaration preview{};
+				preview.layout.sizing = {.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_GROW(0)};
+				preview.image.imageData = checked(ui.imageData(viewport, PreviewPayload{float(frames % 30)}, id));
+				CLAY(id, preview) {}
+			}
 			const auto ended = application.endFrame();
 			// A first size-dependent icon raster queues an upload during preparation. Its
 			// canceled frame is retried after the ordinary event pump observes completion.

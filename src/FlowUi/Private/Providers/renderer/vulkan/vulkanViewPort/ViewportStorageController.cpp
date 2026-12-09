@@ -1,15 +1,172 @@
 #define FLOWUI_INTERNAL_VIEWPORT_MANAGER 1
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/ViewportStorageController.hpp"
+#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
 #include "FlowUi/Private/Core/managers/viewports/NativeResourceAccessFactory.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/StorageFormatConversions.hpp"
 #include "FlowUi/Private/Core/memory/capacity/InitialMemoryCapacity.hpp"
 #include "FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp"
+#include "FlowUi/Public/Core/managers/ImageManager.hpp"
 #include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 
 #include <limits>
+#include <ranges>
 
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Context.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanAgenticFrameCapture.hpp"
+#include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
+
+namespace FlowUi::vulkan {
+namespace viewport_detail {
+struct BorrowContext {
+	detail::manager_storage::ViewportStorageController& controller;
+	const detail::manager_storage::ViewportRecord& producer;
+	const detail::storage::FrameToken& frame;
+	const detail::manager_storage::FontFrameView& fonts;
+	const ImageManager& images;
+
+	[[nodiscard]] Result<SampledImage> sampledTexture(TextureHandle publication) const {
+		using namespace detail::storage;
+		auto& storageSystem = *controller.storage;
+		const auto source = storageSystem.nativeTextureSource(publication);
+		if (!source)
+			return unexpectedError(source.error());
+		const auto metadata = storageSystem.textureMetadata(publication);
+		if (metadata.state != ResourceState::Ready || source->state != ResourceState::Ready ||
+			source->unacceptedTransfers != 0u)
+			return unexpectedError(makeError(ErrorCode::FrameNotReady, ErrorSite::ViewportPrepare));
+		if (!hasFlag(source->imageDesc.usage, ImageUsage::Sampled) ||
+			source->publicationRevision != metadata.revision)
+			return unexpectedError(makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ViewportPrepare));
+		const std::array uses{useOf(publication), useOf(source->imageView),
+							  useOf(source->sampler), useOf(source->image)};
+		storageSystem.trackUses(frame, uses);
+		const auto view = storageSystem.nativeImageView(source->imageView);
+		const auto sampler = storageSystem.nativeSampler(source->sampler);
+		if (!view.nativeImageView || view.image != source->image || !sampler.nativeSampler)
+			return unexpectedError(makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ViewportPrepare));
+		return SampledImage{.view = view.nativeImageView,
+							.sampler = sampler.nativeSampler,
+							.publication = publication,
+							.extent = {static_cast<uint32_t>(std::max(0, metadata.sourceWidth)),
+									   static_cast<uint32_t>(std::max(0, metadata.sourceHeight))},
+							.revision = source->publicationRevision,
+							.format = toVkFormat(metadata.format)};
+	}
+};
+} // namespace viewport_detail
+
+void PrepareContext::latch(FlowUiError error) noexcept {
+	if (!failure_)
+		failure_ = error;
+}
+
+Result<std::optional<SampledImage>> PrepareContext::trySampledImage(ResourceKey key) noexcept try {
+	const auto present = borrows_.images.contains(key);
+	if (!present) {
+		latch(present.error());
+		return unexpectedError(present.error());
+	}
+	if (!*present)
+		return std::optional<SampledImage>{};
+	const auto reference = borrows_.images.getTexture(key);
+	if (!reference) {
+		latch(reference.error());
+		return unexpectedError(reference.error());
+	}
+	if (reference->storageDomainIdentity != borrows_.frame.domainIdentity) {
+		const auto error = makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ViewportPrepare);
+		latch(error);
+		return unexpectedError(error);
+	}
+	const auto image = borrows_.sampledTexture(reference->handle);
+	if (!image) {
+		latch(image.error());
+		return unexpectedError(image.error());
+	}
+	return std::optional<SampledImage>{*image};
+} catch (...) {
+	const auto error = detail::currentExceptionError(ErrorSite::ViewportPrepare);
+	latch(error);
+	return unexpectedError(error);
+}
+
+Result<SampledImage> PrepareContext::sampledImage(ResourceKey key) noexcept {
+	const auto image = trySampledImage(key);
+	if (!image)
+		return unexpectedError(image.error());
+	if (*image)
+		return **image;
+	const auto error = makeError(ErrorCode::ResourceNotFound, ErrorSite::ViewportPrepare, key.value);
+	latch(error);
+	return unexpectedError(error);
+}
+
+Result<SampledFontAtlas> PrepareContext::sampledFontAtlas() noexcept try {
+	const auto& fonts = borrows_.fonts;
+	auto image = borrows_.sampledTexture(fonts.atlasTexture);
+	if (!image) {
+		latch(image.error());
+		return unexpectedError(image.error());
+	}
+	image->revision = fonts.publicationRevision;
+	return SampledFontAtlas{*image, fonts.atlas.layersUsed, fonts.atlas.layersCapacity};
+} catch (...) {
+	const auto error = detail::currentExceptionError(ErrorSite::ViewportPrepare);
+	latch(error);
+	return unexpectedError(error);
+}
+
+Result<SampledFontGlyph>
+PrepareContext::sampledFontGlyph(const ManagedGlyphReference& reference) noexcept {
+	const auto& fonts = borrows_.fonts;
+	const auto* face = fonts.font(reference.face);
+	const auto* variant = face ? face->defaultVariant() : nullptr;
+	const auto* glyph = fonts.managedGlyph(reference);
+	if (!face || !variant || !glyph || face->atlasLayer >= fonts.atlas.layersUsed) {
+		const auto error = makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ViewportPrepare);
+		latch(error);
+		return unexpectedError(error);
+	}
+	const auto atlas = sampledFontAtlas();
+	if (!atlas)
+		return unexpectedError(atlas.error());
+	return SampledFontGlyph{*atlas, *glyph, face->atlasLayer, face->sourceAtlasX,
+		face->sourceAtlasY, face->sourceAtlasHeight,
+		variant->distanceRange > 0 ? variant->distanceRange : 2.0f};
+}
+
+Result<SampledImage> PrepareContext::sampledViewport(ViewportImageSource source) noexcept try {
+	const auto failed = [this](ErrorCode code) noexcept {
+		const auto error = makeError(code, ErrorSite::ViewportPrepare);
+		latch(error);
+		return unexpectedError(error);
+	};
+	if (source.window != borrows_.frame.window)
+		return failed(ErrorCode::ResourceWindowMismatch);
+	const auto& slots = borrows_.controller.recordSlots;
+	if (source.storageDomainIdentity != borrows_.frame.domainIdentity ||
+		!source.producer || source.producer.index >= slots.size())
+		return failed(ErrorCode::ResourceHandleInvalid);
+	const auto* upstream = slots[source.producer.index];
+	if (!upstream || upstream->state.id != source.producer)
+		return failed(ErrorCode::ResourceHandleInvalid);
+	if (std::ranges::find(borrows_.producer.state.inputs, source.producer) ==
+		borrows_.producer.state.inputs.end())
+		return failed(ErrorCode::ViewportConfigurationInvalid);
+	if (!upstream->flags.has_flag(detail::manager_storage::ViewportRecordFlag::referenced_this_frame) ||
+		upstream->active.textures.empty())
+		return failed(ErrorCode::ViewportGenerationIncomplete);
+	const auto slot = borrows_.frame.frameSlot % upstream->active.textures.size();
+	auto image = borrows_.sampledTexture(upstream->active.textures[slot]);
+	if (!image)
+		latch(image.error());
+	return image;
+} catch (...) {
+	const auto error = detail::currentExceptionError(ErrorSite::ViewportPrepare);
+	latch(error);
+	return unexpectedError(error);
+}
+} // namespace FlowUi::vulkan
 
 namespace FlowUi::detail::manager_storage {
 
@@ -107,28 +264,50 @@ ViewportStorageController::ViewportStorageController(storage::ActiveStorageSyste
 	};
 }
 
-Result<renderer::ViewportOutputConfiguration> ViewportStorageController::viewportConfiguration(
-	const NativeViewportCreateInfo* info) const noexcept {
+Result<renderer::ViewportOutputConfiguration> ViewportStorageController::negotiateViewport(
+	VkFormat format, VkImageUsageFlags outputUsage) const noexcept {
 	renderer::ViewportOutputConfiguration result{};
-	if (!info)
-		return result;
+	format = format == VK_FORMAT_UNDEFINED ? VK_FORMAT_R8G8B8A8_UNORM : format;
 	result.native = true;
-	result.format = storage::fromVkFormat(
-		info->colorFormat == VK_FORMAT_UNDEFINED ? VK_FORMAT_R8G8B8A8_UNORM : info->colorFormat);
+	result.format = storage::fromVkFormat(format);
 	constexpr VkImageUsageFlags allowed =
 		VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
 		VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
 		VK_IMAGE_USAGE_STORAGE_BIT;
-	if (result.format == storage::PixelFormat::Undefined || (info->outputUsage & ~allowed))
+	if ((format != VK_FORMAT_R8G8B8A8_UNORM && format != VK_FORMAT_R8G8B8A8_SRGB &&
+		 format != VK_FORMAT_B8G8R8A8_UNORM && format != VK_FORMAT_B8G8R8A8_SRGB &&
+		 format != VK_FORMAT_R16G16B16A16_SFLOAT) || (outputUsage & ~allowed))
 		return unexpectedError(
 			makeError(ErrorCode::ViewportConfigurationInvalid, ErrorSite::ViewportCreate));
-	if (info->outputUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
+	const auto usage = outputUsage | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+					   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+	VkImageFormatProperties imageProperties{};
+	const auto supported = vkGetPhysicalDeviceImageFormatProperties(
+		vk->phys, format, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, usage, 0, &imageProperties);
+	VkFormatProperties formatProperties{};
+	vkGetPhysicalDeviceFormatProperties(vk->phys, format, &formatProperties);
+	if (supported != VK_SUCCESS || !imageProperties.maxExtent.width ||
+		!imageProperties.maxExtent.height || !(imageProperties.sampleCounts & VK_SAMPLE_COUNT_1_BIT) ||
+		!(formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT))
+		return unexpectedError(makeError(ErrorCode::ViewportConfigurationInvalid,
+			ErrorSite::ViewportConfigure, 0, 0, static_cast<uint32_t>(supported)));
+	result.maximumExtent = {imageProperties.maxExtent.width, imageProperties.maxExtent.height};
+	if (outputUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
 		result.extraUsage = result.extraUsage | storage::ImageUsage::TransferSource;
-	if (info->outputUsage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+	if (outputUsage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)
 		result.extraUsage = result.extraUsage | storage::ImageUsage::TransferDestination;
-	if (info->outputUsage & VK_IMAGE_USAGE_STORAGE_BIT)
+	if (outputUsage & VK_IMAGE_USAGE_STORAGE_BIT)
 		result.extraUsage = result.extraUsage | storage::ImageUsage::Storage;
 	return result;
+}
+bool ViewportStorageController::nativeViewportsAvailable() const noexcept {
+	return FLOWUI_VIEWPORT_INTEROP && owningThread == std::this_thread::get_id() &&
+		vk && vk->nativeViewportAdmissionOpen &&
+		!vk->authoritativeDeviceLost() && vk->device && vk->phys &&
+		vk->dynamicRenderingEnabled && storage &&
+		interop.device == vk->device && interop.graphicsDomainIdentity != 0 &&
+		interop.graphicsDomainIdentity == storage->graphicsDomainIdentity() &&
+		interop.deviceEpoch != 0 && interop.deviceEpoch == storage->graphicsDeviceEpoch();
 }
 void ViewportStorageController::destroyEncoder(ViewportRecord& record) {
 	if (record.commonRenderer)
@@ -137,9 +316,12 @@ void ViewportStorageController::destroyEncoder(ViewportRecord& record) {
 
 void ViewportStorageController::prepareNativeInputs(ViewportRecord& record,
 													const storage::FrameToken& frame) {
-	if (!record.state.nativeProducer)
+	FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::RendererCpu,
+		devSystems::TimingZoneRole::Work, "flowui.viewport.prepare_native_inputs");
+	auto* selected = record.state.nativeBinding.get<VulkanViewportProducer>();
+	if (!selected)
 		return;
-	auto& producer = *record.state.nativeProducer;
+	auto& producer = *selected;
 	producer.preparedInputs.clear();
 	for (size_t inputIndex = 0; inputIndex < producer.inputs.size(); ++inputIndex) {
 		TextureRef input = producer.inputs[inputIndex];
@@ -175,11 +357,69 @@ void ViewportStorageController::prepareNativeInputs(ViewportRecord& record,
 												 .resources = resourceAccess,
 												 .vulkan = &interop,
 												 .inputs = producer.preparedInputs};
-	const auto prepared = producer.prepare(preparation, frame.epoch);
+	const auto prepared = [&] {
+		FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::User,
+			devSystems::TimingZoneRole::Work, "flowui.viewport.prepare_callback");
+		return producer.prepare(preparation, frame.epoch);
+	}();
 	if (!prepared)
 		throw FlowUiException(prepared.error());
 	storage->trackUses(frame, producer.describeUses());
 	admitNativeAccesses(record, frame);
+}
+Status ViewportStorageController::reserveNativeUses(const storage::FrameToken& frame) noexcept try {
+	nativeAttemptProducers_.clear();
+	const auto needsReceipt = [](const ViewportRecord* record) noexcept {
+		if (!record->state.native || !record->flags.has_flag(ViewportRecordFlag::referenced_this_frame))
+			return false;
+		const auto* producer = record->state.nativeBinding.get<VulkanViewportProducer>();
+		return producer && producer->rawSettings();
+	};
+	const auto first = std::ranges::find_if(recordOrder, needsReceipt);
+	if (first == recordOrder.end())
+		return {};
+	if (!nativeViewportsAvailable())
+		return unexpectedError(makeError(ErrorCode::RendererGenerationStale, ErrorSite::ViewportPrepare));
+	nativeAttemptProducers_.reserve(recordOrder.size());
+	for (const auto* record : std::ranges::subrange(first, recordOrder.end()))
+		if (needsReceipt(record))
+			nativeAttemptProducers_.emplace_back(record->state.id);
+	return vk->nativeViewportUses.reserve(
+		frame, interop.graphicsDomainIdentity, interop.deviceEpoch, nativeAttemptProducers_);
+} catch (...) {
+	return unexpectedError(detail::currentExceptionError(ErrorSite::ViewportPrepare));
+}
+void ViewportStorageController::prepareNativeInputs(
+	ViewportRecord& record, const storage::FrameToken& frame, const FontFrameView& fonts,
+	ImageManager& images) {
+	auto* producer = record.state.nativeBinding.get<VulkanViewportProducer>();
+	if (!producer || !producer->rawSettings()) {
+		prepareNativeInputs(record, frame);
+		return;
+	}
+	const auto receipt = vk->nativeViewportUses.expose(frame, record.state.id);
+	if (!receipt)
+		throw FlowUiException(receipt.error());
+	const auto slot = static_cast<uint32_t>(frame.frameSlot % record.active.images.size());
+	const auto& image = record.active.images[slot];
+	vulkan::viewport_detail::BorrowContext borrows{*this, record, frame, fonts, images};
+	vulkan::PrepareContext context{
+		interop,
+		{.extent = {image.width, image.height},
+		 .generation = record.active.generation,
+		 .colorFormat = storage::toVkFormat(record.state.colorFormat),
+		 .frameSlot = slot},
+		*receipt,
+		borrows};
+	const auto prepared = [&] {
+		FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::User,
+			devSystems::TimingZoneRole::Work, "flowui.viewport.prepare_raw_callback");
+		return producer->prepareRaw(context);
+	}();
+	if (context.failure_)
+		throw FlowUiException(context.failure_);
+	if (!prepared)
+		throw FlowUiException(prepared.error());
 }
 void ViewportStorageController::prepareEncoder(ViewportRecord& record, VulkanUiRenderer& source) {
 	if (!record.commonRenderer) {
@@ -208,7 +448,11 @@ void ViewportStorageController::encodeCommon(ViewportRecord& record,
 			makeError(ErrorCode::RendererGenerationStale, ErrorSite::ViewportPrepare));
 	const std::span<const render::FinalizedRenderPacket> layers{&*record.commonPacket, 1u};
 	record.commonPrepared = record.commonRenderer->prepareFrame(
-		*vk, *storage, frame, record.commonTarget, render::RenderInput{layers});
+		*vk, *storage, frame, record.commonTarget, render::RenderInput{layers}
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+		, timingRecorder_
+#endif
+	);
 	record.commonPreparedValid = true;
 }
 
@@ -216,9 +460,9 @@ ViewportStorageController::~ViewportStorageController() noexcept {
 	if (!storage || !vk)
 		return;
 	for (auto& [_, record] : records) {
-		if (record.state.nativeProducer &&
-			record.state.nativeProducer->releaseReason() != NativeViewportReleaseReason::DeviceLost)
-			record.state.nativeProducer->setReleaseReason(
+		auto* producer = record.state.nativeBinding.get<VulkanViewportProducer>();
+		if (producer && producer->releaseReason() != NativeViewportReleaseReason::DeviceLost)
+			producer->setReleaseReason(
 				NativeViewportReleaseReason::WindowClosed);
 		if (record.commonRenderer)
 			record.commonRenderer->destroy(*vk, *storage);

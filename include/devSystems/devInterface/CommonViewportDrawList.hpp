@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <vector>
 
 namespace FlowUi::devSystems::interface_elements {
@@ -61,37 +62,53 @@ public:
 	}
 	[[nodiscard]] uint64_t capacityBytes() const noexcept {
 		return operations_.capacity() * sizeof(Operation) +
-			   glyphs_.capacity() * sizeof(PositionedGlyph) +
-			   emitted_.capacity() * sizeof(ViewportCommand);
+			   glyphs_.capacity() * sizeof(PositionedGlyph);
 	}
-	/** Resolve current atlas publications and copy commands into the preparation attempt. */
-	[[nodiscard]] Status draw(CommonViewportContext& context) noexcept {
-		try {
-			emitted_.clear();
-			emitted_.reserve(operations_.size());
-			for (const auto& operation : operations_) {
-				if (const auto* rectangle = std::get_if<ViewportRectangle>(&operation))
-					emitted_.emplace_back(*rectangle);
-				else if (const auto* clip = std::get_if<ViewportPushClip>(&operation))
-					emitted_.emplace_back(*clip);
-				else if (std::holds_alternative<ViewportPopClip>(operation))
-					emitted_.emplace_back(ViewportPopClip{});
-				else {
-					const auto& interval = std::get<GlyphInterval>(operation);
-					auto use = context.resources().useGlyphRun(
-						{std::span<const PositionedGlyph>(glyphs_).subspan(interval.first,
-																		   interval.count),
-						 interval.color});
+	/** Replay cached surface geometry with flat clips and attempt-local glyph samples. */
+	[[nodiscard]] Status draw(ViewportContext& context) const noexcept {
+		std::array<ViewportRect, 32> clips{};
+		clips.front() = context.surfaceBounds();
+		size_t clipCount = 1;
+		auto& output = context.buffer();
+		for (const auto& operation : operations_) {
+			const auto clip = clipCount == 1 ? std::nullopt
+											  : std::optional{clips[clipCount - 1]};
+			if (const auto* rectangle = std::get_if<ViewportRectangle>(&operation)) {
+				const auto added = output.solid({.placement = {rectangle->bounds, clip,
+																	 ViewportSpace::SurfacePixels},
+												 .fillRgba8 = rectangle->colorRgba8});
+				if (!added)
+					return added;
+			} else if (const auto* push = std::get_if<ViewportPushClip>(&operation)) {
+				if (clipCount == clips.size())
+					return unexpectedError(
+						makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
+				clips[clipCount] = intersection(clips[clipCount - 1], push->bounds);
+				++clipCount;
+			} else if (std::holds_alternative<ViewportPopClip>(operation)) {
+				if (clipCount == 1)
+					return unexpectedError(
+						makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
+				--clipCount;
+			} else {
+				const auto& interval = std::get<GlyphInterval>(operation);
+				for (const auto& placement : std::span(glyphs_).subspan(interval.first, interval.count)) {
+					const auto use = context.resources().useGlyph(placement.glyph);
 					if (!use)
 						return unexpectedError(use.error());
-					emitted_.emplace_back(*use);
+					const auto added = output.glyph({
+						.placement = {placement.bounds, clip, ViewportSpace::SurfacePixels},
+						.glyph = *use,
+						.colorRgba8 = interval.color});
+					if (!added)
+						return added;
 				}
 			}
-			return context.draw(emitted_);
-		} catch (...) {
+		}
+		if (clipCount != 1)
 			return unexpectedError(
 				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
-		}
+		return {};
 	}
 
 private:
@@ -104,7 +121,6 @@ private:
 		std::variant<ViewportRectangle, ViewportPushClip, ViewportPopClip, GlyphInterval>;
 	std::vector<Operation> operations_{};
 	std::vector<PositionedGlyph> glyphs_{};
-	std::vector<ViewportCommand> emitted_{};
 	size_t primitives_ = 0;
 };
 } // namespace FlowUi::devSystems::interface_elements

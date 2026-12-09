@@ -2069,7 +2069,9 @@ struct NativeGpuSample {
 			selector.set(key == std::string_view("frame_number") ? "window_frame" : key, *value);
 	if (gpu)
 		for (const auto key :
-			 {"submission_serial", "device_identity", "queue_identity", "zone_index"}) {
+			 {"submission_serial", "device_identity", "queue_identity", "zone_index",
+			  "device_epoch", "target_generation", "frame_epoch", "attempt_identity",
+			  "completion_lane", "gpu_work_scope"}) {
 			if (const auto* value = row.find(key))
 				selector.set(std::string(key), *value);
 		}
@@ -2308,7 +2310,9 @@ Result<Json> analyze_timing_artifact(const AgenticManifest& manifest,
 								 member_string(row, "frame_number") + ':' +
 								 member_string(row, "device_identity") + ':' +
 								 member_string(row, "queue_identity") + ':' +
-								 member_string(row, "submission_serial");
+									 member_string(row, "submission_serial") + ':' +
+									 member_string(row, "device_epoch") + ':' +
+									 member_string(row, "completion_lane");
 				if (!gpu_frame_key.empty() && key != gpu_frame_key)
 					flush_gpu();
 				gpu_frame_key = key;

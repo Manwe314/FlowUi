@@ -75,7 +75,8 @@ private:
 	VulkanExternalImageDescription description_{};
 };
 
-/** Import an owned read-only exclusion/retention lease into the selected same-device, same-queue
+/** Import an owned read-only exclusion/retention lease for a legacy Vulkan viewport callback into
+ * the selected same-device, same-queue
  * domain. Shader sampling and transfer reads are supported; writes and cross-device/queue ownership
  * are rejected. Success transfers the lease to storage; failure returns the original boundary and
  * releases the candidate.

@@ -14,7 +14,7 @@
 
 namespace FlowUi::detail::render {
 
-inline constexpr uint32_t renderPacketRevision = 3u;
+inline constexpr uint32_t renderPacketRevision = 4u;
 inline constexpr uint32_t noPacketResource = std::numeric_limits<uint32_t>::max();
 
 /** Semantic drawing families; these values do not specify a shader ABI. */
@@ -46,6 +46,8 @@ struct RenderPrimitive {
 	std::array<float, 4> cornerRadii{};
 	std::array<float, 4> borderWidths{};
 	UvRect uv{};
+	/** Rounded destination in pixel coordinates for images with explicit coverage. */
+	RenderRect imageMaskBounds{};
 	/** Authored straight sRGB bytes; encoders decode and premultiply in floating point. */
 	uint32_t colorRgba8 = 0u;
 	uint32_t resourceIndex = noPacketResource;
@@ -55,6 +57,8 @@ struct RenderPrimitive {
 	bool border = false;
 	bool tintEnabled = false;
 	SamplingFilter samplingFilter = SamplingFilter::ProviderDefault;
+	/** Use the typed common radius/border rules, with a separate image destination mask. */
+	bool explicitCoverage = false;
 };
 
 /** Logical publication reference copied into the packet; SDK/native slots stay private. */

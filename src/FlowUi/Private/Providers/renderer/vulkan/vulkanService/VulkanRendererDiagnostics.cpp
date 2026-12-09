@@ -17,24 +17,30 @@ Status VulkanRendererService::initializeDiagnostics(
 	if (snapshot_.state != RendererDomainState::Ready)
 		return unexpectedError(
 			makeError(ErrorCode::ObjectNotInitialized, ErrorSite::AppInitialize));
-	if (monitoring_ || gpuTiming_)
+	if (monitoring_)
 		return unexpectedError(
 			makeError(ErrorCode::ObjectAlreadyInitialized, ErrorSite::AppInitialize));
 	try {
+#if FLOWUI_DEV_MEMORY_LEVEL >= 2
 		if (!monitoring.memory().registerSource(
 				devSystems::memory_sources::kVulkanInstanceDescriptors) ||
 			!monitoring.memory().registerSource(
 				devSystems::memory_sources::kVulkanSampledDescriptors))
 			return unexpectedError(makeError(ErrorCode::ResourceCreationFailed, ErrorSite::AppInitialize));
+#endif
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
 		gpuTiming_.emplace(monitoring.gpuTiming(), resourceOps_.domainIdentity(), 1u);
 		gpuTiming_->initialize(context_);
+#endif
 #if FLOWUI_DEV_MEMORY_LEVEL >= 1
 		gpuMemoryProbe_.emplace(context_);
 		if (const auto bound =
 				monitoring.memory().initializeEnvironmentProbes(gpuMemoryProbe_->binding());
 			!bound) {
 			gpuMemoryProbe_.reset();
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
 			gpuTiming_.reset();
+#endif
 			return bound;
 		}
 #endif
@@ -46,7 +52,9 @@ Status VulkanRendererService::initializeDiagnostics(
 		monitoring.memory().detachEnvironmentProbes();
 		gpuMemoryProbe_.reset();
 #endif
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
 		gpuTiming_.reset();
+#endif
 		return unexpectedError(detail::currentExceptionError(ErrorSite::AppInitialize));
 	}
 }
@@ -56,7 +64,9 @@ void VulkanRendererService::releaseDiagnostics() noexcept {
 		monitoring_->memory().detachEnvironmentProbes();
 	gpuMemoryProbe_.reset();
 #endif
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
 	gpuTiming_.reset();
+#endif
 	monitoring_ = nullptr;
 	timingRecorder_ = nullptr;
 }
@@ -73,8 +83,10 @@ Status VulkanRendererService::markObservationSubmitted(
 	if (&monitoring != monitoring_)
 		return unexpectedError(makeError(ErrorCode::RendererGenerationStale,
 										 ErrorSite::AppSubmitFrame, receipt.window));
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
 	if (gpuTiming_)
-		gpuTiming_->markSubmitted(frame.gpuTiming, receipt.serial);
+		gpuTiming_->markSubmitted(frame.gpuTiming, frame.workReport);
+#endif
 #if FLOW_UI_AGENTIC_WORKFLOW
 	devSystems::agentic::frame_capture::mark_submitted(
 		context_, receipt.window, receipt.frameSlot, receipt.serial, resourceOps_.domainIdentity(),
@@ -109,6 +121,39 @@ void VulkanRendererService::appendWindowMemorySamples(
 	const WindowState& window, devSystems::MemorySampleSink& sink,
 	const PreparedFrame* prepared) const noexcept {
 	window.renderer.appendDevMemorySamples(sink, prepared);
+	devSystems::DevContainerMemoryAccumulator memory{};
+	memory.add(window.frames.frames);
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
+	for (const auto& frame : window.frames.frames) {
+		memory.add(frame.gpuTiming.zones);
+		memory.add(frame.gpuTiming.activeZones);
+		memory.add(frame.gpuTiming.queryResults);
+	}
+#endif
+	const auto addTarget = [](devSystems::DevContainerMemoryAccumulator& backing,
+							  const SwapchainGeneration& generation) noexcept {
+		backing.add(generation.swapchain.images);
+		backing.add(generation.swapchain.views);
+		backing.add(generation.layouts);
+		backing.add(generation.imageInFlight);
+		backing.add(generation.renderFinished);
+		backing.add(generation.presentComplete);
+		backing.add(generation.presentPending);
+	};
+	addTarget(memory, window.swapchain);
+	memory.add(window.retiredSwapchains);
+	devSystems::DevContainerMemoryAccumulator retired{};
+	for (const auto& generation : window.retiredSwapchains)
+		addTarget(retired, generation);
+	memory.liveBytes += retired.liveBytes;
+	memory.capacityBytes += retired.capacityBytes;
+	memory.objectCount += retired.objectCount;
+	memory.capacityCount += retired.capacityCount;
+	auto sample = memory.sample(devSystems::memory_sources::kVulkanWindowMetadata.id, window.windowId);
+	sample.retiredBytes = retired.capacityBytes +
+		window.retiredSwapchains.size() * sizeof(SwapchainGeneration);
+	sample.value_fields |= uint16_t(devSystems::MemoryValueField::Retired);
+	(void)sink.append(sample);
 }
 } // namespace FlowUi::detail::renderer
 #endif
@@ -121,25 +166,47 @@ void VulkanRendererService::appendDomainMemorySamples(
 	cacheMemory.liveBytes = sharedUiResources_.rendererCache.metadataLiveBytes();
 	cacheMemory.capacityBytes = sharedUiResources_.rendererCache.metadataCapacityBytes();
 	cacheMemory.objectCount = sharedUiResources_.rendererCache.metadataObjectCount();
-	cacheMemory.capacityBytes += sizeof(workReports_);
-	cacheMemory.liveBytes +=
-		static_cast<uint64_t>(workReports_.pendingReports() + workReports_.reservedReports()) *
-		sizeof(RuntimeEvent);
-	cacheMemory.objectCount += workReports_.pendingReports() + workReports_.reservedReports();
+	context_.nativeViewportUses.appendMemory(cacheMemory);
+	cacheMemory.add(pendingTransfers_);
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
+	const auto addGpuQueries = [&](const devSystems::VulkanIndependentGpuQueries& queries) noexcept {
+		cacheMemory.add(queries.slot.zones);
+		cacheMemory.add(queries.slot.activeZones);
+		cacheMemory.add(queries.slot.queryResults);
+	};
+	for (const auto& pending : pendingTransfers_)
+		addGpuQueries(pending.gpuQueries);
+#endif
 #if FLOW_UI_AGENTIC_WORKFLOW
 	const auto captureMemory = devSystems::agentic::frame_capture::metadataMemoryFacts(context_);
 	cacheMemory.liveBytes += captureMemory.liveBytes;
 	cacheMemory.capacityBytes += captureMemory.capacityBytes;
 #endif
 	cacheMemory.add(activeWindows_);
+	cacheMemory.add(ownedWindows_);
 	cacheMemory.add(readbacks_);
 	for (const auto& record : readbacks_) {
 		cacheMemory.liveBytes += sizeof(VulkanReadbackRecord);
 		cacheMemory.capacityBytes += sizeof(VulkanReadbackRecord);
 		++cacheMemory.objectCount;
 		cacheMemory.add(record->image.bytes);
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
+		addGpuQueries(record->gpuQueries);
+#endif
 	}
 	devSystems::appendManagerSample(sink, devSystems::memory_sources::kRenderer.id, cacheMemory);
+	// Report occupancy of the queue embedded in the application-owned service.
+	const auto occupied = workReports_.pendingReports() + workReports_.reservedReports();
+	(void)sink.append(devSystems::MemoryValueSample{
+		.source = devSystems::memory_sources::kVulkanReportQueue.id,
+		.logicalLiveBytes = static_cast<uint64_t>(occupied) * sizeof(RuntimeEvent),
+		.objectCount = occupied,
+		.capacityCount = WorkReportQueue::capacity,
+		.flags = devSystems::MemorySampleFlag::TuningAggregate,
+		.value_fields = uint16_t(devSystems::MemoryValueField::LogicalLive) |
+			uint16_t(devSystems::MemoryValueField::Objects) |
+			uint16_t(devSystems::MemoryValueField::Capacity),
+	});
 }
 } // namespace FlowUi::detail::renderer
 #endif

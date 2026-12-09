@@ -52,6 +52,10 @@ public:
 	InputService() = default;
 	InputService(const InputService&) = delete;
 	InputService& operator=(const InputService&) = delete;
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	/** Sample the app-wide translator ingress and routing backing on the platform thread. */
+	void appendDevMemorySamples(devSystems::MemorySampleSink& sink) const noexcept;
+#endif
 
 private:
 	struct Target {

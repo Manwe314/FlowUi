@@ -4,6 +4,9 @@
 #include "FlowUi/Private/Core/memory/capacity/InitialMemoryCapacity.hpp"
 #include "FlowUi/Private/Core/memory/capacity/MemoryDemandPeaks.hpp"
 #include "FlowUi/Public/Core/configuration/RendererConfig.hpp"
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
+#endif
 
 #include <algorithm>
 #include <bit>
@@ -385,6 +388,14 @@ private:
 
 class PersistentPool {
 public:
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 4
+	void bindAllocationObserver(const StorageDevMemoryObserver& observer,
+								devSystems::MemorySourceId source) noexcept {
+		allocationObserver_ = &observer;
+		allocationSource_ = source;
+	}
+#endif
+
 	void initialize(size_t initialBytes, float growthFactor, bool allowGrowth,
 					const FlowUi::detail::InitialMemoryCapacities& capacities = {},
 					const ::FlowUi::detail::MemoryDemandControl* demand_control = nullptr) {
@@ -418,7 +429,8 @@ public:
 					storageError(ErrorCode::IdentitySpaceExhausted, ErrorSite::ResourceAllocatePersistent);
 				}
 				const AllocationId id = nextId_;
-				allocations_.emplace(id, Allocation{slabIndex, alignedOffset, bytes, tag});
+				[[maybe_unused]] const auto inserted =
+					allocations_.emplace(id, Allocation{slabIndex, alignedOffset, bytes, tag}).first;
 
 				slab.free.erase(slab.free.begin() + static_cast<std::ptrdiff_t>(blockIndex));
 				if (prefix > 0) slab.free.push_back({block.offset, prefix});
@@ -439,6 +451,12 @@ public:
 				++allocationOps_;
 				cumulativeAllocatedBytes_ += bytes;
 				++mutationSequence_;
+#endif
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 4
+				if (observesAllocationLifetimes()) {
+					inserted->second.lifetimeObserved = true;
+					recordAllocationLifetime(id, inserted->second, devSystems::MemoryOperation::LogicalAllocate);
+				}
 #endif
 				return MemoryBlock{slab.memory.get() + alignedOffset, bytes, id, tag};
 			}
@@ -490,6 +508,10 @@ public:
 			capacity_demand_, FlowUi::detail::InitialCapacityTarget::allocator_pool_allocations,
 			allocations_.size());
 		allocations_.erase(it);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 4
+		if (allocation.lifetimeObserved && observesAllocationLifetimes())
+			recordAllocationLifetime(block.id, allocation, devSystems::MemoryOperation::LogicalRelease);
+#endif
 	}
 
 	[[nodiscard]] uint64_t reservedBytes() const noexcept {
@@ -627,7 +649,38 @@ private:
 		size_t offset = 0;
 		size_t size = 0;
 		AllocationTag tag{};
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 4
+		bool lifetimeObserved = false;
+#endif
 	};
+
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 4
+	[[nodiscard]] bool observesAllocationLifetimes() const noexcept {
+		const auto* observer = allocationObserver_;
+		return observer && observer->state && observer->record && observer->accepts &&
+			   observer->accepts(observer->state,
+							 static_cast<uint32_t>(devSystems::MemoryMonitoringLevel::DeepAllocations));
+	}
+
+	void recordAllocationLifetime(AllocationId id, const Allocation& allocation,
+								  devSystems::MemoryOperation operation) const noexcept {
+		const bool allocated = operation == devSystems::MemoryOperation::LogicalAllocate;
+		const auto timestamp = std::chrono::steady_clock::now().time_since_epoch();
+		allocationObserver_->record(allocationObserver_->state, devSystems::MemoryOperationRecord{
+			.source = allocationSource_,
+			.lifetime = id,
+			.operation = operation,
+			.detailLevel = devSystems::MemoryMonitoringLevel::DeepAllocations,
+			.frame = {.window = allocation.tag.window},
+			.timestampNs = static_cast<uint64_t>(
+				std::chrono::duration_cast<std::chrono::nanoseconds>(timestamp).count()),
+			.bytesBefore = allocated ? 0u : allocation.size,
+			.bytesAfter = allocated ? allocation.size : 0u,
+			.bytesChanged = allocation.size,
+			.debugName = allocation.tag.debugName,
+		});
+	}
+#endif
 
 	void addSlab(size_t capacity, size_t alignment) {
 		Slab slab{};
@@ -652,6 +705,13 @@ public:
 		physicalReleaseOps_ += slabs_.size();
 #endif
 		slabs_.clear();
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 4
+		if (observesAllocationLifetimes()) {
+			for (const auto& [id, allocation] : allocations_)
+				if (allocation.lifetimeObserved)
+					recordAllocationLifetime(id, allocation, devSystems::MemoryOperation::LogicalRelease);
+		}
+#endif
 		FLOWUI_MEMORY_DEMAND_RECORD(
 			capacity_demand_, FlowUi::detail::InitialCapacityTarget::allocator_pool_allocations,
 			allocations_.size());
@@ -699,6 +759,10 @@ private:
 	::FlowUi::detail::MemoryDemandPeaks capacity_demand_;
 	std::vector<Slab> slabs_;
 	std::unordered_map<AllocationId, Allocation> allocations_;
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 4
+	const StorageDevMemoryObserver* allocationObserver_ = nullptr;
+	devSystems::MemorySourceId allocationSource_ = 0u;
+#endif
 	AllocationId nextId_ = 1;
 	uint64_t liveBytes_ = 0;
 #if FLOW_UI_DEV_MODE
@@ -1820,6 +1884,38 @@ struct FlowStorageSystem::Impl {
 			   nativeGroups[handle.index].generation == handle.generation &&
 			   nativeGroups[handle.index].state != ResourceState::Invalid;
 	}
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+	void recordGpuLifetime(devSystems::MemorySourceId source, uint64_t lifetime,
+						   devSystems::MemoryOperation operation, uint64_t bytes, WindowId window,
+						   SubmissionSerial lastUse) const noexcept {
+		const auto& observer = config.devMemoryObserver;
+		constexpr auto level = devSystems::MemoryMonitoringLevel::DetailedLifetimes;
+		if (!observer.state || !observer.record || !observer.accepts || bytes == 0u ||
+			!observer.accepts(observer.state, static_cast<uint32_t>(level)))
+			return;
+		const auto timestamp = std::chrono::steady_clock::now().time_since_epoch();
+		observer.record(observer.state, devSystems::MemoryOperationRecord{
+			.source = source,
+			.lifetime = lifetime,
+			.operation = operation,
+			.detailLevel = level,
+			.frame = {.window = window},
+			.submissionSerial = lastUse,
+			.timestampNs = static_cast<uint64_t>(
+				std::chrono::duration_cast<std::chrono::nanoseconds>(timestamp).count()),
+			.bytesBefore = operation == devSystems::MemoryOperation::GpuCreate ? 0u : bytes,
+			.bytesAfter = operation == devSystems::MemoryOperation::GpuDestroy ? 0u : bytes,
+			.bytesChanged = bytes,
+		});
+	}
+
+	void recordNativeGroupLifetime(const NativeGroupRecord& record,
+								   devSystems::MemoryOperation operation) const noexcept {
+		recordGpuLifetime(devSystems::memory_sources::kStorageNativeGroupLifetimes.id,
+						  record.adoptionOrdinal, operation, record.nativeAllocation.allocatedBytes,
+						  record.window, record.lastUse);
+	}
+#endif
 	void retainNativeGroup(RendererObjectHandle handle) {
 		if (!validNativeGroup(handle) || nativeGroups[handle.index].state != ResourceState::Ready ||
 			nativeGroups[handle.index].referenceCount == UINT32_MAX)
@@ -1845,6 +1941,9 @@ struct FlowStorageSystem::Impl {
 			enqueueRetirement(RetirementKind::RendererObject, handle.packed(), record.lastUse,
 							  record.nativeAllocation.allocatedBytes);
 			record.state = ResourceState::Retiring;
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+			recordNativeGroupLifetime(record, devSystems::MemoryOperation::GpuRetire);
+#endif
 		}
 	}
 	void retainNativeDependency(ResourceUse resource, WindowId ownerWindow) {
@@ -2441,6 +2540,11 @@ struct FlowStorageSystem::Impl {
 		enqueueRetirement(RetirementKind::Buffer, handle.packed(), record.lastUse, record.allocationBytes);
 		record.referenceCount = 0;
 		record.state = ResourceState::Retiring;
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+		recordGpuLifetime(devSystems::memory_sources::kStorageBufferLifetimes.id, handle.packed(),
+						  devSystems::MemoryOperation::GpuRetire, record.allocationBytes,
+						  record.desc.window, record.lastUse);
+#endif
 	}
 
 	void releaseImageReference(ImageHandle handle, SubmissionSerial lastUse) {
@@ -2452,6 +2556,11 @@ struct FlowStorageSystem::Impl {
 		enqueueRetirement(RetirementKind::Image, handle.packed(), record.lastUse, record.byteSize);
 		record.referenceCount = 0;
 		record.state = ResourceState::Retiring;
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+		recordGpuLifetime(devSystems::memory_sources::kStorageImageLifetimes.id, handle.packed(),
+						  devSystems::MemoryOperation::GpuRetire, record.byteSize,
+						  record.desc.window, record.lastUse);
+#endif
 	}
 
 	void releaseImageViewReference(ImageViewHandle handle, SubmissionSerial lastUse) {
@@ -2549,12 +2658,20 @@ struct FlowStorageSystem::Impl {
 			if (handle.index >= buffers.size()) break;
 			BufferRecord& record = buffers[handle.index];
 			if (record.generation != handle.generation) break;
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+			const WindowId window = record.desc.window;
+#endif
 			auto native = std::move(record.native);
 			record = BufferRecord{.generation = nextGeneration(record.generation)};
 			freeBuffers.push_back(handle.index);
 			lock.unlock();
 			resourceOps.destroy(native);
 			lock.lock();
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+			recordGpuLifetime(devSystems::memory_sources::kStorageBufferLifetimes.id, handle.packed(),
+							  devSystems::MemoryOperation::GpuDestroy, retired.byteSize, window,
+							  request.retireAfter);
+#endif
 			break;
 		}
 		case RetirementKind::Image: {
@@ -2562,12 +2679,20 @@ struct FlowStorageSystem::Impl {
 			if (handle.index >= images.size()) break;
 			ImageRecord& record = images[handle.index];
 			if (record.generation != handle.generation) break;
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+			const WindowId window = record.desc.window;
+#endif
 			auto native = std::move(record.native);
 			record = ImageRecord{.generation = nextGeneration(record.generation)};
 			freeImages.push_back(handle.index);
 			lock.unlock();
 			resourceOps.destroy(native);
 			lock.lock();
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+			recordGpuLifetime(devSystems::memory_sources::kStorageImageLifetimes.id, handle.packed(),
+							  devSystems::MemoryOperation::GpuDestroy, retired.byteSize, window,
+							  request.retireAfter);
+#endif
 			break;
 		}
 		case RetirementKind::ImageView: {
@@ -2791,6 +2916,12 @@ void FlowStorageSystem::initialize(const StorageConfig& config) {
 	}
 
 	impl_->config = config;
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 4
+	impl_->persistentPool.bindAllocationObserver(impl_->config.devMemoryObserver,
+		devSystems::memory_sources::kStoragePersistentAllocationLifetimes.id);
+	impl_->stringPool.bindAllocationObserver(impl_->config.devMemoryObserver,
+		devSystems::memory_sources::kStorageStringAllocationLifetimes.id);
+#endif
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
 	impl_->capacity_demand.bind(config.memory_demand_control);
 #endif
@@ -3040,19 +3171,44 @@ void FlowStorageSystem::shutdownAuthorized() noexcept {
 	auto buffers = std::move(impl_->buffers);
 	auto images = std::move(impl_->images);
 	lock.unlock();
-	for (auto& group : nativeGroups)
-		if (group.memory && group.destroy)
+	for (auto& group : nativeGroups) {
+		if (group.memory && group.destroy) {
 			group.destroy(group.memory.data);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+			impl_->recordNativeGroupLifetime(group, devSystems::MemoryOperation::GpuDestroy);
+#endif
+		}
+	}
 	quarantinedUploads.clear();
 	pendingTransferJobs.clear();
 	for (auto& view : imageViews)
 		impl_->resourceOps.destroy(view.native);
 	for (auto& sampler : samplers)
 		impl_->resourceOps.destroy(sampler.native);
-	for (auto& buffer : buffers)
+	for (std::size_t index = 0; index < buffers.size(); ++index) {
+		auto& buffer = buffers[index];
 		impl_->resourceOps.destroy(buffer.native);
-	for (auto& image : images)
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+		if (buffer.state != ResourceState::Invalid) {
+			const BufferHandle handle{static_cast<uint32_t>(index), buffer.generation};
+			impl_->recordGpuLifetime(devSystems::memory_sources::kStorageBufferLifetimes.id,
+									 handle.packed(), devSystems::MemoryOperation::GpuDestroy,
+									 buffer.allocationBytes, buffer.desc.window, buffer.lastUse);
+		}
+#endif
+	}
+	for (std::size_t index = 0; index < images.size(); ++index) {
+		auto& image = images[index];
 		impl_->resourceOps.destroy(image.native);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+		if (image.state != ResourceState::Invalid) {
+			const ImageHandle handle{static_cast<uint32_t>(index), image.generation};
+			impl_->recordGpuLifetime(devSystems::memory_sources::kStorageImageLifetimes.id,
+									 handle.packed(), devSystems::MemoryOperation::GpuDestroy,
+									 image.byteSize, image.desc.window, image.lastUse);
+		}
+#endif
+	}
 	const auto resetRegistry = [](auto& records) noexcept {
 		records.clear();
 		// Every initialized registry has its invalid sentinel and retains that capacity.
@@ -4162,7 +4318,13 @@ BufferHandle FlowStorageSystem::createBuffer(const BufferDesc& desc) {
 	impl_->telemetry.cumulativeGpuCreatedBytes += record.allocationBytes;
 #endif
 	impl_->updateGpuPeak();
-	return BufferHandle{index, record.generation};
+	const BufferHandle handle{index, record.generation};
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+	impl_->recordGpuLifetime(devSystems::memory_sources::kStorageBufferLifetimes.id, handle.packed(),
+							 devSystems::MemoryOperation::GpuCreate, record.allocationBytes,
+							 record.desc.window, record.lastUse);
+#endif
+	return handle;
 }
 
 ImageHandle FlowStorageSystem::createImage(const ImageDesc& desc) {
@@ -4219,7 +4381,13 @@ ImageHandle FlowStorageSystem::createImage(const ImageDesc& desc) {
 	impl_->telemetry.cumulativeGpuCreatedBytes += record.byteSize;
 #endif
 	impl_->updateGpuPeak();
-	return ImageHandle{index, record.generation};
+	const ImageHandle handle{index, record.generation};
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+	impl_->recordGpuLifetime(devSystems::memory_sources::kStorageImageLifetimes.id, handle.packed(),
+							 devSystems::MemoryOperation::GpuCreate, record.byteSize,
+							 record.desc.window, record.lastUse);
+#endif
+	return handle;
 }
 
 ImageViewHandle FlowStorageSystem::createImageView(ImageHandle image, const ImageViewDesc& desc) {
@@ -5788,6 +5956,9 @@ void FlowStorageSystem::collect() {
 			lock.unlock();
 			group.destroy(group.memory.data);
 			lock.lock();
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+			impl_->recordNativeGroupLifetime(group, devSystems::MemoryOperation::GpuDestroy);
+#endif
 			impl_->gpuRetiredBytes -=
 				std::min(impl_->gpuRetiredBytes, group.nativeAllocation.allocatedBytes);
 #if FLOW_UI_DEV_MODE
@@ -6672,6 +6843,10 @@ FlowStorageSystem::adoptNativeGroupErased(const NativeObjectGroupDesc& desc) noe
 		++impl_->reservedRetirementCapacity;
 		impl_->gpuLiveBytes += desc.nativeAllocation.allocatedBytes;
 		impl_->updateGpuPeak();
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+		impl_->recordNativeGroupLifetime(
+			impl_->nativeGroups[index], devSystems::MemoryOperation::GpuCreate);
+#endif
 #if FLOW_UI_DEV_MODE
 		if (desc.nativeAllocation.allocatedBytes != 0) {
 			++impl_->telemetry.gpuCreateCount;

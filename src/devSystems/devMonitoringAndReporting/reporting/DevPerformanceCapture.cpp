@@ -141,6 +141,14 @@ void DevPerformanceCapture::fail_capture(uint64_t app_tick, uint64_t timestamp_n
 	if (status_.phase == PerformanceCapturePhase::Recording ||
 		status_.phase == PerformanceCapturePhase::PostEvent)
 		stop(app_tick, timestamp_ns, PerformanceCaptureStopReason::Failure);
+	if (status_.phase != PerformanceCapturePhase::Finalizing)
+		return;
+	status_.stop_reason = PerformanceCaptureStopReason::Failure;
+	status_.incomplete = true;
+	reporting_->seal_capture();
+	status_.phase = PerformanceCapturePhase::Sealed;
+	reopen_requested_ =
+		status_.settings.reopen_interface && (!startup_capture_ || startup_open_requested_);
 }
 bool DevPerformanceCapture::take_reopen_request() noexcept {
 	return std::exchange(reopen_requested_, false);

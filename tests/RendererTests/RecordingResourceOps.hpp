@@ -331,6 +331,26 @@ public:
 		if (owns(image))
 			image.backing->imageAccess = access;
 	}
+#if defined(FLOWUI_TEST_CPU_NATIVE_VIEWPORT)
+	/** Publish accepted CPU pixels into a retained, tightly packed recording image. */
+	[[nodiscard]] bool publishViewportPixels(GraphicsTypes::ImageHandle image,
+		std::span<const std::byte> source, size_t rowStride, PixelExtent extent) const noexcept {
+		if (!image || &image.resource->counters != &counters_ || !extent.drawable() ||
+			image.resource->imageDesc.format != storage::PixelFormat::Rgba8Unorm ||
+			image.resource->imageDesc.width != extent.width ||
+			image.resource->imageDesc.height != extent.height)
+			return false;
+		const auto rowBytes = static_cast<size_t>(extent.width) * 4;
+		if (rowStride < rowBytes || source.size() / rowStride != extent.height ||
+			image.bytes.size() / rowBytes != extent.height)
+			return false;
+		// The recording provider owns the mutable Backing. Its public native observer is read-only.
+		auto& target = const_cast<Backing&>(*image.resource).bytes;
+		for (uint32_t row = 0; row < extent.height; ++row)
+			std::copy_n(source.data() + row * rowStride, rowBytes, target.data() + row * rowBytes);
+		return true;
+	}
+#endif
 	/** Observe the recording device's single coherent CPU heap. */
 	[[nodiscard]] MemoryProperties memoryProperties() const noexcept { return {}; }
 	[[nodiscard]] size_t privateObjectCount() const noexcept { return privateObjects_.size(); }

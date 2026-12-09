@@ -200,9 +200,19 @@ DevTimingRecorder::DevTimingRecorder(
 
 DevTimingRecorder::~DevTimingRecorder() = default;
 
+void DevTimingRecorder::prepareDescriptor(const TimingZoneDescriptor& descriptor) noexcept {
+	try {
+		if (impl_->registeredDescriptors.insert(descriptor.typeId).second)
+			impl_->owner->registerDescriptor(descriptor);
+	} catch (...) {
+		// Descriptor caching is metadata-only and must preserve application control flow.
+	}
+}
+
 ActiveZoneToken DevTimingRecorder::tryBegin(
 	const TimingZoneDescriptor& descriptor,
-	TimingEntityRef entity) noexcept {
+	TimingEntityRef entity,
+	TimingDescriptorPolicy policy) noexcept {
 	const uint64_t overheadStartNs = impl_->owner->nowNs();
 	if (!impl_->attached || !impl_->isEnabled(descriptor)) {
 		impl_->suppressedZones.fetch_add(1u, std::memory_order_relaxed);
@@ -215,12 +225,13 @@ ActiveZoneToken DevTimingRecorder::tryBegin(
 		return {};
 	}
 
-	try {
-		if (impl_->registeredDescriptors.insert(descriptor.typeId).second) {
-			impl_->owner->registerDescriptor(descriptor);
+	if (!impl_->registeredDescriptors.contains(descriptor.typeId)) {
+		if (policy == TimingDescriptorPolicy::PreparedOnly) {
+			impl_->droppedRecords.fetch_add(1u, std::memory_order_relaxed);
+			impl_->addTimingOverhead(overheadStartNs);
+			return {};
 		}
-	} catch (...) {
-		// Descriptor caching is metadata-only and must not alter application flow.
+		prepareDescriptor(descriptor);
 	}
 	const TimingInvocationId invocationId = impl_->nextInvocationId();
 	if (invocationId == 0u) {
@@ -321,6 +332,10 @@ void DevTimingRecorder::endElement(
 void DevTimingRecorder::setFrameContext(WindowFrameKey frame, AppTickId appTick) noexcept {
 	impl_->currentFrame = frame;
 	impl_->currentAppTick = appTick;
+}
+
+AppTickId DevTimingRecorder::currentAppTick() const noexcept {
+	return impl_->currentAppTick;
 }
 
 void DevTimingRecorder::clearFrameContext() noexcept {

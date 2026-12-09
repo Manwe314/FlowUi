@@ -35,12 +35,21 @@ namespace FlowUi::detail::manager_storage {
 struct DevThemeBaseline {
 	virtual ~DevThemeBaseline() = default;
 	[[nodiscard]] virtual const void* payload() const noexcept = 0;
+#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+	/** Size of the allocated baseline wrapper and its inline theme value. */
+	[[nodiscard]] virtual size_t devOwnedBytes() const noexcept = 0;
+#endif
 };
 template <typename T>
 struct DevTypedThemeBaseline final : DevThemeBaseline {
 	T value;
 	explicit DevTypedThemeBaseline(const T& source) : value(source) {}
 	[[nodiscard]] const void* payload() const noexcept override { return &value; }
+#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+	[[nodiscard]] size_t devOwnedBytes() const noexcept override {
+		return sizeof(DevTypedThemeBaseline);
+	}
+#endif
 };
 #endif
 

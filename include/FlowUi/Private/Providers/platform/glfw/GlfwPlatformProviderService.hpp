@@ -1,5 +1,9 @@
 #pragma once
 #include "FlowUi/Private/Providers/platform/glfw/GlfwEventBinding.hpp"
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#include "devSystems/devMonitoringAndReporting/memory/DevMemoryProbe.hpp"
+#include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
+#endif
 namespace FlowUi::detail::platform {
 class GlfwWindowState;
 /** Borrowed GLFW target: its window state must remain alive until attachment release. */
@@ -51,6 +55,28 @@ public:
 	void shutdown() noexcept { runtime_.shutdown(); }
 	/** Observe initialized runtime state. */
 	[[nodiscard]] bool ready() const noexcept { return runtime_.ready(); }
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	/** Report the native runtime count without assigning a byte estimate to GLFW's opaque data. */
+	void appendDevDomainMemorySamples(devSystems::MemorySampleSink& sink) const noexcept {
+		(void)sink.append(devSystems::MemoryValueSample{
+			.source = devSystems::memory_sources::kPlatformRuntime.id,
+			.objectCount = runtime_.ready() ? 1u : 0u,
+			.flags = devSystems::MemorySampleFlag::Incomplete,
+			.value_fields = uint16_t(devSystems::MemoryValueField::Objects),
+		});
+	}
+	/** Report native window and cursor owners; their allocator backing is unavailable. */
+	void appendDevWindowMemorySamples(const WindowState& state, devSystems::MemorySampleSink& sink,
+									  WindowId window) const noexcept {
+		(void)sink.append(devSystems::MemoryValueSample{
+			.source = devSystems::memory_sources::kPlatformWindow.id,
+			.window = window,
+			.objectCount = state.input_.devNativeCursorCount() + (state.window_.ready() ? 1u : 0u),
+			.flags = devSystems::MemorySampleFlag::Incomplete,
+			.value_fields = uint16_t(devSystems::MemoryValueField::Objects),
+		});
+	}
+#endif
 	/** Observe a usable native suite belonging to this coordinator. */
 	[[nodiscard]] bool windowReady(const WindowState& state) const noexcept {
 		return state.window_.owner() == &runtime_ && state.window_.ready() &&

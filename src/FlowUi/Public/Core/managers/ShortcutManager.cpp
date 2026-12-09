@@ -143,9 +143,18 @@ void ShortcutManager::appendDevMemorySamples(devSystems::MemorySampleSink& sink)
 		devSystems::DevContainerMemoryAccumulator memory{};
 		memory.addNodeContainer(current.chordBuckets);
 		memory.addNodeContainer(current.registrationsById);
+		memory.addNodeContainer(current.registrationsByName);
 		memory.addNodeContainer(current.registeredKeyRefCount);
+		const size_t registrationBytes =
+			current.registrationsById.size() * sizeof(detail::manager_storage::ShortcutRegistrationRecord);
+		memory.liveBytes += registrationBytes;
+		memory.capacityBytes += registrationBytes;
 		for (const auto& [_, bucket] : current.chordBuckets) {
-			if (bucket) memory.add(*bucket);
+			if (bucket) {
+				memory.liveBytes += sizeof(detail::manager_storage::ShortcutBucket);
+				memory.capacityBytes += sizeof(detail::manager_storage::ShortcutBucket);
+				memory.add(*bucket);
+			}
 		}
 		devSystems::appendManagerSample(sink, devSystems::memory_sources::kShortcuts.id, memory, window_);
 	} catch (...) {}

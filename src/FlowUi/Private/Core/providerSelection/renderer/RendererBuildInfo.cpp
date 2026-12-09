@@ -14,7 +14,7 @@ RendererBuildInfo rendererBuildInformation() noexcept {
 			.storageBridgeRevision = Manifest::storageBridgeRevision,
 			.platformBridgeRevision = Manifest::platformBridgeRevision,
 			.initializationModel = Manifest::initializationModel,
-			.nativeViewportAvailable = Manifest::nativeViewportAvailable,
+			.nativeViewportAvailable = detail::renderer::nativeViewportExtensionEnabled<Manifest>,
 			.visualRenderingAvailable = Manifest::visualRenderingAvailable};
 }
 } // namespace FlowUi

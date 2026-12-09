@@ -63,6 +63,8 @@ struct AgenticSafePoint {
 	 * @brief Readback allocation, conversion or admission failures observed at this safe point.
 	 */
 	std::uint64_t image_failures = 0;
+	/** Native observation failure that prevents outstanding measurements from completing. */
+	FlowUiError observationFailure{};
 };
 /** Shutdown waits only for CPU publication; renderer fences remain owned by the App. */
 struct AgenticShutdownPolicy {

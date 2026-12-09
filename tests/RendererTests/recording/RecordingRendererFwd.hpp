@@ -15,6 +15,9 @@ class RecordingViewportPreparedFrame;
 struct RecordingDeviceContext {
 	uint64_t domainIdentity = 0;
 	uint64_t deviceEpoch = 1;
+#if defined(FLOWUI_TEST_CPU_NATIVE_VIEWPORT)
+	RendererService* nativeViewportService = nullptr;
+#endif
 };
 /** Measured CPU recording counters used by developer observations. */
 struct RecordingUiEncoder {

@@ -13,9 +13,9 @@ static_assert(
 	renderer::RendererConcept<Service, FlowUi::detail::platform::ActivePlatformProviderService,
 							  FlowUi::detail::storage::ActiveStorageSystem,
 							  renderer::ActiveRendererPlatformBridge>);
-static_assert(FlowUi::detail::render::renderPacketRevision == 3u);
+static_assert(FlowUi::detail::render::renderPacketRevision == 4u);
 static_assert(renderer::rendererServiceContractRevision == 4u);
-static_assert(renderer::rendererViewportContractRevision == 2u);
+static_assert(renderer::rendererViewportContractRevision == 4u);
 static_assert(!std::is_default_constructible_v<FlowUi::detail::render::FinalizedRenderPacket>);
 static_assert(!std::is_constructible_v<FlowUi::detail::render::FinalizedRenderPacket,
 									   FlowUi::detail::render::RenderPacket>);

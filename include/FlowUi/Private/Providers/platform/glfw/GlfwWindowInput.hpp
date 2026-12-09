@@ -269,6 +269,16 @@ public:
 			emit(sink_->reset({.device = 1u, .target = target_}));
 	}
 
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	/** Number of cached native cursor owners; their backing is opaque. */
+	[[nodiscard]] std::size_t devNativeCursorCount() const noexcept {
+		std::size_t count = 0u;
+		for (const auto* cursor : standardCursors_)
+			count += cursor != nullptr;
+		return count;
+	}
+#endif
+
 private:
 	friend class GlfwEventBinding;
 	[[nodiscard]] Status validate() const noexcept {

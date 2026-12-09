@@ -29,6 +29,11 @@ namespace {
 		   vertical < bounds.y + bounds.height;
 }
 
+struct TimelineViewportPayload {
+	uint64_t identity = 0;
+	uint64_t layoutGeneration = 0;
+};
+
 struct Surface {
 	TimelineLayout pending{}, presented{};
 	std::array<uint64_t, 13> layout_key{};
@@ -42,6 +47,7 @@ struct Surface {
 		return pending_ready ? pending : presented;
 	}
 	std::string key{};
+	CommonViewportHandle<TimelineViewportPayload> viewport{};
 	Clay_ElementId image_id{}, body_id{}, clip_id{}, column_clip_id{};
 	Clay_BoundingBox bounds{}, effective_clip{}, presented_bounds{}, presented_clip{};
 	uint64_t identity = 0;
@@ -51,7 +57,7 @@ struct Surface {
 	uint64_t last_click_revision = 0;
 	std::chrono::steady_clock::time_point last_click_time{};
 	bool seen = false, recorded = false, available = false, panning = false, scrubbing = false,
-		 primary = false;
+		 primary = false, placementChanged = false, retireBeforeBuild = false;
 };
 } // namespace
 struct DevTimelineController::Impl {
@@ -65,15 +71,15 @@ struct DevTimelineController::Impl {
 	bool tooltip_emitted = false;
 	TimelineViewportStats stats{};
 
-	[[nodiscard]] Status record(CommonViewportContext& context, uint64_t identity) {
+	[[nodiscard]] Status record(ViewportContext& context, const TimelineViewportPayload& payload) {
 		auto found = std::ranges::find_if(
-			surfaces, [&](const auto& surface) { return surface->identity == identity; });
-		if (found == surfaces.end())
+			surfaces, [&](const auto& surface) { return surface->identity == payload.identity; });
+		if (found == surfaces.end() || (*found)->layout_generation != payload.layoutGeneration)
 			return unexpectedError(
 				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
 		auto& surface = **found;
 		surface.recorded = false;
-		const auto extent = context.metrics().pixelExtent;
+		const auto extent = context.surfaceExtent();
 		if (!surface.seen || !fonts || !extent.drawable())
 			return unexpectedError(
 				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
@@ -84,7 +90,6 @@ struct DevTimelineController::Impl {
 			geometry.clear();
 			geometry.rectangle({0, 0, float(extent.width), float(extent.height)},
 							   interface_theme::kDepth0Keel);
-			surface.available = false;
 			const auto drawn = geometry.draw(context);
 			surface.failed = !drawn;
 			return drawn;
@@ -211,15 +216,16 @@ struct DevTimelineController::Impl {
 						   std::max(0.0f, scissor.height - scene.ruler_height * scale_y)});
 		for (size_t index = 0; index < scene.items.size(); ++index) {
 			const auto& item = scene.items[index];
-			if (item.bounds.width <= 3 && !item.selected && index != surface.hovered)
+			const bool hovered = !surface.placementChanged && index == surface.hovered;
+			if (item.bounds.width <= 3 && !item.selected && !hovered)
 				continue;
-			if (!visible(item) || (!item.selected && index != surface.hovered &&
+			if (!visible(item) || (!item.selected && !hovered &&
 								   item.command.action == TimelineAction::None))
 				continue;
 			const auto bounds = item.bounds;
 			const float thickness =
-				index == surface.hovered || item.focused_root || item.selected ? 2.0f : 1.0f;
-			const auto color = index == surface.hovered ? interface_theme::kTextCanvas
+				hovered || item.focused_root || item.selected ? 2.0f : 1.0f;
+			const auto color = hovered ? interface_theme::kTextCanvas
 							   : item.selected			? interface_theme::kAccentSeaGlass
 							   : item.focused_root		? Flow_Color("#F59E0B")
 														: Flow_Color("#10232A");
@@ -237,10 +243,8 @@ struct DevTimelineController::Impl {
 		if (drawn)
 			drawn = geometry.draw(context);
 		surface.failed = !drawn;
-		if (!drawn) {
-			surface.available = false;
+		if (!drawn)
 			return drawn;
-		}
 		surface.recorded = true;
 		++stats.surfaces;
 		stats.primitives += surface.base_geometry.primitiveCount() + geometry.primitiveCount();
@@ -474,9 +478,16 @@ void DevTimelineController::begin_frame(ViewPortManager& viewports) {
 	impl_->fonts = nullptr;
 	impl_->tooltip_emitted = false;
 	impl_->stats = {};
+	std::erase_if(impl_->surfaces, [&](const auto& surface) {
+		if (!surface->retireBeforeBuild)
+			return false;
+		FlowUi::ValueOrThrow(viewports.remove(surface->viewport));
+		return true;
+	});
 	for (auto& surface : impl_->surfaces) {
 		surface->seen = false;
 		surface->recorded = false;
+		surface->placementChanged = false;
 	}
 }
 void DevTimelineController::prepare(const ::FlowUi::detail::manager_storage::FontFrameView& fonts,
@@ -484,34 +495,20 @@ void DevTimelineController::prepare(const ::FlowUi::detail::manager_storage::Fon
 	impl_->fonts = &fonts;
 	impl_->font_scale = font_scale;
 	for (auto& surface : impl_->surfaces) {
-		if (!surface->seen) {
-			if (auto* viewport = FlowUi::ValueOrThrow(
-					impl_->viewports->getViewPort(FlowUi::ResourceKey::fromName(surface->key))))
-				FlowUi::ValueOrThrow(viewport->clearPrepareCallback());
-			const auto removed =
-				impl_->viewports->remove(FlowUi::ResourceKey::fromName(surface->key));
-			if (!removed)
-				surface->available = false;
-			surface.reset();
+		if (!surface->seen)
 			continue;
-		}
 		const auto image = Clay_GetElementData(surface->image_id);
 		const auto body = Clay_GetElementData(surface->body_id);
 		const auto clip = Clay_GetElementData(surface->clip_id);
 		if (!image.found || !body.found ||
 			std::abs(image.boundingBox.width - surface->scene().width) > .5f) {
 			surface->effective_clip = {};
-			surface->available = false;
 			continue;
 		}
-		if (surface->available &&
+		surface->placementChanged = surface->available &&
 			(std::abs(image.boundingBox.width - surface->presented_bounds.width) > .5f ||
 			 std::abs(image.boundingBox.x - surface->presented_bounds.x) > .5f ||
-			 std::abs(image.boundingBox.y - surface->presented_bounds.y) > .5f)) {
-			surface->primary = surface->panning = surface->scrubbing = false;
-			surface->last_clicked = timeline_no_parent;
-			surface->hovered = timeline_no_parent;
-		}
+			 std::abs(image.boundingBox.y - surface->presented_bounds.y) > .5f);
 		surface->bounds = image.boundingBox;
 		surface->effective_clip = intersection(image.boundingBox, body.boundingBox);
 		if (clip.found)
@@ -522,13 +519,18 @@ void DevTimelineController::prepare(const ::FlowUi::detail::manager_storage::Fon
 		// Use the actual floating image offset; a large scroll never changes the meaning of pixels.
 		surface->content_y = image.boundingBox.y - body.boundingBox.y;
 	}
-	std::erase(impl_->surfaces, nullptr);
 }
 TimelineViewportStats DevTimelineController::stats() const noexcept {
 	return impl_->stats;
 }
 void DevTimelineController::submitted() {
 	for (auto& surface : impl_->surfaces) {
+		surface->retireBeforeBuild = !surface->seen;
+		if (!surface->recorded || surface->placementChanged) {
+			surface->primary = surface->panning = surface->scrubbing = false;
+			surface->last_clicked = timeline_no_parent;
+			surface->hovered = timeline_no_parent;
+		}
 		if (!surface->recorded) {
 			surface->available = false;
 			continue;
@@ -545,9 +547,7 @@ void DevTimelineController::submitted() {
 void DevTimelineController::destroy_drained() {
 	if (impl_->viewports)
 		for (const auto& surface : impl_->surfaces)
-			if (auto* viewport = FlowUi::ValueOrThrow(
-					impl_->viewports->getViewPort(FlowUi::ResourceKey::fromName(surface->key))))
-				FlowUi::ValueOrThrow(viewport->clearPrepareCallback());
+			FlowUi::ValueOrThrow(impl_->viewports->remove(surface->viewport));
 	impl_->surfaces.clear();
 }
 bool DevTimelineController::owns_scroll(const FrameInput& input) const noexcept {
@@ -595,9 +595,28 @@ void DevTimelineController::draw(UiManager& manager, Clay_ElementId id, Clay_Ele
 		auto surface = std::make_unique<Surface>();
 		surface->key = key;
 		surface->identity = impl_->next_identity++;
-		const auto created =
-			impl_->viewports->create(
-			FlowUi::ResourceKey::fromName(key), ViewPortCreateInfo{.clearColor = {0, 0, 0, 0}});
+		auto render = [controller = impl_.get()](ViewportContext& context,
+											  const TimelineViewportPayload& payload) noexcept
+			-> Result<std::span<const ViewportPrimitive>> {
+			try {
+				const auto rendered = controller->record(context, payload);
+				if (!rendered)
+					return unexpectedError(rendered.error());
+				return context.buffer().finish();
+			} catch (...) {
+				for (auto& entry : controller->surfaces) {
+					if (entry->identity == payload.identity) {
+						entry->recorded = false;
+						entry->failed = true;
+					}
+				}
+				return unexpectedError(makeError(ErrorCode::ViewportRecordingFailed,
+												 ErrorSite::ViewportRecord));
+			}
+		};
+		const auto created = impl_->viewports->registerCommon(
+			CommonViewportDefinition<TimelineViewportPayload, decltype(render)>{
+				.key = FlowUi::ResourceKey::fromName(key), .render = std::move(render)});
 		if (!created) {
 			Clay_TextElementConfig text{};
 			text.fontSize = 11;
@@ -607,23 +626,7 @@ void DevTimelineController::draw(UiManager& manager, Clay_ElementId id, Clay_Ele
 				CLAY_TEXT_CONFIG(text));
 			return;
 		}
-		if (auto* viewport = FlowUi::ValueOrThrow(
-				impl_->viewports->getViewPort(FlowUi::ResourceKey::fromName(key))))
-			FlowUi::ValueOrThrow(viewport->setPrepareCallback(
-				[controller = impl_.get(),
-				 identity = surface->identity](CommonViewportContext& context) noexcept -> Status {
-					try {
-						return controller->record(context, identity);
-					} catch (...) {
-						for (auto& entry : controller->surfaces)
-							if (entry->identity == identity) {
-								entry->available = entry->recorded = false;
-								entry->failed = true;
-							}
-						return unexpectedError(makeError(ErrorCode::ViewportRecordingFailed,
-														 ErrorSite::ViewportRecord));
-					}
-				}));
+		surface->viewport = *created;
 		impl_->surfaces.emplace_back(std::move(surface));
 		found = std::prev(impl_->surfaces.end());
 	}
@@ -715,10 +718,11 @@ void DevTimelineController::draw(UiManager& manager, Clay_ElementId id, Clay_Ele
 			image.floating.clipTo = CLAY_CLIP_TO_ATTACHED_PARENT;
 			image.floating.offset.y = offset;
 			image.floating.pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH;
-			auto texture = FlowUi::ValueOrThrow(
-				impl_->viewports->getTexture(FlowUi::ResourceKey::fromName(key)));
-			texture.fitMode = TextureFitMode::Stretch;
-			image.image.imageData = manager.imageData(texture);
+			image.image.imageData = FlowUi::ValueOrThrow(manager.imageData(
+				surface.viewport,
+				TimelineViewportPayload{surface.identity, surface.layout_generation},
+				surface.image_id,
+				ViewportPresentation{.fit = TextureFitMode::Stretch, .capturePointerOnPress = false}));
 			CLAY(surface.image_id, image);
 			if (!impl_->tooltip_emitted && surface.hovered < surface.presented.items.size() &&
 				surface.presented.revision == state.snapshot_revision) {

@@ -1408,6 +1408,15 @@ if(FLOW_UI_DEV_MODE)
         add_test(NAME flowui.dev.catalogue_viewport_capture COMMAND flowui_dev_catalogue_viewport_tests)
         set_tests_properties(flowui.dev.catalogue_viewport_capture PROPERTIES TIMEOUT 60 LABELS "flowui;dev;catalogue;integration;vulkan")
     endif()
+    if(FLOWUI_HAS_GLFW_PROVIDER)
+        add_executable(flowui_dev_catalogue_common_viewport_tests DevSystemsTests/DevCatalogueViewportTests.cpp)
+        target_compile_features(flowui_dev_catalogue_common_viewport_tests PRIVATE cxx_std_23)
+        target_compile_definitions(flowui_dev_catalogue_common_viewport_tests PRIVATE FLOWUI_TEST_TYPED_COMMON_VIEWPORT=1)
+        target_link_libraries(flowui_dev_catalogue_common_viewport_tests PRIVATE FlowUi::FlowUi)
+        flowui_package_resources(flowui_dev_catalogue_common_viewport_tests)
+        add_test(NAME flowui.dev.catalogue_common_viewport_capture COMMAND flowui_dev_catalogue_common_viewport_tests)
+        set_tests_properties(flowui.dev.catalogue_common_viewport_capture PROPERTIES TIMEOUT 60 LABELS "flowui;dev;catalogue;integration;vulkan")
+    endif()
     add_executable(flowui_dev_changes_model_tests DevSystemsTests/DevChangesModelTests.cpp)
     target_compile_features(flowui_dev_changes_model_tests PRIVATE cxx_std_23)
     target_link_libraries(flowui_dev_changes_model_tests PRIVATE FlowUi::FlowUi)
@@ -1669,6 +1678,16 @@ if(FLOW_UI_DEV_MODE AND FLOW_UI_DEV_CAPTURE_CLAY AND FLOWUI_HAS_GLFW_PROVIDER)
     set_tests_properties(flowui.dev.inspect_subtree PROPERTIES TIMEOUT 30)
 endif()
 
+if(FLOW_UI_DEV_MODE AND FLOWUI_HAS_GLFW_PROVIDER)
+    add_executable(flowui_dev_viewport_preview_tests DevSystemsTests/DevViewportPreviewTests.cpp)
+    target_compile_features(flowui_dev_viewport_preview_tests PRIVATE cxx_std_23)
+    target_compile_definitions(flowui_dev_viewport_preview_tests PRIVATE FLOWUI_INTERNAL_VIEWPORT_MANAGER=1)
+    target_link_libraries(flowui_dev_viewport_preview_tests PRIVATE FlowUi::FlowUi)
+    flowui_package_resources(flowui_dev_viewport_preview_tests)
+    add_test(NAME flowui.dev.viewport_preview COMMAND flowui_dev_viewport_preview_tests)
+    set_tests_properties(flowui.dev.viewport_preview PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
+endif()
+
 # Inspection state and hit testing are independently exercised with/without Clay capture.
 foreach(inspect_capture IN ITEMS 0 1)
     set(inspect_test_target flowui_dev_inspect_interaction_${inspect_capture}_tests)
@@ -1887,6 +1906,15 @@ foreach(viewport_test IN LISTS FLOWUI_VIEWPORT_CONTRACT_TESTS)
     set_tests_properties(flowui.renderer.${viewport_test_suffix} PROPERTIES LABELS "flowui;renderer;viewport;unit")
 endforeach()
 
+if(FLOWUI_VIEWPORT_INTEROP AND NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
+    add_executable(flowui_vulkan_native_use_tests RendererTests/VulkanNativeUseTests.cpp)
+    target_compile_features(flowui_vulkan_native_use_tests PRIVATE cxx_std_23)
+    target_include_directories(flowui_vulkan_native_use_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(flowui_vulkan_native_use_tests PRIVATE FlowUi::VulkanInterop)
+    add_test(NAME flowui.renderer.vulkan_native_use COMMAND flowui_vulkan_native_use_tests)
+    set_tests_properties(flowui.renderer.vulkan_native_use PROPERTIES LABELS "flowui;renderer;viewport;vulkan;unit")
+endif()
+
 add_executable(flowui_common_viewport_vulkan_tests
     RendererTests/CommonViewportVulkanTests.cpp HeadlessVulkanFixture.cpp)
 target_compile_features(flowui_common_viewport_vulkan_tests PRIVATE cxx_std_23)
@@ -1900,6 +1928,13 @@ add_dependencies(flowui_common_viewport_vulkan_tests flowui_shaders)
 add_test(NAME flowui.renderer.common_viewport_vulkan COMMAND flowui_common_viewport_vulkan_tests)
 set_tests_properties(flowui.renderer.common_viewport_vulkan PROPERTIES
     LABELS "flowui;renderer;viewport;vulkan;integration" SKIP_RETURN_CODE 77 TIMEOUT 60)
+if(FLOWUI_VIEWPORT_INTEROP AND NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
+    add_custom_target(flowui_vulkan_native_viewport_tests DEPENDS flowui_common_viewport_vulkan_tests)
+    add_test(NAME flowui.renderer.vulkan_native_viewport
+        COMMAND flowui_common_viewport_vulkan_tests --native-extension)
+    set_tests_properties(flowui.renderer.vulkan_native_viewport PROPERTIES
+        LABELS "flowui;renderer;viewport;vulkan;integration" SKIP_RETURN_CODE 77 TIMEOUT 60)
+endif()
 if(Python3_Interpreter_FOUND AND NOT MSVC AND TARGET flowui-dev-generate)
     add_test(NAME flowui.dev.element_codegen COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/DevSystemsTests/ElementCodegenTests.py
@@ -1963,6 +1998,43 @@ flowui_package_resources(flowui_common_viewport_demo)
 add_test(NAME flowui.viewport.common_demo_smoke COMMAND flowui_common_viewport_demo --smoke)
 set_tests_properties(flowui.viewport.common_demo_smoke PROPERTIES
     LABELS "flowui;viewport;integration;window" TIMEOUT 60 RUN_SERIAL TRUE)
+
+if(FLOWUI_VIEWPORT_INTEROP AND NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
+    set(native_viewport_demo_assets "${CMAKE_CURRENT_BINARY_DIR}/native-viewport-demo")
+    if(Vulkan_GLSLC_EXECUTABLE)
+        set(native_viewport_target_args --target-env=vulkan1.3)
+    else()
+        set(native_viewport_target_args --target-env vulkan1.3)
+    endif()
+    foreach(stage IN ITEMS vert frag)
+        set(shader "${CMAKE_CURRENT_SOURCE_DIR}/demo/shaders/NativeViewportScene.${stage}")
+        set(spirv "${native_viewport_demo_assets}/NativeViewportScene.${stage}.spv")
+        add_custom_command(OUTPUT "${spirv}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${native_viewport_demo_assets}"
+            COMMAND "${FLOWUI_SHADER_COMPILER}" ${FLOWUI_SHADER_COMPILE_ARGS}
+                ${native_viewport_target_args} "${shader}" -o "${spirv}"
+            DEPENDS "${shader}" VERBATIM)
+    endforeach()
+    set(albedo "${native_viewport_demo_assets}/NativeViewportAlbedo.ppm")
+    add_custom_command(OUTPUT "${albedo}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${native_viewport_demo_assets}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/demo/assets/NativeViewportAlbedo.ppm" "${albedo}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/demo/assets/NativeViewportAlbedo.ppm" VERBATIM)
+    add_executable(flowui_native_viewport_demo demo/NativeViewportDemo.cpp
+        "${native_viewport_demo_assets}/NativeViewportScene.vert.spv"
+        "${native_viewport_demo_assets}/NativeViewportScene.frag.spv" "${albedo}")
+    target_compile_features(flowui_native_viewport_demo PRIVATE cxx_std_23)
+    target_link_libraries(flowui_native_viewport_demo PRIVATE FlowUi::VulkanInterop)
+    target_compile_definitions(flowui_native_viewport_demo PRIVATE
+        FLOWUI_NATIVE_VIEWPORT_DEMO_VERTEX_SPIRV="${native_viewport_demo_assets}/NativeViewportScene.vert.spv"
+        FLOWUI_NATIVE_VIEWPORT_DEMO_FRAGMENT_SPIRV="${native_viewport_demo_assets}/NativeViewportScene.frag.spv"
+        FLOWUI_NATIVE_VIEWPORT_DEMO_ALBEDO="${albedo}")
+    flowui_package_resources(flowui_native_viewport_demo)
+    add_test(NAME flowui.viewport.native_demo_smoke COMMAND flowui_native_viewport_demo --smoke)
+    set_tests_properties(flowui.viewport.native_demo_smoke PROPERTIES
+        LABELS "flowui;viewport;integration;window;vulkan" SKIP_RETURN_CODE 77 TIMEOUT 60 RUN_SERIAL TRUE)
+endif()
 
 if(NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
     add_executable(flowui_renderer_readback_tests RendererTests/RendererReadbackTests.cpp)

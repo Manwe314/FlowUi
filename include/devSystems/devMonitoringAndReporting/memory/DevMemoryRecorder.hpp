@@ -31,6 +31,8 @@ public:
 	void setAppTickContext(AppTickId appTick) noexcept;
 	/** Set the runtime threshold used to suppress operation detail. */
 	void setLevel(MemoryMonitoringLevel level) noexcept;
+	/** Check runtime detail before preparing an optional observation. */
+	[[nodiscard]] bool accepts(MemoryMonitoringLevel minimumLevel) const noexcept;
 	/** Increment the suppressed-operation counter without storing an event. */
 	void noteSuppressed() noexcept;
 	/**

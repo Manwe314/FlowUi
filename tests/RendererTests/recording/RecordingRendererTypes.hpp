@@ -38,4 +38,15 @@ struct RecordingRendererManifest {
 	static constexpr RendererInitializationModel initializationModel =
 		RendererInitializationModel::Immediate;
 };
+
+/** Byte-backed native viewport profile for the SDK-free renderer contract fixture. */
+struct CpuNativeRendererManifest : RecordingRendererManifest {
+	static constexpr std::string_view providerIdentity = "FlowUi.CpuNativeFixture";
+	static constexpr bool nativeViewportAvailable = true;
+};
+#if defined(FLOWUI_TEST_CPU_NATIVE_VIEWPORT)
+using SelectedRecordingRendererManifest = CpuNativeRendererManifest;
+#else
+using SelectedRecordingRendererManifest = RecordingRendererManifest;
+#endif
 } // namespace FlowUi::test::recording_resources

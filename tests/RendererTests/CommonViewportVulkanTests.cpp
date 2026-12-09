@@ -9,6 +9,9 @@
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/Vma.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/ViewportStorageController.hpp"
 #include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
+#if FLOWUI_INCLUDE_ICON_MANAGER
+#include "FlowUi/Private/Core/managers/icons/IconManagerAccess.hpp"
+#endif
 #include "FlowUi/Private/Providers/storage/flowStorage/FlowStorageSystem.hpp"
 #include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
 #if FLOWUI_VIEWPORT_INTEROP
@@ -19,6 +22,8 @@
 #include "TestHarness.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devTooling/catalogue/DevCatalogues.hpp"
+#include "devSystems/devInterface/Inspect/Workbench/DevPreviewViewPortRendering.hpp"
+#include "FlowUi/Private/Contracts/renderer/RetainedRenderPacket.hpp"
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
 #include "devSystems/devMonitoringAndReporting/memory/DevMemoryProbe.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
@@ -186,7 +191,7 @@ public:
 		const VkImageSubresourceRange subresource{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 		vkCmdClearColorImage(context.commandBuffer, prepared_->nativeImage, VK_IMAGE_LAYOUT_GENERAL,
 							 &color, 1, &subresource);
-		barrier(prepared_->nativeImage, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+		barrier(prepared_->nativeImage, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
 				VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
 				VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
 		barrier(context.outputImage, context.initialLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -195,8 +200,11 @@ public:
 		VkImageCopy copy{};
 		copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
 		copy.extent = {context.extent.width, context.extent.height, 1};
-		vkCmdCopyImage(context.commandBuffer, prepared_->nativeImage, VK_IMAGE_LAYOUT_GENERAL,
+		vkCmdCopyImage(context.commandBuffer, prepared_->nativeImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
 					   context.outputImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+		barrier(prepared_->nativeImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+				VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+				VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
 		return VulkanViewportPassResult{.finalLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 										.finalStages = VK_PIPELINE_STAGE_TRANSFER_BIT,
 										.finalAccess = VK_ACCESS_TRANSFER_WRITE_BIT};
@@ -476,10 +484,221 @@ public:
 		check(composed[24 * extent.width + 24], {0, 0, 255, 255});
 		storage_.collect();
 	}
+	void runTypedVisualCoverage() {
+		const auto sample = createBindingTexture(false, {0, 0, 255, 255});
+		const auto atlas = createBindingTexture(true, {255, 255, 255, 255});
+		std::array<Pixel, 16> stripes{};
+		std::fill_n(stripes.begin(), 8, Pixel{0, 0, 255, 255});
+		std::fill_n(stripes.begin() + 8, 8, Pixel{255, 0, 0, 255});
+		uploadBindingTexture(sample, stripes);
+		std::fill_n(stripes.begin(), 8, Pixel{255, 255, 255, 255});
+		std::fill_n(stripes.begin() + 8, 8, Pixel{0, 0, 0, 255});
+		uploadBindingTexture(atlas, stripes);
+		const auto frame = storage_.beginFrame(MainWindowId, {.frameSlot = 0, .frameNumber = 1});
+		renderer::CommonViewportCompiler compiler{7, 2};
+		struct FixtureState {
+			renderer::CommonViewportCompiler& compiler;
+			TextureRef texture;
+		} state{compiler, {.handle = sample.texture, .sourceWidth = 4, .sourceHeight = 4}};
+		const renderer::CommonViewportResolvers resolvers{.state = &state,
+			.atlasTexture = atlas.texture,
+			.texture = [](void* opaque, const TextureRef& reference) noexcept -> Result<ViewportImageUse> {
+				auto& fixture = *static_cast<FixtureState*>(opaque);
+				return renderer::CommonViewportAccess::imageUse(reference, fixture.compiler.attemptIdentity());
+			},
+			.glyph = [](void*, const PositionedGlyph&, uint32_t color) noexcept -> Result<render::RenderPrimitive> {
+				return render::RenderPrimitive{.colorRgba8 = color, .distanceRange = 4,
+					.kind = render::PrimitiveKind::Glyph};
+			}};
+		const renderer::CommonViewportInvocation callback{&state,
+			[](void* opaque, ViewportContext& context, renderer::ViewportPrimitiveSink sink) noexcept -> Status {
+				const auto& fixture = *static_cast<FixtureState*>(opaque);
+				const auto use = context.resources().useTexture(fixture.texture);
+				if (!use)
+					return unexpectedError(use.error());
+				auto subrectangle = fixture.texture;
+				subrectangle.uv1y = 0.5f;
+				subrectangle.sourceHeight = 2;
+				const auto cropped = context.resources().useTexture(subrectangle);
+				if (!cropped)
+					return unexpectedError(cropped.error());
+				const auto glyph = context.resources().useGlyph({});
+				if (!glyph)
+					return unexpectedError(glyph.error());
+				const std::array<ViewportPrimitive, 7> leaves{
+					ViewportSolid{.placement = {.bounds = {0, 0, 12, 12}, .space = ViewportSpace::SurfacePixels},
+						.cornerRadii = {.topLeft = 12}, .borderWidths = {.left = 10},
+						.fillRgba8 = 0xff0000ffu, .borderRgba8 = 0x8000ff00u},
+					ViewportTexturedSolid{.image = *cropped,
+						.placement = {.bounds = {16, 0, 12, 12}, .space = ViewportSpace::SurfacePixels},
+						.cornerRadii = {.topLeft = 10}, .fit = TextureFitMode::Contain},
+					ViewportSolid{.placement = {.bounds = {0, 18, 12, 12}, .space = ViewportSpace::SurfacePixels},
+						.borderWidths = {.left = 8, .right = 8}, .fillRgba8 = 0,
+						.borderRgba8 = 0x8000ff00u},
+					ViewportTexturedSolid{.image = *use,
+						.placement = {.bounds = {16, 18, 3, 3}, .space = ViewportSpace::SurfacePixels},
+						.cornerRadii = {.topLeft = 3}, .sampling = ViewportSampling::NearestClamp,
+						.fit = TextureFitMode::None},
+					ViewportTexturedSolid{.image = *use, .placement = {.bounds = {4, -9, 6, 7}},
+						.sampling = ViewportSampling::NearestClamp},
+					ViewportTexturedSolid{.image = *use, .placement = {.bounds = {10, -9, 6, 7}},
+						.sampling = ViewportSampling::LinearClamp},
+					ViewportGlyph{.placement = {.bounds = {4, -16, 8, 7}}, .glyph = *glyph}};
+				return sink(leaves);
+			}};
+		const auto camera = FlowUi::test::requireValue(
+			renderer::resolveViewportCamera({}, ViewportWorldYAxis::Up, extent));
+		const auto compile = [&]() noexcept {
+			return compiler.prepare(callback, {.pixelExtent = extent}, resolvers, camera, {},
+				frame.domainIdentity, frame.window, frame.epoch, 0);
+		};
+		const auto warm = FlowUi::test::requireValue(compile());
+		const auto reservedBytes = compiler.capacityBytes();
+		const auto* warmPrimitives = warm.view().primitives.data();
+		const auto preparedPacket = [&]() noexcept {
+			struct AllocationGuard {
+				AllocationGuard() noexcept { viewportAllocationProbe::rejectAllocations = true; }
+				~AllocationGuard() noexcept { viewportAllocationProbe::rejectAllocations = false; }
+			} guard;
+			return compile();
+		}();
+		const auto packet = FlowUi::test::requireValue(preparedPacket);
+		FLOWUI_CHECK(packet.view().primitives.data() == warmPrimitives && compiler.capacityBytes() == reservedBytes);
+		const auto prepared = preparePacket(base_, frame, packet, 0);
+		submitBindingFrame(frame, prepared, {127, 128, 0, 255}, {0, 0, 255, 255});
+		const auto* pixels = static_cast<const Pixel*>(mapped_);
+		check(pixels[8 * extent.width + 8], {127, 128, 0, 255}, 0);
+		check(pixels[8 * extent.width + 11], {255, 0, 0, 255}, 0);
+		check(pixels[0], {0, 0, 0, 0}, 0);
+		check(pixels[3 * extent.width + 16], {0, 0, 0, 0}, 0);
+		check(pixels[extent.width + 20], {0, 0, 0, 0}, 0);
+		// Overlapping inside borders cover the shared area once, with premultiplied green.
+		check(pixels[25 * extent.width + 6], {0, 128, 0, 128}, 0);
+		// None uses source pixels, then clips and masks against the smaller destination.
+		check(pixels[19 * extent.width + 15], {0, 0, 0, 0}, 0);
+		FLOWUI_CHECK(pixels[18 * extent.width + 16][3] < 128);
+		check(pixels[19 * extent.width + 17], {255, 0, 0, 255}, 0);
+		// World Y-up moves the leaves without flipping an asymmetric image or glyph.
+		check(pixels[18 * extent.width + 22], {0, 0, 255, 255}, 0);
+		check(pixels[24 * extent.width + 22], {255, 0, 0, 255}, 0);
+		check(pixels[21 * extent.width + 28], {128, 0, 128, 255}, 2);
+		check(pixels[25 * extent.width + 22], {255, 255, 255, 255}, 0);
+		check(pixels[31 * extent.width + 22], {0, 0, 0, 0}, 0);
+		releaseBindingTexture(atlas);
+		releaseBindingTexture(sample);
+	}
+#if FLOW_UI_DEV_MODE
+	void runTypedPreviewReplayParity() {
+		const auto color = createBindingTexture(false, {0, 0, 255, 255});
+		const auto atlas = createBindingTexture(true, {255, 255, 255, 255});
+		const auto source = std::make_shared<render::RetainedRenderPacket>();
+		source->primitives = {
+			{.bounds = {8, 18, 12, 10}, .cornerRadii = {2, 1, 0, 1}, .colorRgba8 = 0xc00000ffu},
+			{.bounds = {8, 18, 12, 10}, .cornerRadii = {2, 1, 0, 1}, .borderWidths = {1, 0, 1, 0},
+			 .colorRgba8 = 0x8000ffffu, .border = true},
+			{.bounds = {9, 20, 7, 5}, .uv = {0.25f, 0, 0.75f, 1}, .colorRgba8 = 0xc0ffffffu,
+			 .resourceIndex = 0, .kind = render::PrimitiveKind::Image, .tintEnabled = true},
+			{.bounds = {14, 21, 2, 4}, .colorRgba8 = 0xffffffffu, .resourceIndex = 1,
+			 .distanceRange = 4, .kind = render::PrimitiveKind::Glyph}};
+		source->clipIntervals = {{.clip = {9.5f, 19.5f, 10, 9}, .primitiveCount = 4}};
+		source->resources = {{.texture = color.texture}, {.texture = atlas.texture,
+			.role = render::PacketResourceRole::GlyphDistanceFieldAtlas}};
+		source->packet = {.domainIdentity = storage_.storageDomainIdentity(), .window = MainWindowId,
+			.frameEpoch = 1, .targetExtent = {65535, 65535}};
+		std::array<uint32_t, 4> validationIndices{};
+		FLOWUI_CHECK(source->finalize(validationIndices));
+
+		// Freeze the previous replay's expected 1.5x translation around the 32x32 center.
+		auto translatedShapes = source->primitives;
+		translatedShapes[0].bounds = translatedShapes[1].bounds = {13, 13, 18, 15};
+		translatedShapes[0].cornerRadii = translatedShapes[1].cornerRadii = {3, 1.5f, 0, 1.5f};
+		translatedShapes[1].borderWidths = {1.5f, 0, 1.5f, 0};
+		translatedShapes[2].bounds = {14.5f, 16, 10.5f, 7.5f};
+		translatedShapes[3].bounds = {22, 17.5f, 3, 6};
+		const std::array translatedClips{render::ClipInterval{
+			.clip = {15.25f, 15.25f, 15, 13.5f}, .primitiveCount = 4}};
+		auto legacyPacket = source->packet;
+		legacyPacket.primitives = translatedShapes;
+		legacyPacket.clipIntervals = translatedClips;
+		legacyPacket.targetExtent = extent;
+		auto legacy = renderer::OwnedCommonViewportCallback::create(
+			[&](CommonViewportContext& context) noexcept -> Status {
+				const std::array<ViewportCommand, 6> grid{
+					ViewportRectangle{.bounds = {1, 0, 1, 32}, .colorRgba8 = 0x703b3426u},
+					ViewportRectangle{.bounds = {16, 0, 1.5f, 32}, .colorRgba8 = 0xffd88832u},
+					ViewportRectangle{.bounds = {31, 0, 1, 32}, .colorRgba8 = 0x703b3426u},
+					ViewportRectangle{.bounds = {0, 1, 32, 1}, .colorRgba8 = 0x703b3426u},
+					ViewportRectangle{.bounds = {0, 16, 32, 1.5f}, .colorRgba8 = 0xffd88832u},
+					ViewportRectangle{.bounds = {0, 31, 32, 1}, .colorRgba8 = 0x703b3426u}};
+				const auto drawn = context.draw(grid);
+				return drawn ? renderer::CommonViewportAccess::appendFrozenPacket(context, legacyPacket) : drawn;
+			});
+		devSystems::DevPreviewViewPortRenderer preview;
+		struct ReplayInvocation {
+			devSystems::DevPreviewViewPortRenderer& renderer;
+			devSystems::DevPreviewViewportPayload payload;
+		} invocation{preview, {.replay = {.publication = source, .sourceRootBounds = {10, 20, 18, 18}}}};
+		const renderer::CommonViewportInvocation typed{&invocation,
+			[](void* state, ViewportContext& context, renderer::ViewportPrimitiveSink sink) noexcept -> Status {
+				auto& replay = *static_cast<ReplayInvocation*>(state);
+				const auto prepared = replay.renderer.prepare(context, replay.payload);
+				return prepared ? sink(*prepared) : Status{unexpectedError(prepared.error())};
+			}};
+		renderer::CommonViewportCompiler compiler{32, 4};
+		const renderer::CommonViewportResolvers resolvers{.state = &compiler,
+			.texture = [](void* state, const TextureRef& reference) noexcept -> Result<ViewportImageUse> {
+				const auto& context = *static_cast<renderer::CommonViewportCompiler*>(state);
+				return renderer::CommonViewportAccess::imageUse(reference, context.attemptIdentity());
+			}};
+		const auto camera = FlowUi::test::requireValue(
+			renderer::resolveViewportCamera({.zoom = 1.5f}, ViewportWorldYAxis::Down, extent));
+		std::array<Pixel, extent.width * extent.height> reference{};
+		for (uint32_t attempt = 0; attempt < 2; ++attempt) {
+			const auto frame = storage_.beginFrame(MainWindowId, {.frameSlot = 0, .frameNumber = attempt + 1});
+			const ViewportMetrics metrics{.pixelExtent = extent};
+			const auto packet = FlowUi::test::requireValue(attempt == 0
+				? compiler.prepare(legacy, metrics, resolvers, frame.domainIdentity, frame.window, frame.epoch, 0)
+				: compiler.prepare(typed, metrics, resolvers, camera, {}, frame.domainIdentity, frame.window, frame.epoch, 0));
+			const std::array overlay{render::RenderPrimitive{.bounds = {18, 18, 4, 4}, .colorRgba8 = 0xff00ff00u}};
+			const std::array overlayClips{render::ClipInterval{.clip = {0, 0, 32, 32}, .primitiveCount = 1}};
+			const render::PacketTarget target{frame.domainIdentity, frame.window, frame.epoch, 0, extent};
+			const auto sidecar = FlowUi::test::requireValue(render::admitRenderPacket({.primitives = overlay,
+				.clipIntervals = overlayClips, .domainIdentity = frame.domainIdentity, .window = frame.window,
+				.frameEpoch = frame.epoch, .targetExtent = extent}, validationIndices));
+			const std::array layers{packet, sidecar};
+			const auto prepared = base_.prepareFrame(context_, storage_, frame, target, {layers});
+			submitBindingFrame(frame, prepared, {}, {});
+			const auto* pixels = static_cast<const Pixel*>(mapped_);
+			if (attempt == 0)
+				std::copy_n(pixels, reference.size(), reference.begin());
+			else
+				FLOWUI_CHECK(std::equal(reference.begin(), reference.end(), pixels));
+			check(pixels[19 * extent.width + 19], {0, 255, 0, 255}, 0);
+			check(pixels[20 * extent.width + 23], {255, 255, 255, 255}, 0);
+		}
+		releaseBindingTexture(atlas);
+		releaseBindingTexture(color);
+	}
+#endif
 #if FLOWUI_VIEWPORT_INTEROP
-	void runNative() {
+	void runNative(bool raw) {
 		int releases = 0, destructions = 0;
 		int inPassRecordings = 0;
+		vulkan::NativeUseReceipt rawUse;
+		TextureHandle observedPublication{};
+		bool tryForeignNativeInput = raw;
+		struct ScratchImage {
+			VulkanContext& context;
+			VkImage image = VK_NULL_HANDLE;
+			VkImageView view = VK_NULL_HANDLE;
+			VmaAllocation allocation = nullptr;
+			~ScratchImage() noexcept {
+				if (view)
+					vkDestroyImageView(context.device, view, nullptr);
+				if (image)
+					vmaDestroyImage(context.allocator, image, allocation);
+			}
+		} scratch{context_};
 		NativeViewportReleaseReason reason = NativeViewportReleaseReason::RegistrationFailed;
 		struct ManagedViewports {
 			ViewPortManager manager{};
@@ -498,45 +717,178 @@ public:
 			.mode = VulkanViewportMode::SeparatePass,
 			.outputUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
 						   VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
-		FLOWUI_CHECK(viewports.manager.createNativeViewPort(
-			ResourceKey{"native-copy"}, settings,
-			std::make_unique<CopyProducer>(fixture_.resourceOps(), releases, destructions,
-										   reason)));
-		FLOWUI_CHECK(viewports.manager.createNativeViewPort(
-			ResourceKey{"native-inpass"}, {},
-			[&inPassRecordings](const ViewPortRenderContext& context) noexcept -> Status {
+		if (raw) {
+			FLOWUI_CHECK(viewports.manager.capabilities().nativeViewports);
+			const auto roots = FlowUi::test::requireValue(vulkan::getNativeResources(viewports.manager));
+			FLOWUI_CHECK(roots.get().device == context_.device);
+			const VkImageCreateInfo image{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+				.imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_R8G8B8A8_UNORM,
+				.extent = {extent.width, extent.height, 1}, .mipLevels = 1, .arrayLayers = 1,
+				.samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+				.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
+			const VmaAllocationCreateInfo allocation{.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+			FLOWUI_CHECK(vmaCreateImage(roots.get().allocator, &image, &allocation, &scratch.image,
+				&scratch.allocation, nullptr) == VK_SUCCESS);
+			const VkImageViewCreateInfo view{.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+				.image = scratch.image, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = image.format,
+				.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+			FLOWUI_CHECK(vkCreateImageView(roots.get().device, &view, nullptr, &scratch.view) == VK_SUCCESS);
+			const vulkan::VulkanNativeViewportSettings rawSettings{
+				.mode = vulkan::VulkanViewportMode::SeparatePass,
+				.outputContents = vulkan::OutputContents::Discard,
+				.initialAccess = vulkan::OutputAccess::TransferDestination,
+				.outputUsage = settings.outputUsage};
+			FLOWUI_CHECK(vulkan::createNativeViewport(viewports.manager, "native-copy", {}, rawSettings,
+				[&](const vulkan::RawViewportContext& viewport) noexcept -> Result<vulkan::OutputBoundary> {
+					if (const auto retained = context_.nativeViewportUses.retain(viewport.useReceipt); !retained)
+						return unexpectedError(retained.error());
+					rawUse = viewport.useReceipt;
+					const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+						VkImageMemoryBarrier scratchBarrier{.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+							.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+							.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+							.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+							.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+							.image = scratch.image, .subresourceRange = range};
+						vkCmdPipelineBarrier(viewport.commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+							VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &scratchBarrier);
+						const VkRenderingAttachmentInfo color{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+							.imageView = scratch.view, .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+							.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+							.clearValue = {.color = {{0.25f, 0.5f, 0.75f, 1}}}};
+						const VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+							.renderArea = {.extent = viewport.target.extent}, .layerCount = 1,
+							.colorAttachmentCount = 1, .pColorAttachments = &color};
+						vkCmdBeginRendering(viewport.commandBuffer, &rendering);
+						vkCmdEndRendering(viewport.commandBuffer);
+						scratchBarrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+						scratchBarrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+						scratchBarrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+						scratchBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+						vkCmdPipelineBarrier(viewport.commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+							VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &scratchBarrier);
+						const VkImageCopy copy{.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+							.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+							.extent = {viewport.target.extent.width, viewport.target.extent.height, 1}};
+						vkCmdCopyImage(viewport.commandBuffer, scratch.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+							viewport.outputImage, viewport.initialLayout, 1, &copy);
+					return vulkan::OutputBoundary{.finalLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+						.finalStages = VK_PIPELINE_STAGE_TRANSFER_BIT,
+						.finalAccess = VK_ACCESS_TRANSFER_WRITE_BIT};
+				}));
+		} else {
+			FLOWUI_CHECK(vulkan::createLegacyNativeViewport(viewports.manager, "native-copy", settings,
+				std::make_unique<CopyProducer>(fixture_.resourceOps(), releases, destructions, reason)));
+		}
+		const auto* sourceFacade =
+			FlowUi::test::requireValue(viewports.manager.getViewPort("native-copy"));
+		const std::array inputSources{sourceFacade->imageSource()};
+		FLOWUI_CHECK(vulkan::createNativeViewport(viewports.manager,
+			ResourceKey{"native-inpass"}, {.inputs = {inputSources}}, {},
+			[source = inputSources.front(), &tryForeignNativeInput](vulkan::PrepareContext& context) noexcept
+				-> Result<vulkan::SampledImage> {
+				if (tryForeignNativeInput) {
+					auto foreign = source;
+					++foreign.storageDomainIdentity;
+					const auto result = context.sampledViewport(foreign);
+					if (result)
+						return unexpectedError(makeError(ErrorCode::InternalInvariantBroken, ErrorSite::ViewportPrepare));
+					// An ignored required borrow failure still rejects preparation before recording.
+					return vulkan::SampledImage{};
+				}
+				return context.sampledViewport(source);
+			},
+			[&](const vulkan::InPassContext& context, const vulkan::SampledImage& image) noexcept -> Status {
 				++inPassRecordings;
+				if (!image.view || !image.sampler || image.extent != extent)
+					return unexpectedError(makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ViewportRecord));
+				observedPublication = image.publication;
 				VkClearAttachment attachment{};
 				attachment.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 				attachment.clearValue.color = {{0.125f, 0.875f, 0.25f, 1}};
 				const VkClearRect rectangle{
-					.rect = {.extent = context.extent}, .baseArrayLayer = 0, .layerCount = 1};
+					.rect = {.extent = context.target.extent}, .baseArrayLayer = 0, .layerCount = 1};
 				vkCmdClearAttachments(context.commandBuffer, 1, &attachment, 1, &rectangle);
 				return {};
 			}));
-		const auto* sourceFacade =
-			FlowUi::test::requireValue(viewports.manager.getViewPort("native-copy"));
 		const auto ticket = FlowUi::test::requireValue(
 			viewports.manager.requestProduction(sourceFacade->imageSource(), extent));
 		const auto* inPass =
 			FlowUi::test::requireValue(viewports.manager.getViewPort("native-inpass"));
+		const auto inPassSource = inPass->imageSource();
+		const auto undeclaredTexture = sourceFacade->textureRef();
+		bool tryUndeclared = true;
+		size_t commonInvocations = 0;
+		auto sampleNative = [&](ViewportContext& viewport, const std::monostate&) noexcept
+			-> Result<std::span<const ViewportPrimitive>> {
+			++commonInvocations;
+			const auto sampled = tryUndeclared ? viewport.resources().useTexture(undeclaredTexture)
+				: viewport.resources().useViewport(inPassSource);
+			if (!sampled)
+				return std::span<const ViewportPrimitive>{};
+			const auto appended = viewport.buffer().image({.image = *sampled, .placement = {
+				.bounds = {0, 0, 32, 32}, .space = ViewportSpace::SurfacePixels}});
+			if (!appended)
+				return unexpectedError(appended.error());
+			return viewport.buffer().finish();
+		};
+		constexpr ResourceKey typedKey{"typed-native-consumer"};
+		FLOWUI_CHECK(viewports.manager.registerCommon(
+			CommonViewportDefinition<std::monostate, decltype(sampleNative)>{
+				.settings = {.inputs = {std::span(&inPassSource, 1)}, .fixedPixelExtent = extent,
+					.sizingPolicy = ViewportSizingPolicy::FixedPixels},
+				.key = typedKey, .render = std::move(sampleNative)}));
 		const auto inPassTicket = FlowUi::test::requireValue(
-			viewports.manager.requestProduction(inPass->imageSource(), extent));
+			viewports.manager.requestProduction(inPassSource, extent));
 		FLOWUI_CHECK(FlowUi::test::requireValue(viewports.manager.pollProduction(ticket)).state ==
 					 ViewportProductionState::Pending);
-		const auto frame = storage_.beginJob(MainWindowId, {.frameSlot = 0, .frameNumber = 1});
-		FLOWUI_CHECK(frame.scope == storage::FrameScope::OffscreenJob);
-		renderer::ViewportManagerAccess::beginFrame(viewports.manager, context_, 0);
-		Clay_RenderCommandArray commands{};
-		renderer::ViewportManagerAccess::prepareTargets(viewports.manager, commands, 1, 1);
-		auto output = FlowUi::test::requireValue(viewports.manager.getTexture("native-copy"));
+		TextureRef consumerTexture{};
+		Clay_RenderCommand consumerImage{};
+		consumerImage.commandType = CLAY_RENDER_COMMAND_TYPE_IMAGE;
+		consumerImage.boundingBox = {0, 0, 32, 32};
+		consumerImage.renderData.image.imageData = &consumerTexture;
+		Clay_RenderCommandArray commands{.capacity = 1, .length = 1, .internalArray = &consumerImage};
+		const auto prepareTargets = [&](uint64_t frameNumber) {
+			const auto frame = storage_.beginJob(MainWindowId, {.frameSlot = 0, .frameNumber = frameNumber});
+			renderer::ViewportManagerAccess::beginFrame(viewports.manager, context_, 0);
+			consumerTexture = FlowUi::test::requireValue(viewports.manager.getTexture(typedKey));
+			renderer::ViewportManagerAccess::prepareTargets(viewports.manager, commands, 1, 1);
+			return frame;
+		};
 		const detail::manager_storage::FontFrameView fonts{};
 		ImageManager unusedImages{};
+		const auto rejectedFrame = prepareTargets(1);
+		ErrorCode undeclaredFailure = ErrorCode::None;
+		try {
+			static_cast<void>(prepareCommon(viewports.manager, rejectedFrame, fonts, unusedImages, nullptr));
+		} catch (const FlowUiException& failure) {
+			undeclaredFailure = failure.error().code;
+		}
+		renderer::ViewportManagerAccess::cancel(viewports.manager, rejectedFrame.epoch);
+		storage_.cancelFrame(rejectedFrame);
+		context_.nativeViewportUses.discard(rejectedFrame);
+		FLOWUI_CHECK(undeclaredFailure == (raw ? ErrorCode::ResourceHandleInvalid :
+			ErrorCode::ViewportConfigurationInvalid));
+		FLOWUI_CHECK(commonInvocations == (raw ? 0u : 1u) && inPassRecordings == 0);
+		tryForeignNativeInput = false;
+		tryUndeclared = false;
+		const auto frame = prepareTargets(2);
+		FLOWUI_CHECK(frame.scope == storage::FrameScope::OffscreenJob);
+		const auto output = FlowUi::test::requireValue(viewports.manager.getTexture("native-copy"));
 		const auto declared = prepareCommon(viewports.manager, frame, fonts, unusedImages, nullptr);
-		FLOWUI_CHECK(declared.empty());
 		const auto inPassTexture =
 			FlowUi::test::requireValue(viewports.manager.getTexture("native-inpass"));
-		const std::array<TextureHandle, 2> sampled{output.handle, inPassTexture.handle};
+		FLOWUI_CHECK(commonInvocations == (raw ? 1u : 2u) && declared.size() == 1 &&
+			declared.front() == inPassTexture.handle);
+		auto* registry = renderer::ViewportManagerAccess::registry(viewports.manager);
+		const auto& consumer = registry->records.at(typedKey.value);
+		const auto& native = registry->records.at(ResourceKey{"native-inpass"}.value);
+		const auto orderedConsumer = std::ranges::find(registry->recordOrder, &consumer);
+		const auto orderedNative = std::ranges::find(registry->recordOrder, &native);
+		FLOWUI_CHECK(orderedConsumer != registry->recordOrder.end() && orderedNative < orderedConsumer);
+		FLOWUI_CHECK(consumer.commonPacket && consumer.commonPacket->view().resources.size() == 1 &&
+			consumer.commonPacket->view().resources.front().texture == inPassTexture.handle);
+		const std::array<TextureHandle, 3> sampled{output.handle, inPassTexture.handle, consumerTexture.handle};
 		const auto bindings = storage_.prepareTextureBindings(frame, sampled);
 		base_.applyTextureBindings(context_.device, 0, bindings);
 		storage_.acknowledgeTextureBindings(frame, bindings.dirtyBindings);
@@ -549,7 +901,7 @@ public:
 		const std::array<render::ClipInterval, 1> compositionRanges{
 			{{.clip = {0, 0, 32, 32}, .firstPrimitive = 0, .primitiveCount = 1}}};
 		const std::array<render::PacketResource, 1> compositionResources{
-			{{.texture = inPassTexture.handle}}};
+			{{.texture = consumerTexture.handle}}};
 		const render::RenderPacket composition{.primitives = compositionPrimitives,
 											   .clipIntervals = compositionRanges,
 											   .resources = compositionResources,
@@ -573,7 +925,7 @@ public:
 												nullptr, nullptr
 #endif
 		);
-		FLOWUI_CHECK(inPassRecordings == 1);
+		FLOWUI_CHECK(inPassRecordings == 1 && observedPublication == output.handle);
 		const auto finalNative = storage_.nativeImage(finalImage_).nativeImage;
 		clear(finalNative, storage_.nativeImageView(finalView_).nativeImageView);
 		base_.recordPreparedFrame(context_, commands_, {32, 32},
@@ -583,7 +935,6 @@ public:
 				VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
 				VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
 				VK_PIPELINE_STAGE_TRANSFER_BIT);
-		auto* registry = renderer::ViewportManagerAccess::registry(viewports.manager);
 		const auto inPassCommands =
 			registry->records.at(ResourceKey{"native-inpass"}.value).active.commands[0].group;
 		const auto source =
@@ -611,21 +962,34 @@ public:
 		submit.pCommandBuffers = &commands_;
 		FLOWUI_CHECK(vkQueueSubmit(context_.graphicsQ, 1, &submit, fence_) == VK_SUCCESS);
 		FLOWUI_CHECK(storage_.commitSubmission(std::move(reservation), receipt));
+		context_.nativeViewportUses.accept(frame, receipt);
 		renderer::ViewportManagerAccess::commit(viewports.manager, frame.epoch);
 		renderer::ViewportManagerAccess::commitProduction(viewports.manager, frame.epoch, receipt);
 		const auto accepted = FlowUi::test::requireValue(viewports.manager.pollProduction(ticket));
 		FLOWUI_CHECK(accepted.state == ViewportProductionState::Accepted);
 		FLOWUI_CHECK(accepted.extent == extent && accepted.contentRevision == 1 &&
 					 accepted.submissionSerial == receipt.serial);
+		FLOWUI_CHECK(viewports.manager.remove(typedKey));
 		FLOWUI_CHECK(viewports.manager.remove("native-copy"));
 		FLOWUI_CHECK(viewports.manager.remove("native-inpass"));
 		FLOWUI_CHECK(storage_.nativeGroupRegistrationAlive(storage::useOf(inPassCommands)));
-		FLOWUI_CHECK(releases == 1);
-		FLOWUI_CHECK(reason == NativeViewportReleaseReason::Removed);
+		FLOWUI_CHECK(releases == (raw ? 0 : 1));
+		if (raw) {
+			const auto use = FlowUi::test::requireValue(context_.nativeViewportUses.poll(rawUse));
+			FLOWUI_CHECK(use.state == vulkan::NativeUseState::Accepted && use.offscreen);
+			FLOWUI_CHECK(use.submissionSerial == receipt.serial);
+		} else {
+			FLOWUI_CHECK(reason == NativeViewportReleaseReason::Removed);
+		}
 		FLOWUI_CHECK(destructions == 0);
 		FLOWUI_CHECK(vkWaitForFences(context_.device, 1, &fence_, VK_TRUE, UINT64_MAX) ==
 					 VK_SUCCESS);
 		storage_.noteCompleted(renderer::CompletionProofAuthority::observe(receipt));
+		context_.nativeViewportUses.complete(receipt);
+		if (raw) {
+			FLOWUI_CHECK(FlowUi::test::requireValue(context_.nativeViewportUses.poll(rawUse)).retired());
+			FLOWUI_CHECK(context_.nativeViewportUses.release(rawUse));
+		}
 		FLOWUI_CHECK(FlowUi::test::requireValue(viewports.manager.pollProduction(ticket)).state ==
 					 ViewportProductionState::Completed);
 		FLOWUI_CHECK(viewports.manager.releaseProduction(ticket));
@@ -635,7 +999,7 @@ public:
 			ViewportProductionState::Completed);
 		FLOWUI_CHECK(viewports.manager.releaseProduction(inPassTicket));
 		storage_.collect();
-		FLOWUI_CHECK(destructions == 1);
+		FLOWUI_CHECK(destructions == (raw ? 0 : 2));
 		FLOWUI_CHECK(!storage_.nativeGroupRegistrationAlive(storage::useOf(inPassCommands)));
 		FLOWUI_CHECK(vmaInvalidateAllocation(context_.allocator, readbackAllocation_, 0,
 											 VK_WHOLE_SIZE) == VK_SUCCESS);
@@ -819,9 +1183,9 @@ public:
 		auto next = write;
 		next.initialState = write.finalState;
 		const auto callback = [](const ViewPortRenderContext&) noexcept -> Status { return {}; };
-		FLOWUI_CHECK(manager.createNativeViewPort(
+		FLOWUI_CHECK(FlowUi::vulkan::createLegacyNativeViewport(manager,
 			ResourceKey{"writer"}, {.resourceAccesses = std::span(&write, 1)}, callback));
-		FLOWUI_CHECK(manager.createNativeViewPort(
+		FLOWUI_CHECK(FlowUi::vulkan::createLegacyNativeViewport(manager,
 			ResourceKey{"unordered"}, {.resourceAccesses = std::span(&next, 1)}, callback));
 		auto* registry = renderer::ViewportManagerAccess::registry(manager);
 		const auto frame = storage_.beginJob(MainWindowId, {.frameSlot = 0, .frameNumber = 2});
@@ -839,7 +1203,7 @@ public:
 		FLOWUI_CHECK(manager.remove("unordered"));
 		const auto* writer = FlowUi::test::requireValue(manager.getViewPort("writer"));
 		const auto input = writer->imageSource();
-		FLOWUI_CHECK(manager.createNativeViewPort(
+		FLOWUI_CHECK(FlowUi::vulkan::createLegacyNativeViewport(manager,
 			ResourceKey{"ordered"},
 			{.common = {.inputs = {std::span(&input, 1)}}, .resourceAccesses = std::span(&next, 1)},
 			callback));
@@ -986,7 +1350,7 @@ public:
 			vkCmdClearAttachments(context.commandBuffer, 1, &attachment, 1, &rectangle);
 		};
 		if (mode == VulkanViewportMode::InPass) {
-			FLOWUI_CHECK(manager.createNativeViewPort(
+			FLOWUI_CHECK(FlowUi::vulkan::createLegacyNativeViewport(manager,
 				ResourceKey{"native-state"}, info,
 				[&](const ViewPortRenderContext& context) noexcept -> Status {
 					if (preserveSlots && !freezeSnapshot && callbackCount != 0)
@@ -995,7 +1359,7 @@ public:
 					return reject ? Status(unexpectedError(failure())) : Status{};
 				}));
 		} else {
-			FLOWUI_CHECK(manager.createNativeViewPort(
+			FLOWUI_CHECK(FlowUi::vulkan::createLegacyNativeViewport(manager,
 				ResourceKey{"native-state"}, info,
 				[&](VulkanSeparatePassContext& context) noexcept
 					-> Result<VulkanViewportPassResult> {
@@ -1479,6 +1843,110 @@ public:
 		storage_.releaseImageView(view);
 		storage_.releaseImage(image);
 	}
+
+#if FLOWUI_INCLUDE_ICON_MANAGER
+	void runTypedIconReadiness() {
+		using FlowUi::test::requireValue;
+		storage::StorageBinding binding{};
+		binding.bind(storage_);
+		ViewPortManager manager{};
+		IconManager icons{};
+		struct Cleanup {
+			ViewPortManager& manager;
+			IconManager& icons;
+			VulkanContext& context;
+			~Cleanup() {
+				renderer::ViewportManagerAccess::destroy(manager, context);
+				detail::icon::IconManagerAccess::destroy(icons);
+			}
+		} cleanup{manager, icons, context_};
+		renderer::ViewportManagerAccess::initialize(manager, binding, context_, MainWindowId, 1,
+			MissingVisualPolicy::UseFallbackTexture);
+		IconManagerConfig iconConfig{};
+		iconConfig.atlasSize = 64;
+		iconConfig.maxAtlasPages = 1;
+		detail::icon::IconManagerAccess::initialize(icons, binding, iconConfig);
+		constexpr auto icon = ResourceKey{"common.readiness.icon"}.withDomain(ResourceDomain::Icon);
+		FLOWUI_CHECK(requireValue(icons.registerSvg(icon,
+			R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><rect width="12" height="12" fill="#ff0000"/></svg>)svg")));
+		ImageManager images{};
+		const detail::manager_storage::FontFrameView fonts{};
+		ViewportImageUse priorUse{};
+		bool replayPriorUse = false;
+		ErrorCode observed = ErrorCode::None;
+		size_t invocationCount = 0;
+		auto callback = [&](ViewportContext& context, const std::monostate&) noexcept
+			-> Result<std::span<const ViewportPrimitive>> {
+			++invocationCount;
+			if (!replayPriorUse) {
+				const auto use = context.resources().useIcon(icon, {16, 16});
+				observed = use ? ErrorCode::None : use.error().code;
+				if (!use)
+					return std::span<const ViewportPrimitive>{};
+				priorUse = *use;
+			}
+			auto& output = context.buffer();
+			const auto first = output.image({.image = priorUse, .placement = {
+				.bounds = {0, 0, 16, 16}, .space = ViewportSpace::SurfacePixels}});
+			if (!first)
+				return unexpectedError(first.error());
+			const auto second = output.image({.image = priorUse, .placement = {
+				.bounds = {16, 0, 16, 16}, .space = ViewportSpace::SurfacePixels}});
+			if (!second)
+				return unexpectedError(second.error());
+			return output.finish();
+		};
+		const auto viewport = requireValue(manager.registerCommon(
+			CommonViewportDefinition<std::monostate, decltype(callback)>{
+				.settings = {.fixedPixelExtent = extent, .sizingPolicy = ViewportSizingPolicy::FixedPixels},
+				.key = "typed-icon-readiness", .render = std::move(callback)}));
+		const auto ticket = requireValue(manager.requestProduction(viewport.imageSource(), extent));
+		const std::array expected{ErrorCode::FrameNotReady, ErrorCode::None, ErrorCode::ResourceHandleInvalid};
+		for (size_t attempt = 0; attempt < expected.size(); ++attempt) {
+			detail::icon::IconManagerAccess::beginTick(icons);
+			FLOWUI_CHECK(renderer::ViewportManagerAccess::selectOffscreenProduction(manager));
+			renderer::ViewportManagerAccess::beginFrame(manager, context_, 0);
+			const auto frame = storage_.beginJob(MainWindowId, {.frameSlot = 0, .frameNumber = attempt + 1});
+			Clay_RenderCommandArray noUi{};
+			renderer::ViewportManagerAccess::prepareTargets(manager, noUi, 1, 1, {}, frame.epoch);
+			ErrorCode preparation = ErrorCode::None;
+			std::span<const TextureHandle> declared{};
+			try {
+				declared = prepareCommon(manager, frame, fonts, images, &icons);
+			} catch (const FlowUiException& failure) {
+				preparation = failure.error().code;
+			}
+			FLOWUI_CHECK(invocationCount == attempt + 1 && preparation == expected[attempt]);
+			if (attempt == 0)
+				FLOWUI_CHECK(observed == ErrorCode::FrameNotReady && !priorUse);
+			if (attempt == 1) {
+				FLOWUI_CHECK(observed == ErrorCode::None && priorUse && declared.size() == 1 &&
+					declared.front() == priorUse.texture().handle);
+				const auto* registry = renderer::ViewportManagerAccess::registry(manager);
+				FLOWUI_CHECK(registry->recordOrder.size() == 1);
+				const auto& record = *registry->recordOrder.front();
+				FLOWUI_CHECK(record.commonPacket);
+				const auto packet = record.commonPacket->view();
+				FLOWUI_CHECK(packet.primitives.size() == 2 && packet.resources.size() == 1 &&
+					packet.resources.front().role == render::PacketResourceRole::ColorTexture);
+				FLOWUI_CHECK(record.commonCompiler.resourceStats().inserts == 1 &&
+					record.commonCompiler.resourceStats().reuseHits == 1);
+			}
+			if (attempt == 2)
+				FLOWUI_CHECK(storage_.textureMetadata(priorUse.texture().handle).state == storage::ResourceState::Ready);
+			renderer::ViewportManagerAccess::cancel(manager, frame.epoch);
+			storage_.cancelFrame(frame);
+			renderer::ViewportManagerAccess::finishOffscreenProduction(manager);
+			FLOWUI_CHECK(requireValue(manager.pollProduction(ticket)).state == ViewportProductionState::Pending);
+			if (attempt == 0)
+				storage_.flushUploads();
+			if (attempt == 1)
+				replayPriorUse = true;
+		}
+		FLOWUI_CHECK(manager.releaseProduction(ticket));
+		FLOWUI_CHECK(requireValue(icons.remove(icon)));
+	}
+#endif
 
 	void runMultipleAtlasBindings(bool layered = false) {
 		std::array<uint32_t, 6> validationIndices{};
@@ -2340,9 +2808,12 @@ private:
 	void uploadBindingTexture(const BindingTexture& texture, Pixel pixel) {
 		std::array<Pixel, 16> pixels{};
 		pixels.fill(pixel);
+		uploadBindingTexture(texture, pixels);
+	}
+	void uploadBindingTexture(const BindingTexture& texture, std::span<const Pixel, 16> pixels) {
 		const auto blob = storage_.createBlob(std::as_bytes(std::span(pixels)),
 											  storage_.intern("h01.binding.texture"));
-		FLOWUI_CHECK(storage_.enqueueUpload({.byteCount = sizeof(pixels),
+		FLOWUI_CHECK(storage_.enqueueUpload({.byteCount = pixels.size_bytes(),
 											 .imageRegion = {.width = 4u, .height = 4u},
 											 .source = blob,
 											 .destinationImage = texture.image,
@@ -2591,7 +3062,7 @@ private:
 };
 } // namespace
 
-int main() {
+int main(int argumentCount, char** arguments) {
 	try {
 		FlowUi::test::HeadlessVulkanFixture fixture{true};
 		VkPhysicalDeviceProperties properties{};
@@ -2605,14 +3076,37 @@ int main() {
 							  .find("VK_LAYER_KHRONOS_validation") != std::string_view::npos)
 				  << '\n';
 		FlowUi::test::Runner runner;
+#if FLOWUI_VIEWPORT_INTEROP
+		if (argumentCount == 2 && std::string_view(arguments[1]) == "--native-extension") {
+			runner.run("raw discard output transfers into mixed UI and retains an exact receipt", [&] {
+				Scene scene{fixture};
+				scene.runNative(true);
+			});
+			return runner.finish();
+		}
+#endif
 		runner.run("common premultiplied source-over and sampled UI composition", [&] {
 			Scene scene{fixture};
 			scene.run();
 		});
-#if FLOWUI_VIEWPORT_INTEROP
-		runner.run("native separate-pass copy and registered asset completion lifetime", [&] {
+		runner.run("typed inside border and fitted destination mask preserve raster coverage", [&] {
 			Scene scene{fixture};
-			scene.runNative();
+			scene.runTypedVisualCoverage();
+		});
+#if FLOW_UI_DEV_MODE
+		runner.run("typed preview matches legacy frozen replay and ordered sidecar pixels", [&] {
+			Scene scene{fixture};
+			scene.runTypedPreviewReplayParity();
+		});
+#endif
+#if FLOWUI_VIEWPORT_INTEROP
+		runner.run("native copy and completion lifetime with typed common dependency admission", [&] {
+			Scene scene{fixture};
+			scene.runNative(false);
+		});
+		runner.run("raw discard output transfers into mixed UI and retains an exact receipt", [&] {
+			Scene scene{fixture};
+			scene.runNative(true);
 		});
 #endif
 		runner.run(FLOWUI_VIEWPORT_INTEROP
@@ -2651,6 +3145,12 @@ int main() {
 				Scene scene{fixture};
 				scene.runCommonResourceReadiness();
 			});
+#if FLOWUI_INCLUDE_ICON_MANAGER
+		runner.run("typed icon admission retries upload and rejects a prior attempt token", [&] {
+			Scene scene{fixture};
+			scene.runTypedIconReadiness();
+		});
+#endif
 #if FLOWUI_VIEWPORT_INTEROP
 		runner.run("D01 failed resized secondary restores the accepted target before retry", [&] {
 			Scene scene{fixture};

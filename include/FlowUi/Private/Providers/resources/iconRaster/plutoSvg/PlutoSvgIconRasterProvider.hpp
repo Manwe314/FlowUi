@@ -20,6 +20,10 @@ public:
 		Document& operator=(Document&&) noexcept;
 		Document(const Document&) = delete;
 		Document& operator=(const Document&) = delete;
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+		/** Estimate the visible document wrapper and stable SVG source backing. */
+		[[nodiscard]] size_t devOwnedBytes() const noexcept;
+#endif
 
 	private:
 		friend class PlutoSvgIconRasterProvider;

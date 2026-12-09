@@ -176,11 +176,9 @@ void IconManager::appendDevMemorySamples(devSystems::MemorySampleSink& sink) con
 			sink, FlowUi::detail::InitialCapacityTarget::icons_retired_regions,
 			controller_->retiredRegions, controller_->capacity_demand);
 		devSystems::DevContainerMemoryAccumulator memory{};
-		memory.addNodeContainer(controller_->documentsByKey);
 		memory.addNodeContainer(controller_->requestTextureByKey);
 		memory.addNodeContainer(controller_->requestedKeyByTexture);
 		memory.addNodeContainer(controller_->variantsByKeyAndSize);
-		memory.add(controller_->atlasPages);
 		memory.add(controller_->retiredRegions);
 		for (const auto& page : controller_->atlasPages)
 			FLOWUI_MEMORY_DEMAND_RECORD(
@@ -196,10 +194,21 @@ void IconManager::appendDevMemorySamples(devSystems::MemorySampleSink& sink) con
 				FlowUi::detail::InitialCapacityTarget::icons_free_rectangles, 0),
 			.flags = devSystems::MemorySampleFlag::TuningAggregate,
 			.value_fields = uint16_t(devSystems::MemoryValueField::Objects)});
-		for (const auto& page : controller_->atlasPages) memory.add(page.freeRects);
 		devSystems::appendManagerSample(sink, devSystems::memory_sources::kIcons.id, memory);
 		devSystems::DevContainerMemoryAccumulator documents{};
 		documents.addNodeContainer(controller_->documentsByKey);
+		const auto documentBytes = [](const auto& document) noexcept -> size_t {
+			if constexpr (requires { document.devOwnedBytes(); })
+				return document.devOwnedBytes();
+			return 0u;
+		};
+		for (const auto& [key, record] : controller_->documentsByKey) {
+			const auto bytes = documentBytes(record.document);
+			documents.liveBytes += bytes;
+			documents.capacityBytes += bytes;
+		}
+		if (!controller_->documentsByKey.empty())
+			documents.flags = documents.flags | devSystems::MemorySampleFlag::Incomplete;
 		devSystems::appendManagerSample(
 			sink, devSystems::memory_sources::kIconSvgDocuments.id, documents);
 		devSystems::DevContainerMemoryAccumulator atlasMetadata{};
@@ -537,14 +546,15 @@ void IconManager::uploadRasterToAtlasPage(
 		contentRect.y > page.height || raster.image.height > page.height - contentRect.y) {
 		detail::terminateForFatalError(makeError(ErrorCode::InternalInvariantBroken, ErrorSite::IconPublishAtlas));
 	}
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
-	devSystems::DevExternalMemoryScope rasterMemory(
-		devMemoryRecorder_, devSystems::memory_sources::kIconRaster.id, imageBytes.value);
-#endif
 	storage::BlobHandle blob{};
 	try {
 		const storage::StringId name = storage_->system().intern("flowui.icon.atlas.region");
 		auto sampledPixels = raster.image.pixels;
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+		devSystems::DevExternalMemoryScope uploadMemory(
+			devMemoryRecorder_, devSystems::memory_sources::kIconTightUpload.id,
+			sampledPixels.capacity());
+#endif
 		if (!detail::premultiplySrgbRgba8(sampledPixels))
 			throw FlowUiException(
 				makeError(ErrorCode::IconRasterInvalid, ErrorSite::IconPublishAtlas));
@@ -1265,8 +1275,32 @@ IconManager::TransientRasterResult IconManager::rasterizeForAtlas(uint64_t key,
 			makeError(ErrorCode::IconAtlasCapacityExceeded, ErrorSite::IconPublishAtlas));
 	}
 
-	auto rendered =
-		controller_->provider.rasterize(record->second.document, {rasterWidth, rasterHeight});
+	TransientRasterResult result{};
+	detail::icon::IconRasterRequest request{.width = rasterWidth, .height = rasterHeight};
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	struct RasterObservation {
+		devSystems::DevMemoryRecorder* recorder = nullptr;
+		std::optional<devSystems::DevExternalMemoryScope>* output = nullptr;
+		std::optional<devSystems::DevExternalMemoryScope> surface;
+	} observation{.recorder = devMemoryRecorder_, .output = &result.devOutputLifetime};
+	if (devMemoryRecorder_ && devMemoryRecorder_->accepts(
+		devSystems::MemoryMonitoringLevel::SubsystemCapacity)) {
+		request.allocationContext = &observation;
+		request.observeAllocation = [](void* context, detail::icon::IconRasterAllocation allocation,
+			uint64_t bytes) noexcept {
+			auto& observed = *static_cast<RasterObservation*>(context);
+			if (allocation == detail::icon::IconRasterAllocation::Output)
+				observed.output->emplace(observed.recorder, devSystems::memory_sources::kIconRaster.id,
+					bytes);
+			else if (bytes)
+				observed.surface.emplace(observed.recorder,
+					devSystems::memory_sources::kIconRasterSurface.id, bytes);
+			else
+				observed.surface.reset();
+		};
+	}
+#endif
+	auto rendered = controller_->provider.rasterize(record->second.document, request);
 	if (!rendered)
 		throw FlowUiException(rendered.error());
 	const auto imageBytes = detail::rgba8ByteSize(rasterWidth, rasterHeight);
@@ -1274,7 +1308,14 @@ IconManager::TransientRasterResult IconManager::rasterizeForAtlas(uint64_t key,
 		rendered->pixels.size() != imageBytes.value) {
 		throw FlowUiException(makeError(ErrorCode::IconRasterInvalid, ErrorSite::IconRasterize));
 	}
-	return TransientRasterResult{.image = std::move(*rendered)};
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	if (!result.devOutputLifetime)
+		result.devOutputLifetime.emplace(
+			devMemoryRecorder_, devSystems::memory_sources::kIconRaster.id,
+			rendered->pixels.capacity());
+#endif
+	result.image = std::move(*rendered);
+	return result;
 }
 
 void IconManager::destroy() noexcept {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FlowUi/Private/Contracts/renderer/RenderPacket.hpp"
+#include "FlowUi/Public/Core/graphics/TextureRef.hpp"
 
 #include <clay.h>
 
@@ -13,6 +14,19 @@ namespace text {
 class TextLayoutService;
 }
 namespace render {
+
+/** Mapping of managed source UVs into a fitted destination. */
+struct TexturedImagePlacement {
+	RenderRect drawBounds{};
+	float uv0x = 0;
+	float uv0y = 0;
+	float uv1x = 1;
+	float uv1y = 1;
+};
+
+/** Resolve the same image fit used by both Clay and typed common viewports. */
+[[nodiscard]] TexturedImagePlacement
+resolveTexturedImagePlacement(const RenderRect& bounds, const TextureRef& textureRef) noexcept;
 
 /** Checked upper bounds; reserve all backing outside command/glyph loops. */
 struct UiPacketCapacity {

@@ -53,7 +53,11 @@ struct BakedFontMemoryReader {
 struct StbiImageDeleter {
 	void operator()(stbi_uc* pixels) const noexcept { stbi_image_free(pixels); }
 };
-[[nodiscard]] Rgba8Image decodeImage(const ArteryFont::Image& image) {
+[[nodiscard]] Rgba8Image decodeImage(const ArteryFont::Image& image
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+									, DevFontMemoryObserver observer
+#endif
+) {
 	const auto byteSize = rgba8ByteSize(image.width, image.height);
 	if (!byteSize.valid)
 		invalidFont(ErrorCode::ImageSizeOverflow);
@@ -74,7 +78,13 @@ struct StbiImageDeleter {
 			invalidFont();
 		if (channels != 3 && channels != 4)
 			invalidFont(ErrorCode::AssetFormatUnsupported);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+		const DevFontTemporary decodedPixels(observer, DevFontAllocation::Decode, byteSize.value);
+#endif
 		result.pixels.resize(byteSize.value);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+		observer.set(DevFontAllocation::Atlas, result.pixels.capacity());
+#endif
 		std::memcpy(result.pixels.data(), pixels.get(), byteSize.value);
 	} else if (image.encoding == artery_font::IMAGE_RAW_BINARY) {
 		if (image.pixelFormat != artery_font::PIXEL_UNSIGNED8 ||
@@ -93,6 +103,9 @@ struct StbiImageDeleter {
 			image.rawBinaryFormat.orientation != artery_font::ORIENTATION_BOTTOM_UP)
 			invalidFont();
 		result.pixels.resize(byteSize.value);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+		observer.set(DevFontAllocation::Atlas, result.pixels.capacity());
+#endif
 		const bool topDown = image.rawBinaryFormat.orientation == artery_font::ORIENTATION_TOP_DOWN;
 		for (uint32_t rowIndex = 0; rowIndex < image.height; ++rowIndex) {
 			const uint32_t sourceRow = topDown ? rowIndex : image.height - rowIndex - 1u;
@@ -142,7 +155,16 @@ struct BakedFontMemoryWriter {
 } // namespace
 
 Result<FontCpuAsset>
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
 MsdfAtlasFontProvider::loadBaked(std::span<const std::byte> bakedBytes) noexcept {
+	return loadBakedObserved(bakedBytes, {});
+}
+
+Result<FontCpuAsset> MsdfAtlasFontProvider::loadBakedObserved(
+	std::span<const std::byte> bakedBytes, DevFontMemoryObserver observer) noexcept {
+#else
+MsdfAtlasFontProvider::loadBaked(std::span<const std::byte> bakedBytes) noexcept {
+#endif
 	return fontCpuResult(ErrorSite::FontParse, [&]() -> Result<FontCpuAsset> {
 		ArteryFont decoded{};
 		BakedFontMemoryReader reader{bakedBytes};
@@ -158,7 +180,11 @@ MsdfAtlasFontProvider::loadBaked(std::span<const std::byte> bakedBytes) noexcept
 			image.imageType != artery_font::IMAGE_MTSDF)
 			invalidFont(ErrorCode::AssetFormatUnsupported);
 		FontCpuAsset asset;
-		asset.atlas = decodeImage(image);
+		asset.atlas = decodeImage(image
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+								 , observer
+#endif
+		);
 		asset.fieldKind = image.imageType == artery_font::IMAGE_MSDF ? FontDistanceFieldKind::Msdf
 																	 : FontDistanceFieldKind::Mtsdf;
 		asset.metadata = sourceString(decoded.metadata);

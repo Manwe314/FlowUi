@@ -3,6 +3,7 @@
 #include "FlowUi/Private/Contracts/renderer/RendererNativeGroupTypes.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererReadbackTypes.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererWorkReports.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanGpuTiming.hpp"
 #include <vulkan/vulkan.h>
 
 struct VmaAllocator_T;
@@ -36,6 +37,9 @@ private:
 };
 
 struct VulkanReadbackRecord {
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+	devSystems::VulkanIndependentGpuQueries gpuQueries{};
+#endif
 	OwnedCpuImage image{};
 	WorkReportReservation reports{};
 	storage::NativeObjectGroupHandle<VulkanReadbackGroup> group{};

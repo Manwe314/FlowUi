@@ -8,7 +8,7 @@
 
 namespace FlowUi::detail::storage {
 
-inline constexpr uint32_t storageContractRevision = 4u;
+inline constexpr uint32_t storageContractRevision = 5u;
 inline constexpr uint32_t currentStorageInterfaceVersion = 11u;
 
 [[nodiscard]] constexpr uint64_t storageCapabilityMask(StorageCapability capability) noexcept {
@@ -49,7 +49,7 @@ inline constexpr uint64_t flowStorageSupportedCapabilities =
 	(renderer::ActiveGraphicsTypes::supportsDirectMappedWrites
 		 ? storageCapabilityMask(StorageCapability::DirectMappedWrites)
 		 : 0) |
-	(renderer::ActiveRendererManifest::nativeViewportAvailable
+	(renderer::nativeViewportExtensionEnabled<renderer::ActiveRendererManifest>
 		 ? storageCapabilityMask(StorageCapability::NativeGraphicsInterop)
 		 : 0);
 

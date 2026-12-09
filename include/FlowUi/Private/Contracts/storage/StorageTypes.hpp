@@ -25,6 +25,11 @@
 namespace FlowUi::detail::renderer {
 class CompletionProofAuthority;
 }
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+namespace FlowUi::devSystems {
+struct MemoryOperationRecord;
+}
+#endif
 
 namespace FlowUi::detail::storage {
 
@@ -527,6 +532,15 @@ private:
 	SubmissionToken submission_{};
 };
 
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+/** Borrowed telemetry bridge. Callbacks copy data synchronously and never reenter storage. */
+struct StorageDevMemoryObserver {
+	void* state = nullptr;
+	bool (*accepts)(const void*, uint32_t minimumLevel) noexcept = nullptr;
+	void (*record)(void*, const devSystems::MemoryOperationRecord&) noexcept = nullptr;
+};
+#endif
+
 /**
  * Single-use admission capability. Storage retains its durable record and resource
  * interests if the capability is abandoned; only explicit no-work resolution or
@@ -600,6 +614,10 @@ struct StorageConfig {
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
 	/** Borrowed demand recorder control; available with development memory level two or higher. */
 	const ::FlowUi::detail::MemoryDemandControl* memory_demand_control = nullptr;
+#endif
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+	/** Borrowed recorder outliving the registry, including terminal native resource release. */
+	StorageDevMemoryObserver devMemoryObserver{};
 #endif
 	/** Resolved per-target reserves indexed by internal target; zero selects its registered default. */
 	FlowUi::detail::InitialMemoryCapacities initial_capacities{};

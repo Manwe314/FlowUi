@@ -4,6 +4,9 @@
 #include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
 #include "FlowUi/Private/Core/memory/StorageCalculations.hpp"
 #include "RecordingViewportTypes.hpp"
+#if defined(FLOWUI_TEST_CPU_NATIVE_VIEWPORT)
+#include "CpuNativeViewport.hpp"
+#endif
 
 namespace FlowUi::test::recording_resources {
 
@@ -129,13 +132,6 @@ public:
 			retiredGeneration = retired.erase(retiredGeneration);
 		}
 	}
-	[[nodiscard]] Result<detail::renderer::ViewportOutputConfiguration>
-	viewportConfiguration(const NativeViewportCreateInfo* native) const noexcept {
-		if (native)
-			return unexpectedError(
-				makeError(ErrorCode::UnsupportedBuildFeature, ErrorSite::ViewportCreate));
-		return detail::renderer::ViewportOutputConfiguration{};
-	}
 	void destroyEncoder(detail::manager_storage::ViewportRecord& record) noexcept {
 		record.commonPrepared = {};
 		record.commonPreparedValid = false;
@@ -146,12 +142,6 @@ public:
 		sharedEncoder_ = &source;
 		if (!record.commonRenderer)
 			record.commonRenderer = std::make_unique<RecordingUiEncoder>();
-	}
-	void prepareNativeInputs(detail::manager_storage::ViewportRecord& record,
-							 const detail::storage::FrameToken& frame) {
-		throw FlowUiException(makeError(ErrorCode::UnsupportedBuildFeature,
-										ErrorSite::ViewportPrepare, record.state.id.index,
-										frame.epoch));
 	}
 	void prepareTargetCommands(detail::manager_storage::ViewportRecord& record,
 							   const detail::storage::FrameToken& frame) {
@@ -165,6 +155,16 @@ public:
 			throw FlowUiException(
 				makeError(ErrorCode::ViewportGenerationIncomplete, ErrorSite::ViewportPrepare));
 	}
+#if defined(FLOWUI_TEST_CPU_NATIVE_VIEWPORT)
+	[[nodiscard]] bool nativeViewportsAvailable() const noexcept;
+	[[nodiscard]] Result<cpu::NativeResources> nativeResources() const noexcept;
+	void prepareNativeInputs(detail::manager_storage::ViewportRecord& record,
+		const detail::storage::FrameToken& frame, const detail::manager_storage::FontFrameView&,
+		ImageManager&);
+	void recordNativePixels(detail::manager_storage::ViewportRecord& record);
+	void commitViewportWork(uint64_t epoch) noexcept;
+	void cancelViewportWork(uint64_t epoch) noexcept;
+#endif
 	void encodeCommon(detail::manager_storage::ViewportRecord& record,
 					  const detail::storage::FrameToken& frame) {
 		if (context_->domainIdentity != storage->graphicsDomainIdentity() ||

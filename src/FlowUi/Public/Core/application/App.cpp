@@ -59,8 +59,8 @@ Result<RendererDiagnosticsSnapshot> App::rendererDiagnostics() const noexcept tr
 	if (!impl_)
 		return unexpectedError(makeError(ErrorCode::AppUnavailable, ErrorSite::AppAccessWindow));
 	auto result = impl_->rendererDiagnostics;
-	result.lost = impl_->rendererService.runtimeSnapshot().state ==
-				  detail::renderer::RendererDomainState::Lost;
+	result.lost = result.lost || impl_->rendererService.runtimeSnapshot().state ==
+									  detail::renderer::RendererDomainState::Lost;
 	return result;
 } catch (...) {
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppAccessWindow));
@@ -484,6 +484,7 @@ Status App::advance_dev_capture() noexcept try {
 		capture.fail_capture(tick, impl_->devMonitoring.timingReporting().current_boundary_ns());
 	const auto progress = capture.status();
 	uint64_t pending = 0;
+	std::optional<FlowUiError> observationFailure;
 	const bool collectTimings = progress.phase == devSystems::PerformanceCapturePhase::Finalizing;
 	bool completeReadbacks = false;
 #if FLOW_UI_AGENTIC_WORKFLOW
@@ -495,16 +496,21 @@ Status App::advance_dev_capture() noexcept try {
 				window->graphics, windowId, impl_->devMonitoring.gpuTiming(),
 				progress.first_app_tick, progress.end_app_tick_exclusive, collectTimings,
 				completeReadbacks);
-			if (!observed)
-				return unexpectedError(observed.error());
+			if (!observed) {
+				if (!observationFailure)
+					observationFailure = observed.error();
+				continue;
+			}
 			pending += *observed;
 		}
 	}
-	if (collectTimings) {
+	if (collectTimings || observationFailure) {
 		pending += impl_->devMonitoring.timing().pending_scope_count(
 			progress.first_app_tick, progress.end_app_tick_exclusive);
 		impl_->devMonitoring.timingReporting().consumeThrough(tick);
 	}
+	if (observationFailure)
+		capture.fail_capture(tick, impl_->devMonitoring.timingReporting().current_boundary_ns());
 	capture.advance_tick(tick, impl_->devMonitoring.timingReporting().current_boundary_ns(),
 						 impl_->devInterface.windowId() != InvalidWindowId &&
 							 !impl_->devInterface.suspended(),
@@ -515,12 +521,17 @@ Status App::advance_dev_capture() noexcept try {
 		const auto readbacks = impl_->rendererService.readbackSnapshot();
 		impl_->agentic_service->advance_safe_point(
 			{tick, impl_->devMonitoring.timingReporting().current_boundary_ns(),
-			 readbacks.pendingBytes, readbacks.failureCount});
+			 readbacks.pendingBytes, readbacks.failureCount, observationFailure.value_or(FlowUiError{})});
 		impl_->dispatch_flags.set_flag(Impl::DispatchFlag::advancing_agentic, false);
 	}
 #endif
-	if (capture.status().phase == devSystems::PerformanceCapturePhase::Sealed)
-		return impl_->devInterface.synchronize(*this);
+	if (capture.status().phase == devSystems::PerformanceCapturePhase::Sealed) {
+		const auto state = impl_->devInterface.synchronize(*this);
+		if (!state && !observationFailure)
+			return state;
+	}
+	if (observationFailure)
+		return unexpectedError(*observationFailure);
 	return {};
 } catch (...) {
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppAccessWindow));
@@ -1234,6 +1245,38 @@ detail::AppConstructionBridge::terminalReleaseSnapshot(const App& app) noexcept 
 	if (!app.impl_)
 		return unexpectedError(makeError(ErrorCode::AppUnavailable, ErrorSite::AppDestroyWindow));
 	return app.impl_->rendererService.terminalReleaseSnapshot();
+}
+
+Result<std::reference_wrapper<detail::renderer::ActiveRendererManifest::Service>>
+detail::AppConstructionBridge::viewportRenderer(App& app, bool requireIdle) noexcept try {
+	if (!app.impl_)
+		return unexpectedError(makeError(ErrorCode::AppUnavailable, ErrorSite::ViewportPrepare));
+	app.impl_->requirePlatformThread();
+	if (requireIdle) {
+		app.impl_->requireQuiescent();
+		app.impl_->requireGraphicsRunning();
+		if (app.impl_->runtimeOperationDepth != 0 || app.impl_->cleanupEntered)
+			return unexpectedError(makeError(ErrorCode::FramePhaseViolation, ErrorSite::ViewportPrepare));
+	}
+	return std::ref(app.impl_->rendererService);
+} catch (...) {
+	return unexpectedError(detail::currentExceptionError(ErrorSite::ViewportPrepare));
+}
+
+Result<std::reference_wrapper<const detail::renderer::ActiveRendererManifest::Service>>
+detail::AppConstructionBridge::viewportRenderer(const App& app) noexcept try {
+	if (!app.impl_)
+		return unexpectedError(makeError(ErrorCode::AppUnavailable, ErrorSite::ViewportPrepare));
+	app.impl_->requirePlatformThread();
+	return std::cref(app.impl_->rendererService);
+} catch (...) {
+	return unexpectedError(detail::currentExceptionError(ErrorSite::ViewportPrepare));
+}
+
+Status detail::AppConstructionBridge::shutdown(App& app) noexcept {
+	if (!app.impl_)
+		return unexpectedError(makeError(ErrorCode::AppUnavailable, ErrorSite::AppDestroyWindow));
+	return app.impl_->shutdownChecked();
 }
 
 Status detail::AppConstructionBridge::setWindowRegistrationFailureCountdown(

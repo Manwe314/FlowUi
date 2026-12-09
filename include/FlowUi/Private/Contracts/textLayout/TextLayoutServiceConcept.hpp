@@ -9,7 +9,7 @@
 
 namespace FlowUi::detail::text {
 
-inline constexpr uint32_t textLayoutContractRevision = 1;
+inline constexpr uint32_t textLayoutContractRevision = 2;
 
 /** Concrete synchronous CPU layout contract; core owns caches and atlas mapping. */
 template <typename Provider>

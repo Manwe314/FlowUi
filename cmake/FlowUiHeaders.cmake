@@ -3,8 +3,6 @@
 
 set(FLOWUI_PUBLIC_HEADERS
     FlowUi/Public/Core/application/RendererDiagnostics.hpp
-    FlowUi/Public/Providers/renderer/vulkan/ViewportFwd.hpp
-    FlowUi/Public/Core/providerSelection/renderer/NativeViewportFwd.hpp
     FlowUi/Public/Contracts/renderer/ViewportTypes.hpp
     FlowUi/Public/Core/application/App.hpp
     FlowUi/Public/Core/application/AppElementWindows.hpp
@@ -63,9 +61,6 @@ set(FLOWUI_PUBLIC_HEADERS
     FlowUi/Public/Contracts/input/InputTranslatorContext.hpp
     FlowUi/Public/Core/input/InputTranslatorPack.hpp
     FlowUi/Public/Core/input/InputTranslation.hpp
-    FlowUi/Public/Providers/renderer/vulkan/FontAtlas.hpp
-    FlowUi/Public/Contracts/renderer/NativeViewportResources.hpp
-    FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp
     FlowUi/Public/Core/managers/types/ActionTypes.hpp
     FlowUi/Public/Core/managers/types/DevSnapshotTypes.hpp
     FlowUi/Public/Core/managers/types/FontTypes.hpp
@@ -90,7 +85,13 @@ set(FLOWUI_PUBLIC_HEADERS
 )
 
 if(NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
-    list(APPEND FLOWUI_PUBLIC_HEADERS FlowUi/Public/Providers/renderer/vulkan/Configuration.hpp FlowUi/Public/Providers/renderer/vulkan/ExternalImage.hpp)
+    list(APPEND FLOWUI_PUBLIC_HEADERS
+        FlowUi/Public/Providers/renderer/vulkan/Configuration.hpp
+        FlowUi/Public/Providers/renderer/vulkan/ExternalImage.hpp
+        FlowUi/Public/Providers/renderer/vulkan/FontAtlas.hpp
+        FlowUi/Public/Providers/renderer/vulkan/NativeUse.hpp
+        FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp
+        FlowUi/Public/Contracts/renderer/NativeViewportResources.hpp)
 endif()
 
 set(FLOWUI_PRIVATE_SUPPORT_HEADERS
@@ -137,6 +138,9 @@ set(FLOWUI_PRIVATE_SUPPORT_HEADERS
     FlowUi/Private/Core/renderPreparation/UiRenderCompiler.hpp
     FlowUi/Private/Core/managers/viewports/ViewportManagerAccess.hpp
     FlowUi/Private/Core/managers/viewports/ViewportRegistry.hpp
+    FlowUi/Private/Core/managers/viewports/ViewportFrameInput.hpp
+    FlowUi/Private/Core/input/InputQueue.hpp
+    FlowUi/Private/Core/input/InputState.hpp
     FlowUi/Private/Providers/renderer/vulkan/VulkanRendererFwd.hpp
     FlowUi/Private/Providers/renderer/vulkan/VulkanRendererTypes.hpp
     FlowUi/Private/Providers/renderer/vulkan/vulkanPlatformBridge/VulkanPlatformBridge.hpp
@@ -235,6 +239,11 @@ set(FLOWUI_PRIVATE_SUPPORT_HEADERS
     FlowUi/Private/Providers/platform/glfw/GlfwEventBinding.hpp
 )
 
+if(NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
+    list(APPEND FLOWUI_PRIVATE_SUPPORT_HEADERS
+        FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanNativeViewportUses.hpp)
+endif()
+
 set(FLOWUI_RUNTIME_ONLY_HEADERS
     FlowUi/Private/Core/application/AppRuntime.hpp
     FlowUi/Private/Core/managers/actions/ActionManagerAccess.hpp
@@ -243,8 +252,6 @@ set(FLOWUI_RUNTIME_ONLY_HEADERS
     FlowUi/Private/Core/managers/inputFields/InputFieldKey.hpp
     FlowUi/Private/Core/managers/inputFields/InputFieldManagerState.hpp
     FlowUi/Private/Core/managers/inputFields/InputFieldRenderOverrides.hpp
-    FlowUi/Private/Core/input/InputQueue.hpp
-    FlowUi/Private/Core/input/InputState.hpp
     FlowUi/Private/Core/input/InputService.hpp
     FlowUi/Private/Core/providerSelection/input/TranslatorSelection.hpp
     FlowUi/Private/Core/windows/WindowPlatformServices.hpp

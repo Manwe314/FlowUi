@@ -3,8 +3,11 @@
 #include "FlowUi/Private/Contracts/renderer/RendererCompletionProof.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererTeardownAuthority.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererReadback.hpp"
+#include "VulkanCpuTiming.hpp"
+#include "VulkanTransferTiming.hpp"
 
 #include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/application/AppConstructionBridge.hpp"
 
 #include "FlowUi/Public/Core/defaults/TextureDefaults.hpp"
 
@@ -37,6 +40,27 @@ namespace {
 [[nodiscard]] Status invalidState() noexcept {
 	return unexpectedError(makeError(ErrorCode::ObjectNotInitialized, ErrorSite::AppInitialize));
 }
+
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+struct TransferGpuRecording {
+	VulkanContext& context;
+	devSystems::VulkanGpuTiming& timing;
+	devSystems::VulkanIndependentGpuQueries& queries;
+	devSystems::AppTickId appTick;
+	devSystems::GpuTimingCommandContext recording{};
+
+	static void begin(void* plan, VkCommandBuffer command) noexcept {
+		auto& state = *static_cast<TransferGpuRecording*>(plan);
+		state.recording = state.timing.beginIndependentRecording(
+			state.context, state.queries, command, state.appTick, devSystems::GpuTimingScope::Transfer);
+	}
+
+	static void end(void* plan, VkCommandBuffer command) noexcept {
+		auto& state = *static_cast<TransferGpuRecording*>(plan);
+		state.timing.endFrameRecording(state.recording, command);
+	}
+};
+#endif
 } // namespace
 
 VulkanRendererService::VulkanRendererService() noexcept : resourceOps_(context_) {
@@ -139,6 +163,8 @@ Status VulkanRendererService::attachStorage(storage::ActiveStorageSystem& storag
 	++storageAttachmentGeneration_;
 	storage_ = &storageSystem;
 	snapshot_.storageAttached = true;
+	nativeViewportStorageIdentity_ = storageSystem.storageDomainIdentity();
+	context_.nativeViewportAdmissionOpen = FLOWUI_VIEWPORT_INTEROP && context_.dynamicRenderingEnabled;
 	return {};
 }
 
@@ -148,10 +174,12 @@ void VulkanRendererService::detachStorage() noexcept {
 			makeError(ErrorCode::InternalInvariantBroken, ErrorSite::StorageShutdown));
 	storage_ = nullptr;
 	snapshot_.storageAttached = false;
+	context_.nativeViewportAdmissionOpen = false;
 }
 
 void VulkanRendererService::beginShutdown() noexcept {
 	terminalPreparing_ = true;
+	context_.nativeViewportAdmissionOpen = false;
 	adoptPendingNativeLoss();
 	if (snapshot_.state == RendererDomainState::Ready) {
 		snapshot_.state = RendererDomainState::Draining;
@@ -168,7 +196,7 @@ Status VulkanRendererService::destroyDrained() noexcept {
 		return {};
 	if (ownerThread_ != std::this_thread::get_id() || storage_ != nullptr ||
 		!ownedWindows_.empty() || !activeWindows_.empty() || !pendingTransfers_.empty() ||
-		!readbacks_.empty() ||
+		!readbacks_.empty() || context_.nativeViewportUses.hasCleanupActions() ||
 		(context_.nativeWorkMayHaveEscaped.load(std::memory_order_acquire) &&
 		 !nativeGraphicsRetired_))
 		return invalidState();
@@ -289,7 +317,9 @@ Result<TerminalReleasePermit> VulkanRendererService::prepareTerminalRelease() no
 	}
 	terminalSnapshot_.stage = TerminalReleaseStage::Graphics;
 	const VkResult graphics = context_.device != VK_NULL_HANDLE && !nativeGraphicsRetired_
-								  ? observeNativeResult(vkDeviceWaitIdle(context_.device))
+								  ? observeNativeResult(FLOWUI_VULKAN_WAIT(timingRecorder_,
+									  InvalidWindowId, "flowui.wait.terminal_device_idle",
+									  vkDeviceWaitIdle(context_.device)))
 								  : VK_SUCCESS;
 	adoptPendingNativeLoss();
 	if (graphics != VK_SUCCESS && graphics != VK_ERROR_DEVICE_LOST)
@@ -303,6 +333,14 @@ Result<TerminalReleasePermit> VulkanRendererService::prepareTerminalRelease() no
 				if (frame.storageSubmission) {
 					storage_->noteCompleted(
 						CompletionProofAuthority::observe(frame.storageSubmission));
+					context_.nativeViewportUses.complete(frame.storageSubmission);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+					if (gpuTiming_) {
+						FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
+							devSystems::TimingZoneRole::DevToolWork, "flowui.dev.resolve_gpu_timing");
+						gpuTiming_->resolveCompleted(context_, frame.gpuTiming);
+					}
+#endif
 					if (frame.workReports) {
 						frame.workReport.outcome = WorkReportOutcome::Completed;
 						frame.workReport.stage = WorkReportStage::Completion;
@@ -315,6 +353,9 @@ Result<TerminalReleasePermit> VulkanRendererService::prepareTerminalRelease() no
 			}
 		for (auto& pending : pendingTransfers_)
 			if (pending.accepted) {
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+				resolveIndependentGpuTiming(pending.gpuQueries);
+#endif
 				storage_->noteCompleted(CompletionProofAuthority::observe(pending.receipt));
 				if (pending.reports) {
 					pending.report.outcome = WorkReportOutcome::Completed;
@@ -326,6 +367,9 @@ Result<TerminalReleasePermit> VulkanRendererService::prepareTerminalRelease() no
 			}
 		for (auto& record : readbacks_)
 			if (record->accepted && !record->proved) {
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+				resolveIndependentGpuTiming(record->gpuQueries);
+#endif
 				storage_->noteCompleted(CompletionProofAuthority::observe(record->receipt));
 				record->proved = true;
 				if (record->reports) {
@@ -333,6 +377,7 @@ Result<TerminalReleasePermit> VulkanRendererService::prepareTerminalRelease() no
 						WorkReport{.receipt = record->receipt,
 								   .graphicsDomainIdentity = resourceOps_.domainIdentity(),
 								   .deviceEpoch = resourceOps_.deviceEpoch(),
+								   .attemptIdentity = record->reports.attemptIdentity(),
 								   .window = record->resourceOwner,
 								   .scope = storage::FrameScope::IndependentJob,
 								   .operation = WorkOperation::Observation,
@@ -382,8 +427,11 @@ Result<TerminalReleasePermit> VulkanRendererService::prepareTerminalRelease() no
 Status VulkanRendererService::beginTerminalDisposal(TerminalReleasePermit&& permit) noexcept {
 	if (ownerThread_ != std::this_thread::get_id())
 		return invalidState();
-	return TerminalReleaseAuthority::beginDisposal(terminalState_, std::move(permit),
-												   terminalBinding());
+	const auto authorized =
+		TerminalReleaseAuthority::beginDisposal(terminalState_, std::move(permit), terminalBinding());
+	if (authorized)
+		context_.nativeViewportUses.authorizeTerminalCleanup();
+	return authorized;
 }
 
 Result<TerminalDisposalAccess> VulkanRendererService::terminalDisposalAccess() const noexcept {
@@ -396,6 +444,8 @@ Status VulkanRendererService::releaseTerminalChildren() noexcept try {
 	if (terminalChildrenReleased_)
 		return {};
 	terminalSnapshot_.stage = TerminalReleaseStage::ProducerRelease;
+	if (const auto appChildren = context_.nativeViewportUses.releaseChildren(); !appChildren)
+		return appChildren;
 #if FLOW_UI_AGENTIC_WORKFLOW
 	if (context_.authoritativeDeviceLost())
 		devSystems::agentic::frame_capture::discard_device(context_);
@@ -417,6 +467,7 @@ Status VulkanRendererService::releaseTerminalChildren() noexcept try {
 }
 
 void VulkanRendererService::markLost() noexcept {
+	context_.nativeViewportAdmissionOpen = false;
 	const auto nativeCause = context_.nativeLossError();
 	if (nativeCause && !terminalSnapshot_.error)
 		terminalSnapshot_.error = nativeCause;
@@ -566,9 +617,11 @@ VulkanRendererService::submit(WindowState& window, PreparedSubmission&& prepared
 	submitInfo.pSignalSemaphores = &presentSemaphore;
 	context_.nativeWorkMayHaveEscaped.store(true, std::memory_order_release);
 	nativeGraphicsRetired_ = false;
-	const VkResult nativeResult = vkQueueSubmit(context_.graphicsQ, 1, &submitInfo, frame.inFlight);
+	const VkResult nativeResult = FLOWUI_VULKAN_SUBMIT(timingRecorder_, receipt.window,
+		"flowui.renderer.queue_submit", vkQueueSubmit(context_.graphicsQ, 1, &submitInfo, frame.inFlight));
 	context_.observeNativeResult(nativeResult, ErrorSite::AppSubmitFrame);
 	if (nativeResult != VK_SUCCESS) {
+		context_.nativeViewportUses.markUncertain(lease.frame, receipt);
 		owned.report_.outcome = WorkReportOutcome::Quarantined;
 		owned.report_.error = makeError(nativeFailureCode(nativeResult), ErrorSite::AppSubmitFrame,
 										receipt.window, 0, static_cast<uint32_t>(nativeResult));
@@ -589,11 +642,13 @@ VulkanRendererService::submit(WindowState& window, PreparedSubmission&& prepared
 	frame.submissionPending = true;
 	const Status committed = storage_->commitSubmission(std::move(reservation), receipt);
 	if (!committed) {
+		context_.nativeViewportUses.markUncertain(lease.frame, receipt);
 		window.uncertainFrameEpoch = lease.frame.epoch;
 		owned.disarm();
 		markLost();
 		return unexpectedError(committed.error());
 	}
+	context_.nativeViewportUses.accept(lease.frame, receipt);
 	frame.storageSubmission = receipt;
 	window.acceptedFrameEpoch = lease.frame.epoch;
 	consumeAcquisition(window);
@@ -645,8 +700,9 @@ Result<PresentationResult> VulkanRendererService::present(WindowState& window,
 	if (context_.wsiRetirementMode == WsiRetirementMode::PresentFence) {
 		VkFence& fence = window.swapchain.presentComplete[imageIndex];
 		if (window.swapchain.presentPending[imageIndex] != 0) {
-			const VkResult waited =
-				vkWaitForFences(context_.device, 1, &fence, VK_TRUE, UINT64_MAX);
+			const VkResult waited = FLOWUI_VULKAN_WAIT(timingRecorder_, submission.window,
+				"flowui.wait.present_reuse_fence",
+				vkWaitForFences(context_.device, 1, &fence, VK_TRUE, UINT64_MAX));
 			context_.observeNativeResult(waited, ErrorSite::VulkanSwapchainPresent);
 			if (waited != VK_SUCCESS) {
 				markLost();
@@ -683,7 +739,8 @@ Result<PresentationResult> VulkanRendererService::present(WindowState& window,
 	context_.nativeWorkMayHaveEscaped.store(true, std::memory_order_release);
 	nativeGraphicsRetired_ = false;
 	window.swapchain.presentationRetired = false;
-	const VkResult result = vkQueuePresentKHR(context_.presentQ, &presentInfo);
+	const VkResult result = FLOWUI_VULKAN_WAIT(timingRecorder_, submission.window,
+		"flowui.wait.present_call", vkQueuePresentKHR(context_.presentQ, &presentInfo));
 	context_.observeNativeResult(result, ErrorSite::VulkanSwapchainPresent);
 	// These presentation-engine rejections still enqueue the semaphore waits and fence.
 	const bool queuedPresentation = result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR ||
@@ -747,19 +804,27 @@ Result<ProgressReport> VulkanRendererService::progress(WindowState& window,
 					ErrorCode::VulkanDeviceLost, ErrorSite::AppSubmitFrame,
 					frame.storageSubmission.window, 0, static_cast<std::uint32_t>(status)));
 			}
-#if FLOW_UI_DEV_MODE
-			if (monitoring_ != nullptr)
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+			if (gpuTiming_) {
+				FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
+					devSystems::TimingZoneRole::DevToolWork, "flowui.dev.resolve_gpu_timing");
 				gpuTiming_->resolveCompleted(context_, frame.gpuTiming);
+			}
 #endif
 #if FLOW_UI_AGENTIC_WORKFLOW
-			devSystems::agentic::frame_capture::complete_slot(context_, window.windowId,
-															  frame.storageSubmission.frameSlot);
+			{
+				FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
+					devSystems::TimingZoneRole::DevToolWork, "flowui.dev.complete_frame_readback");
+				devSystems::agentic::frame_capture::complete_slot(context_, window.windowId,
+																  frame.storageSubmission.frameSlot);
+			}
 #endif
 			adoptPendingNativeLoss();
 			if (snapshot_.state == RendererDomainState::Lost)
 				return unexpectedError(makeError(ErrorCode::VulkanDeviceLost,
 												 ErrorSite::AppSubmitFrame, window.windowId));
 			storage_->noteCompleted(CompletionProofAuthority::observe(frame.storageSubmission));
+			context_.nativeViewportUses.complete(frame.storageSubmission);
 			frame.workReport.outcome = WorkReportOutcome::Completed;
 			frame.workReport.stage = WorkReportStage::Completion;
 			frame.workReports.publish(frame.workReport);
@@ -825,6 +890,18 @@ Result<ProgressReport> VulkanRendererService::progress(ProgressBudget budget,
 }
 
 #if FLOW_UI_DEV_MODE
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
+void VulkanRendererService::resolveIndependentGpuTiming(
+	devSystems::VulkanIndependentGpuQueries& queries) noexcept {
+	if (gpuTiming_ && queries.slot.submitted) {
+		FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
+			devSystems::TimingZoneRole::DevToolWork, "flowui.dev.resolve_gpu_timing");
+		gpuTiming_->resolveCompleted(context_, queries.slot);
+	}
+	queries.reset();
+}
+#endif
+
 Result<std::uint64_t> VulkanRendererService::progressObservations(
 	WindowState& window, WindowId windowId, devSystems::DevGpuTiming& timing,
 	std::uint64_t firstAppTick, std::uint64_t endAppTickExclusive, bool collectTimings,
@@ -833,7 +910,7 @@ Result<std::uint64_t> VulkanRendererService::progressObservations(
 	if (snapshot_.state == RendererDomainState::Lost)
 		return unexpectedError(
 			makeError(ErrorCode::VulkanDeviceLost, ErrorSite::AppSubmitFrame, windowId));
-	if (!monitoring_ || &timing != &monitoring_->gpuTiming() || !gpuTiming_)
+	if (!monitoring_ || &timing != &monitoring_->gpuTiming())
 		return unexpectedError(
 			makeError(ErrorCode::ObjectNotInitialized, ErrorSite::AppSubmitFrame, windowId));
 
@@ -843,12 +920,63 @@ Result<std::uint64_t> VulkanRendererService::progressObservations(
 			makeError(ErrorCode::UnsupportedBuildFeature, ErrorSite::AppSubmitFrame));
 #endif
 	std::uint64_t pendingTimings = 0;
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
+	// Core calls this once per window. App-scoped jobs share the domain and only need one poll.
+	if (gpuTiming_ && collectTimings && !activeWindows_.empty() &&
+		activeWindows_.front() == &window) {
+		const auto inCapture = [&](const devSystems::VulkanIndependentGpuQueries& queries) noexcept {
+			return queries.slot.submitted && queries.slot.appTick >= firstAppTick &&
+				   queries.slot.appTick < endAppTickExclusive;
+		};
+		const auto poll = [&](devSystems::VulkanIndependentGpuQueries& queries,
+							  VkFence fence) noexcept -> Status {
+			const VkResult result = vkGetFenceStatus(context_.device, fence);
+			context_.observeNativeResult(result, ErrorSite::ResourceFlushUploads);
+			if (result == VK_NOT_READY) {
+				++pendingTimings;
+				return {};
+			}
+			if (result == VK_SUCCESS) {
+				resolveIndependentGpuTiming(queries);
+				adoptPendingNativeLoss();
+				if (snapshot_.state != RendererDomainState::Lost)
+					return {};
+				return unexpectedError(makeError(ErrorCode::VulkanDeviceLost,
+					ErrorSite::ResourceFlushUploads, windowId));
+			}
+			markLost();
+			return unexpectedError(makeError(nativeFailureCode(result),
+				ErrorSite::ResourceFlushUploads, windowId, 0, static_cast<uint32_t>(result)));
+		};
+		for (auto& pending : pendingTransfers_) {
+			if (pending.accepted && inCapture(pending.gpuQueries)) {
+				if (const auto observed = poll(pending.gpuQueries, pending.fence); !observed)
+					return unexpectedError(observed.error());
+			}
+		}
+		for (auto& record : readbacks_) {
+			if (record->accepted && inCapture(record->gpuQueries)) {
+				const auto* group = storage_->nativeGroup(record->group);
+				if (!group)
+					return unexpectedError(makeError(ErrorCode::ResourceHandleInvalid,
+						ErrorSite::ResourceFlushUploads, record->resourceOwner));
+				if (const auto observed = poll(record->gpuQueries, group->completion); !observed)
+					return unexpectedError(observed.error());
+			}
+		}
+	}
+#endif
+#if FLOWUI_DEV_TIMING_LEVEL >= 1 || FLOW_UI_AGENTIC_WORKFLOW
 	for (std::uint32_t frameSlot = 0; frameSlot < window.frames.frames.size(); ++frameSlot) {
 		auto& frame = window.frames.frames[frameSlot];
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
 		auto& timingSlot = frame.gpuTiming;
-		const bool timingRequested = collectTimings && timingSlot.submitted &&
+		const bool timingRequested = gpuTiming_ && collectTimings && timingSlot.submitted &&
 									 timingSlot.appTick >= firstAppTick &&
 									 timingSlot.appTick < endAppTickExclusive;
+#else
+		constexpr bool timingRequested = false;
+#endif
 		if (!timingRequested && !completeReadbacks)
 			continue;
 		const auto nativeResult = vkGetFenceStatus(context_.device, frame.inFlight);
@@ -863,17 +991,26 @@ Result<std::uint64_t> VulkanRendererService::progressObservations(
 											 windowId, 0,
 											 static_cast<std::uint32_t>(nativeResult)));
 		}
-		if (timingRequested)
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
+		if (timingRequested) {
+			FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
+				devSystems::TimingZoneRole::DevToolWork, "flowui.dev.resolve_gpu_timing");
 			gpuTiming_->resolveCompleted(context_, timingSlot);
+		}
+#endif
 #if FLOW_UI_AGENTIC_WORKFLOW
-		if (completeReadbacks)
+		if (completeReadbacks) {
+			FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
+				devSystems::TimingZoneRole::DevToolWork, "flowui.dev.complete_frame_readback");
 			devSystems::agentic::frame_capture::complete_slot(context_, windowId, frameSlot);
+		}
 #endif
 		adoptPendingNativeLoss();
 		if (snapshot_.state == RendererDomainState::Lost)
 			return unexpectedError(
 				makeError(ErrorCode::VulkanDeviceLost, ErrorSite::AppSubmitFrame, windowId));
 	}
+#endif
 	return pendingTimings;
 }
 #endif
@@ -933,7 +1070,8 @@ Status VulkanRendererService::drainDomain() noexcept {
 		if (!observations)
 			return observations;
 	}
-	const VkResult result = vkDeviceWaitIdle(context_.device);
+	const VkResult result = FLOWUI_VULKAN_WAIT(timingRecorder_, InvalidWindowId,
+		"flowui.wait.drain_device_idle", vkDeviceWaitIdle(context_.device));
 	context_.observeNativeResult(result, ErrorSite::AppSubmitFrame);
 	if (result == VK_SUCCESS) {
 		nativeGraphicsRetired_ = true;
@@ -1005,9 +1143,11 @@ VulkanRendererService::submitJobs(WindowState& window, PreparedFrame&& prepared)
 	submitInfo.pCommandBuffers = &frame.cmd;
 	context_.nativeWorkMayHaveEscaped.store(true, std::memory_order_release);
 	nativeGraphicsRetired_ = false;
-	const VkResult submitted = vkQueueSubmit(context_.graphicsQ, 1, &submitInfo, frame.inFlight);
+	const VkResult submitted = FLOWUI_VULKAN_SUBMIT(timingRecorder_, receipt.window,
+		"flowui.renderer.job_queue_submit", vkQueueSubmit(context_.graphicsQ, 1, &submitInfo, frame.inFlight));
 	context_.observeNativeResult(submitted, ErrorSite::AppSubmitFrame);
 	if (submitted != VK_SUCCESS) {
+		context_.nativeViewportUses.markUncertain(lease.frame, receipt);
 		owned.report_.outcome = WorkReportOutcome::Quarantined;
 		owned.report_.error = makeError(nativeFailureCode(submitted), ErrorSite::AppSubmitFrame,
 										receipt.window, 0, static_cast<uint32_t>(submitted));
@@ -1027,12 +1167,18 @@ VulkanRendererService::submitJobs(WindowState& window, PreparedFrame&& prepared)
 	frame.submissionPending = true;
 	const auto committed = storage_->commitSubmission(std::move(reservation), receipt);
 	if (!committed) {
+		context_.nativeViewportUses.markUncertain(lease.frame, receipt);
 		window.uncertainFrameEpoch = lease.frame.epoch;
 		owned.disarm();
 		markLost();
 		return unexpectedError(committed.error());
 	}
+	context_.nativeViewportUses.accept(lease.frame, receipt);
 	frame.storageSubmission = receipt;
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+	if (gpuTiming_)
+		gpuTiming_->markSubmitted(frame.gpuTiming, frame.workReport);
+#endif
 	window.acceptedFrameEpoch = lease.frame.epoch;
 	window.recordingPrepared = false;
 	owned.disarm();
@@ -1068,6 +1214,9 @@ Result<ProgressReport> VulkanRendererService::progressTransfers(ProgressBudget b
 												 ErrorSite::ResourceFlushUploads, InvalidWindowId,
 												 0, static_cast<uint32_t>(status)));
 			}
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+			resolveIndependentGpuTiming(pending.gpuQueries);
+#endif
 			storage_->noteCompleted(CompletionProofAuthority::observe(pending.receipt));
 			pending.report.outcome = WorkReportOutcome::Completed;
 			pending.report.stage = WorkReportStage::Completion;
@@ -1087,7 +1236,23 @@ Result<ProgressReport> VulkanRendererService::progressTransfers(ProgressBudget b
 			if (!reporting)
 				return unexpectedError(reporting.error());
 			pendingTransfers_.reserve(pendingTransfers_.size() + 1);
-			auto preparation = storage_->prepareUpload();
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+			devSystems::VulkanIndependentGpuQueries queries;
+#endif
+			auto preparation = [&] {
+				FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::Prepare,
+					devSystems::TimingZoneRole::Work, "flowui.storage.prepare_upload");
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+				const auto appTick = timingRecorder_ ? timingRecorder_->currentAppTick() : 0u;
+				if (appTick != 0u && gpuTiming_ && gpuTiming_->enabled()) {
+					TransferGpuRecording recording{context_, *gpuTiming_, queries, appTick};
+					VulkanTransferTiming timing(context_, &recording, &TransferGpuRecording::begin,
+												&TransferGpuRecording::end);
+					return storage_->prepareUpload();
+				}
+#endif
+				return storage_->prepareUpload();
+			}();
 			if (!preparation)
 				return unexpectedError(preparation.error());
 			if (!*preparation)
@@ -1126,8 +1291,9 @@ Result<ProgressReport> VulkanRendererService::progressTransfers(ProgressBudget b
 			submitInfo.pCommandBuffers = &command;
 			context_.nativeWorkMayHaveEscaped.store(true, std::memory_order_release);
 			nativeGraphicsRetired_ = false;
-			const VkResult submitted =
-				vkQueueSubmit(context_.graphicsQ, 1, &submitInfo, completion);
+				const VkResult submitted = FLOWUI_VULKAN_SUBMIT(timingRecorder_, receipt.window,
+					"flowui.renderer.transfer_queue_submit",
+					vkQueueSubmit(context_.graphicsQ, 1, &submitInfo, completion));
 			context_.observeNativeResult(submitted, ErrorSite::ResourceFlushUploads);
 			work.outcome = submitted == VK_SUCCESS ? WorkReportOutcome::Accepted
 												   : WorkReportOutcome::Quarantined;
@@ -1139,6 +1305,9 @@ Result<ProgressReport> VulkanRendererService::progressTransfers(ProgressBudget b
 			// Capacity was reserved before native acceptance; no allocation follows a queue call.
 			pendingTransfers_.emplace_back(
 				PendingTransferCompletion{receipt, completion, std::move(*reporting), work});
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+			pendingTransfers_.back().gpuQueries = std::move(queries);
+#endif
 			if (submitted != VK_SUCCESS) {
 				storage_->quarantineUpload(std::move(prepared));
 				markLost();
@@ -1152,6 +1321,10 @@ Result<ProgressReport> VulkanRendererService::progressTransfers(ProgressBudget b
 				return unexpectedError(committed.error());
 			}
 			pendingTransfers_.back().accepted = true;
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+			if (gpuTiming_)
+				gpuTiming_->markSubmitted(pendingTransfers_.back().gpuQueries.slot, work);
+#endif
 		}
 		const auto observations = progressReadbacks(
 			{.maximumCompletions = budget.maximumCompletions - report.deliveredCompletions});
@@ -1175,8 +1348,9 @@ Status VulkanRendererService::drainTransfers() noexcept {
 			return unexpectedError(progressed.error());
 		if (!pendingTransfers_.empty()) {
 			const VkFence completion = pendingTransfers_.front().fence;
-			const VkResult waited =
-				vkWaitForFences(context_.device, 1, &completion, VK_TRUE, UINT64_MAX);
+			const VkResult waited = FLOWUI_VULKAN_WAIT(timingRecorder_, pendingTransfers_.front().receipt.window,
+				"flowui.wait.transfer_fence",
+				vkWaitForFences(context_.device, 1, &completion, VK_TRUE, UINT64_MAX));
 			context_.observeNativeResult(waited, ErrorSite::ResourceFlushUploads);
 			if (waited != VK_SUCCESS) {
 				markLost();
@@ -1189,3 +1363,84 @@ Status VulkanRendererService::drainTransfers() noexcept {
 	return {};
 }
 } // namespace FlowUi::detail::renderer
+
+namespace FlowUi::detail::renderer {
+
+Result<bool>
+VulkanRendererService::nativeViewportRetired(vulkan::NativeRetirementReceipt receipt) const noexcept {
+	if (!receipt.source_.producer || receipt.source_.window == InvalidWindowId ||
+		receipt.source_.storageDomainIdentity != nativeViewportStorageIdentity_ ||
+		receipt.graphicsDomainIdentity_ != snapshot_.domainIdentity ||
+		receipt.deviceEpoch_ != snapshot_.deviceEpoch)
+		return unexpectedError(makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ViewportDestroy));
+	return context_.nativeViewportUses.retired(receipt);
+}
+
+Result<vulkan::NativeCleanupRegistration>
+VulkanRendererService::registerNativeCleanup(vulkan::NativeCleanupAction action) noexcept {
+	if (!context_.nativeViewportAdmissionOpen || context_.authoritativeDeviceLost())
+		return unexpectedError(makeError(ErrorCode::FramePhaseViolation, ErrorSite::ViewportDestroy));
+	return context_.nativeViewportUses.registerCleanup(snapshot_.domainIdentity, snapshot_.deviceEpoch,
+														   action);
+}
+
+Status VulkanRendererService::unregisterNativeCleanup(
+	vulkan::NativeCleanupRegistration registration) noexcept {
+	if (!context_.nativeViewportAdmissionOpen || context_.authoritativeDeviceLost())
+		return unexpectedError(makeError(ErrorCode::FramePhaseViolation, ErrorSite::ViewportDestroy));
+	return context_.nativeViewportUses.unregisterCleanup(registration);
+}
+
+} // namespace FlowUi::detail::renderer
+
+namespace FlowUi::vulkan {
+
+Status retainNativeUse(App& app, NativeUseReceipt receipt) noexcept {
+	const auto service = ::FlowUi::detail::AppConstructionBridge::viewportRenderer(app);
+	if (!service)
+		return unexpectedError(service.error());
+	return service->get().nativeViewportUses().retain(receipt);
+}
+
+Result<NativeUseSnapshot> pollNativeUse(const App& app, NativeUseReceipt receipt) noexcept {
+	const auto service = ::FlowUi::detail::AppConstructionBridge::viewportRenderer(app);
+	if (!service)
+		return unexpectedError(service.error());
+	return service->get().nativeViewportUses().poll(receipt);
+}
+
+Status releaseNativeUse(App& app, NativeUseReceipt receipt) noexcept {
+	const auto service = ::FlowUi::detail::AppConstructionBridge::viewportRenderer(app);
+	if (!service)
+		return unexpectedError(service.error());
+	return service->get().nativeViewportUses().release(receipt);
+}
+
+Result<bool> pollNativeRetirement(const App& app, NativeRetirementReceipt receipt) noexcept {
+	const auto service = ::FlowUi::detail::AppConstructionBridge::viewportRenderer(app);
+	if (!service)
+		return unexpectedError(service.error());
+	return service->get().nativeViewportRetired(receipt);
+}
+
+Result<NativeCleanupRegistration> registerNativeCleanup(App& app, NativeCleanupAction action) noexcept {
+	const auto service = ::FlowUi::detail::AppConstructionBridge::viewportRenderer(app, true);
+	if (!service)
+		return unexpectedError(service.error());
+	return service->get().registerNativeCleanup(action);
+}
+
+Status unregisterNativeCleanup(App& app, NativeCleanupRegistration registration) noexcept {
+	const auto service = ::FlowUi::detail::AppConstructionBridge::viewportRenderer(app, true);
+	if (!service)
+		return unexpectedError(service.error());
+	return service->get().unregisterNativeCleanup(registration);
+}
+
+Status shutdownApplication(App& app) noexcept {
+	if (!FLOWUI_VIEWPORT_INTEROP)
+		return unexpectedError(makeError(ErrorCode::UnsupportedBuildFeature, ErrorSite::AppDestroyWindow));
+	return ::FlowUi::detail::AppConstructionBridge::shutdown(app);
+}
+
+} // namespace FlowUi::vulkan

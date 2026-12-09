@@ -166,6 +166,7 @@ enum class ErrorCode : std::uint16_t {
 	ViewportGenerationIncomplete = 0x1405, /**< The viewport target generation has not completed initialization. */
 	ViewportGenerationExhausted = 0x1406, /**< The viewport generation identity space was exhausted. */
 	ViewportRecordingFailed = 0x1407, /**< Viewport command recording failed. */
+	ViewportPayloadMissing = 0x1408, /**< A demanded typed viewport has no payload for this frame. */
 
 	AgenticInvalidRequest = 0x1501, /**< The agentic request is invalid. */
 	AgenticUnavailable = 0x1502, /**< The agentic workflow service is unavailable. */

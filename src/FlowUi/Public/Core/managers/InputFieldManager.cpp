@@ -283,6 +283,10 @@ void InputFieldManager::appendDevMemorySamples(devSystems::MemorySampleSink& sin
 		devSystems::DevContainerMemoryAccumulator textPayload{};
 		memory.addNodeContainer(state_->fieldsById);
 		memory.add(state_->pendingCommands);
+		for (const auto& command : state_->pendingCommands)
+			memory.add(command.payload);
+		memory.add(state_->currentInput.text);
+		memory.add(state_->previousInput.text);
 		memory.add(state_->frameOverrides.rects);
 		memory.add(state_->frameOverrides.textColorOverrides);
 		memory.add(state_->frameOverrides.textLayoutOverrides);
@@ -293,12 +297,10 @@ void InputFieldManager::appendDevMemorySamples(devSystems::MemorySampleSink& sin
 			std::visit([&](const auto& storage) {
 				using Storage = std::decay_t<decltype(storage)>;
 				if constexpr (std::is_same_v<Storage, detail::text::SingleLineStorage>) {
-					memory.add(storage.text);
 					textPayload.add(storage.text);
 				} else {
 					memory.add(storage.chunks);
 					memory.add(storage.lineStarts);
-					for (const auto& chunk : storage.chunks) memory.add(chunk);
 					for (const auto& chunk : storage.chunks) textPayload.add(chunk);
 				}
 			}, field.storage);
@@ -847,7 +849,7 @@ Clay_RenderCommandArray InputFieldManager::endFrame(const Clay_RenderCommandArra
 				.fontId = static_cast<FontId>(textData.fontId),
 				.pointsToPixelsScale = state_->pointsToPixelsScale,
 				.fontSize = textData.fontSize,
-				.letterSpacing = textData.letterSpacing,
+				.letterSpacing = static_cast<float>(textData.letterSpacing),
 				.tabWidth = field.layout.tabWidth,
 				.includeGlyphGeometry = false,
 			});
@@ -1035,12 +1037,16 @@ Clay_RenderCommandArray InputFieldManager::endFrame(const Clay_RenderCommandArra
 
 	const int32_t maxInsertionIndex = std::max<int32_t>(0, renderCommands.length);
 
-	auto pushRectOverride = [&](int32_t insertBeforeCommandIndex, float x, float y, float w, float h, const Clay_Color& color) {
+	auto pushRectOverride = [&](int32_t sourceCommandIndex, bool afterSource,
+		[[maybe_unused]] const RuntimeFieldState& runtime, float x, float y, float w, float h,
+		const Clay_Color& color) {
 		if (w <= 0.0f || h <= 0.0f) {
 			return;
 		}
 		detail::InputFieldRectOverride rectOverride{};
-		rectOverride.insertBeforeCommandIndex = std::clamp(insertBeforeCommandIndex, 0, maxInsertionIndex);
+		rectOverride.insertBeforeCommandIndex = sourceCommandIndex < 0
+			? maxInsertionIndex
+			: sourceCommandIndex + static_cast<int32_t>(afterSource);
 		rectOverride.boundingBox = Clay_BoundingBox{
 			.x = x,
 			.y = y,
@@ -1048,27 +1054,32 @@ Clay_RenderCommandArray InputFieldManager::endFrame(const Clay_RenderCommandArra
 			.height = h,
 		};
 		rectOverride.color = color;
+#if FLOW_UI_DEV_MODE
+		rectOverride.replayElementId = sourceCommandIndex >= 0
+			? renderCommands.internalArray[sourceCommandIndex].id
+			: runtime.field->contentElementId.id;
+#endif
 		state_->frameOverrides.rects.push_back(rectOverride);
 	};
 
 	auto pushCaretRect = [&](const InputFieldOverlayStyle& style,
-		int32_t insertBeforeCommandIndex, float caretX, float y, float h) {
+		int32_t sourceCommandIndex, const RuntimeFieldState& runtime, float caretX, float y, float h) {
 		const float thickness = std::max(0.0f, style.caretThicknessPx);
 		const float blockWidth = std::max(0.0f, style.caretBlockWidthPx);
 		switch (style.caretShape) {
 		case InputCaretShape::Bar:
 			pushRectOverride(
-				insertBeforeCommandIndex, caretX, y, thickness, h,
+				sourceCommandIndex, true, runtime, caretX, y, thickness, h,
 				style.caretColor);
 			break;
 		case InputCaretShape::Block:
 			pushRectOverride(
-				insertBeforeCommandIndex, caretX, y, blockWidth, h,
+				sourceCommandIndex, true, runtime, caretX, y, blockWidth, h,
 				style.caretColor);
 			break;
 		case InputCaretShape::Underline:
 			pushRectOverride(
-				insertBeforeCommandIndex, caretX, y + std::max(0.0f, h - thickness),
+				sourceCommandIndex, true, runtime, caretX, y + std::max(0.0f, h - thickness),
 				blockWidth, thickness, style.caretColor);
 			break;
 		}
@@ -1128,7 +1139,7 @@ Clay_RenderCommandArray InputFieldManager::endFrame(const Clay_RenderCommandArra
 					.fontId = static_cast<FontId>(textData.fontId),
 					.pointsToPixelsScale = state_->pointsToPixelsScale,
 					.fontSize = textData.fontSize,
-					.letterSpacing = textData.letterSpacing,
+					.letterSpacing = static_cast<float>(textData.letterSpacing),
 					.tabWidth = field.layout.tabWidth,
 					.includeGlyphGeometry = false,
 				});
@@ -1174,7 +1185,7 @@ Clay_RenderCommandArray InputFieldManager::endFrame(const Clay_RenderCommandArra
 				}
 
 				pushRectOverride(
-					span.commandIndex,
+						span.commandIndex, false, runtime,
 					x0,
 					command.boundingBox.y,
 					selectionWidth,
@@ -1225,7 +1236,7 @@ Clay_RenderCommandArray InputFieldManager::endFrame(const Clay_RenderCommandArra
 					const float caretX = command.boundingBox.x + xAtByte(localCaret);
 					pushCaretRect(
 						overlayStyle,
-						span.commandIndex + 1,
+							span.commandIndex, runtime,
 						caretX,
 						caretY,
 						caretH);
@@ -1279,7 +1290,7 @@ Clay_RenderCommandArray InputFieldManager::endFrame(const Clay_RenderCommandArra
 						overlayStyle.caretHeightOverflowBottomPx;
 					pushCaretRect(
 						overlayStyle,
-						maxInsertionIndex,
+							-1, runtime,
 						submitted->bounds.x,
 						caretY,
 						caretH);
@@ -1297,7 +1308,7 @@ Clay_RenderCommandArray InputFieldManager::endFrame(const Clay_RenderCommandArra
 					overlayStyle.caretHeightOverflowBottomPx;
 				pushCaretRect(
 					overlayStyle,
-					runtime.lastTextCommandIndex + 1,
+						runtime.lastTextCommandIndex, runtime,
 					referenceCommand.boundingBox.x + textWidth,
 					caretY,
 					caretH);
@@ -1320,7 +1331,7 @@ Clay_RenderCommandArray InputFieldManager::endFrame(const Clay_RenderCommandArra
 					overlayStyle.caretHeightOverflowBottomPx;
 				pushCaretRect(
 					overlayStyle,
-					maxInsertionIndex,
+						-1, runtime,
 					fallbackBounds.x,
 					caretY,
 					caretH);
@@ -2626,7 +2637,7 @@ float InputFieldManager::fieldLineHeight(const FieldState& field) const {
 			.fontId = static_cast<FontId>(field.layout.fontId),
 			.pointsToPixelsScale = state_->pointsToPixelsScale,
 			.fontSize = field.layout.fontSize,
-			.letterSpacing = field.layout.letterSpacing,
+			.letterSpacing = static_cast<float>(field.layout.letterSpacing),
 			.tabWidth = field.layout.tabWidth,
 			.includeGlyphGeometry = false,
 		});
@@ -2649,7 +2660,7 @@ float InputFieldManager::caretXInRange(
 			.fontId = static_cast<FontId>(field.layout.fontId),
 			.pointsToPixelsScale = state_->pointsToPixelsScale,
 			.fontSize = field.layout.fontSize,
-			.letterSpacing = field.layout.letterSpacing,
+			.letterSpacing = static_cast<float>(field.layout.letterSpacing),
 			.tabWidth = field.layout.tabWidth,
 			.includeGlyphGeometry = false,
 		});
@@ -2686,7 +2697,7 @@ std::vector<TextRange> InputFieldManager::visualRangesForHardLine(
 			.fontId = static_cast<FontId>(field.layout.fontId),
 			.pointsToPixelsScale = state_->pointsToPixelsScale,
 			.fontSize = field.layout.fontSize,
-			.letterSpacing = field.layout.letterSpacing,
+			.letterSpacing = static_cast<float>(field.layout.letterSpacing),
 			.tabWidth = field.layout.tabWidth,
 			.includeGlyphGeometry = false,
 		});
@@ -2752,7 +2763,7 @@ void InputFieldManager::moveCaretsVertical(
 				.fontId = static_cast<FontId>(field.layout.fontId),
 				.pointsToPixelsScale = state_->pointsToPixelsScale,
 				.fontSize = field.layout.fontSize,
-				.letterSpacing = field.layout.letterSpacing,
+				.letterSpacing = static_cast<float>(field.layout.letterSpacing),
 				.tabWidth = field.layout.tabWidth,
 				.includeGlyphGeometry = false,
 			});
@@ -2940,7 +2951,7 @@ void InputFieldManager::materializeVisibleLines(FieldState& field) {
 				.fontId = static_cast<FontId>(field.layout.fontId),
 				.pointsToPixelsScale = state_->pointsToPixelsScale,
 				.fontSize = field.layout.fontSize,
-				.letterSpacing = field.layout.letterSpacing,
+				.letterSpacing = static_cast<float>(field.layout.letterSpacing),
 				.tabWidth = field.layout.tabWidth,
 				.includeGlyphGeometry = false,
 			});
@@ -3061,7 +3072,7 @@ float InputFieldManager::measureTextSlice(const Clay_StringSlice& text, const Cl
 			.fontId = static_cast<FontId>(textData.fontId),
 			.pointsToPixelsScale = state_->pointsToPixelsScale,
 			.fontSize = textData.fontSize,
-			.letterSpacing = textData.letterSpacing,
+			.letterSpacing = static_cast<float>(textData.letterSpacing),
 			.includeGlyphGeometry = false,
 		});
 

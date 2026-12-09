@@ -72,7 +72,7 @@ void FrameVk::destroy(VulkanContext& vk) {
 	}
 
 	for (auto& frame : frames) {
-#if FLOW_UI_DEV_MODE
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
 		if (frame.gpuTiming.queryPool != VK_NULL_HANDLE) {
 			vkDestroyQueryPool(vk.device, frame.gpuTiming.queryPool, nullptr);
 			frame.gpuTiming = {};

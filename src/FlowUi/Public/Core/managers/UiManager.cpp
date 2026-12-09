@@ -80,6 +80,20 @@ namespace FlowUi
 		try {
 			devSystems::DevContainerMemoryAccumulator memory{};
 			memory.add(state_->constructedElementStack);
+			memory.add(state_->frameInputForCurrentLayout.text);
+			memory.add(state_->previousFrameInputForCurrentLayout.text);
+			memory.liveBytes += state_->flowScopes.depth() * sizeof(FlowElementID);
+			memory.capacityBytes += state_->flowScopes.capacity() * sizeof(FlowElementID);
+			memory.objectCount += state_->flowScopes.depth();
+			memory.capacityCount += state_->flowScopes.capacity();
+			const auto observeInteraction = [&memory](const InteractionSnapshot& snapshot) noexcept {
+				memory.add(snapshot.hoveredElementIds);
+				memory.add(snapshot.pressedElementIds);
+				memory.add(snapshot.heldElementIds);
+				memory.add(snapshot.releasedElementIds);
+			};
+			observeInteraction(state_->currentInteractionSnapshot);
+			observeInteraction(state_->previousInteractionSnapshot);
 			devSystems::append_capacity_demand(
 				sink, FlowUi::detail::InitialCapacityTarget::ui_constructed_depth,
 				state_->constructedElementStack, state_->capacity_demand, window_);
@@ -134,7 +148,7 @@ namespace FlowUi
 				state_->currentInteractionSnapshot.releasedElementIds, state_->capacity_demand,
 				window_);
 
-			memory.liveBytes += state_->textLayoutService.cacheBytes();
+			memory.liveBytes += state_->textLayoutService.retainedLayoutBytes();
 			memory.capacityBytes += state_->textLayoutService.cache_backing_bytes();
 			memory.objectCount += state_->textLayoutService.cacheEntryCount();
 			memory.capacityCount += state_->textLayoutService.cache_entry_capacity();
@@ -306,7 +320,7 @@ namespace FlowUi
 					.fontId = static_cast<FontId>(textConfig.fontId),
 					.pointsToPixelsScale = state_->pointsToPixelsScale,
 					.fontSize = textConfig.fontSize,
-					.letterSpacing = textConfig.letterSpacing,
+					.letterSpacing = static_cast<float>(textConfig.letterSpacing),
 				});
 			if (layout.success) lineHeight = layout.lineHeight;
 
@@ -371,7 +385,7 @@ namespace FlowUi
 				.fontId = static_cast<FontId>(config->fontId),
 				.pointsToPixelsScale = state_->pointsToPixelsScale,
 				.fontSize = config->fontSize,
-				.letterSpacing = config->letterSpacing,
+				.letterSpacing = static_cast<float>(config->letterSpacing),
 				.includeGlyphGeometry = false,
 			});
 
@@ -691,6 +705,44 @@ namespace FlowUi
 	const auto error = detail::currentExceptionError(ErrorSite::UiManagerRender);
 	recordFrameError(error);
 	throw;
+}
+
+Result<TextureRef*> UiManager::typedViewportImageData(
+	ViewportImageSource source, const std::type_info& payloadType,
+	detail::renderer::ViewportPayloadSource payload, uint32_t occurrence,
+	ViewportPresentation presentation) noexcept try {
+	const auto texture = viewportManager_
+		? viewportManager_->typedTexture(source, payloadType)
+		: Result<TextureRef>(unexpectedError(makeError(ErrorCode::ObjectNotInitialized,
+																	 ErrorSite::UiManagerRender)));
+	if (!texture) {
+		recordFrameError(texture.error());
+		return unexpectedError(texture.error());
+	}
+	auto reference = *texture;
+	reference.fitMode = presentation.fit;
+	auto* frameTexture = imageData(reference);
+	const auto declared = viewportManager_->declareTyped(source, payloadType, payload,
+		frameTexture, occurrence, presentation);
+	if (!declared) {
+		recordFrameError(declared.error());
+		return unexpectedError(declared.error());
+	}
+	return frameTexture;
+} catch (...) {
+	const auto error = detail::currentExceptionError(ErrorSite::UiManagerRender);
+	recordFrameError(error);
+	return unexpectedError(error);
+}
+
+Status UiManager::supplyViewportPayload(ViewportImageSource source, const std::type_info& payloadType,
+										 detail::renderer::ViewportPayloadSource payload) noexcept {
+	const auto declared = viewportManager_
+		? viewportManager_->declareTyped(source, payloadType, payload, nullptr, 0, {})
+		: Status(unexpectedError(makeError(ErrorCode::ObjectNotInitialized, ErrorSite::UiManagerRender)));
+	if (!declared)
+		recordFrameError(declared.error());
+	return declared;
 }
 
 	Clay_ElementId UiManager::toClaySID(std::string_view s) {

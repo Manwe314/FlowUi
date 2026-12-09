@@ -81,11 +81,12 @@ static_assert(supportsStorageCapabilities(flowStorageSupportedCapabilities,
 										  StorageCapability::RuntimeGrowth));
 static_assert(supportsStorageCapabilities(flowStorageSupportedCapabilities,
 										  StorageCapability::NativeGraphicsInterop) ==
-			  FlowUi::detail::renderer::ActiveRendererManifest::nativeViewportAvailable);
+			  FlowUi::detail::renderer::nativeViewportExtensionEnabled<
+				  FlowUi::detail::renderer::ActiveRendererManifest>);
 static_assert(!supportsStorageCapabilities(storageCapabilityMask(StorageCapability::RuntimeGrowth),
 										   StorageCapability::RuntimeGrowth |
 											   StorageCapability::NativeGraphicsInterop));
-static_assert(storageContractRevision == 4u);
+static_assert(storageContractRevision == 5u);
 static_assert(currentStorageInterfaceVersion == 11u);
 static_assert((flowStorageSupportedCapabilities & requiredStorageCapabilities) ==
 			  requiredStorageCapabilities);

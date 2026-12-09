@@ -10,6 +10,7 @@
 #include "devSystems/devMonitoringAndReporting/reporting/DevErrorReporting.hpp"
 #include "devSystems/devMonitoringAndReporting/reporting/DevMemoryReporting.hpp"
 namespace FlowUi {
+class App;
 class ThemeManager;
 }
 namespace FlowUi::devSystems {
@@ -18,6 +19,9 @@ class DevTooling;
 } // namespace FlowUi::devSystems
 namespace FlowUi::devSystems::tooling {
 struct DevTreeSnapshot;
+}
+namespace FlowUi::devSystems::interface_elements {
+struct MemoryDataset;
 }
 namespace FlowUi::devSystems::agentic {
 /** Baseline counters from the same producer generations, captured before measurement. */
@@ -32,13 +36,21 @@ struct AgenticProducerBaseline {
 	 */
 	MemoryReportingStatus memory;
 };
+/** Memory evidence and retention policy sampled at the end of measurement. */
+struct AgenticMemoryCheckpoint {
+	MemoryLiveRead live;
+	MemoryReportingConfig config;
+};
 /**
  * @brief Copy bounded timing, memory and diagnostic evidence relative to baseline into the owned
  * snapshot.
  */
 [[nodiscard]] Status materialize_reporting(AgenticCaptureSnapshot& snapshot,
 										   DevMonitoringAndReporting& monitoring,
-										   const AgenticProducerBaseline& baseline) noexcept;
+										   const AgenticProducerBaseline& baseline,
+										   interface_elements::MemoryDataset* memory_dataset = nullptr,
+										   [[maybe_unused]] const App* application = nullptr,
+										   AgenticMemoryCheckpoint* memory_checkpoint = nullptr) noexcept;
 /**
  * @brief Copy registered tooling and theme evidence into an owned snapshot before asynchronous
  * publication.

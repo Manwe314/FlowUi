@@ -3,6 +3,7 @@
 #include "FlowUi/Private/Contracts/renderer/RendererConfigurationValidation.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererTeardownAuthority.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererService.hpp"
+#include "VulkanCpuTiming.hpp"
 #include <algorithm>
 #include <utility>
 #if FLOW_UI_DEV_MODE
@@ -167,7 +168,8 @@ Status VulkanRendererService::drainWindow(WindowState& window, WindowId windowId
 	for (auto& frame : window.frames.frames) {
 		if (frame.acquisitionPending) {
 			requireNativeCompletion(
-				vkWaitForFences(context_.device, 1, &frame.imageAcquired, VK_TRUE, UINT64_MAX),
+				FLOWUI_VULKAN_WAIT(timingRecorder_, windowId, "flowui.wait.drain_acquire_fence",
+					vkWaitForFences(context_.device, 1, &frame.imageAcquired, VK_TRUE, UINT64_MAX)),
 				ErrorSite::AppAcquireFrame, windowId, [this]() noexcept {
 					context_.observeNativeResult(VK_ERROR_DEVICE_LOST, ErrorSite::AppAcquireFrame);
 					markLost();
@@ -176,7 +178,8 @@ Status VulkanRendererService::drainWindow(WindowState& window, WindowId windowId
 		}
 		if (frame.submissionPending) {
 			requireNativeCompletion(
-				vkWaitForFences(context_.device, 1, &frame.inFlight, VK_TRUE, UINT64_MAX),
+				FLOWUI_VULKAN_WAIT(timingRecorder_, windowId, "flowui.wait.drain_frame_fence",
+					vkWaitForFences(context_.device, 1, &frame.inFlight, VK_TRUE, UINT64_MAX)),
 				ErrorSite::AppSubmitFrame, windowId, [this]() noexcept {
 					context_.observeNativeResult(VK_ERROR_DEVICE_LOST, ErrorSite::AppSubmitFrame);
 					markLost();
@@ -187,8 +190,13 @@ Status VulkanRendererService::drainWindow(WindowState& window, WindowId windowId
 		if (timing && monitoring_ && timing != &monitoring_->gpuTiming())
 			return unexpectedError(
 				makeError(ErrorCode::RendererGenerationStale, ErrorSite::AppSubmitFrame, windowId));
-		if (gpuTiming_)
+#if FLOWUI_DEV_TIMING_LEVEL >= 1
+		if (gpuTiming_) {
+			FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
+				devSystems::TimingZoneRole::DevToolWork, "flowui.dev.resolve_gpu_timing");
 			gpuTiming_->resolveCompleted(context_, frame.gpuTiming);
+		}
+#endif
 #endif
 		adoptPendingNativeLoss();
 		if (snapshot_.state == RendererDomainState::Lost)
@@ -196,6 +204,7 @@ Status VulkanRendererService::drainWindow(WindowState& window, WindowId windowId
 				makeError(ErrorCode::VulkanDeviceLost, ErrorSite::AppSubmitFrame, windowId));
 		if (storage_ && frame.storageSubmission) {
 			storage_->noteCompleted(CompletionProofAuthority::observe(frame.storageSubmission));
+			context_.nativeViewportUses.complete(frame.storageSubmission);
 			frame.workReport.outcome = WorkReportOutcome::Completed;
 			frame.workReport.stage = WorkReportStage::Completion;
 			frame.workReports.publish(frame.workReport);
@@ -211,6 +220,15 @@ Status VulkanRendererService::drainWindow(WindowState& window, WindowId windowId
 	return unexpectedError(error);
 }
 
+VkResult VulkanRendererService::waitForTargetPresentation(SwapchainGeneration& generation,
+														  [[maybe_unused]] WindowId window) noexcept {
+	return generation.waitForPresentCompletion(context_
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+												, timingRecorder_, window
+#endif
+	);
+}
+
 Status VulkanRendererService::collectRetiredTargets(WindowState& window, WindowId windowId) noexcept
 	try {
 	if (terminalPreparing_)
@@ -224,7 +242,7 @@ Status VulkanRendererService::collectRetiredTargets(WindowState& window, WindowI
 	const bool terminalRelease = snapshot_.state == RendererDomainState::Lost ||
 								 snapshot_.state == RendererDomainState::Draining;
 	for (auto& generation : window.retiredSwapchains) {
-		requireNativeRetirement(generation.waitForPresentCompletion(context_), terminalRelease,
+		requireNativeRetirement(waitForTargetPresentation(generation, windowId), terminalRelease,
 								ErrorSite::VulkanSwapchainPresent, windowId, [this]() noexcept {
 									context_.observeNativeResult(VK_ERROR_DEVICE_LOST,
 																 ErrorSite::VulkanSwapchainPresent);
@@ -256,8 +274,9 @@ Status VulkanRendererService::retireWindow(WindowState& window, WindowId windowI
 		if (frame.imageAcquired == VK_NULL_HANDLE)
 			return unexpectedError(makeError(ErrorCode::InternalInvariantBroken,
 											 ErrorSite::AppAcquireFrame, windowId));
-		const VkResult acquired =
-			vkWaitForFences(context_.device, 1, &frame.imageAcquired, VK_TRUE, UINT64_MAX);
+		const VkResult acquired = FLOWUI_VULKAN_WAIT(timingRecorder_, windowId,
+			"flowui.wait.retire_acquire_fence",
+			vkWaitForFences(context_.device, 1, &frame.imageAcquired, VK_TRUE, UINT64_MAX));
 		context_.observeNativeResult(acquired, ErrorSite::AppAcquireFrame);
 		requireNativeRetirement(
 			acquired, terminalRelease, ErrorSite::AppAcquireFrame, windowId, [this]() noexcept {
@@ -270,7 +289,7 @@ Status VulkanRendererService::retireWindow(WindowState& window, WindowId windowI
 	terminalSnapshot_.stage = TerminalReleaseStage::Presentation;
 	for (auto& generation : window.retiredSwapchains) {
 		terminalSnapshot_.failingGeneration = generation.targetGeneration;
-		requireNativeRetirement(generation.waitForPresentCompletion(context_), terminalRelease,
+		requireNativeRetirement(waitForTargetPresentation(generation, windowId), terminalRelease,
 								ErrorSite::VulkanSwapchainPresent, windowId, [this]() noexcept {
 									context_.observeNativeResult(VK_ERROR_DEVICE_LOST,
 																 ErrorSite::VulkanSwapchainPresent);
@@ -278,7 +297,7 @@ Status VulkanRendererService::retireWindow(WindowState& window, WindowId windowI
 								});
 	}
 	terminalSnapshot_.failingGeneration = window.targetGeneration;
-	requireNativeRetirement(window.swapchain.waitForPresentCompletion(context_), terminalRelease,
+	requireNativeRetirement(waitForTargetPresentation(window.swapchain, windowId), terminalRelease,
 							ErrorSite::VulkanSwapchainPresent, windowId, [this]() noexcept {
 								context_.observeNativeResult(VK_ERROR_DEVICE_LOST,
 															 ErrorSite::VulkanSwapchainPresent);
@@ -447,7 +466,7 @@ Result<bool> VulkanRendererService::requestTargetConfiguration(
 		!drained)
 		return unexpectedError(drained.error());
 	if (context_.wsiRetirementMode == WsiRetirementMode::PresentWait)
-		requireNativeCompletion(window.swapchain.waitForPresentCompletion(context_),
+		requireNativeCompletion(waitForTargetPresentation(window.swapchain, windowId),
 								ErrorSite::VulkanSwapchainPresent, windowId, [this]() noexcept {
 									context_.observeNativeResult(VK_ERROR_DEVICE_LOST,
 																 ErrorSite::VulkanSwapchainPresent);

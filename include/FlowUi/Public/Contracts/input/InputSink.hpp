@@ -3,6 +3,7 @@
 #include "FlowUi/Public/Core/errorManagement/Result.hpp"
 #include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
 #include "FlowUi/Public/Contracts/input/InputEvents.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -259,9 +260,20 @@ private:
 		pending_.clear();
 		overflow_ = false;
 	}
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	struct DevStorage {
+		std::size_t events;
+		std::size_t capacity;
+	};
+	/** Backing counts for the current queue, read under the producer lock. */
+	[[nodiscard]] DevStorage devStorage() const noexcept {
+		Guard guard(lock_);
+		return {pending_.size(), pending_.capacity()};
+	}
+#endif
 	std::vector<InputEvent> pending_;
 	std::size_t capacity_ = 0;
-	std::atomic_flag lock_ = ATOMIC_FLAG_INIT;
+	mutable std::atomic_flag lock_ = ATOMIC_FLAG_INIT;
 	bool overflow_ = false;
 };
 

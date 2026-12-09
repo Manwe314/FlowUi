@@ -1,5 +1,7 @@
 #pragma once
 
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -12,6 +14,10 @@ struct InputFieldRectOverride {
 	int32_t insertBeforeCommandIndex = 0;
 	Clay_BoundingBox boundingBox{};
 	Clay_Color color = Clay_Color{0.0f, 0.0f, 0.0f, 0.0f};
+#if FLOW_UI_DEV_MODE
+	/** Source command or content element used to select this rectangle for replay. */
+	uint32_t replayElementId = 0u;
+#endif
 };
 
 struct InputFieldTextColorRangeOverride {

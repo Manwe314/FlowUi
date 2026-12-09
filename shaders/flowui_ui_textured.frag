@@ -1,5 +1,7 @@
 #version 460
 #extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+#include "flowui_ui_coverage.glsl"
 
 layout(push_constant) uniform UiPushConstants {
 	float viewportW;
@@ -15,6 +17,7 @@ layout(location = 3) in vec4 vRadius;
 layout(location = 4) flat in uint vSolidMode;
 layout(location = 5) flat in vec4 vUvBounds;
 layout(location = 6) flat in uint vTexIndex;
+layout(location = 7) flat in vec4 vDestinationMask;
 
 layout(set = 1, binding = 1) uniform sampler2D uiTextureSamplers[256];
 
@@ -88,7 +91,10 @@ void main() {
 		sampled *= vColor;
 	}
 
-	float outerDistance = roundedRectSdf(vLocal, vHalf, vRadius);
+	float outerDistance = (vSolidMode & 32u) != 0u
+		? max(flowUiBoxDistance(vLocal, vHalf),
+			  flowUiExplicitRoundedDistance(vLocal - vDestinationMask.xy, vDestinationMask.zw, vRadius))
+		: roundedRectSdf(vLocal, vHalf, vRadius);
 	float coverage = aaCoverage(outerDistance);
 	float alpha = sampled.a * coverage;
 

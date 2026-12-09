@@ -1,9 +1,7 @@
 #pragma once
 
-#include "FlowUi/Private/Contracts/renderer/RendererViewportConcept.hpp"
 #include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #include "FlowUi/Public/Contracts/renderer/ViewportTypes.hpp"
-#include "FlowUi/Public/Core/providerSelection/renderer/NativeViewportFwd.hpp"
 #include "FlowUi/Public/Contracts/renderer/NativeViewportResources.hpp"
 
 #if !defined(FLOWUI_INTERNAL_VIEWPORT_MANAGER)
@@ -18,9 +16,11 @@
 #if (FLOWUI_VIEWPORT_INTEROP && FLOWUI_RENDERER_VULKAN) || defined(FLOWUI_INTERNAL_VIEWPORT_MANAGER)
 
 #include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Public/Providers/renderer/vulkan/NativeUse.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -30,6 +30,11 @@
 struct VmaAllocator_T;
 
 namespace FlowUi {
+
+class ViewPortManager;
+namespace detail::manager_storage {
+class ViewportStorageController;
+}
 
 /** Native execution scope; both modes remain in FlowUi's submission/completion domain. */
 enum class VulkanViewportMode : uint8_t { InPass, SeparatePass };
@@ -77,7 +82,7 @@ struct VulkanViewportSampledImage {
  * @brief Vulkan handles exposed to viewport render callbacks.
  *
  * ViewPortVulkanInterop provides shared application Vulkan objects for custom
- * viewport render code. ViewPortManager::getVulkanInterop() returns a checked
+ * viewport render code. vulkan::getNativeResources() returns a checked
  * `Result<std::reference_wrapper<const ViewPortVulkanInterop>>`; after checking,
  * result->get() names the borrowed bundle as a normal const reference. The bundle
  * must not outlive the owning App/window, and copies still contain borrowed handles.
@@ -97,7 +102,7 @@ struct ViewPortVulkanInterop {
 	/** @brief VMA allocator shared with FlowUi GPU resources. */
 	VmaAllocator_T* allocator = nullptr;
 
-	/** @brief Graphics queue used by FlowUi rendering. */
+	/** @brief Graphics queue used by FlowUi rendering. This borrow provides no submission authority. */
 	VkQueue graphicsQueue = VK_NULL_HANDLE;
 
 	/** @brief Graphics queue family index for command pool or resource setup. */
@@ -105,7 +110,7 @@ struct ViewPortVulkanInterop {
 
 	/** @brief Number of viewport frame resources FlowUi keeps in flight. */
 	uint32_t framesInFlight = 1u;
-	/** Runtime graphics domain and device epoch, required for typed native group adoption. */
+	/** Runtime graphics domain and device epoch. */
 	uint64_t graphicsDomainIdentity = 0;
 	uint64_t deviceEpoch = 0;
 	/** Actual negotiated core features and queue properties, rather than physical-device support
@@ -192,6 +197,295 @@ struct VulkanViewportApiTypes {
 	using ResourceAccess = VulkanNativeResourceAccess;
 };
 
+namespace detail::renderer {
+/** Transitional Vulkan producer shape used only by the legacy viewport adapter. */
+template <typename Producer, typename Api>
+concept NativeViewportProducerConcept = requires(Producer& producer, const Producer& observer,
+	typename Api::PreparationContext& preparation, typename Api::ReleaseReason reason) {
+	{ producer.prepare(preparation) } noexcept -> std::same_as<Status>;
+	{ observer.describeUses() } noexcept -> std::same_as<std::span<const typename Api::ResourceUse>>;
+	{ observer.describeAccesses() } noexcept -> std::same_as<std::span<const typename Api::ResourceAccess>>;
+	{ producer.release(reason) } noexcept -> std::same_as<void>;
+} && (requires(Producer& producer, const typename Api::InPassContext& context) {
+	{ producer.record(context) } noexcept -> std::same_as<Status>;
+} || requires(Producer& producer, typename Api::SeparatePassContext& context) {
+	{ producer.record(context) } noexcept -> std::same_as<Result<typename Api::PassResult>>;
+});
+} // namespace detail::renderer
+
+namespace vulkan {
+
+/** Device-level roots and the enabled features. Borrows confer no submission authority. */
+using VulkanResources = ViewPortVulkanInterop;
+/** Vulkan execution scope inside the selected provider's queue domain. */
+using VulkanViewportMode = FlowUi::VulkanViewportMode;
+/** Recorded access at the end of a raw callback, before FlowUi consumes the output. */
+using OutputBoundary = VulkanViewportPassResult;
+
+/** Policy for the color contents before a separate pass records. */
+enum class OutputContents : uint8_t {
+	/** FlowUi initializes the output with the configured clear color. */
+	Clear,
+	/** FlowUi loads the slot's previous color when available, or clears a fresh image. */
+	Load,
+	/** The application must fully define the output. FlowUi skips the managed clear/load pass. */
+	Discard
+};
+
+/** First writable raw color boundary granted to a separate-pass callback. */
+enum class OutputAccess : uint8_t { ColorAttachment, TransferDestination };
+
+/** Vulkan policy for a single-sampled composable color output. The app owns any private depth. */
+struct VulkanNativeViewportSettings {
+	VulkanViewportMode mode = VulkanViewportMode::InPass;
+	VkFormat colorFormat = VK_FORMAT_R8G8B8A8_UNORM;
+	OutputContents outputContents = OutputContents::Clear;
+	OutputAccess initialAccess = OutputAccess::ColorAttachment;
+	VkImageUsageFlags outputUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+	std::array<float, 4> clearColor{0, 0, 0, 0};
+};
+
+/** Capabilities of the checked live Vulkan window's provider. */
+struct VulkanNativeViewportCapabilities {
+	PixelExtent maximumExtent{};
+	bool inPass = false;
+	bool separatePass = false;
+};
+
+/** The actual planned allocation and execution slot for one attempt. A slot is not a fence. */
+struct ViewportTarget {
+	VkExtent2D extent{};
+	uint64_t generation = 0;
+	VkFormat colorFormat = VK_FORMAT_UNDEFINED;
+	VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+	uint32_t frameSlot = 0;
+};
+
+/** Read-only fragment sampling grant of a FlowUi texture in this attempt. */
+struct SampledImage {
+	VkImageView view = VK_NULL_HANDLE;
+	VkSampler sampler = VK_NULL_HANDLE;
+	TextureHandle publication{};
+	PixelExtent extent{};
+	uint64_t revision = 0;
+	VkFormat format = VK_FORMAT_UNDEFINED;
+	VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+};
+
+/** Exact captured font atlas array with the layer addressing facts of this publication. */
+struct SampledFontAtlas {
+	SampledImage image{};
+	uint32_t layersUsed = 0;
+	uint32_t layersCapacity = 0;
+};
+
+/** Glyph geometry and atlas placement belonging to the exact sampled atlas publication. */
+struct SampledFontGlyph {
+	SampledFontAtlas atlas{};
+	Font::GlyphData glyph{};
+	uint32_t atlasLayer = 0;
+	uint32_t sourceAtlasX = 0;
+	uint32_t sourceAtlasY = 0;
+	uint32_t sourceAtlasHeight = 0;
+	float distanceRange = 0;
+};
+
+namespace viewport_detail {
+struct BorrowContext;
+}
+
+/** Valid only during preparation. Required borrow errors fail the attempt even if ignored. */
+class PrepareContext {
+public:
+	PrepareContext(const PrepareContext&) = delete;
+	PrepareContext& operator=(const PrepareContext&) = delete;
+	/** Resolve a required ready image from the owning App's image manager. */
+	[[nodiscard]] Result<SampledImage> sampledImage(ResourceKey key) noexcept;
+	/** Observe explicit absence without latching. An unready or invalid image is still an error. */
+	[[nodiscard]] Result<std::optional<SampledImage>> trySampledImage(ResourceKey key) noexcept;
+	/** Borrow the exact array view and sampler of this attempt's captured font atlas. */
+	[[nodiscard]] Result<SampledFontAtlas> sampledFontAtlas() noexcept;
+	/** Resolve a generation-checked glyph and its placement in the captured atlas. */
+	[[nodiscard]] Result<SampledFontGlyph> sampledFontGlyph(
+		const ManagedGlyphReference& glyph) noexcept;
+	/** Borrow a declared upstream viewport's planned, generation-checked color publication. */
+	[[nodiscard]] Result<SampledImage> sampledViewport(ViewportImageSource source) noexcept;
+
+	const VulkanResources& roots;
+	const ViewportTarget target;
+	const NativeUseReceipt useReceipt;
+
+private:
+	friend class FlowUi::detail::manager_storage::ViewportStorageController;
+	PrepareContext(const VulkanResources& resources, ViewportTarget plannedTarget,
+				   NativeUseReceipt receipt, viewport_detail::BorrowContext& borrows) noexcept
+		: roots(resources), target(plannedTarget), useReceipt(receipt), borrows_(borrows) {}
+	void latch(FlowUiError error) noexcept;
+	viewport_detail::BorrowContext& borrows_;
+	FlowUiError failure_{};
+};
+
+/** Borrow of a begun inherited secondary command buffer in the managed color pass. */
+struct InPassContext {
+	VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+	ViewportTarget target{};
+	NativeUseReceipt useReceipt{};
+};
+
+/** Borrow of a begun primary command buffer outside rendering and its writable color output. */
+struct RawViewportContext {
+	VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+	VkImage outputImage = VK_NULL_HANDLE;
+	VkImageView outputView = VK_NULL_HANDLE;
+	ViewportTarget target{};
+	NativeUseReceipt useReceipt{};
+	VkImageLayout initialLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
+};
+
+/** Borrow the live selected Vulkan device and its enabled feature facts. */
+[[nodiscard]] Result<std::reference_wrapper<const VulkanResources>>
+getNativeResources(const ViewPortManager& manager) noexcept;
+/** Observe support for new Vulkan viewport registration on the selected live window. */
+[[nodiscard]] Result<VulkanNativeViewportCapabilities>
+nativeViewportCapabilities(const ViewPortManager& manager) noexcept;
+/** Stop new attempts and observe which existing uses can still reference app-owned assets. */
+[[nodiscard]] Result<NativeRetirementReceipt>
+detachNativeViewport(ViewPortManager& manager, ResourceKey key) noexcept;
+
+namespace viewport_detail {
+/** Owned CPU callables; all GPU handles captured or prepared by the app remain borrowed. */
+class RecordingCallbacks {
+public:
+	virtual ~RecordingCallbacks() = default;
+	[[nodiscard]] virtual Status prepare(PrepareContext&) noexcept = 0;
+	[[nodiscard]] virtual Status record(const InPassContext&) noexcept = 0;
+	[[nodiscard]] virtual Result<OutputBoundary> record(const RawViewportContext&) noexcept = 0;
+};
+
+[[nodiscard]] Result<bool>
+registerViewport(ViewPortManager& manager, ResourceKey key, const NativeViewportUiSettings& ui,
+				 const VulkanNativeViewportSettings& native,
+				 std::unique_ptr<RecordingCallbacks> callbacks) noexcept;
+
+template <typename Callback, typename Context, typename Return, typename... Prepared>
+concept Recorder = requires(Callback& callback, const Context& context, const Prepared&... state) {
+	{ std::invoke(callback, context, state...) } noexcept -> std::same_as<Return>;
+};
+
+template <typename Callback, typename... Prepared>
+concept InPassRecorder = Recorder<Callback, InPassContext, Status, Prepared...>;
+
+template <typename Callback, typename... Prepared>
+concept RawRecorder = Recorder<Callback, RawViewportContext, Result<OutputBoundary>, Prepared...>;
+
+template <typename Callback, typename... Prepared>
+[[nodiscard]] bool supportsMode(VulkanViewportMode mode) noexcept {
+	return (mode == VulkanViewportMode::InPass && InPassRecorder<Callback, Prepared...>) ||
+		   (mode == VulkanViewportMode::SeparatePass && RawRecorder<Callback, Prepared...>);
+}
+
+[[nodiscard]] inline FlowUiError wrongRecordMode() noexcept {
+	return makeError(ErrorCode::ViewportConfigurationInvalid, ErrorSite::ViewportRecord);
+}
+
+template <typename>
+struct PreparedValue {};
+template <typename Value>
+struct PreparedValue<Result<Value>> {
+	using type = Value;
+};
+template <typename Prepare>
+using PreparedFor = typename PreparedValue<std::invoke_result_t<Prepare&, PrepareContext&>>::type;
+template <typename Prepare>
+concept Preparer = requires(Prepare& callback, PrepareContext& context) {
+	typename PreparedFor<Prepare>;
+	requires (!std::is_void_v<PreparedFor<Prepare>>);
+	requires std::is_trivially_copyable_v<PreparedFor<Prepare>>;
+	requires std::is_nothrow_move_constructible_v<PreparedFor<Prepare>>;
+	{ std::invoke(callback, context) } noexcept -> std::same_as<Result<PreparedFor<Prepare>>>;
+};
+
+template <typename Record, typename Prepare = std::monostate, typename Prepared = std::monostate>
+class Callbacks final : public RecordingCallbacks {
+public:
+	Callbacks(Record record, Prepare prepare = {})
+		: record_(std::move(record)), prepare_(std::move(prepare)) {}
+
+	[[nodiscard]] Status prepare(PrepareContext& context) noexcept override {
+		if constexpr (!std::same_as<Prepare, std::monostate>) {
+			prepared_.reset();
+			auto result = std::invoke(prepare_, context);
+			if (!result)
+				return unexpectedError(result.error());
+			prepared_.emplace(std::move(*result));
+		}
+		return {};
+	}
+
+	[[nodiscard]] Status record(const InPassContext& context) noexcept override {
+		return call<Status>(context);
+	}
+
+	[[nodiscard]] Result<OutputBoundary> record(const RawViewportContext& context) noexcept override {
+		return call<Result<OutputBoundary>>(context);
+	}
+
+private:
+	template <typename Return, typename Context>
+	[[nodiscard]] Return call(const Context& context) noexcept {
+		if constexpr (std::same_as<Prepare, std::monostate>) {
+			if constexpr (Recorder<Record, Context, Return>)
+				return std::invoke(record_, context);
+		} else if constexpr (Recorder<Record, Context, Return, Prepared>) {
+			if (prepared_)
+				return std::invoke(record_, context, std::as_const(*prepared_));
+		}
+		return unexpectedError(wrongRecordMode());
+	}
+
+	Record record_;
+	[[no_unique_address]] Prepare prepare_;
+	std::optional<Prepared> prepared_{};
+};
+} // namespace viewport_detail
+
+/** Register a recorder without custom preparation. Retain its receipt before using app assets. */
+template <typename Record>
+	requires (viewport_detail::InPassRecorder<Record> || viewport_detail::RawRecorder<Record>)
+[[nodiscard]] Result<bool> createNativeViewport(
+	ViewPortManager& manager, ResourceKey key, const NativeViewportUiSettings& ui,
+	const VulkanNativeViewportSettings& native, Record&& record) noexcept try {
+	if (!viewport_detail::supportsMode<Record>(native.mode))
+		return unexpectedError(makeError(ErrorCode::ViewportConfigurationInvalid,
+										 ErrorSite::ViewportCreate));
+	using Callbacks = viewport_detail::Callbacks<std::decay_t<Record>>;
+	return viewport_detail::registerViewport(
+		manager, key, ui, native, std::make_unique<Callbacks>(std::forward<Record>(record)));
+} catch (...) {
+	return unexpectedError(FlowUi::detail::currentExceptionError(ErrorSite::ViewportCreate));
+}
+
+/** Register preparation and recording with a trivially copyable, borrowed prepared value. */
+template <typename Prepare, typename Record>
+	requires viewport_detail::Preparer<Prepare> &&
+		(viewport_detail::InPassRecorder<Record, viewport_detail::PreparedFor<Prepare>> ||
+		 viewport_detail::RawRecorder<Record, viewport_detail::PreparedFor<Prepare>>)
+[[nodiscard]] Result<bool> createNativeViewport(
+	ViewPortManager& manager, ResourceKey key, const NativeViewportUiSettings& ui,
+	const VulkanNativeViewportSettings& native, Prepare&& prepare, Record&& record) noexcept try {
+	using Prepared = viewport_detail::PreparedFor<Prepare>;
+	if (!viewport_detail::supportsMode<Record, Prepared>(native.mode))
+		return unexpectedError(makeError(ErrorCode::ViewportConfigurationInvalid,
+										 ErrorSite::ViewportCreate));
+	using Callbacks = viewport_detail::Callbacks<std::decay_t<Record>, std::decay_t<Prepare>, Prepared>;
+	return viewport_detail::registerViewport(manager, key, ui, native,
+		std::make_unique<Callbacks>(std::forward<Record>(record), std::forward<Prepare>(prepare)));
+} catch (...) {
+	return unexpectedError(FlowUi::detail::currentExceptionError(ErrorSite::ViewportCreate));
+}
+
+} // namespace vulkan
+
 /**
  * @brief Creation settings for a viewport render target.
  *
@@ -265,6 +559,23 @@ public:
 	[[nodiscard]] NativeViewportReleaseReason releaseReason() const noexcept {
 		return releaseReason_;
 	}
+	[[nodiscard]] static std::unique_ptr<VulkanViewportProducer>
+	createRaw(const vulkan::VulkanNativeViewportSettings& settings,
+			  std::unique_ptr<vulkan::viewport_detail::RecordingCallbacks> callbacks) {
+		auto producer = std::make_unique<VulkanViewportProducer>();
+		producer->mode = settings.mode;
+		producer->rawSettings_ = settings;
+		producer->raw_ = std::move(callbacks);
+		return producer;
+	}
+	[[nodiscard]] const vulkan::VulkanNativeViewportSettings* rawSettings() const noexcept {
+		return raw_ ? &rawSettings_ : nullptr;
+	}
+	[[nodiscard]] Status prepareRaw(vulkan::PrepareContext& context) noexcept {
+		rawTarget_ = context.target;
+		rawReceipt_ = context.useReceipt;
+		return raw_->prepare(context);
+	}
 	template <typename Callback>
 	[[nodiscard]] static Result<std::unique_ptr<VulkanViewportProducer>>
 	create(const VulkanViewportCreateInfo& info, Callback&& callback) noexcept try {
@@ -322,6 +633,8 @@ public:
 	}
 	/** Invoke only within the managed in-pass scope. */
 	[[nodiscard]] Status record(const ViewPortRenderContext& context) noexcept {
+		if (raw_)
+			return raw_->record(vulkan::InPassContext{context.commandBuffer, rawTarget_, rawReceipt_});
 		if (advanced_)
 			return advanced_->record(context);
 		auto* callback = std::get_if<InPassCallback>(&callback_);
@@ -333,6 +646,10 @@ public:
 	/** Invoke only outside a managed rendering pass. */
 	[[nodiscard]] Result<VulkanViewportPassResult>
 	record(VulkanSeparatePassContext& context) noexcept {
+		if (raw_)
+			return raw_->record(vulkan::RawViewportContext{
+				context.commandBuffer, context.outputImage, context.outputView, rawTarget_,
+				rawReceipt_, context.initialLayout});
 		if (advanced_)
 			return advanced_->record(context);
 		auto* callback = std::get_if<SeparatePassCallback>(&callback_);
@@ -445,6 +762,10 @@ private:
 		Owner owner_;
 	};
 	std::unique_ptr<AdvancedInterface> advanced_{};
+	std::unique_ptr<vulkan::viewport_detail::RecordingCallbacks> raw_{};
+	vulkan::VulkanNativeViewportSettings rawSettings_{};
+	vulkan::ViewportTarget rawTarget_{};
+	vulkan::NativeUseReceipt rawReceipt_{};
 	std::vector<NativeResourceUse> declaredUses_{};
 	std::vector<NativeResourceUse> preparedUses_{};
 	std::vector<VulkanNativeResourceAccess> declaredAccesses_{}, preparedAccesses_{};
@@ -459,12 +780,19 @@ private:
 #endif
 
 #if FLOWUI_VIEWPORT_INTEROP && FLOWUI_RENDERER_VULKAN
-#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
-namespace FlowUi {
+namespace FlowUi::vulkan {
+namespace viewport_detail {
+[[nodiscard]] Result<bool>
+registerLegacyViewport(ViewPortManager& manager, ResourceKey key,
+					   const VulkanViewportCreateInfo& info,
+					   std::unique_ptr<VulkanViewportProducer> producer) noexcept;
+}
+
+/** Transitional adapter for the Vulkan-only owner-adoption API. */
 template <typename Producer>
-Result<bool> ViewPortManager::createNativeViewPort(ResourceKey key,
-												   const NativeViewportCreateInfo& info,
-												   Producer&& producer) noexcept {
+[[nodiscard]] Result<bool>
+createLegacyNativeViewport(ViewPortManager& manager, ResourceKey key,
+						   const VulkanViewportCreateInfo& info, Producer&& producer) noexcept {
 	static_assert(
 		VulkanInPassCallbackConcept<std::remove_reference_t<Producer>> ||
 			VulkanSeparatePassCallbackConcept<std::remove_reference_t<Producer>> ||
@@ -473,7 +801,7 @@ Result<bool> ViewPortManager::createNativeViewPort(ResourceKey key,
 	auto owned = VulkanViewportProducer::create(info, std::forward<Producer>(producer));
 	if (!owned)
 		return unexpectedError(owned.error());
-	return registerNativeProducer(key, info, std::move(*owned));
+	return viewport_detail::registerLegacyViewport(manager, key, info, std::move(*owned));
 }
-} // namespace FlowUi
+} // namespace FlowUi::vulkan
 #endif

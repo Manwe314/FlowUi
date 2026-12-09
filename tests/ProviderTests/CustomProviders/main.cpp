@@ -4,6 +4,7 @@
 #include "FlowUi/Public/Core/managers/IconManager.hpp"
 #include "FlowUi/Public/Core/managers/InputFieldManager.hpp"
 #include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 #if FLOWUI_CONFIG_CUSTOM_TEXT_LAYOUT_PROVIDER
 #include "RegisteredTextProvider.hpp"
 #endif
@@ -16,6 +17,8 @@
 #include <array>
 #include <fstream>
 #include <iostream>
+#include <span>
+#include <type_traits>
 
 int main(int argumentCount, char** arguments) {
 	if (argumentCount != 1 &&
@@ -46,9 +49,49 @@ int main(int argumentCount, char** arguments) {
 		return 2;
 #endif
 	{
+#if FLOWUI_CONFIG_CUSTOM_TEXT_LAYOUT_PROVIDER
+		uint32_t helperFrames = 0;
+		uint32_t manualFrames = 0;
+#endif
 		auto application = test::requireValue(makeApplication(configuration));
 		auto& fonts = test::requireValue(application.fonts()).get();
 		FLOWUI_CHECK(fonts.getFontById(0) && fonts.getFontById(0)->defaultVariant());
+#if FLOWUI_CONFIG_CUSTOM_TEXT_LAYOUT_PROVIDER
+		auto& viewports = test::requireValue(application.viewPorts()).get();
+		const auto helperRender = [&helperFrames](ViewportContext& context, const std::monostate&) noexcept
+			-> Result<std::span<const ViewportPrimitive>> {
+			auto* text = context.textLayout();
+			if (!text)
+				return unexpectedError(makeError(ErrorCode::ViewportConfigurationInvalid, ErrorSite::ViewportPrepare));
+			const auto layout = text->append(context.buffer(), {.text = "Typed viewport AV",
+				.baseline = {2, 20}, .fontSize = 12.5f, .letterSpacing = 0.375f});
+			if (!layout)
+				return unexpectedError(layout.error());
+			if (layout->advance <= 0 || context.buffer().size() == 0)
+				return unexpectedError(makeError(ErrorCode::AssetPayloadInvalid, ErrorSite::ViewportPrepare));
+			++helperFrames;
+			return context.buffer().finish();
+		};
+		const auto glyph = test::requireValue(fonts.managedGlyph(0, 0)).reference;
+		const auto manualRender = [glyph, &manualFrames](ViewportContext& context, const std::monostate&) noexcept
+			-> Result<std::array<ViewportPrimitive, 1>> {
+			if (context.textLayout())
+				return unexpectedError(makeError(ErrorCode::ViewportConfigurationInvalid, ErrorSite::ViewportPrepare));
+			const auto sample = context.resources().useGlyph(glyph);
+			if (!sample)
+				return unexpectedError(sample.error());
+			++manualFrames;
+			return std::array<ViewportPrimitive, 1>{ViewportGlyph{
+				.placement = {.bounds = {3, 5, 6, 8}, .space = ViewportSpace::SurfacePixels},
+				.glyph = *sample}};
+		};
+		const auto helperViewport = test::requireValue(viewports.registerCommon(
+			CommonViewportDefinition<std::monostate, std::remove_cvref_t<decltype(helperRender)>>{
+				.key = "provider.typed-helper", .render = helperRender}));
+		const auto manualViewport = test::requireValue(viewports.registerCommon(
+			CommonViewportDefinition<std::monostate, std::remove_cvref_t<decltype(manualRender)>>{
+				.settings = {.enableTextLayout = false}, .key = "provider.typed-manual", .render = manualRender}));
+#endif
 #if FLOWUI_CONFIG_CUSTOM_FONT_MSDF_PROVIDER
 		FLOWUI_CHECK(fonts.getFontById(0)->defaultVariant()->lineHeight == 1.4f);
 		auto failedFace = configuration.ui.defaultFontFamily;
@@ -126,6 +169,16 @@ int main(int argumentCount, char** arguments) {
 					 {.layout = {.sizing = {.width = CLAY_SIZING_FIXED(64),
 											.height = CLAY_SIZING_FIXED(32)}},
 					  .image = {.imageData = ui.imageData(texture)}}) {}
+#if FLOWUI_CONFIG_CUSTOM_TEXT_LAYOUT_PROVIDER
+				const auto helperId = CLAY_ID("Provider viewport helper");
+				CLAY(helperId, {.layout = {.sizing = {.width = CLAY_SIZING_FIXED(320),
+															 .height = CLAY_SIZING_FIXED(30)}},
+								 .image = {.imageData = test::requireValue(ui.imageData(helperViewport, helperId))}}) {}
+				const auto manualId = CLAY_ID("Provider viewport manual glyph");
+				CLAY(manualId, {.layout = {.sizing = {.width = CLAY_SIZING_FIXED(48),
+															 .height = CLAY_SIZING_FIXED(18)}},
+								 .image = {.imageData = test::requireValue(ui.imageData(manualViewport, manualId))}}) {}
+#endif
 			}
 			FLOWUI_CHECK(inputFields.submitTextSpan(
 				editorField.field, {.logicalRange = editorLine.logicalRange,
@@ -137,6 +190,8 @@ int main(int argumentCount, char** arguments) {
 		}
 #if FLOWUI_CONFIG_CUSTOM_TEXT_LAYOUT_PROVIDER
 		FLOWUI_CHECK(test::DeterministicTextLayoutProvider::calls > 0);
+		FLOWUI_CHECK(helperFrames == 4 && manualFrames == 4);
+		FLOWUI_CHECK(test::RegisteredTextProvider::fractionalViewportRequests > 0);
 #endif
 #if FLOWUI_CONFIG_CUSTOM_FONT_MSDF_PROVIDER
 		FLOWUI_CHECK(test::DistinctFontMsdfProvider::loadCalls >= 2);

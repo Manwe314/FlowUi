@@ -21,7 +21,8 @@ public:
 	CpuTimingZone(
 		DevTimingRecorder& recorder,
 		const TimingZoneDescriptor& descriptor,
-		TimingEntityRef entity = {}) noexcept;
+		TimingEntityRef entity = {},
+		TimingDescriptorPolicy policy = TimingDescriptorPolicy::RegisterOnUse) noexcept;
 	/**
 	 * Begin the scoped timing measurement when the recorder or context admits it; null pointers
 	 * disable capture. Borrowed context and descriptor text must outlive the scope.
@@ -57,7 +58,8 @@ public:
 	ManualTimingZone(
 		DevTimingRecorder& recorder,
 		const TimingZoneDescriptor& descriptor,
-		TimingEntityRef entity = {}) noexcept;
+		TimingEntityRef entity = {},
+		TimingDescriptorPolicy policy = TimingDescriptorPolicy::RegisterOnUse) noexcept;
 	/** End any still-active zone as incomplete. */
 	~ManualTimingZone() noexcept;
 

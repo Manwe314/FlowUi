@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -12,9 +13,11 @@
 
 #if FLOW_UI_DEV_MODE
 
+#include "devSystems/DevAppIntegration.hpp"
 #include "devSystems/devInterface/Inspect/DevInspectContentParameters.hpp"
 #include "devSystems/devTooling/overlay/DevOverlayTypes.hpp"
 #include "devSystems/devTooling/override/DevOverrideTypes.hpp"
+#include "FlowUi/Public/Contracts/renderer/GraphicsTypes.hpp"
 #include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::devSystems { class DevPreviewViewPortRenderer; }
@@ -88,11 +91,15 @@ struct DevRulerState {
 };
 
 struct DevPreviewState {
+	::FlowUi::devSystems::DevUiReplaySource retainedReplay{};
+	WindowId retainedReplayWindow = InvalidWindowId;
 	tooling::DevOverlayModeFlags sidecarFlags =
 		tooling::DevOverlayModeFlags::None;
 	uint64_t lastSelectedNodeKey = 0u;
 	DevPreviewCamera camera{};
 	DevRulerState ruler{};
+	std::optional<Point2D> pressedWorld{};
+	std::optional<Point2D> releasedWorld{};
 	DevPreviewToolMode activeTool = DevPreviewToolMode::PanInspect;
 	float zoomPercent = 100.0f;
 	float dragStartMouseX = 0.0f;
@@ -101,6 +108,7 @@ struct DevPreviewState {
 	float dragStartPanY = 0.0f;
 	float canvasWidth = 0.0f;
 	float canvasHeight = 0.0f;
+	PixelExtent presentedSurface{};
 	float elementWidth = 0.0f;
 	float elementHeight = 0.0f;
 	bool isDraggingPan = false;

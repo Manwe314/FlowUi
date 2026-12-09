@@ -18,6 +18,9 @@ class ManualTimingZone;
 class DevTiming;
 class DevGpuTiming;
 
+/** Controls whether recording may register previously unseen descriptor metadata. */
+enum class TimingDescriptorPolicy : uint8_t { RegisterOnUse, PreparedOnly };
+
 /**
  * Thread-attached CPU timing producer. Use it only on its attached thread and keep its DevTiming
  * owner alive until all zones and attachments are destroyed.
@@ -40,7 +43,10 @@ public:
 	 */
 	[[nodiscard]] ActiveZoneToken tryBegin(
 		const TimingZoneDescriptor& descriptor,
-		TimingEntityRef entity = {}) noexcept;
+		TimingEntityRef entity = {},
+		TimingDescriptorPolicy policy = TimingDescriptorPolicy::RegisterOnUse) noexcept;
+	/** Register metadata before entering a path where allocations are forbidden. */
+	void prepareDescriptor(const TimingZoneDescriptor& descriptor) noexcept;
 	/** End the admitted zone with the supplied completion flags; inactive tokens are ignored. */
 	void end(
 		ActiveZoneToken token,
@@ -56,6 +62,8 @@ public:
 	 * producer.
 	 */
 	void setFrameContext(WindowFrameKey frame, AppTickId appTick = 0u) noexcept;
+	/** Read the app-tick context on this recorder's producer thread. */
+	[[nodiscard]] AppTickId currentAppTick() const noexcept;
 	/** Clear window-frame attribution for subsequent producer records. */
 	void clearFrameContext() noexcept;
 

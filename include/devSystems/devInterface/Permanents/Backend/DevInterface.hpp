@@ -22,6 +22,11 @@ class StorageBinding;
 
 namespace FlowUi::devSystems {
 struct DevInterfaceState;
+#if FLOW_UI_AGENTIC_WORKFLOW && FLOWUI_DEV_MEMORY_LEVEL >= 1
+namespace interface_elements {
+struct MemoryDataset;
+}
+#endif
 
 /* Owns the dedicated developer-interface window and its toggle shortcut. */
 class DevInterface {
@@ -50,6 +55,10 @@ public:
 	/* True while the retained developer window is suspended without UI dispatch. */
 	[[nodiscard]] bool suspended() const noexcept { return suspended_; }
 	[[nodiscard]] WindowId windowId() const noexcept { return windowId_; }
+#if FLOW_UI_AGENTIC_WORKFLOW && FLOWUI_DEV_MEMORY_LEVEL >= 1
+	/** Offer the exported memory interval in the existing saved-dataset selector. */
+	[[nodiscard]] bool store_memory_capture(interface_elements::MemoryDataset&& dataset) noexcept;
+#endif
 
 private:
 	std::unique_ptr<DevInterfaceState> session_{};

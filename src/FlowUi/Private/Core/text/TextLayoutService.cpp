@@ -48,7 +48,7 @@ TextLayoutCacheKey TextLayoutService::makeKey(const TextLayoutRequest& request) 
 		.fontId = request.fontId,
 		.pointsToPixelsScaleBits = std::bit_cast<uint32_t>(request.pointsToPixelsScale),
 		.fontSize = request.fontSize,
-		.letterSpacing = request.letterSpacing,
+		.letterSpacingBits = std::bit_cast<uint32_t>(request.letterSpacing),
 		.tabWidth = request.tabWidth,
 		.includeGlyphGeometry = request.includeGlyphGeometry,
 	};
@@ -139,6 +139,9 @@ const TextLayoutResult& TextLayoutService::layout(const TextLayoutRequest& reque
 const TextLayoutResult& TextLayoutService::layout(const TextProviderInput& input,
 												  const Font::FontFaceData& fontFace) {
 	uncachedResult_ = {};
+	if (!std::isfinite(input.letterSpacing) || input.letterSpacing < 0)
+		throw FlowUiException(makeError(ErrorCode::RendererConfigurationInvalid,
+										ErrorSite::TextLayoutCompute, fontFace.id));
 	auto computed = provider_.layout(input, fontFace);
 	if (!computed) {
 		auto error = computed.error();

@@ -99,6 +99,11 @@ Result<FontBakeOutput> MsdfAtlasFontProvider::bake(const FontBakeRequest& reques
 			bakeError();
 		std::vector<msdf_atlas::GlyphGeometry> glyphs;
 		glyphs.reserve(charset.size());
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+		const DevFontTemporary glyphBacking(
+			request.devMemory, DevFontAllocation::Geometry,
+			glyphs.capacity() * sizeof(msdf_atlas::GlyphGeometry));
+#endif
 		msdf_atlas::FontGeometry geometry(&glyphs);
 		const std::string faceName(request.faceName);
 		if (!faceName.empty())
@@ -146,6 +151,10 @@ Result<FontBakeOutput> MsdfAtlasFontProvider::bake(const FontBakeRequest& reques
 			float, 4, msdf_atlas::mtsdfGenerator,
 			msdf_atlas::BitmapAtlasStorage<msdf_atlas::byte, 4>>;
 		Generator generator(atlasWidth, atlasHeight);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+		const DevFontTemporary bitmapBacking(
+			request.devMemory, DevFontAllocation::Bitmap, byteSize.value);
+#endif
 		generator.setAttributes(attributes);
 		generator.setThreadCount(static_cast<int>(request.workerThreadCount));
 		generator.generate(glyphs.data(), glyphs.size());
@@ -162,6 +171,9 @@ Result<FontBakeOutput> MsdfAtlasFontProvider::bake(const FontBakeRequest& reques
 		atlas.width = static_cast<uint32_t>(atlasWidth);
 		atlas.height = static_cast<uint32_t>(atlasHeight);
 		atlas.pixels.resize(byteSize.value);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+		request.devMemory.set(DevFontAllocation::Atlas, atlas.pixels.capacity());
+#endif
 		const size_t rowBytes = static_cast<size_t>(atlasWidth) * 4u;
 		for (int rowIndex = 0; rowIndex < atlasHeight; ++rowIndex)
 			std::memcpy(atlas.pixels.data() + static_cast<size_t>(rowIndex) * rowBytes,

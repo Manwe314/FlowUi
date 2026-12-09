@@ -19,6 +19,35 @@
 namespace FlowUi::devSystems {
 DevInterface::DevInterface() noexcept = default;
 DevInterface::~DevInterface() = default;
+#if FLOW_UI_AGENTIC_WORKFLOW && FLOWUI_DEV_MEMORY_LEVEL >= 1
+bool DevInterface::store_memory_capture(interface_elements::MemoryDataset&& dataset) noexcept try {
+	if (!enabled_ || !session_)
+		return false;
+	auto& state = session_->memory_workbench.analysis;
+	const auto previous = std::ranges::find(state.datasets, true,
+		&interface_elements::MemoryDataset::agentic_capture);
+	dataset.agentic_capture = true;
+	if (previous != state.datasets.end()) {
+		if (state.next_dataset == UINT64_MAX)
+			return false;
+		dataset.identity = state.next_dataset++;
+		if (state.dataset == previous->identity)
+			state.dataset = dataset.identity;
+		if (state.baseline_dataset == previous->identity)
+			state.baseline_dataset = 0;
+		*previous = std::move(dataset);
+	} else {
+		if (state.datasets.size() >= 4 || state.next_dataset == UINT64_MAX)
+			return false;
+		dataset.identity = state.next_dataset++;
+		state.datasets.emplace_back(std::move(dataset));
+	}
+	state.last_refresh_ns = 0;
+	return true;
+} catch (...) {
+	return false;
+}
+#endif
 void DevInterface::release_inspection_resources(
 	::FlowUi::detail::storage::StorageBinding* storage) noexcept {
 	if (session_) {

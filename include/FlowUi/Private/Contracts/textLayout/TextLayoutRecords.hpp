@@ -64,7 +64,7 @@ struct TextLayoutRequest {
 	FontId fontId = 0;
 	float pointsToPixelsScale = 96.0f / 72.0f;
 	uint16_t fontSize = 0;
-	uint16_t letterSpacing = 0;
+	float letterSpacing = 0;
 	uint8_t tabWidth = 4;
 	bool includeGlyphGeometry = false;
 };

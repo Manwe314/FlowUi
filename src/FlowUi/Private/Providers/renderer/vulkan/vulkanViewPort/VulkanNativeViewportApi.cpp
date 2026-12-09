@@ -83,113 +83,17 @@ importVulkanImage(NativeResourceAccess& resources, const ViewPortVulkanInterop& 
 } // namespace FlowUi
 
 namespace FlowUi::detail::renderer {
-NativeViewportCapabilities VulkanNativeViewportApi::nativeViewportCapabilities() const noexcept {
-	const auto runtime = renderer_->runtimeSnapshot();
-	if (!FLOWUI_VIEWPORT_INTEROP || runtime.state != RendererDomainState::Ready ||
-		!runtime.storageAttached)
-		return {};
-	return {.maximumExtent = renderer_->viewportCapabilities().maximumExtent,
-			.inPass = true,
-			.separatePass = true,
-			.registeredGroups = true,
-			.registeredRanges = true,
-			.borrowedReadOnlyImages = true};
-}
-Status VulkanNativeViewportApi::validateNativeViewport(const CreateInfo& info) const noexcept {
-	const auto capabilities = nativeViewportCapabilities();
-	if (!capabilities.inPass ||
-		(info.mode != VulkanViewportMode::InPass && info.mode != VulkanViewportMode::SeparatePass))
-		return unexpectedError(
-			makeError(ErrorCode::ViewportConfigurationInvalid, ErrorSite::ViewportConfigure));
-	auto common = info.common;
-	common.clearColor = {};
-	const auto validSettings = renderer_->validateViewport(common, {1, 1});
-	if (!validSettings)
-		return validSettings;
-	for (const auto channel : info.common.clearColor)
-		if (!std::isfinite(channel))
-			return unexpectedError(
-				makeError(ErrorCode::ViewportConfigurationInvalid, ErrorSite::ViewportConfigure));
-	const VkFormat format =
-		info.colorFormat == VK_FORMAT_UNDEFINED ? VK_FORMAT_R8G8B8A8_UNORM : info.colorFormat;
-	if (format != VK_FORMAT_R8G8B8A8_UNORM && format != VK_FORMAT_R8G8B8A8_SRGB &&
-		format != VK_FORMAT_B8G8R8A8_UNORM && format != VK_FORMAT_B8G8R8A8_SRGB &&
-		format != VK_FORMAT_R16G16B16A16_SFLOAT)
-		return unexpectedError(
-			makeError(ErrorCode::ViewportConfigurationInvalid, ErrorSite::ViewportConfigure));
-	const VkImageUsageFlags usage = info.outputUsage | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-									VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-	VkImageFormatProperties properties{};
-	const auto result = vkGetPhysicalDeviceImageFormatProperties(
-		renderer_->deviceContext().phys, format, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, usage,
-		0, &properties);
-	if (result != VK_SUCCESS || properties.maxExtent.width == 0 || properties.maxExtent.height == 0)
-		return unexpectedError(makeError(ErrorCode::ViewportConfigurationInvalid,
-										 ErrorSite::ViewportConfigure, 0, 0,
-										 static_cast<uint32_t>(result)));
-	return {};
-}
-Result<bool>
-VulkanNativeViewportApi::registerNativeProducer(ViewPortManager& manager, ResourceKey key,
-												const CreateInfo& info,
-												std::unique_ptr<Producer> producer) noexcept {
-	const auto valid = validateNativeViewport(info);
-	if (!valid)
-		return unexpectedError(valid.error());
-#if FLOWUI_VIEWPORT_INTEROP
-	auto* registry = ViewportManagerAccess::registry(manager);
+Result<std::reference_wrapper<const vulkan::VulkanResources>>
+VulkanNativeViewportApi::getNativeResources(const ViewPortManager& manager) const noexcept {
+	const auto* registry = ViewportManagerAccess::registry(manager);
 	if (!registry || !registry->storage->usesResourceOps(renderer_->resourceOps()))
 		return unexpectedError(
-			makeError(ErrorCode::RendererGenerationStale, ErrorSite::ViewportCreate));
-	return ViewportManagerAccess::registerNative(manager, key, info, std::move(producer));
-#else
-	if (producer)
-		producer->setReleaseReason(NativeViewportReleaseReason::RegistrationFailed);
-	return unexpectedError(
-		makeError(ErrorCode::UnsupportedBuildFeature, ErrorSite::ViewportCreate));
-#endif
+			makeError(ErrorCode::RendererGenerationStale, ErrorSite::ViewportLookup));
+	return vulkan::getNativeResources(manager);
 }
-Status VulkanNativeViewportApi::prepareNativeViewport(ViewPortManager& manager,
-													  const storage::FrameToken& frame) noexcept
-	try {
-	auto* registry = ViewportManagerAccess::registry(manager);
-	if (!registry || registry->window != frame.window ||
-		!registry->storage->usesResourceOps(renderer_->resourceOps()))
-		return unexpectedError(
-			makeError(ErrorCode::RendererGenerationStale, ErrorSite::ViewportPrepare));
-	for (auto* record : registry->recordOrder)
-		if (record->state.native)
-			registry->prepareNativeInputs(*record, frame);
-	return {};
-} catch (...) {
-	return unexpectedError(detail::currentExceptionError(ErrorSite::ViewportPrepare));
-}
-Result<bool> VulkanNativeViewportApi::detachNativeViewport(ViewPortManager& manager,
-														   ResourceKey key,
-														   ReleaseReason reason) noexcept {
-	auto* registry = ViewportManagerAccess::registry(manager);
-	if (!registry || !registry->storage->usesResourceOps(renderer_->resourceOps()))
-		return unexpectedError(
-			makeError(ErrorCode::RendererGenerationStale, ErrorSite::ViewportDestroy));
-	const auto selected = manager.getViewPort(key);
-	if (!selected)
-		return unexpectedError(selected.error());
-	if (!*selected)
-		return false;
-	const auto source = (*selected)->imageSource();
-	if (source.producer.index >= registry->recordSlots.size())
-		return unexpectedError(
-			makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ViewportDestroy));
-	auto* record = registry->recordSlots[source.producer.index];
-	if (!record || !record->state.nativeProducer)
-		return unexpectedError(
-			makeError(ErrorCode::ViewportConfigurationInvalid, ErrorSite::ViewportDestroy));
-	const auto previousReason = record->state.nativeProducer->releaseReason();
-	record->state.nativeProducer->setReleaseReason(reason);
-	const auto removed = manager.remove(key);
-	if (!removed)
-		record->state.nativeProducer->setReleaseReason(previousReason);
-	return removed;
+
+bool VulkanNativeViewportApi::nativeViewportsAvailable() const noexcept {
+	return renderer_->viewportCapabilities().nativeViewports;
 }
 #if FLOWUI_VIEWPORT_INTEROP
 static_assert(NativeViewportApiConcept<VulkanNativeViewportApi, VulkanRendererService>);

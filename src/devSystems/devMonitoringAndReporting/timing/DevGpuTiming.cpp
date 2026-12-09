@@ -13,7 +13,11 @@ bool DevGpuTiming::supported() const noexcept {
 	return state_.supported_;
 }
 bool DevGpuTiming::enabled() const noexcept {
-	return state_.supported_ && state_.timing_ && state_.timing_->config().gpuTimingEnabled;
+	if (!state_.supported_ || !state_.timing_)
+		return false;
+	const auto config = state_.timing_->config();
+	return config.gpuTimingEnabled &&
+		   (config.enabledCategoryMask & timingCategoryBit(TimingCategory::Gpu)) != 0u;
 }
 void DevGpuTiming::drain_completed_records_into(std::vector<GpuTimingRecord>& destination) {
 	std::lock_guard lock(state_.recordsMutex_);

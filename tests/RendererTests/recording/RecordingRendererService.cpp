@@ -29,38 +29,64 @@ void rejectNextRecordingForTest() noexcept {
 	rejectNextRecording = true;
 }
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+namespace {
+void accumulateTraceMemory(devSystems::DevContainerMemoryAccumulator& memory,
+						   const CommandTrace& trace) noexcept {
+	memory.liveBytes += sizeof(CommandTrace);
+	memory.capacityBytes += sizeof(CommandTrace);
+	++memory.objectCount;
+	++memory.capacityCount;
+	memory.add(trace.primitives);
+	memory.add(trace.clipIntervals);
+	memory.add(trace.resources);
+}
+}
+
 void RendererService::appendDomainMemorySamples(devSystems::MemorySampleSink& sink) const noexcept {
 	devSystems::DevContainerMemoryAccumulator memory;
-	memory.liveBytes = memory.capacityBytes = sizeof(workReports_);
-	memory.objectCount = memory.capacityCount = 1;
 	memory.add(windows_);
+	memory.add(ownedWindows_);
 	memory.add(traces_);
 	memory.add(pendingViewportTraces_);
 	memory.add(pendingTransfers_);
-	const auto includeTrace = [&](const auto& trace) {
-		memory.liveBytes += sizeof(CommandTrace);
-		memory.capacityBytes += sizeof(CommandTrace);
-		++memory.objectCount;
-		++memory.capacityCount;
-		memory.add(trace->primitives);
-		memory.add(trace->clipIntervals);
-		memory.add(trace->resources);
-	};
 	for (const auto& trace : traces_)
-		includeTrace(trace);
+		accumulateTraceMemory(memory, *trace);
 	for (const auto& trace : pendingViewportTraces_)
-		includeTrace(trace);
+		accumulateTraceMemory(memory, *trace);
 	devSystems::appendManagerSample(sink, devSystems::memory_sources::kRenderer.id, memory);
+	(void)sink.append(devSystems::MemoryValueSample{
+		.source = devSystems::memory_sources::kRecordingReportQueue.id,
+		.logicalLiveBytes =
+			static_cast<uint64_t>(workReports_.pendingReports()) * sizeof(renderer::RuntimeEvent),
+		.backingAllocatedBytes = sizeof(workReports_),
+		.objectCount = workReports_.pendingReports(),
+		.capacityCount = renderer::WorkReportQueue::capacity,
+		.flags = devSystems::MemorySampleFlag::TuningAggregate,
+		.value_fields = uint16_t(devSystems::MemoryValueField::LogicalLive) |
+						uint16_t(devSystems::MemoryValueField::Backing) |
+						uint16_t(devSystems::MemoryValueField::Objects) |
+						uint16_t(devSystems::MemoryValueField::Capacity),
+	});
+}
+
+void RendererService::appendWindowMemorySamples(
+	const WindowState& window, devSystems::MemorySampleSink& sink,
+	const PreparedFrame* prepared) const noexcept {
+	devSystems::DevContainerMemoryAccumulator memory{};
+	memory.add(window.frames);
+	memory.add(window.bindings);
+	for (const auto& binding : window.bindings)
+		memory.add(binding);
+	if (window.recorded)
+		accumulateTraceMemory(memory, *window.recorded);
+	devSystems::appendManagerSample(sink, devSystems::memory_sources::kRenderer.id, memory,
+									window.windowId);
+	window.encoder.appendDevMemorySamples(sink, prepared);
 }
 
 void RecordingUiEncoder::appendDevMemorySamples(
 	devSystems::MemorySampleSink& sink,
 	const RecordingViewportPreparedFrame* prepared) const noexcept {
-	devSystems::DevContainerMemoryAccumulator memory{};
-	memory.liveBytes = memory.capacityBytes = sizeof(*this);
-	memory.objectCount = memory.capacityCount = 1;
-	devSystems::appendManagerSample(sink, devSystems::memory_sources::kRenderer.id, memory,
-									windowId);
 	if (const auto* frame = prepared) {
 		devSystems::MemoryValueSample payload{
 			.source = devSystems::memory_sources::kRendererFramePayload.id,
@@ -69,6 +95,7 @@ void RecordingUiEncoder::appendDevMemorySamples(
 								frame->packet.clipIntervals.size_bytes() +
 								frame->packet.resources.size_bytes(),
 			.objectCount = frame->packet.primitives.size(),
+			.flags = devSystems::MemorySampleFlag::TuningAggregate,
 		};
 		payload.value_fields = uint16_t(devSystems::MemoryValueField::LogicalLive) |
 							   uint16_t(devSystems::MemoryValueField::Objects);
@@ -915,8 +942,7 @@ renderer::RendererHardwareSnapshot RendererService::hardwareSnapshot() const noe
 	result.driverVersion = 1;
 	return result;
 }
-void RendererService::configureDiagnostics(bool gpuTiming, bool gpuMemory) noexcept {
-	gpuTimingRequested_ = gpuTiming;
+void RendererService::configureDiagnostics(bool, bool gpuMemory) noexcept {
 	gpuMemoryRequested_ = gpuMemory;
 }
 Status RendererService::createWindow(WindowState& window, WindowId id,
@@ -1948,8 +1974,6 @@ Status RendererService::initializeDiagnostics(devSystems::DevMonitoringAndReport
 	auto& quality = devSystems::GpuTimingProviderAccess::state(monitoring.gpuTiming());
 	quality.supported_ = false;
 	quality.timestampCommandsAvailable_ = false;
-	if (gpuTimingRequested_)
-		quality.unavailableQueries_.fetch_add(1, std::memory_order_relaxed);
 #if FLOWUI_DEV_MEMORY_LEVEL >= 1
 	if (gpuMemoryRequested_)
 		monitoring.memory().detachEnvironmentProbes();

@@ -8,23 +8,15 @@ namespace FlowUi::detail::renderer {
 class VulkanRendererService;
 
 /** Embedded native role borrowing the same selected renderer domain and storage authority. */
-class VulkanNativeViewportApi : public VulkanViewportApiTypes {
+class VulkanNativeViewportApi {
 public:
 	static constexpr uint32_t contractRevision = nativeViewportContractRevision;
 	using Renderer = VulkanRendererService;
 	using GraphicsTypes = VulkanGraphicsTypes;
-	using CreateInfo = VulkanViewportCreateInfo;
-	using Producer = VulkanViewportProducer;
 	explicit VulkanNativeViewportApi(Renderer& renderer) noexcept : renderer_(&renderer) {}
-	[[nodiscard]] NativeViewportCapabilities nativeViewportCapabilities() const noexcept;
-	[[nodiscard]] Status validateNativeViewport(const CreateInfo& info) const noexcept;
-	[[nodiscard]] Result<bool> registerNativeProducer(ViewPortManager& manager, ResourceKey key,
-													  const CreateInfo& info,
-													  std::unique_ptr<Producer> producer) noexcept;
-	[[nodiscard]] Status prepareNativeViewport(ViewPortManager& manager,
-											   const storage::FrameToken& frame) noexcept;
-	[[nodiscard]] Result<bool> detachNativeViewport(ViewPortManager& manager, ResourceKey key,
-													ReleaseReason reason) noexcept;
+	[[nodiscard]] Result<std::reference_wrapper<const vulkan::VulkanResources>>
+	getNativeResources(const ViewPortManager& manager) const noexcept;
+	[[nodiscard]] bool nativeViewportsAvailable() const noexcept;
 
 private:
 	Renderer* renderer_;

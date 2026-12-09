@@ -11,6 +11,10 @@
 #include <vector>
 
 #include "devSystems/devMonitoringAndReporting/memory/DevMemoryProbe.hpp"
+#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
+#include <array>
+#endif
 
 namespace FlowUi::devSystems {
 
@@ -77,6 +81,11 @@ struct DevContainerMemoryAccumulator {
 			.objectCount = objectCount,
 			.capacityCount = capacityCount,
 			.flags = flags,
+			.value_fields = uint16_t(MemoryValueField::LogicalLive) |
+							uint16_t(MemoryValueField::Reusable) |
+							uint16_t(MemoryValueField::Backing) |
+							uint16_t(MemoryValueField::Objects) |
+							uint16_t(MemoryValueField::Capacity),
 		};
 	}
 };
@@ -120,6 +129,70 @@ inline void appendManagerSample(
 	WindowId window = InvalidWindowId) noexcept {
 	(void)sink.append(accumulator.sample(source, window));
 }
+
+#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+/** Combine disjoint window and viewport encoders before the reporting key drops duplicates. */
+class DevEncoderMemorySampleSink final : public MemorySampleSink {
+public:
+	/** Borrow the window probe's destination until flush. */
+	explicit DevEncoderMemorySampleSink(MemorySampleSink& destination) noexcept
+		: destination_(destination) {}
+
+	[[nodiscard]] bool append(const MemoryValueSample& sample) noexcept override {
+		for (std::size_t index = 0; index < sources_.size(); ++index) {
+			if (sample.source != sources_[index])
+				continue;
+			auto& total = totals_[index];
+			if (total.source == 0u) {
+				total = sample;
+				return true;
+			}
+			if (total.window != sample.window)
+				break;
+			if (total.value_fields != sample.value_fields)
+				total.flags = total.flags | MemorySampleFlag::Incomplete;
+			total.value_fields &= sample.value_fields;
+			total.flags = total.flags | sample.flags;
+			total.logicalLiveBytes += sample.logicalLiveBytes;
+			total.retiredBytes += sample.retiredBytes;
+			total.reusableBytes += sample.reusableBytes;
+			total.backingAllocatedBytes += sample.backingAllocatedBytes;
+			total.objectCount += sample.objectCount;
+			total.capacityCount += sample.capacityCount;
+			total.allocationOps += sample.allocationOps;
+			total.logicalReleaseOps += sample.logicalReleaseOps;
+			total.physicalReleaseOps += sample.physicalReleaseOps;
+			total.growthOps += sample.growthOps;
+			// Independently observed high-water marks do not describe an aggregate peak.
+			total.value_fields &= ~uint16_t(MemoryValueField::PeakLogical);
+			total.peakLogicalBytes = 0u;
+			total.peakBackingAllocatedBytes = 0u;
+			total.peakObjectCount = 0u;
+			return true;
+		}
+		return destination_.append(sample);
+	}
+
+	/** Publish one sample per observed source for this window. */
+	void flush() noexcept {
+		for (auto& sample : totals_) {
+			if (sample.source == 0u)
+				continue;
+			(void)destination_.append(sample);
+			sample = {};
+		}
+	}
+
+private:
+	static constexpr std::array sources_{
+		memory_sources::kRenderer.id, memory_sources::kRendererFramePayload.id,
+		memory_sources::kVulkanInstanceDescriptors.id, memory_sources::kVulkanSampledDescriptors.id,
+		memory_sources::kVulkanPacketDemand.id,
+	};
+	MemorySampleSink& destination_;
+	std::array<MemoryValueSample, sources_.size()> totals_{};
+};
+#endif
 
 } // namespace FlowUi::devSystems
 

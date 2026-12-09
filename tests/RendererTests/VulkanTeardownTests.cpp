@@ -87,6 +87,52 @@ struct Fixture {
 	}
 };
 
+#if FLOWUI_VIEWPORT_INTEROP
+void nativeAppCleanupRetriesWhileRootsLive() {
+	struct AppObjects {
+		VulkanContext* context = nullptr;
+		VkDevice device = VK_NULL_HANDLE;
+		VkBuffer buffer = VK_NULL_HANDLE;
+		uint32_t cleanupCalls = 0;
+		bool retryOnce = false;
+	};
+	AppObjects first{};
+	AppObjects second{};
+	Fixture fixture;
+	auto& context = fixture.service.deviceContext();
+	const auto release = +[](void* state) noexcept -> Status {
+		auto& objects = *static_cast<AppObjects*>(state);
+		++objects.cleanupCalls;
+		if (objects.context->device != objects.device || !objects.context->allocator)
+			return unexpectedError(makeError(ErrorCode::InternalInvariantBroken, ErrorSite::AppDestroyWindow));
+		if (std::exchange(objects.retryOnce, false))
+			return unexpectedError(makeError(ErrorCode::CleanupIncomplete, ErrorSite::AppDestroyWindow));
+		if (objects.buffer)
+			vkDestroyBuffer(objects.device, std::exchange(objects.buffer, VK_NULL_HANDLE), nullptr);
+		return {};
+	};
+	for (auto* objects : {&first, &second}) {
+		objects->context = &context;
+		objects->device = context.device;
+		FLOWUI_CHECK(fixture.service.registerNativeCleanup({objects, release}));
+		const VkBufferCreateInfo request{
+			.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 32,
+			.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
+		FLOWUI_CHECK(vkCreateBuffer(context.device, &request, nullptr, &objects->buffer) == VK_SUCCESS);
+	}
+	first.retryOnce = true;
+	const auto failed = fixture.finish();
+	FLOWUI_CHECK(!failed && failed.error().code == ErrorCode::CleanupIncomplete);
+	FLOWUI_CHECK(first.buffer && !second.buffer && context.device && context.allocator);
+	FLOWUI_CHECK(first.cleanupCalls == 1 && second.cleanupCalls == 1);
+	FLOWUI_CHECK(!context.nativeViewportAdmissionOpen);
+	FLOWUI_CHECK(!fixture.service.registerNativeCleanup({&second, release}));
+	requireStatus(fixture.finish());
+	FLOWUI_CHECK(!first.buffer && !second.buffer && !context.device && !context.allocator);
+	FLOWUI_CHECK(first.cleanupCalls == 2 && second.cleanupCalls == 1);
+}
+#endif
+
 [[nodiscard]] storage::ImageHandle createUploadDestination(Fixture& fixture) {
 	return fixture.resources.createImage({.width = 8,
 										  .height = 8,
@@ -541,6 +587,10 @@ int main(int argumentCount, char** arguments) {
 			   authorityRejectsForeignAndStaleScopes);
 	runner.run("H03 S04/N01 registered native groups dispose once while roots remain alive",
 			   nativeGroupDisposesBeforeLiveRootsExactlyOnce);
+#if FLOWUI_VIEWPORT_INTEROP
+	runner.run("D02 B09/B10 application Vulkan cleanup retries before roots retire",
+			   nativeAppCleanupRetriesWhileRootsLive);
+#endif
 	runner.run(
 		"H03 N01 registered native replacement retains accepted readback through terminal close",
 		registeredReplacementRetainsAcceptedNativeReadbackUntilTerminalClose);

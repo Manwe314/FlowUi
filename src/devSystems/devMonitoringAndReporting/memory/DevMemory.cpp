@@ -139,7 +139,8 @@ bool DevMemory::registerSource(const StaticMemorySourceDescriptor& descriptor) {
 		const bool identical = current.parent == descriptor.parent &&
 			current.domain == descriptor.domain && current.kind == descriptor.kind &&
 			current.name == descriptor.name && current.accuracy == descriptor.accuracy &&
-			current.tuningTarget == descriptor.tuningTarget;
+			current.tuningTarget == descriptor.tuningTarget &&
+			current.activeOnly == descriptor.activeOnly;
 		if (!identical) impl_->sourceCollisions.fetch_add(1u, std::memory_order_relaxed);
 		return identical;
 	}
@@ -151,6 +152,7 @@ bool DevMemory::registerSource(const StaticMemorySourceDescriptor& descriptor) {
 		.domain = descriptor.domain,
 		.kind = descriptor.kind,
 		.accuracy = descriptor.accuracy,
+		.activeOnly = descriptor.activeOnly,
 	});
 	return true;
 }
@@ -193,6 +195,12 @@ std::vector<MemorySourceDescriptor> DevMemory::descriptorSnapshot() const {
 		return left.id < right.id;
 	});
 	return result;
+}
+
+bool DevMemory::tracksExternalLifetime(MemorySourceId source) const noexcept {
+	std::scoped_lock lock(impl_->mutex);
+	const auto descriptor = impl_->descriptors.find(source);
+	return descriptor != impl_->descriptors.end() && descriptor->second.activeOnly;
 }
 
 std::vector<MemoryTuningTargetDescriptor> DevMemory::tuningTargetSnapshot() const {

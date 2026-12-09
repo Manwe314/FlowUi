@@ -8,19 +8,24 @@ struct ViewportManagerAccess {
 	[[nodiscard]] static ActiveViewportController* registry(ViewPortManager& viewports) noexcept {
 		return viewports.controller_;
 	}
-#if FLOWUI_VIEWPORT_INTEROP
-	[[nodiscard]] static Result<bool>
-	registerNative(ViewPortManager& viewports, ResourceKey key,
-				   const NativeViewportCreateInfo& info,
-				   std::unique_ptr<NativeViewportProducer> producer) noexcept {
-		return viewports.registerNativeProducer(key, info, std::move(producer));
+	[[nodiscard]] static const ActiveViewportController* registry(const ViewPortManager& viewports) noexcept {
+		return viewports.controller_;
 	}
-#endif
+	/** Install a provider binding and its shared output in a single registry transaction. */
+	[[nodiscard]] static Result<bool>
+	registerNative(ViewPortManager& viewports, ResourceKey key, const ViewPortCreateInfo& info,
+				   const ViewportOutputConfiguration& output, NativeViewportBinding binding) noexcept;
 	static void commit(ViewPortManager& viewports, uint64_t frameEpoch) noexcept {
 		viewports.commitFrameLayouts(frameEpoch);
 	}
 	[[nodiscard]] static bool hasPendingProduction(const ViewPortManager& viewports) noexcept {
 		return viewports.hasPendingProduction();
+	}
+	[[nodiscard]] static bool selectOffscreenProduction(ViewPortManager& viewports) noexcept {
+		return viewports.selectOffscreenProduction();
+	}
+	static void finishOffscreenProduction(ViewPortManager& viewports) noexcept {
+		viewports.finishOffscreenProduction();
 	}
 	static void commitProduction(ViewPortManager& viewports, uint64_t frameEpoch,
 								 const storage::SubmissionToken& receipt) noexcept {
@@ -43,14 +48,15 @@ struct ViewportManagerAccess {
 		viewports.destroyDrained(context);
 	}
 	static void prepareTargets(ViewPortManager& viewports, Clay_RenderCommandArray& commands,
-							   float scaleX, float scaleY) {
-		viewports.prepareFrameTargets(commands, scaleX, scaleY);
+							   float scaleX, float scaleY, LogicalExtent2D hostExtent = {},
+							   uint64_t offscreenEpoch = 0) {
+		viewports.prepareFrameTargets(commands, scaleX, scaleY, hostExtent, offscreenEpoch);
 	}
 	[[nodiscard]] static std::span<const TextureHandle>
 	prepareCommon(ViewPortManager& viewports, const storage::FrameToken& frame,
 				  const manager_storage::FontFrameView& fonts, ImageManager& images,
-				  IconManager* icons) {
-		return viewports.prepareCommonFrame(frame, fonts, images, icons);
+					  IconManager* icons, text::TextLayoutService* textLayout = nullptr) {
+		return viewports.prepareCommonFrame(frame, fonts, images, icons, textLayout);
 	}
 	static void encodeCommon(ViewPortManager& viewports, const storage::FrameToken& frame) {
 		viewports.encodeCommonFrame(frame);

@@ -1,6 +1,7 @@
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanGpuTiming.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#include "FlowUi/Private/Contracts/renderer/RendererWorkReports.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,6 +14,13 @@
 namespace FlowUi::devSystems {
 
 namespace {
+
+inline constexpr auto kTransferTiming = makeBuiltinTimingDescriptor(
+	0xf0d64f3b1a7c2904ull, TimingCategory::Gpu, TimingZoneRole::GpuWork,
+	CpuTimingLevel::OnlyFrameTime, "flowui.gpu.transfer_submission");
+inline constexpr auto kReadbackTiming = makeBuiltinTimingDescriptor(
+	0xf0d64f3b1a7c2905ull, TimingCategory::Gpu, TimingZoneRole::GpuWork,
+	CpuTimingLevel::OnlyFrameTime, "flowui.gpu.readback_submission");
 
 [[nodiscard]] uint64_t timestampMask(uint32_t validBits) noexcept {
 	if (validBits >= 64u)
@@ -56,6 +64,31 @@ struct GpuCalibrationSample {
 
 } // namespace
 
+VulkanIndependentGpuQueries::~VulkanIndependentGpuQueries() noexcept {
+	reset();
+}
+
+VulkanIndependentGpuQueries::VulkanIndependentGpuQueries(
+	VulkanIndependentGpuQueries&& other) noexcept
+	: slot(std::exchange(other.slot, {})), device(std::exchange(other.device, VK_NULL_HANDLE)) {}
+
+VulkanIndependentGpuQueries& VulkanIndependentGpuQueries::operator=(
+	VulkanIndependentGpuQueries&& other) noexcept {
+	if (this != &other) {
+		reset();
+		slot = std::exchange(other.slot, {});
+		device = std::exchange(other.device, VK_NULL_HANDLE);
+	}
+	return *this;
+}
+
+void VulkanIndependentGpuQueries::reset() noexcept {
+	if (slot.queryPool != VK_NULL_HANDLE)
+		vkDestroyQueryPool(device, slot.queryPool, nullptr);
+	slot = {};
+	device = VK_NULL_HANDLE;
+}
+
 VulkanGpuTiming::VulkanGpuTiming(DevGpuTiming& collector, uint64_t domainIdentity,
 								 uint64_t queueIdentity) noexcept
 	: state_(GpuTimingProviderAccess::state(collector)), domainIdentity_(domainIdentity),
@@ -64,16 +97,12 @@ VulkanGpuTiming::~VulkanGpuTiming() = default;
 
 void VulkanGpuTiming::initialize(const VulkanContext& vk) noexcept {
 	state_.supported_ = false;
-	capabilityChecked_ = false;
 	state_.timestampCommandsAvailable_ =
 		vk.flags.has_flag(VulkanContext::Flag::synchronization2_enabled);
 	state_.timestampValidBits_ = 0u;
 	state_.timestampPeriodNs_ = 0.0;
 	state_.calibratedTimestampsAvailable_ = false;
 	hostTimeDomain_ = VK_TIME_DOMAIN_DEVICE_EXT;
-	if (!state_.timing_ || !state_.timing_->config().gpuTimingEnabled)
-		return;
-	capabilityChecked_ = true;
 	if (vk.phys == VK_NULL_HANDLE || vk.device == VK_NULL_HANDLE ||
 		vk.graphicsQFamily == UINT32_MAX || !state_.timestampCommandsAvailable_)
 		return;
@@ -134,11 +163,15 @@ bool VulkanGpuTiming::supported() const noexcept {
 }
 
 bool VulkanGpuTiming::enabled() const noexcept {
-	return state_.supported_ && state_.timing_ && state_.timing_->config().gpuTimingEnabled;
+	if (!state_.supported_ || !state_.timing_)
+		return false;
+	const auto config = state_.timing_->config();
+	return config.gpuTimingEnabled &&
+		(config.enabledCategoryMask & timingCategoryBit(TimingCategory::Gpu)) != 0u;
 }
 
-bool VulkanGpuTiming::ensureQueryPool(VulkanContext& vk, GpuTimingFrameSlot& slot) noexcept {
-	const uint32_t desiredCapacity = state_.timing_->config().gpuQueryCapacityPerFrame;
+bool VulkanGpuTiming::ensureQueryPool(VulkanContext& vk, GpuTimingFrameSlot& slot,
+									  uint32_t desiredCapacity) noexcept {
 	if (slot.queryPool != VK_NULL_HANDLE && slot.queryCapacity == desiredCapacity)
 		return true;
 	if (slot.queryPool != VK_NULL_HANDLE) {
@@ -272,6 +305,13 @@ void VulkanGpuTiming::resolveCompleted(VulkanContext& vk, GpuTimingFrameSlot& sl
 				.entityKind = zone.entity.kind,
 				.depth = zone.depth,
 				.flags = flags,
+					.window = slot.window,
+					.deviceEpoch = slot.deviceEpoch,
+					.targetGeneration = slot.targetGeneration,
+					.frameEpoch = slot.frameEpoch,
+					.attemptIdentity = slot.attemptIdentity,
+					.completionLane = slot.completionLane,
+					.scope = slot.scope,
 			});
 		}
 
@@ -298,18 +338,34 @@ GpuTimingCommandContext VulkanGpuTiming::beginFrameRecording(VulkanContext& vk,
 															 VkCommandBuffer commandBuffer,
 															 WindowFrameKey frame,
 															 AppTickId appTick) noexcept {
+	return beginRecording(vk, slot, commandBuffer, frame, appTick, gpu_timing_zones::kSubmission,
+						  state_.timing_->config().gpuQueryCapacityPerFrame);
+}
+
+GpuTimingCommandContext VulkanGpuTiming::beginIndependentRecording(
+	VulkanContext& vk, VulkanIndependentGpuQueries& queries, VkCommandBuffer commandBuffer,
+	AppTickId appTick, GpuTimingScope scope) noexcept {
+	if (appTick == 0u)
+		return {};
+	queries.device = vk.device;
+	const auto& descriptor = scope == GpuTimingScope::Transfer ? kTransferTiming : kReadbackTiming;
+	return beginRecording(vk, queries.slot, commandBuffer, {}, appTick, descriptor, 2u);
+}
+
+GpuTimingCommandContext VulkanGpuTiming::beginRecording(
+	VulkanContext& vk, GpuTimingFrameSlot& slot, VkCommandBuffer commandBuffer, WindowFrameKey frame,
+	AppTickId appTick, const TimingZoneDescriptor& descriptor, uint32_t queryCapacity) noexcept {
 	cancelRecording(slot);
-	if (state_.timing_ && state_.timing_->config().gpuTimingEnabled && !capabilityChecked_)
-		initialize(vk);
-	if (!enabled() || commandBuffer == VK_NULL_HANDLE) {
-		if (!state_.timing_->config().gpuTimingEnabled && slot.queryPool != VK_NULL_HANDLE) {
+	const bool recordingEnabled = enabled();
+	if (!recordingEnabled || commandBuffer == VK_NULL_HANDLE) {
+		if (!recordingEnabled && slot.queryPool != VK_NULL_HANDLE) {
 			vkDestroyQueryPool(vk.device, slot.queryPool, nullptr);
 			slot.queryPool = VK_NULL_HANDLE;
 			slot.queryCapacity = 0u;
 		}
 		return {};
 	}
-	if (!ensureQueryPool(vk, slot))
+	if (!ensureQueryPool(vk, slot, queryCapacity))
 		return {};
 
 	slot.frame = frame;
@@ -325,7 +381,7 @@ GpuTimingCommandContext VulkanGpuTiming::beginFrameRecording(VulkanContext& vk,
 	slot.recording = true;
 	vkCmdResetQueryPool(commandBuffer, slot.queryPool, 0u, slot.queryCapacity);
 	GpuTimingCommandContext context{this, &slot};
-	(void)beginZoneUnchecked(slot, commandBuffer, gpu_timing_zones::kSubmission, {});
+	(void)beginZoneUnchecked(slot, commandBuffer, descriptor, {});
 	return context;
 }
 
@@ -344,10 +400,25 @@ void VulkanGpuTiming::endFrameRecording(GpuTimingCommandContext& context,
 	context = {};
 }
 
-void VulkanGpuTiming::markSubmitted(GpuTimingFrameSlot& slot, uint64_t submissionSerial) noexcept {
+void VulkanGpuTiming::markSubmitted(GpuTimingFrameSlot& slot,
+									 const ::FlowUi::detail::renderer::WorkReport& report) noexcept {
 	if (slot.queryPool == VK_NULL_HANDLE || slot.zones.empty())
 		return;
-	slot.submissionSerial = submissionSerial;
+	slot.submissionSerial = report.receipt.serial;
+	slot.queue_identity = static_cast<uint64_t>(report.receipt.completionLane) + 1u;
+	slot.deviceEpoch = report.deviceEpoch;
+	slot.targetGeneration = report.targetGeneration;
+	slot.frameEpoch = report.frameEpoch;
+	slot.attemptIdentity = report.attemptIdentity;
+	slot.window = report.window;
+	slot.completionLane = report.receipt.completionLane;
+	using ::FlowUi::detail::renderer::WorkOperation;
+	switch (report.operation) {
+		case WorkOperation::ViewportJob: slot.scope = GpuTimingScope::ViewportJob; break;
+		case WorkOperation::Transfer: slot.scope = GpuTimingScope::Transfer; break;
+		case WorkOperation::Observation: slot.scope = GpuTimingScope::Readback; break;
+		default: slot.scope = GpuTimingScope::WindowFrame; break;
+	}
 	slot.submitted = true;
 }
 

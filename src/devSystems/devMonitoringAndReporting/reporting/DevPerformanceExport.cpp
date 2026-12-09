@@ -12,7 +12,7 @@
 #include <type_traits>
 namespace FlowUi::devSystems {
 namespace {
-constexpr std::array<std::string_view, 132> columns{
+constexpr std::array<std::string_view, 138> columns{
 	"schema_version",
 	"record_kind",
 	"capture_generation",
@@ -145,6 +145,12 @@ constexpr std::array<std::string_view, 132> columns{
 	"boundary_open",
 	"tick_revision",
 	"occupied",
+	"device_epoch",
+	"target_generation",
+	"frame_epoch",
+	"attempt_identity",
+	"completion_lane",
+	"gpu_work_scope",
 };
 enum class Column : size_t {
 	schema_version,
@@ -279,6 +285,12 @@ enum class Column : size_t {
 	boundary_open,
 	tick_revision,
 	occupied,
+	device_epoch,
+	target_generation,
+	frame_epoch,
+	attempt_identity,
+	completion_lane,
+	gpu_work_scope,
 };
 void quoted(std::ostream& output, std::string_view value) {
 	output.put('"');
@@ -367,8 +379,14 @@ void write_gpu(CsvRow& row, const GpuTimingRecord& sample) {
 	row.field(Column::entity_kind, sample.entityKind);
 	row.field(Column::depth, sample.depth);
 	row.field(Column::quality_flags, sample.flags);
-	row.field(Column::window_id, sample.frame.window);
+	row.field(Column::window_id, sample.frame ? sample.frame.window : sample.window);
 	row.field(Column::frame_number, sample.frame.frameNumber);
+	row.field(Column::device_epoch, sample.deviceEpoch);
+	row.field(Column::target_generation, sample.targetGeneration);
+	row.field(Column::frame_epoch, sample.frameEpoch);
+	row.field(Column::attempt_identity, sample.attemptIdentity);
+	row.field(Column::completion_lane, sample.completionLane);
+	row.field(Column::gpu_work_scope, sample.scope);
 }
 void write_descriptor(CsvRow& row, const TimingZoneDescriptor& descriptor) {
 	row.field(Column::zone_type_id, descriptor.typeId);
@@ -538,6 +556,15 @@ Status write_performance_capture_csv(std::ostream& output, const TimingCaptureSn
 				sample_descriptor(row, snapshot, sample.typeId);
 				row.emit(output);
 			}
+			for (size_t sample_index = 0; sample_index < tick.applicationGpuZones.size();
+				 ++sample_index) {
+				const auto& sample = tick.applicationGpuZones[sample_index];
+				row.begin("gpu_sample", generation, tick.appTick, sample.window, 0, sample_index);
+				row.field(Column::scope, std::string_view{"application"});
+				write_gpu(row, sample);
+				sample_descriptor(row, snapshot, sample.typeId);
+				row.emit(output);
+			}
 			for (const auto& window : tick.windows) {
 				if (!window.occupied)
 					continue;
@@ -566,6 +593,7 @@ Status write_performance_capture_csv(std::ostream& output, const TimingCaptureSn
 						const auto& sample = frame.gpuZones[sample_index];
 						row.begin("gpu_sample", generation, tick.appTick, frame.key.window,
 								  frame.key.frameNumber, sample_index);
+							row.field(Column::scope, std::string_view{"frame"});
 						write_gpu(row, sample);
 						sample_descriptor(row, snapshot, sample.typeId);
 						row.emit(output);

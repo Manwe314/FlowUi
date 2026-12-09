@@ -12,6 +12,10 @@
 #include "FlowUi/Public/Core/configuration/IconManagerConfig.hpp"
 #include "FlowUi/Public/Core/identificationTypes/TextureHandle.hpp"
 #include "FlowUi/Public/Core/identificationTypes/ResourceKey.hpp"
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#include "devSystems/devMonitoringAndReporting/memory/DevExternalMemoryScope.hpp"
+#include <optional>
+#endif
 
 namespace FlowUi::detail::manager_storage {
 
@@ -24,6 +28,9 @@ struct IconDocumentRecord {
 };
 
 struct IconTransientRasterResult {
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	std::optional<devSystems::DevExternalMemoryScope> devOutputLifetime{};
+#endif
 	Rgba8Image image{};
 };
 

@@ -8,7 +8,7 @@
       "repository_id": "flowui",
       "file": "include/FlowUi/Public/Core/application/App.hpp",
       "symbol": "FlowUi::App",
-      "sha256": "f4665b2bc80b0827bca5bfbd00f24660bfac28337f0bae26d8874d1f67a307c1"
+      "sha256": "833dd0b6aebd57afc7279a3c82196b0046e03764e464ad191410ff68935209af"
     },
     {
       "selector_id": "elements.identity_and_state.primary",
@@ -56,7 +56,7 @@
       "repository_id": "flowui",
       "file": "include/FlowUi/Public/Core/managers/ThemeManager.hpp",
       "symbol": "FlowUi::ThemeManager",
-      "sha256": "efb03093e02a870cf77331b60fc6feb1c505026c55a271911251ce691fdeec6c"
+      "sha256": "1c565aa4a797f49f031964eaf7eb4b357565afef2de49166a954d4b7d04d6e0a"
     },
     {
       "selector_id": "resources.textures_fonts_icons.primary",
@@ -72,7 +72,7 @@
       "repository_id": "flowui",
       "file": "include/FlowUi/Public/Core/managers/ActionManager.hpp",
       "symbol": "FlowUi::ActionManager",
-      "sha256": "d89970ed10e19a940b4484dbdd4cf8224928063f86af5089bfd3cca36ccd6fc0"
+      "sha256": "ecdb951f9d2967f65e62ff506e389cb0e569551a455d889d4456372bc5e5bb36"
     },
     {
       "selector_id": "viewports.rendering_and_capture.primary",
@@ -80,7 +80,7 @@
       "repository_id": "flowui",
       "file": "include/FlowUi/Public/Core/managers/ViewPortManager.hpp",
       "symbol": "FlowUi::ViewPortManager",
-      "sha256": "f3bf82915bdadb8d6eea5511411732e8ca1e470c48e42810eb242576a4f9b7d9"
+      "sha256": "e9800f81cdc1dff95e0adafc184d82b54937308a69bf5edce051d176ffd6829e"
     },
     {
       "selector_id": "changes.review_and_baking.primary",
@@ -96,7 +96,7 @@
       "repository_id": "flowui",
       "file": "include/devSystems/devAgenticWorkflow/AgenticService.hpp",
       "symbol": "FlowUi::devSystems::agentic::AgenticWorkflowService",
-      "sha256": "c0007946ab1cf83210f49e2e29da302de53e7b5a0e0c31f5f58aba120feaf83f"
+      "sha256": "7511104e1c15363d1ed5529691a87f93a3cda82e9e3427a1ffd6e2b32d698412"
     },
     {
       "selector_id": "interaction.execution.primary",

@@ -718,7 +718,7 @@ Status DevOverlayService::emitPacket(
 			.pointsToPixelsScale = pointsToPixelsScale,
 			.fontSize = static_cast<uint16_t>(
 				std::lround(std::clamp(primitive.textSizePoints, 1.0f, 65535.0f))),
-			.letterSpacing = primitive.letterSpacing,
+			.letterSpacing = static_cast<float>(primitive.letterSpacing),
 			.tabWidth = 4,
 			.includeGlyphGeometry = true});
 		if (!layout.success)

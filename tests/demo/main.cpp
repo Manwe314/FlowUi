@@ -1,6 +1,7 @@
 #include "../TestHarness.hpp"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
@@ -12,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #include <FlowUi/Public/Core/application/Flow.hpp>
 
@@ -27,6 +29,12 @@ using namespace FlowUi::FSEL;
 
 void requireStatus(Status status) {
 	if (!status) throw FlowUiException(status.error());
+}
+
+void printFlowUiError(std::string_view context, const FlowUiError& error) {
+	std::cerr << context << errorMessage(error.code) << " [" << errorName(error.code) << " at "
+			  << errorSiteName(error.site) << ", subject=" << error.subject
+			  << ", auxiliary=" << error.auxiliary << ", native=" << error.nativeCode << "]\n";
 }
 
 constexpr GlobalFlowID kAnchoredPopupTriggerId =
@@ -1610,6 +1618,8 @@ int main(int argument_count, char** arguments) {
 #if FLOW_UI_DEV_MODE
 		config.dev.enabled = true;
 		config.dev.monitoring.timing.cpuLevel = devSystems::CpuTimingLevel::Deep;
+		std::optional<PresentMode> observabilityPresentMode;
+		bool openObservabilityInterface = false;
 #endif
 
 		DemoParameters parameters{};
@@ -1634,13 +1644,30 @@ int main(int argument_count, char** arguments) {
 			if (argument == "--help") {
 				std::cout << "flowui_fsel_demo [--smoke] [--agentic-store PATH] [--agentic-visual] "
 							 "[--agentic-input] [--agentic-actions] [--agentic-dev-interface] "
-							 "[--agentic-changes PATH]\n";
+							 "[--agentic-changes PATH]"
+#if FLOW_UI_DEV_MODE
+								 " [--d03-observability=fifo|immediate] [--d03-open-dev-interface]"
+#endif
+							 "\n";
 				return 0;
 			}
 			if (argument == "--smoke") {
 				smoke = true;
 				continue;
 			}
+#if FLOW_UI_DEV_MODE
+			if (argument == "--d03-open-dev-interface") {
+				openObservabilityInterface = true;
+				continue;
+			}
+			if (argument == "--d03-observability=fifo" || argument == "--d03-observability=immediate") {
+				observabilityPresentMode = argument.ends_with("fifo") ? PresentMode::Fifo : PresentMode::Immediate;
+				config.dev.monitoring.memory.level = devSystems::MemoryMonitoringLevel::DeepAllocations;
+				config.dev.monitoring.memoryReporting.retainLifetimeEvents = true;
+				config.dev.monitoring.memoryReporting.managerSampleEveryTicks = 1u;
+				continue;
+			}
+#endif
 #if FLOW_UI_AGENTIC_WORKFLOW
 			if (argument == "--agentic-dev-interface") {
 				agentic_dev_interface = true;
@@ -1695,7 +1722,15 @@ int main(int argument_count, char** arguments) {
 		if (config.agentic_workflow.input_control_enabled)
 			config.renderer.presentMode = PresentMode::Immediate;
 #endif
+#if FLOW_UI_DEV_MODE
+		if (observabilityPresentMode)
+			config.renderer.presentMode = *observabilityPresentMode;
+#endif
 		App app = ::FlowUi::test::requireValue(makeApplication(config));
+#if FLOW_UI_DEV_MODE
+		if (openObservabilityInterface)
+			app.request_dev_interface_toggle();
+#endif
 		if (smoke) {
 			constexpr ResourceKey smokeActionKey{"fsel.demo.smoke.action"};
 			auto& appActions = ::FlowUi::test::requireValue(app.actions()).get().appActions();
@@ -1740,16 +1775,33 @@ int main(int argument_count, char** arguments) {
 #endif
 
 		std::uint32_t renderedFrames = 0;
+		bool frameDeferred = false;
+		const auto frameReady = [&](Status status) {
+			if (status)
+				return true;
+			const auto& error = status.error();
+			if (smoke || error.code != ErrorCode::FrameNotReady)
+				throw FlowUiException(error);
+			if (!frameDeferred)
+				printFlowUiError("FSEL frame deferred: ", error);
+			frameDeferred = true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			return false;
+		};
 		while (!::FlowUi::test::requireValue(app.shouldClose())) {
-			requireStatus(app.beginFrame());
+			if (!frameReady(app.beginFrame()))
+				continue;
 			::FlowUi::test::requireValue(app.ui()).get().createElement(kDemo, "demo")
 				.setParameters(parameters)
 				.draw();
-			requireStatus(app.endFrame());
+			if (!frameReady(app.endFrame()))
+				continue;
 #if FLOW_UI_AGENTIC_WORKFLOW && !FLOW_UI_DEV_CAPTURE_CLAY
 			interaction_harness.mainClayContext = Clay_GetCurrentContext();
 #endif
-			requireStatus(app.drawFrame());
+			if (!frameReady(app.drawFrame()))
+				continue;
+			frameDeferred = false;
 			++renderedFrames;
 			if (smoke && renderedFrames >= 3)
 				break;
@@ -1767,6 +1819,9 @@ int main(int argument_count, char** arguments) {
 			std::cout << "FSEL smoke passed: resource-key action dispatch and three rendered frames\n";
 		}
 		return 0;
+	} catch (const FlowUi::FlowUiException& exception) {
+		printFlowUiError("FSEL demo failed: ", exception.error());
+		return 1;
 	} catch (const std::exception& error) {
 		std::cerr << "FSEL demo failed: " << error.what() << '\n';
 		return 1;

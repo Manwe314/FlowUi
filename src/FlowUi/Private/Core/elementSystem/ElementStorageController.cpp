@@ -369,6 +369,17 @@ size_t ElementDefinitionRegistry::size() const noexcept {
 	return definitions_.size();
 }
 
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+void ElementDefinitionRegistry::appendDevOwnedMemory(
+	devSystems::DevContainerMemoryAccumulator& memory) const {
+	std::scoped_lock lock(mutex_);
+	memory.addNodeContainer(definitions_);
+	const auto records = definitions_.size();
+	memory.liveBytes += records * sizeof(ElementDefinitionRecord);
+	memory.capacityBytes += records * sizeof(ElementDefinitionRecord);
+}
+#endif
+
 storage::MemoryBlock
 ElementDefinitionRegistry::takeReadyResourceForDestroy() noexcept {
 	try {
@@ -1030,17 +1041,17 @@ void ElementStorageController::appendDevMemorySamples(
 	::FlowUi::devSystems::MemorySampleSink& sink) const noexcept {
 	try {
 		devSystems::DevContainerMemoryAccumulator memory{};
-		memory.objectCount += definitions_.size();
-		memory.liveBytes += definitions_.size() * sizeof(ElementDefinitionRecord);
-		memory.capacityBytes += memory.liveBytes;
+		definitions_.appendDevOwnedMemory(memory);
 		std::scoped_lock windowsLock(windowsMutex_);
 		memory.addNodeContainer(windows_);
 		devSystems::append_capacity_demand(sink,
 										   FlowUi::detail::InitialCapacityTarget::elements_windows,
-										   windows_, detail::MemoryDemandPeaks{});
+										   windows_, capacity_demand_);
 		for (const auto& [_, window] : windows_) {
 			if (!window) continue;
 			std::scoped_lock windowLock(window->mutex);
+			memory.liveBytes += sizeof(WindowElementStateRegistry);
+			memory.capacityBytes += sizeof(WindowElementStateRegistry);
 			devSystems::append_capacity_demand(
 				sink, FlowUi::detail::InitialCapacityTarget::elements_states, window->byInstance,
 				window->transaction.capacity_demand, window->window);

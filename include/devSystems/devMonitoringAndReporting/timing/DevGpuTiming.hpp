@@ -25,6 +25,14 @@ enum class GpuTimingRecordFlag : uint16_t {
 	DetailTruncated = 1u << 2u,
 };
 
+/** Work scope for a timestamp span, independent of the frame used to present it. */
+enum class GpuTimingScope : uint8_t {
+	WindowFrame,
+	ViewportJob,
+	Transfer,
+	Readback,
+};
+
 /** Return the underlying integer representation of GPU timing flags. */
 [[nodiscard]] constexpr uint16_t gpuTimingRecordFlags(GpuTimingRecordFlag flag) noexcept {
 	return static_cast<uint16_t>(flag);
@@ -87,6 +95,16 @@ struct GpuTimingRecord {
 	/** Bitmask of completion, provenance and capture-quality conditions. */
 	uint16_t flags = gpuTimingRecordFlags(GpuTimingRecordFlag::Completed) |
 		gpuTimingRecordFlags(GpuTimingRecordFlag::Uncalibrated);
+	/** Owning window for application-tick work with no presented frame. */
+	WindowId window = InvalidWindowId;
+	/** The provider's lifetime and work coordinates, when available. */
+	uint64_t deviceEpoch = 0u;
+	uint64_t targetGeneration = 0u;
+	uint64_t frameEpoch = 0u;
+	uint64_t attemptIdentity = 0u;
+	/** Completion lane of the exact accepted receipt. */
+	uint32_t completionLane = 0u;
+	GpuTimingScope scope = GpuTimingScope::WindowFrame;
 };
 
 /**

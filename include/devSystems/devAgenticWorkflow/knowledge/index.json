@@ -18,7 +18,7 @@
         "agentic.evidence_contract"
       ],
       "bytes": "2311",
-      "sha256": "5e36ccab1eb4bfd82151cafecd67ca3f4f045666b83c8a11eab4db27d4fda231"
+      "sha256": "070aa7252007b148050bffb1f21be7879b3a0fa55403cf8c2d51fb56b7c9567d"
     },
     {
       "topic_id": "elements.identity_and_state",
@@ -177,8 +177,8 @@
       "related_topics": [
         "agentic.evidence_contract"
       ],
-      "bytes": "2960",
-      "sha256": "947ce69ffb69e7dbabc957cf2d105c32d3b4e4ec7a5542839534405bdfbc52db"
+      "bytes": "3031",
+      "sha256": "f197a07e52e9c254e8a749dcc4638ce0118d4aba168975c2c077b7700a541a70"
     },
     {
       "topic_id": "changes.review_and_baking",

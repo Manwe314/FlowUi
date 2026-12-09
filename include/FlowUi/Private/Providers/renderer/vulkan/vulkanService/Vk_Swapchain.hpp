@@ -8,6 +8,10 @@
 #include "FlowUi/Public/Core/configuration/VulkanConfig.hpp"
 #include "FlowUi/Public/Core/configuration/WindowConfig.hpp"
 
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+namespace FlowUi::devSystems { class DevTimingRecorder; }
+#endif
+
 struct Swapchain {
 	Swapchain() = default;
 	Swapchain(const Swapchain&) = delete;
@@ -58,6 +62,11 @@ struct SwapchainGeneration {
 				VulkanContext& vk, VkSurfaceKHR surface, VkExtent2D preferredExtent = {},
 				VkSwapchainKHR oldSwapchain = VK_NULL_HANDLE);
 	/** Retire presentation using fences, present IDs, or the legacy device-idle fallback. */
-	[[nodiscard]] VkResult waitForPresentCompletion(VulkanContext& vk) noexcept;
+	[[nodiscard]] VkResult waitForPresentCompletion(VulkanContext& vk
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+		, FlowUi::devSystems::DevTimingRecorder* recorder = nullptr,
+		FlowUi::WindowId window = FlowUi::InvalidWindowId
+#endif
+		) noexcept;
 	void destroy(VulkanContext& vk);
 };

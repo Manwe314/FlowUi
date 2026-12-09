@@ -6,9 +6,9 @@ option(FLOWUI_INSTALL "Enable install rules" ON)
 option(FLOWUI_BUILD_FONT_BAKER "Build FlowUi offline font baker tool" ON)
 option(FLOWUI_ENABLE_RUNTIME_FONT_BAKING "Enable runtime TTF->MSDF atlas generation" OFF)
 if(DEFINED FLOWUI_PUBLIC_VULKAN_INTEROP AND NOT DEFINED FLOWUI_VIEWPORT_INTEROP)
-    set(FLOWUI_VIEWPORT_INTEROP "${FLOWUI_PUBLIC_VULKAN_INTEROP}" CACHE BOOL "Expose the selected native viewport extension")
+    set(FLOWUI_VIEWPORT_INTEROP "${FLOWUI_PUBLIC_VULKAN_INTEROP}" CACHE BOOL "Permit the selected renderer's native viewport extension")
 endif()
-option(FLOWUI_VIEWPORT_INTEROP "Expose the selected native viewport extension" ON)
+option(FLOWUI_VIEWPORT_INTEROP "Permit the selected renderer's native viewport extension" ON)
 set(FLOWUI_PUBLIC_VULKAN_INTEROP "${FLOWUI_VIEWPORT_INTEROP}" CACHE BOOL "Legacy alias of FLOWUI_VIEWPORT_INTEROP" FORCE)
 option(FLOWUI_INCLUDE_ICON_MANAGER "Enable IconManager support (PlutoSVG)." ON)
 option(FLOW_UI_DEV_MODE "Enable the modern FlowUi developer systems and APIs." OFF)
@@ -89,7 +89,7 @@ foreach(selection IN ITEMS PLATFORM_PROVIDER ADDITIONAL_TRANSLATORS STORAGE_SYST
 endforeach()
 set(FLOWUI_RENDERER_MANIFEST_HEADER "" CACHE STRING "Custom whole-build renderer manifest header; empty selects Vulkan")
 set(FLOWUI_RENDERER_MANIFEST_TYPE "" CACHE STRING "Fully qualified custom renderer manifest type")
-foreach(role IN ITEMS SERVICE RESOURCE_OPS FORWARD NATIVE_FORWARD PLATFORM_BRIDGE)
+foreach(role IN ITEMS SERVICE RESOURCE_OPS FORWARD PLATFORM_BRIDGE)
     set(FLOWUI_RENDERER_${role}_HEADER "" CACHE STRING "Custom selected renderer ${role} header")
 endforeach()
 set(FLOWUI_CONFIG_CUSTOM_RENDERER 0)
@@ -97,7 +97,7 @@ if(NOT FLOWUI_RENDERER_MANIFEST_HEADER STREQUAL "")
     if(NOT FLOWUI_RENDERER_MANIFEST_TYPE MATCHES "^(::)?[A-Za-z_][A-Za-z_0-9]*(::[A-Za-z_][A-Za-z_0-9]*)*$")
         message(FATAL_ERROR "FLOWUI_RENDERER_MANIFEST_TYPE must name the selected coherent renderer manifest.")
     endif()
-    foreach(role IN ITEMS SERVICE RESOURCE_OPS FORWARD NATIVE_FORWARD PLATFORM_BRIDGE)
+    foreach(role IN ITEMS SERVICE RESOURCE_OPS FORWARD PLATFORM_BRIDGE)
         if(FLOWUI_RENDERER_${role}_HEADER STREQUAL "")
             message(FATAL_ERROR "A custom renderer requires FLOWUI_RENDERER_${role}_HEADER; roles cannot independently fall back to Vulkan.")
         endif()
@@ -106,13 +106,13 @@ if(NOT FLOWUI_RENDERER_MANIFEST_HEADER STREQUAL "")
 elseif(NOT FLOWUI_RENDERER_MANIFEST_TYPE STREQUAL "")
     message(FATAL_ERROR "Renderer manifest header and type must both be supplied.")
 else()
-    foreach(role IN ITEMS SERVICE RESOURCE_OPS FORWARD NATIVE_FORWARD PLATFORM_BRIDGE)
+    foreach(role IN ITEMS SERVICE RESOURCE_OPS FORWARD PLATFORM_BRIDGE)
         if(NOT FLOWUI_RENDERER_${role}_HEADER STREQUAL "")
             message(FATAL_ERROR "A renderer role header requires a selected custom manifest.")
         endif()
     endforeach()
 endif()
-foreach(header IN ITEMS MANIFEST SERVICE RESOURCE_OPS FORWARD NATIVE_FORWARD PLATFORM_BRIDGE)
+foreach(header IN ITEMS MANIFEST SERVICE RESOURCE_OPS FORWARD PLATFORM_BRIDGE)
     if(FLOWUI_RENDERER_${header}_HEADER MATCHES "[\";\n\r]")
         message(FATAL_ERROR "Renderer header spellings must not contain quotes, semicolons, or line breaks.")
     endif()
@@ -183,7 +183,12 @@ if(NOT MSVC)
     endif()
 endif()
 
-if(FLOWUI_PUBLIC_VULKAN_INTEROP)
+if(FLOWUI_VIEWPORT_INTEROP)
+    set(FLOWUI_VIEWPORT_INTEROP_VALUE 1)
+else()
+    set(FLOWUI_VIEWPORT_INTEROP_VALUE 0)
+endif()
+if(FLOWUI_VIEWPORT_INTEROP AND NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
     set(FLOWUI_PUBLIC_VULKAN_INTEROP_VALUE 1)
 else()
     set(FLOWUI_PUBLIC_VULKAN_INTEROP_VALUE 0)
@@ -226,7 +231,7 @@ endif()
 
 # Link-time identity for construction across installed generated-header/library boundaries.
 string(SHA256 FLOWUI_RENDERER_ABI_HASH
-    "renderer4;storage-bridge2;storage-contract4;storage11;resource-key1;packet3;common2;${FLOWUI_RENDERER_MANIFEST_HEADER};${FLOWUI_RENDERER_MANIFEST_TYPE};${FLOWUI_RENDERER_SERVICE_HEADER};${FLOWUI_RENDERER_RESOURCE_OPS_HEADER};${FLOWUI_RENDERER_FORWARD_HEADER};${FLOWUI_RENDERER_NATIVE_FORWARD_HEADER};${FLOWUI_RENDERER_PLATFORM_BRIDGE_HEADER};${FLOWUI_PLATFORM_PROVIDER_HEADER};${FLOWUI_PLATFORM_PROVIDER_TYPE};${FLOWUI_STORAGE_SYSTEM_HEADER};${FLOWUI_STORAGE_SYSTEM_TYPE};${FLOWUI_RENDERER_VULKAN_VALUE};${FLOWUI_PUBLIC_VULKAN_INTEROP_VALUE};${FLOW_UI_DEV_MODE_VALUE};${FLOW_UI_HAS_BAKED_CHANGES_VALUE};${FLOW_UI_AGENTIC_WORKFLOW_VALUE};${FLOW_UI_DEV_CAPTURE_CLAY_VALUE};${FLOWUI_INCLUDE_ICON_MANAGER_VALUE};${COMPILE_FSELI_VALUE};${FLOWUI_DEV_MEMORY_LEVEL};${FLOWUI_DEV_TIMING_LEVEL};${FLOWUI_DEV_ERROR_LEVEL}")
+    "renderer4;viewport4;native-viewport2;storage-bridge2;storage-contract5;storage11;resource-key1;packet4;common3;dev-observation1;${FLOWUI_RENDERER_MANIFEST_HEADER};${FLOWUI_RENDERER_MANIFEST_TYPE};${FLOWUI_RENDERER_SERVICE_HEADER};${FLOWUI_RENDERER_RESOURCE_OPS_HEADER};${FLOWUI_RENDERER_FORWARD_HEADER};${FLOWUI_RENDERER_PLATFORM_BRIDGE_HEADER};${FLOWUI_PLATFORM_PROVIDER_HEADER};${FLOWUI_PLATFORM_PROVIDER_TYPE};${FLOWUI_STORAGE_SYSTEM_HEADER};${FLOWUI_STORAGE_SYSTEM_TYPE};${FLOWUI_RENDERER_VULKAN_VALUE};${FLOWUI_VIEWPORT_INTEROP_VALUE};${FLOW_UI_DEV_MODE_VALUE};${FLOW_UI_HAS_BAKED_CHANGES_VALUE};${FLOW_UI_AGENTIC_WORKFLOW_VALUE};${FLOW_UI_DEV_CAPTURE_CLAY_VALUE};${FLOWUI_INCLUDE_ICON_MANAGER_VALUE};${COMPILE_FSELI_VALUE};${FLOWUI_DEV_MEMORY_LEVEL};${FLOWUI_DEV_TIMING_LEVEL};${FLOWUI_DEV_ERROR_LEVEL}")
 string(SUBSTRING "${FLOWUI_RENDERER_ABI_HASH}" 0 16 FLOWUI_RENDERER_ABI_ID)
 set(FLOWUI_RENDERER_ABI_SYMBOL "flowui_renderer_abi_${FLOWUI_RENDERER_ABI_ID}")
 
@@ -280,7 +285,7 @@ foreach(FLOWUI_SHADER_SOURCE IN LISTS FLOWUI_SHADER_SOURCES)
         OUTPUT "${FLOWUI_SHADER_SPIRV}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${FLOWUI_SHADER_OUTPUT_DIR}"
         COMMAND "${FLOWUI_SHADER_COMPILER}" ${FLOWUI_SHADER_COMPILE_ARGS} "${FLOWUI_SHADER_SOURCE}" -o "${FLOWUI_SHADER_SPIRV}"
-        DEPENDS "${FLOWUI_SHADER_SOURCE}"
+        DEPENDS "${FLOWUI_SHADER_SOURCE}" "${FLOWUI_SHADER_SOURCE_DIR}/flowui_ui_coverage.glsl"
         COMMENT "Compiling FlowUi shader ${FLOWUI_SHADER_FILE_NAME}"
         VERBATIM
     )
@@ -594,6 +599,7 @@ target_sources(flowui
         src/FlowUi/Private/Core/renderPreparation/UiRenderCompiler.cpp
         src/FlowUi/Private/Core/renderPreparation/CommonViewportCompiler.cpp
         src/FlowUi/Private/Core/managers/viewports/ViewportManager.cpp
+        src/FlowUi/Private/Core/managers/viewports/ViewportFrameInput.cpp
         src/FlowUi/Private/Core/managers/viewports/ViewportRegistry.cpp
         src/FlowUi/Private/Providers/storage/flowStorage/FlowStorageSystem.cpp
         src/FlowUi/Private/Core/managers/storage/ResourceKeyDiagnostics.cpp

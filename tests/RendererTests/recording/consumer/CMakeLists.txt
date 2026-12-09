@@ -12,7 +12,7 @@ foreach(forbidden_header IN ITEMS vulkan/vulkan.h vulkan/vulkan_core.h vulkan/vu
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/forbidden-sdk/${forbidden_directory}")
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/forbidden-sdk/${forbidden_header}" "#error Recording renderer and host must not include native SDK headers\n")
 endforeach()
-add_executable(flowui_recording_installed_consumer main.cpp)
+add_executable(flowui_recording_installed_consumer main.cpp TypedViewport.cpp)
 target_link_libraries(flowui_recording_installed_consumer PRIVATE FlowUi::FlowUi)
 target_compile_features(flowui_recording_installed_consumer PRIVATE cxx_std_23)
 target_compile_definitions(flowui_recording_installed_consumer PRIVATE FLOWUI_CONSUMER_EXPECT_RECORDING_RENDERER=1)

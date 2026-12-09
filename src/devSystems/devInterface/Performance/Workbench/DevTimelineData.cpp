@@ -102,7 +102,7 @@ static TimelineSnapshot extract_timeline_segments(ReportSegments reports,
 	result.window_milestones = true;
 	size_t record_count = 0;
 	for (const auto& report : reports) {
-		record_count += report.applicationCpuZones.size();
+		record_count += report.applicationCpuZones.size() + report.applicationGpuZones.size();
 		if (report.occupied) {
 			result.minimum_recorded_cpu_level =
 				std::min(result.minimum_recorded_cpu_level, report.captureConfig.cpuLevel);
@@ -198,6 +198,67 @@ static TimelineSnapshot extract_timeline_segments(ReportSegments reports,
 		parent_keys.emplace_back(0, record.track, record.parentInvocationId);
 		result.blocks.emplace_back(std::move(block));
 	};
+	const auto submission_key = [](const GpuTimingRecord& record) {
+		return std::tuple{record.device_identity, record.queue_identity, record.deviceEpoch,
+						  record.submissionSerial, record.completionLane, record.frame};
+	};
+	using SubmissionKey = decltype(submission_key(GpuTimingRecord{}));
+	const auto add_gpu_zones = [&](std::span<const GpuTimingRecord> zones) {
+		if (zones.empty())
+			return;
+		std::map<std::pair<SubmissionKey, size_t>, size_t> gpu_indices;
+		std::map<SubmissionKey, size_t> submission_indices;
+		std::vector<std::pair<size_t, size_t>> gpu_parents;
+		gpu_parents.reserve(zones.size());
+		for (size_t record_index = 0; record_index < zones.size();
+			 ++record_index) {
+			const auto& record = zones[record_index];
+			const auto submission_index = submission_indices[submission_key(record)]++;
+			if ((record.flags & gpuTimingRecordFlags(GpuTimingRecordFlag::Uncalibrated)) !=
+					0 ||
+				record.cpuAlignedStartNs == 0) {
+				++result.uncalibrated_gpu_count;
+				unaligned_records.emplace_back(&record);
+				continue;
+			}
+			TimelineBlockSlice block;
+			block.gpu_sample = {&record, 1};
+			block.start_ns = record.cpuAlignedStartNs;
+			block.duration_ns = record.durationNs;
+			block.type_id = record.typeId;
+			block.frame = record.frame;
+			block.app_tick = record.appTick;
+			block.track = record.queueFamilyIndex;
+			block.domain = TimingSampleDomain::Gpu;
+			block.submission_serial = record.submissionSerial;
+			block.device_identity = record.device_identity;
+			block.queue_identity = record.queue_identity;
+			block.zone_index = record.zone_index;
+			block.parent_zone_index = record.parentZoneIndex;
+			block.scope_visible =
+				selection.selected_scope.kind != DevPerformanceScopeKind::Thread &&
+				(!selection.selected_scope.id ||
+				 selection.selected_scope.id == (record.frame ? record.frame.window : record.window));
+			label_block(block);
+			gpu_indices.emplace(std::pair{submission_key(record),
+										   record.zone_index == UINT32_MAX
+											   ? submission_index
+											   : size_t(record.zone_index)},
+								result.blocks.size());
+			gpu_parents.emplace_back(record_index, result.blocks.size());
+			parent_keys.emplace_back(0, 0, 0);
+			result.blocks.emplace_back(std::move(block));
+		}
+		for (const auto& [record_index, block_index] : gpu_parents) {
+			const auto& record = zones[record_index];
+			const auto parent = gpu_indices.find({submission_key(record), record.parentZoneIndex});
+			if (parent != gpu_indices.end() && parent->second != block_index)
+				result.blocks[block_index].parent = parent->second;
+			else if (record.parentZoneIndex != UINT32_MAX)
+				result.blocks[block_index].hierarchy_note =
+					"Instrumented GPU parent unavailable";
+		}
+	};
 	for (const auto& report : reports) {
 		uint64_t tick_start = UINT64_MAX, tick_end = 0;
 		const auto note_time = [&](const CpuTimingRecord& record) {
@@ -208,6 +269,7 @@ static TimelineSnapshot extract_timeline_segments(ReportSegments reports,
 			note_time(record);
 			add_cpu(record, report.captureConfig);
 		}
+		add_gpu_zones(report.applicationGpuZones);
 		for (const auto& window : report.windows) {
 			if (!window.occupied)
 				continue;
@@ -233,61 +295,7 @@ static TimelineSnapshot extract_timeline_segments(ReportSegments reports,
 						result.frames.emplace_back(std::move(block));
 					}
 				}
-				std::map<std::tuple<uint64_t, uint64_t, uint64_t, size_t>, size_t> gpu_indices;
-				std::map<uint64_t, size_t> submission_indices;
-				std::vector<std::pair<size_t, size_t>> gpu_parents;
-				gpu_parents.reserve(frame.gpuZones.size());
-				for (size_t record_index = 0; record_index < frame.gpuZones.size();
-					 ++record_index) {
-					const auto& record = frame.gpuZones[record_index];
-					const auto submission_index = submission_indices[record.submissionSerial]++;
-					if ((record.flags & gpuTimingRecordFlags(GpuTimingRecordFlag::Uncalibrated)) !=
-							0 ||
-						record.cpuAlignedStartNs == 0) {
-						++result.uncalibrated_gpu_count;
-						unaligned_records.emplace_back(&record);
-						continue;
-					}
-					TimelineBlockSlice block;
-					block.gpu_sample = {&record, 1};
-					block.start_ns = record.cpuAlignedStartNs;
-					block.duration_ns = record.durationNs;
-					block.type_id = record.typeId;
-					block.frame = record.frame;
-					block.app_tick = record.appTick;
-					block.track = record.queueFamilyIndex;
-					block.domain = TimingSampleDomain::Gpu;
-					block.submission_serial = record.submissionSerial;
-					block.device_identity = record.device_identity;
-					block.queue_identity = record.queue_identity;
-					block.zone_index = record.zone_index;
-					block.parent_zone_index = record.parentZoneIndex;
-					block.scope_visible =
-						selection.selected_scope.kind != DevPerformanceScopeKind::Thread &&
-						(!selection.selected_scope.id ||
-						 selection.selected_scope.id == record.frame.window);
-					label_block(block);
-					gpu_indices.emplace(std::tuple{record.device_identity, record.queue_identity,
-												   record.submissionSerial,
-												   record.zone_index == UINT32_MAX
-													   ? submission_index
-													   : size_t(record.zone_index)},
-										result.blocks.size());
-					gpu_parents.emplace_back(record_index, result.blocks.size());
-					parent_keys.emplace_back(0, 0, 0);
-					result.blocks.emplace_back(std::move(block));
-				}
-				for (const auto& [record_index, block_index] : gpu_parents) {
-					const auto& record = frame.gpuZones[record_index];
-					const auto parent =
-						gpu_indices.find({record.device_identity, record.queue_identity,
-										  record.submissionSerial, record.parentZoneIndex});
-					if (parent != gpu_indices.end() && parent->second != block_index)
-						result.blocks[block_index].parent = parent->second;
-					else if (record.parentZoneIndex != UINT32_MAX)
-						result.blocks[block_index].hierarchy_note =
-							"Instrumented GPU parent unavailable";
-				}
+				add_gpu_zones(frame.gpuZones);
 			}
 		}
 		if (report.boundary_start_ns && report.boundary_end_ns >= report.boundary_start_ns) {
@@ -371,14 +379,9 @@ static TimelineSnapshot extract_timeline_segments(ReportSegments reports,
 	if (result.start_ns == UINT64_MAX)
 		result.start_ns = 0;
 	const size_t aligned_count = result.blocks.size();
-	using SubmissionKey = std::tuple<uint64_t, uint64_t, uint64_t, WindowFrameKey>;
 	std::map<SubmissionKey, std::pair<uint64_t, uint32_t>> device_origins;
 	std::map<SubmissionKey, long double> earliest_offsets;
 	std::map<std::pair<SubmissionKey, uint32_t>, size_t> local_identities;
-	const auto submission_key = [](const GpuTimingRecord& record) {
-		return SubmissionKey{record.device_identity, record.queue_identity, record.submissionSerial,
-							 record.frame};
-	};
 	for (size_t record_index = 0; record_index < unaligned_records.size(); ++record_index) {
 		const auto& record = *unaligned_records[record_index];
 		auto [origin, inserted] = device_origins.emplace(
@@ -428,7 +431,8 @@ static TimelineSnapshot extract_timeline_segments(ReportSegments reports,
 		block.parent_zone_index = record.parentZoneIndex;
 		block.scope_visible =
 			selection.selected_scope.kind != DevPerformanceScopeKind::Thread &&
-			(!selection.selected_scope.id || selection.selected_scope.id == record.frame.window);
+			(!selection.selected_scope.id ||
+				 selection.selected_scope.id == (record.frame ? record.frame.window : record.window));
 		label_block(block);
 		// Device-local origin is the earliest retained timestamp in this submission.
 		const auto local_start =

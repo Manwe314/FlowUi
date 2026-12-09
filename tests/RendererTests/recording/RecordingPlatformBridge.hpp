@@ -36,7 +36,7 @@ class RecordingPlatformBridge final {
 public:
 	/** Fail one actual attachment factory before native ownership is acquired. */
 	static void failNextAttachmentForTesting() noexcept { attachmentFailurePending_ = true; }
-	using RendererManifest = RecordingRendererManifest;
+	using RendererManifest = SelectedRecordingRendererManifest;
 	using PlatformService = RecordingPlatformProviderService;
 	using PresentationTarget = PlatformService::PresentationTarget;
 	using Attachment = RecordingAttachment;
@@ -132,14 +132,14 @@ private:
 
 static_assert(
 	::FlowUi::detail::renderer::RendererPlatformBridgeConcept<
-		RecordingPlatformBridge, RecordingRendererManifest, RecordingPlatformProviderService>);
+		RecordingPlatformBridge, SelectedRecordingRendererManifest, RecordingPlatformProviderService>);
 
 } // namespace FlowUi::test::recording_resources
 
 namespace FlowUi::detail::renderer {
 template <>
 struct PresentationBridgeFor<
-	::FlowUi::test::recording_resources::RecordingRendererManifest,
+	::FlowUi::test::recording_resources::SelectedRecordingRendererManifest,
 	::FlowUi::test::recording_resources::RecordingPlatformProviderService> {
 	using Type = ::FlowUi::test::recording_resources::RecordingPlatformBridge;
 };

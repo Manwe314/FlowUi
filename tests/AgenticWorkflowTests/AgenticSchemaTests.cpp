@@ -96,6 +96,14 @@ int main() {
 	event.set("bytes_after", "18446744073709551616");
 	require(!validate_agentic_document(event, "FlowUi.Agentic.MemoryEvent"),
 			"uint64 overflow accepted");
+	const auto lifetimeEvent = parse(
+		R"({"schema":"FlowUi.Agentic.MemoryEvent","schema_version":"1.0","run_id":"run_schema","capture_id":"cap_schema","sequence":"2","generation":"2","source_id":"3","app_tick":"4","window_id":"7","lifetime_id":"13","detail_level":3,"producer_track":2,"debug_name_id":"4","operation":1,"monotonic_ns":"8","bytes_before":"0","bytes_after":"10","bytes_changed":"10"})");
+	require(bool(validate_agentic_document(lifetimeEvent, "FlowUi.Agentic.MemoryEvent")),
+			"window-scoped lifetime event without a frame or submission was rejected");
+	const auto memorySources = parse(
+		R"({"schema":"FlowUi.Agentic.MemorySources","schema_version":"1.0","sources":[{"source_id":"3","parent_id":"1","name":"memory.active","domain":2,"kind":1,"accuracy":0,"tuning_target_id":"9","active_only":true},{"source_id":"4","parent_id":"1","name":"memory.legacy","domain":2,"kind":1,"accuracy":0}]})");
+	require(bool(validate_agentic_document(memorySources, "FlowUi.Agentic.MemorySources")),
+			"memory source descriptors with and without ownership and tuning metadata were rejected");
 	require(bool(validate_agentic_document(Json::make_array(), "FlowUi.Agentic.Sources")),
 			"inventory-scoped empty source dictionary rejected");
 	require(!validate_agentic_document(Json::make_array({Json::make_object()}),

@@ -37,6 +37,7 @@
 #include "FlowUi/Public/Core/managers/PopupManager.hpp"
 #include "FlowUi/Public/Core/managers/ShortcutManager.hpp"
 #include "FlowUi/Public/Core/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 #include "FlowUi/Public/Core/managers/types/ActionTypes.hpp"
 #include "FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp"
 #include "FlowUi/Public/Core/managers/types/InputTypes.hpp"
@@ -171,6 +172,34 @@ public:
 	 * @see docs/api/ui_manager.md
 	 */
 	[[nodiscard]] TextureRef* imageData(TextureRef textureRef);
+
+	/** Declare a common viewport image without supplying a payload. */
+	template <typename Payload>
+	[[nodiscard]] Result<TextureRef*> imageData(CommonViewportHandle<Payload> handle,
+		Clay_ElementId occurrence, ViewportPresentation presentation = {}) noexcept {
+		return typedViewportImageData(handle.imageSource(), typeid(Payload), {},
+									  occurrence.id, presentation);
+	}
+
+	/** Declare a common viewport image and offer the frame's first payload. */
+	template <typename Payload, typename Source>
+		requires std::same_as<Payload, std::remove_cvref_t<Source>> &&
+				 std::constructible_from<Payload, Source&&>
+	[[nodiscard]] Result<TextureRef*> imageData(CommonViewportHandle<Payload> handle,
+		Source&& payload, Clay_ElementId occurrence, ViewportPresentation presentation = {}) noexcept {
+		return typedViewportImageData(handle.imageSource(), typeid(Payload),
+			detail::renderer::viewportPayloadSource<Payload>(std::forward<Source>(payload)),
+			occurrence.id, presentation);
+	}
+
+	/** Offer a producer payload without declaring a Clay image occurrence. */
+	template <typename Payload, typename Source>
+		requires std::same_as<Payload, std::remove_cvref_t<Source>> &&
+				 std::constructible_from<Payload, Source&&>
+	[[nodiscard]] Status supplyPayload(CommonViewportHandle<Payload> handle, Source&& payload) noexcept {
+		return supplyViewportPayload(handle.imageSource(), typeid(Payload),
+									 detail::renderer::viewportPayloadSource<Payload>(std::forward<Source>(payload)));
+	}
 
 	/**
 	 * @brief Return an input-content declaration with growing width and a height derived from the resolved font metrics. Operational failures propagate and latch frame failure; cancel the failed frame.
@@ -1004,6 +1033,12 @@ private:
 	void setActionManager(ActionManager* actionManager) noexcept { actionManager_ = actionManager; }
 	void setImageManager(ImageManager* imageManager) noexcept { imageManager_ = imageManager; }
 	void setIconManager(IconManager* iconManager) noexcept { iconManager_ = iconManager; }
+	void setViewportManager(ViewPortManager* manager) noexcept { viewportManager_ = manager; }
+	[[nodiscard]] Result<TextureRef*> typedViewportImageData(ViewportImageSource source,
+		const std::type_info& payloadType, detail::renderer::ViewportPayloadSource payload,
+		uint32_t occurrence, ViewportPresentation presentation) noexcept;
+	[[nodiscard]] Status supplyViewportPayload(ViewportImageSource source, const std::type_info& payloadType,
+											  detail::renderer::ViewportPayloadSource payload) noexcept;
 #if FLOW_UI_DEV_MODE
 	void setDevTimingRecorder(devSystems::DevTimingRecorder* recorder) noexcept {
 		devTimingRecorder_ = recorder;
@@ -1025,6 +1060,13 @@ private:
 					const detail::manager_storage::FontFrameView& fontView, float screenWidth,
 					float screenHeight, bool primaryPointerCanceled = false);
 	Clay_RenderCommandArray endFrame();
+	/** Popup gating used by the window's viewport input observer. */
+	[[nodiscard]] bool viewportPrimaryPointerSuppressed() const {
+		return popupManager_.suppressesAllPrimaryPointerInput();
+	}
+	[[nodiscard]] uint32_t viewportSuppressedAnchor() const {
+		return popupManager_.suppressedAnchorClayId();
+	}
 	const detail::InputFieldFrameOverrides& inputFieldFrameOverrides() const { return inputFieldManager_.frameOverrides(); }
 	/** Bind the borrowed native clipboard/cursor bridge, including late storage creation. */
 	void setPlatformServices(detail::platform::WindowPlatformServices* services) noexcept;
@@ -1095,6 +1137,7 @@ private:
 	ActionManager* actionManager_ = nullptr;
 	ImageManager* imageManager_ = nullptr;
 	IconManager* iconManager_ = nullptr;
+	ViewPortManager* viewportManager_ = nullptr;
 #if FLOW_UI_DEV_MODE
 	devSystems::DevTimingRecorder* devTimingRecorder_ = nullptr;
 	devSystems::tooling::DevSchemaRegistry* devSchemaRegistry_ = nullptr;

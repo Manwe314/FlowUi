@@ -1,4 +1,6 @@
 #version 460
+#extension GL_GOOGLE_include_directive : require
+#include "flowui_ui_coverage.glsl"
 
 layout(push_constant) uniform UiPushConstants {
 	float viewportW;
@@ -54,16 +56,19 @@ float aaCoverage(float signedDistance) {
 }
 
 void main() {
-    float outerDistance = roundedRectSdf(vLocal, vHalf, vRadius);
+    bool explicitCoverage = (vSolidMode & 32u) != 0u;
+    float outerDistance = explicitCoverage ? flowUiExplicitRoundedDistance(vLocal, vHalf, vRadius)
+                                           : roundedRectSdf(vLocal, vHalf, vRadius);
     float outerCoverage = aaCoverage(outerDistance);
     float finalCoverage = outerCoverage;
 
-    if (vSolidMode != 0u) {
+    if ((vSolidMode & 1u) != 0u) {
+        vec2 borderLimit = explicitCoverage ? vHalf * 2.0 : vHalf;
         vec4 clampedBorder = vec4(
-            clamp(vBorder.x, 0.0, vHalf.x),
-            clamp(vBorder.y, 0.0, vHalf.y),
-            clamp(vBorder.z, 0.0, vHalf.x),
-            clamp(vBorder.w, 0.0, vHalf.y)
+            clamp(vBorder.x, 0.0, borderLimit.x),
+            clamp(vBorder.y, 0.0, borderLimit.y),
+            clamp(vBorder.z, 0.0, borderLimit.x),
+            clamp(vBorder.w, 0.0, borderLimit.y)
         );
 
         float left = -vHalf.x + clampedBorder.x;
@@ -81,7 +86,9 @@ void main() {
             float innerInsetBL = max(clampedBorder.x, clampedBorder.w);
             vec4 innerRadius = max(vRadius - vec4(innerInsetTL, innerInsetTR, innerInsetBR, innerInsetBL), 0.0);
 
-            float innerDistance = roundedRectSdf(vLocal - innerCenter, innerHalf, innerRadius);
+            float innerDistance = explicitCoverage
+                ? flowUiExplicitRoundedDistance(vLocal - innerCenter, innerHalf, innerRadius)
+                : roundedRectSdf(vLocal - innerCenter, innerHalf, innerRadius);
             float innerCoverage = aaCoverage(innerDistance);
             finalCoverage = max(outerCoverage - innerCoverage, 0.0);
         }

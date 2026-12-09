@@ -515,13 +515,15 @@ void VulkanContext::createDevice(const FlowUi::AppConfig& config) {
 						 [&extension](const char* existing) { return extension == existing; }))
 			deviceExtensions.emplace_back(extension.c_str());
 	}
-#if FLOW_UI_DEV_MODE
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
 	const bool enableCalibratedTimestamps =
 		flags.has_flag(VulkanContext::Flag::dev_gpu_timing_requested) &&
 		deviceHasExtension(phys, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
 	if (enableCalibratedTimestamps) {
 		deviceExtensions.push_back(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
 	}
+#endif
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 1
 	const bool enableMemoryBudget = flags.has_flag(VulkanContext::Flag::dev_gpu_memory_requested) &&
 									deviceHasExtension(phys, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 	if (enableMemoryBudget)
@@ -653,7 +655,7 @@ void VulkanContext::createDevice(const FlowUi::AppConfig& config) {
 	graphicsQueueFlags = graphicsQFamily < negotiatedQueueFamilies.size()
 							 ? negotiatedQueueFamilies[graphicsQFamily].queueFlags
 							 : 0;
-#if FLOW_UI_DEV_MODE
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
 	flags.set_flag(VulkanContext::Flag::synchronization2_enabled,
 				   enabled13.synchronization2 == VK_TRUE);
 	if (enableCalibratedTimestamps) {
@@ -680,7 +682,7 @@ void VulkanContext::createDevice(const FlowUi::AppConfig& config) {
 	allocatorInfo.physicalDevice = phys;
 	allocatorInfo.device = device;
 	allocatorInfo.vulkanApiVersion = VK_API_VERSION_1_3;
-#if FLOW_UI_DEV_MODE
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 1
 	if (enableMemoryBudget)
 		allocatorInfo.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
 	flags.set_flag(VulkanContext::Flag::memory_budget_enabled, enableMemoryBudget);
@@ -732,7 +734,7 @@ void VulkanContext::destroy() {
 
 	phys = VK_NULL_HANDLE;
 	flags.set_flag(VulkanContext::Flag::surface_maintenance_enabled, false);
-#if FLOW_UI_DEV_MODE
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
 	flags.set_flag(VulkanContext::Flag::dev_gpu_timing_requested, true);
 	flags.set_flag(VulkanContext::Flag::synchronization2_enabled, false);
 	flags.set_flag(VulkanContext::Flag::calibrated_timestamps_enabled, false);

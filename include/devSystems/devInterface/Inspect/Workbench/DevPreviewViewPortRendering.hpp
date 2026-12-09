@@ -3,15 +3,15 @@
 #if FLOW_UI_DEV_MODE
 #include "FlowUi/Public/Core/application/App.hpp"
 #include "FlowUi/Public/Contracts/renderer/ViewportTypes.hpp"
+#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 #include "devSystems/DevAppIntegration.hpp"
 #include <memory>
 namespace FlowUi::devSystems {
-namespace interface_elements {
-struct DevPreviewState;
-}
-/** Create the common, linear-premultiplied preview target once. */
-[[nodiscard]] Result<bool> ensureDevPreviewViewport(ViewPortManager& viewports,
-													std::string_view key) noexcept;
+/** Hold the exact accepted source until the deferred preview preparation consumes it. */
+struct DevPreviewViewportPayload {
+	DevUiReplaySource replay{};
+};
+
 /** Replays retained semantic pixels through the selected renderer's common viewport contract. */
 class DevPreviewViewPortRenderer {
 public:
@@ -19,10 +19,13 @@ public:
 	~DevPreviewViewPortRenderer();
 	DevPreviewViewPortRenderer(const DevPreviewViewPortRenderer&) = delete;
 	DevPreviewViewPortRenderer& operator=(const DevPreviewViewPortRenderer&) = delete;
+	/** Create the common, linear-premultiplied preview target once. */
+	[[nodiscard]] static Result<CommonViewportHandle<DevPreviewViewportPayload>> ensure(
+		ViewPortManager& viewports, ResourceKey key,
+		const std::shared_ptr<DevPreviewViewPortRenderer>& renderer) noexcept;
 	/** Transform an immutable captured publication without re-running text layout. */
-	[[nodiscard]] Status prepare(CommonViewportContext& context,
-								 interface_elements::DevPreviewState& state,
-								 const DevUiReplaySource& replay) noexcept;
+	[[nodiscard]] Result<std::span<const ViewportPrimitive>>
+	prepare(ViewportContext& context, const DevPreviewViewportPayload& payload) noexcept;
 
 private:
 	struct Impl;

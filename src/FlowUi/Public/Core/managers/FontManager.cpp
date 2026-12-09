@@ -11,12 +11,14 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -110,7 +112,9 @@ void FontManager::appendDevMemorySamples(devSystems::MemorySampleSink& sink) con
 		memory.capacityCount += controller_->fonts.size();
 		memory.addNodeContainer(controller_->fontIndexById);
 		memory.addNodeContainer(controller_->fontIdByName);
-		memory.add(controller_->atlasLayerPixels);
+		for (const auto& [name, id] : controller_->fontIdByName)
+			memory.add(name);
+		memory.add(controller_->dev_atlas_layers);
 		memory.add(controller_->retiredCaptureGenerations);
 		const uint64_t captureGenerations = controller_->retiredCaptureGenerations.size() +
 											(controller_->currentCaptureGeneration ? 1u : 0u);
@@ -133,13 +137,16 @@ void FontManager::appendDevMemorySamples(devSystems::MemorySampleSink& sink) con
 		for (const auto& family : controller_->families) {
 			memory.add(family.faces);
 		}
-		for (const auto& layer : controller_->atlasLayerPixels) memory.add(layer);
 		for (const auto& font : controller_->fonts) {
 			memory.add(font.name);
 			memory.add(font.metadata);
+			memory.add(font.sourcePath.native());
 			memory.add(font.variants);
 			for (const auto& variant : font.variants) {
+				memory.add(variant.name);
+				memory.add(variant.metadata);
 				memory.add(variant.glyphs);
+				memory.addNodeContainer(variant.unicodeToGlyphIndex);
 				memory.addNodeContainer(variant.kerningPairs);
 			}
 		}
@@ -164,6 +171,61 @@ namespace key_storage = detail::managerStorage;
 namespace storage = detail::storage;
 
 namespace {
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+class FontOperationMemory final {
+public:
+	explicit FontOperationMemory(devSystems::DevMemoryRecorder* recorder) noexcept
+		: recorder_(recorder) {}
+
+	[[nodiscard]] detail::font::DevFontMemoryObserver observer() noexcept {
+		if (!recorder_ || !recorder_->accepts(devSystems::MemoryMonitoringLevel::SubsystemCapacity))
+			return {};
+		return {this, [](void* state, detail::font::DevFontAllocation allocation,
+		                 size_t bytes) noexcept {
+			static_cast<FontOperationMemory*>(state)->set(allocation, bytes);
+		}};
+	}
+
+	void retainAtlas(size_t bytes) noexcept {
+		const auto atlas = static_cast<size_t>(detail::font::DevFontAllocation::Atlas);
+		if (!scopes_[atlas])
+			set(detail::font::DevFontAllocation::Atlas, bytes);
+	}
+
+private:
+	void set(detail::font::DevFontAllocation allocation, size_t bytes) noexcept {
+		if (!recorder_ || !recorder_->accepts(devSystems::MemoryMonitoringLevel::SubsystemCapacity))
+			return;
+		const auto index = static_cast<size_t>(allocation);
+		if (bytes != 0u)
+			scopes_[index].emplace(recorder_, sources_[index], bytes);
+		else
+			scopes_[index].reset();
+	}
+
+	static constexpr std::array sources_{
+		devSystems::memory_sources::kFontDecode.id,
+		devSystems::memory_sources::kFontDecodedAtlas.id,
+		devSystems::memory_sources::kFontBakeGeometry.id,
+		devSystems::memory_sources::kFontBakeBitmap.id,
+	};
+	static_assert(sources_.size() == static_cast<size_t>(detail::font::DevFontAllocation::Count));
+
+	devSystems::DevMemoryRecorder* recorder_;
+	std::array<std::optional<devSystems::DevExternalMemoryScope>, sources_.size()> scopes_{};
+};
+
+template <typename Provider>
+[[nodiscard]] Result<detail::font::FontCpuAsset> loadBakedFont(
+	Provider& provider, std::span<const std::byte> bytes,
+	detail::font::DevFontMemoryObserver observer) noexcept {
+	if constexpr (requires { provider.loadBakedObserved(bytes, observer); })
+		return provider.loadBakedObserved(bytes, observer);
+	else
+		return provider.loadBaked(bytes);
+}
+#endif
+
 [[nodiscard]] uint32_t acquireFaceGeneration() {
 	static std::atomic<uint32_t> nextGeneration{1};
 	uint32_t candidate = nextGeneration.load(std::memory_order_relaxed);
@@ -516,6 +578,11 @@ FontManager::FontId FontManager::registerRuntimeFont(const FontFaceCreateInfo& c
 		throw FlowUiException(
 			makeError(ErrorCode::RendererConfigurationInvalid, ErrorSite::FontBake));
 	const auto bytes = readFontBytes(createInfo.path);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	devSystems::DevExternalMemoryScope encodedMemory(
+		devMemoryRecorder_, devSystems::memory_sources::kFontEncoded.id, bytes.capacity());
+	FontOperationMemory operationMemory(devMemoryRecorder_);
+#endif
 	const std::string faceName = createInfo.name.empty()
 									 ? detail::requireApiValue(path_to_utf8(createInfo.path.stem()))
 									 : createInfo.name;
@@ -531,9 +598,16 @@ FontManager::FontId FontManager::registerRuntimeFont(const FontFaceCreateInfo& c
 		.pageHeight = controller_->atlasSizeHint,
 		.workerThreadCount = std::max(1u, std::thread::hardware_concurrency()),
 		.weight = createInfo.weight,
-		.charsetMode = detail::font::FontCharsetMode::RuntimeAscii});
+		.charsetMode = detail::font::FontCharsetMode::RuntimeAscii
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+		, .devMemory = operationMemory.observer()
+#endif
+	});
 	if (!output)
 		throw FlowUiException(output.error());
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	operationMemory.retainAtlas(output->asset.atlas.pixels.capacity());
+#endif
 	return registerCpuFont(std::move(output->asset), createInfo.path, faceName,
 						   ErrorSite::FontBake);
 #else
@@ -555,9 +629,19 @@ FontManager::FontId FontManager::registerBakedFont(const std::filesystem::path& 
 		ownedBytes = readFontBytes(path);
 		bakedData = std::as_bytes(std::span(ownedBytes));
 	}
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	devSystems::DevExternalMemoryScope encodedMemory(
+		devMemoryRecorder_, devSystems::memory_sources::kFontEncoded.id, ownedBytes.capacity());
+	FontOperationMemory operationMemory(devMemoryRecorder_);
+	auto decoded = loadBakedFont(controller_->provider, bakedData, operationMemory.observer());
+#else
 	auto decoded = controller_->provider.loadBaked(bakedData);
+#endif
 	if (!decoded)
 		throw FlowUiException(decoded.error());
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	operationMemory.retainAtlas(decoded->atlas.pixels.capacity());
+#endif
 	return registerCpuFont(std::move(*decoded), path, requestedName, ErrorSite::FontParse);
 }
 
@@ -579,11 +663,11 @@ FontManager::FontId FontManager::registerCpuFont(detail::font::FontCpuAsset asse
 			makeError(ErrorCode::FontAtlasCapacityExceeded, ErrorSite::FontPublishAtlas));
 	if (controller_->nextFontId == std::numeric_limits<FontId>::max())
 		throw FlowUiException(makeError(ErrorCode::FontIdSpaceExhausted, operationSite));
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
-	devSystems::DevExternalMemoryScope decodedMemory(
-		devMemoryRecorder_, devSystems::memory_sources::kFontDecode.id, asset.atlas.pixels.size());
-#endif
 	std::vector<uint8_t> pagePixels(pageSize.value, 0u);
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	devSystems::DevExternalMemoryScope paddingMemory(
+		devMemoryRecorder_, devSystems::memory_sources::kFontAtlasPadding.id, pagePixels.capacity());
+#endif
 	const size_t pageRowBytes = static_cast<size_t>(controller_->atlasSizeHint) * 4u;
 	const size_t sourceRowBytes = static_cast<size_t>(asset.atlas.width) * 4u;
 	for (uint32_t rowIndex = 0; rowIndex < asset.atlas.height; ++rowIndex)

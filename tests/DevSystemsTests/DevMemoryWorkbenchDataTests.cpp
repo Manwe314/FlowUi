@@ -36,6 +36,36 @@ int main() {
 	assert(memory_history_time_label(newest_ns - 1, newest_ns) != "Now");
 	{
 		MemoryLiveRead read;
+		read.status.runtimeLevel = MemoryMonitoringLevel::StorageSummary;
+		for (const auto source : {memory_sources::kStorageFrameTransient.id,
+			memory_sources::kStorageWorkerTransient.id, memory_sources::kStorageDecodeTransient.id,
+			memory_sources::kStorageUploadStaging.id}) {
+			for (const auto window : {WindowId{1}, WindowId{2}}) {
+				MemoryCurrentSource current;
+				current.key = {.source = source, .window = window};
+				current.value = {.source = source, .window = window, .logicalLiveBytes = 16,
+					.reusableBytes = 48, .backingAllocatedBytes = 64,
+					.value_fields = uint16_t(MemoryValueField::LogicalLive) |
+						uint16_t(MemoryValueField::Reusable) | uint16_t(MemoryValueField::Backing)};
+				current.lastSampledTick = 3;
+				read.sources.emplace_back(current);
+			}
+		}
+		DevMemoryWorkbenchState rows;
+		DevMemorySelection selection;
+		selection.selected_node = uint64_t(DevMemoryNodeId::CpuStorage);
+		resolve_memory_tracks(rows, selection, read);
+		assert(rows.tracks.front().available);
+		assert(rows.tracks.front().value.backingAllocatedBytes == 512);
+		assert(rows.tracks.front().value.logicalLiveBytes == 128);
+		assert(rows.tracks.front().keys.size() == 8);
+		selection.window_scope = 1;
+		resolve_memory_tracks(rows, selection, read);
+		assert(rows.tracks.front().value.backingAllocatedBytes == 256);
+		assert(rows.tracks.front().keys.size() == 4);
+	}
+	{
+		MemoryLiveRead read;
 		read.storage.emplace();
 		using namespace ::FlowUi::detail::storage;
 		read.storage->flags.set_flag(StorageMemorySnapshot::Flag::includes_resource_kinds, true);

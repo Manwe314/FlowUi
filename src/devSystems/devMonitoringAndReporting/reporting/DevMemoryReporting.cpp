@@ -492,13 +492,18 @@ struct DevMemoryReporting::Impl {
 				std::max(state.sessionPeak.logicalLiveBytes, sample.logicalLiveBytes);
 			state.sessionPeak.peakLogicalBytes =
 				std::max(state.sessionPeak.peakLogicalBytes, sample.logicalLiveBytes);
+			state.sessionPeak.value_fields |= uint16_t(MemoryValueField::PeakLogical);
 		}
 		if (supports(MemoryValueField::PeakLogical))
 			state.sessionPeak.peakLogicalBytes =
 				std::max(state.sessionPeak.peakLogicalBytes, sample.peakLogicalBytes);
-		if (supports(MemoryValueField::Backing))
+		if (supports(MemoryValueField::Backing)) {
 			state.sessionPeak.backingAllocatedBytes =
 				std::max(state.sessionPeak.backingAllocatedBytes, sample.backingAllocatedBytes);
+			state.sessionPeak.peakBackingAllocatedBytes = std::max(
+				{state.sessionPeak.peakBackingAllocatedBytes, sample.peakBackingAllocatedBytes,
+				 sample.backingAllocatedBytes});
+		}
 		if (supports(MemoryValueField::Retired))
 			state.sessionPeak.retiredBytes =
 				std::max(state.sessionPeak.retiredBytes, sample.retiredBytes);
@@ -528,8 +533,11 @@ struct DevMemoryReporting::Impl {
 			active->endNs = timestamp;
 		} else {
 			if (active) {
-				active->endNs = timestamp;
-				active->endTickExclusive = tick;
+				active->endNs = std::max(active->beginNs, timestamp);
+				// Several active buffer states can have measurable time in the same tick.
+				active->endTickExclusive = active->endNs > active->beginNs
+					? std::max(tick, saturatedAdd(active->beginTick, 1u))
+					: tick;
 			}
 			MemorySampleSegment& segment =
 				segments.append(MemorySampleSegment{.history_epoch = status.history_epoch,
@@ -546,15 +554,17 @@ struct DevMemoryReporting::Impl {
 	}
 
 	void applyOperation(const MemoryOperationRecord& operation, AppTickId tick) {
-		MemoryCurrentSource& state = current[MemorySourceKey{operation.source, operation.frame.window}];
-		state.key = {operation.source, operation.frame.window};
-		const bool temporary = operation.source == memory_sources::kImageDecode.id ||
-							   operation.source == memory_sources::kIconRaster.id ||
-							   operation.source == memory_sources::kIconTightUpload.id ||
-							   operation.source == memory_sources::kFontDecode.id ||
-							   operation.source == memory_sources::kFontAtlasCombine.id;
-		if (temporary && (operation.operation == MemoryOperation::ExternalAcquire ||
-						  operation.operation == MemoryOperation::ExternalRelease)) {
+		const MemorySourceKey key{operation.source, operation.frame.window};
+		auto [entry, inserted] = current.try_emplace(key);
+		auto& state = entry->second;
+		if (inserted) {
+			state.key = key;
+			state.value = MemoryValueSample{.source = key.source, .window = key.window, .value_fields = 0u};
+			state.sessionPeak = state.value;
+		}
+		if ((operation.operation == MemoryOperation::ExternalAcquire ||
+			 operation.operation == MemoryOperation::ExternalRelease) &&
+			memory->tracksExternalLifetime(operation.source)) {
 			auto value = state.value;
 			value.value_fields =
 				uint16_t(MemoryValueField::LogicalLive) | uint16_t(MemoryValueField::PeakLogical);
@@ -572,7 +582,8 @@ struct DevMemoryReporting::Impl {
 			if (memory->qualitySnapshot().droppedOperations)
 				value.flags =
 					value.flags | MemorySampleFlag::Incomplete | MemorySampleFlag::DroppedDetail;
-			publishSample(value, tick, operation.timestampNs ? operation.timestampNs : nowNs());
+			publishSample(value, std::max(state.lastSampledTick, operation.appTick ? operation.appTick : tick),
+						  std::max(state.measured_at_ns, operation.timestampNs ? operation.timestampNs : nowNs()));
 		}
 
 		switch (operation.operation) {
@@ -694,27 +705,28 @@ void DevMemoryReporting::consume(AppTickId appTick) noexcept {
 			}
 			samples.swap(unique_samples);
 			std::unordered_map<MemorySourceId, MemoryValueSample> tuningAggregates;
-			for (const auto& value : samples) if (value.window != InvalidWindowId) {
-					auto& aggregate = tuningAggregates[value.source];
-					aggregate.source = value.source;
-					aggregate.flags =
-						aggregate.flags | value.flags | MemorySampleFlag::TuningAggregate;
-					aggregate.value_fields &= value.value_fields;
-					aggregate.logicalLiveBytes =
-						std::max(aggregate.logicalLiveBytes, value.logicalLiveBytes);
-					aggregate.backingAllocatedBytes =
-						std::max(aggregate.backingAllocatedBytes, value.backingAllocatedBytes);
-					aggregate.reusableBytes =
-						std::max(aggregate.reusableBytes, value.reusableBytes);
-					aggregate.objectCount = std::max(aggregate.objectCount, value.objectCount);
-					aggregate.peakObjectCount =
-						std::max(aggregate.peakObjectCount, value.peakObjectCount);
-					aggregate.peakLogicalBytes =
-						std::max(aggregate.peakLogicalBytes, value.peakLogicalBytes);
-					aggregate.capacityCount =
-						std::max(aggregate.capacityCount, value.capacityCount);
+			for (const auto& value : samples) {
+				if (value.window == InvalidWindowId ||
+					!FlowUi::detail::find_initial_capacity(value.source))
+					continue;
+				auto& aggregate = tuningAggregates[value.source];
+				aggregate.source = value.source;
+				aggregate.flags =
+					aggregate.flags | value.flags | MemorySampleFlag::TuningAggregate;
+				aggregate.value_fields &= value.value_fields;
+				aggregate.logicalLiveBytes =
+					std::max(aggregate.logicalLiveBytes, value.logicalLiveBytes);
+				aggregate.backingAllocatedBytes =
+					std::max(aggregate.backingAllocatedBytes, value.backingAllocatedBytes);
+				aggregate.reusableBytes = std::max(aggregate.reusableBytes, value.reusableBytes);
+				aggregate.objectCount = std::max(aggregate.objectCount, value.objectCount);
+				aggregate.peakObjectCount = std::max(aggregate.peakObjectCount, value.peakObjectCount);
+				aggregate.peakLogicalBytes = std::max(aggregate.peakLogicalBytes, value.peakLogicalBytes);
+				aggregate.capacityCount = std::max(aggregate.capacityCount, value.capacityCount);
 			}
-			for (auto& [_, aggregate] : tuningAggregates) samples.push_back(aggregate);
+			for (const auto& [source, aggregate] : tuningAggregates)
+				if (!demand_indices.contains({source, InvalidWindowId}))
+					samples.push_back(aggregate);
 			impl_->lastManagerSampleTick = appTick;
 		}
 #endif
@@ -835,10 +847,19 @@ void DevMemoryReporting::consume(AppTickId appTick) noexcept {
 				source == memory_sources::kViewports.id || source == memory_sources::kPopups.id ||
 				source == memory_sources::kShortcuts.id || source == memory_sources::kActions.id ||
 				source == memory_sources::kThemes.id || source == memory_sources::kUiLayout.id ||
-				source == memory_sources::kRenderer.id;
+				source == memory_sources::kRenderer.id || source == memory_sources::kAppRuntime.id ||
+				source == memory_sources::kPlatformRuntime.id || source == memory_sources::kPlatformWindow.id ||
+				source == memory_sources::kInputRouter.id || source == memory_sources::kInputWindow.id ||
+				source == memory_sources::kImages.id || source == memory_sources::kRenderCompiler.id ||
+				source == memory_sources::kWindowInspection.id || source == memory_sources::kReplayPublications.id ||
+				source == memory_sources::kRendererEventEvidence.id || source == memory_sources::kDevTooling.id;
 		};
 		for (const auto& sample : samples) {
-			if (sample.source == memory_sources::kMonitoring.id) attributableCpu += sample.backingAllocatedBytes;
+			if ((uint16_t(sample.flags) & uint16_t(MemorySampleFlag::TuningAggregate)) != 0u ||
+				(sample.value_fields & static_cast<uint16_t>(MemoryValueField::Backing)) == 0u)
+				continue;
+			if (sample.source == memory_sources::kMonitoring.id || sample.source == memory_sources::kRenderer.id)
+				attributableCpu += sample.backingAllocatedBytes;
 			else if (managerRoot(sample.source) && sample.window != InvalidWindowId)
 				attributableCpu += sample.backingAllocatedBytes;
 			else if (managerRoot(sample.source) && std::none_of(samples.begin(), samples.end(), [&](const auto& candidate) {

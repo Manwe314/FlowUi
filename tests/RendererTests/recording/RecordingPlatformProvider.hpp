@@ -3,6 +3,10 @@
 #include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
 #include "FlowUi/Private/Contracts/platform/PlatformProviderServiceConcept.hpp"
 #include "RecordingLifecycleTrace.hpp"
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#include "devSystems/devMonitoringAndReporting/memory/DevContainerMemory.hpp"
+#include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -64,6 +68,7 @@ private:
 	friend class RecordingWindow;
 	friend class RecordingWindowInput;
 	friend class RecordingEventBinding;
+	friend class RecordingPlatformProviderService;
 	inline static std::atomic<uint64_t> nextIdentity_{1};
 	std::vector<RecordingWindowInput*> inputs_;
 	std::string clipboard_;
@@ -235,6 +240,7 @@ public:
 private:
 	friend class RecordingWindowInput;
 	friend class RecordingEventBinding;
+	friend class RecordingPlatformProviderService;
 	std::string title_;
 	RecordingRuntime* runtime_ = nullptr;
 	LogicalExtent2D logical_{};
@@ -399,6 +405,7 @@ public:
 
 private:
 	friend class RecordingEventBinding;
+	friend class RecordingPlatformProviderService;
 	std::vector<InputEvent> pending_;
 	RecordingWindow* window_ = nullptr;
 	InputSink* sink_ = nullptr;
@@ -467,6 +474,11 @@ public:
 	[[nodiscard]] Status queueInputForTest(InputEvent event) noexcept {
 		return input_.queue(std::move(event));
 	}
+	/** Update the drawable and window extents observed by normal frame refresh. */
+	[[nodiscard]] Status resizeForTest(LogicalExtent2D logical, PixelExtent drawable,
+									  Point2D scale) noexcept {
+		return window_.resize(logical, drawable, scale);
+	}
 	[[nodiscard]] size_t liveHostWindowCount() const noexcept {
 		return window_.owner() ? window_.owner()->liveWindowCount() : 0;
 	}
@@ -509,6 +521,24 @@ public:
 	[[nodiscard]] Status pollEvents() noexcept { return runtime_.pollEvents(); }
 	void shutdown() noexcept { runtime_.shutdown(); }
 	[[nodiscard]] bool ready() const noexcept { return runtime_.ready(); }
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	/** Report actual retained CPU host runtime backing. */
+	void appendDevDomainMemorySamples(devSystems::MemorySampleSink& sink) const noexcept {
+		devSystems::DevContainerMemoryAccumulator memory{};
+		memory.add(runtime_.inputs_);
+		memory.add(runtime_.clipboard_);
+		devSystems::appendManagerSample(sink, devSystems::memory_sources::kPlatformRuntime.id, memory);
+	}
+	/** Report the title and pending ingress owned by one simulated host window. */
+	void appendDevWindowMemorySamples(const WindowState& state, devSystems::MemorySampleSink& sink,
+									  WindowId window) const noexcept {
+		devSystems::DevContainerMemoryAccumulator memory{};
+		memory.add(state.window_.title_);
+		memory.add(state.input_.pending_);
+		devSystems::appendManagerSample(sink, devSystems::memory_sources::kPlatformWindow.id, memory,
+										window);
+	}
+#endif
 	[[nodiscard]] bool windowReady(const WindowState& state) const noexcept {
 		return state.window_.owner() == &runtime_ && state.window_.ready() &&
 			   state.input_.ready() && state.binding_.attached();

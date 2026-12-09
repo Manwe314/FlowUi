@@ -33,7 +33,15 @@ void ThemeStorageController::appendDevMemorySamples(
 			.objectCount = variant_maximum,
 			.flags = devSystems::MemorySampleFlag::TuningAggregate,
 			.value_fields = uint16_t(devSystems::MemoryValueField::Objects)});
-		for (const auto& [_, type] : typeRegistry_) memory.addNodeContainer(type.variants);
+		for (const auto& [typeId, type] : typeRegistry_) {
+			memory.addNodeContainer(type.variants);
+			for (const auto& [variantId, variant] : type.variants) {
+				const auto bytes = (variant.authored ? variant.authored->devOwnedBytes() : 0u) +
+								   (variant.startup ? variant.startup->devOwnedBytes() : 0u);
+				memory.liveBytes += bytes;
+				memory.capacityBytes += bytes;
+			}
+		}
 		memory.add(stagedMutations_);
 		devSystems::appendManagerSample(sink, devSystems::memory_sources::kThemes.id, memory);
 	} catch (...) {}

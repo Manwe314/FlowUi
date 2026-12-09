@@ -1,6 +1,7 @@
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Swapchain.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanAgenticFrameCapture.hpp"
 #include "FlowUi/Public/Core/errorManagement/Error.hpp"
+#include "VulkanCpuTiming.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -320,7 +321,11 @@ void SwapchainGeneration::create(const FlowUi::WindowConfig& windowConfig,
 	*this = std::move(candidate);
 }
 
-VkResult SwapchainGeneration::waitForPresentCompletion(VulkanContext& vk) noexcept {
+VkResult SwapchainGeneration::waitForPresentCompletion(VulkanContext& vk
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+	, FlowUi::devSystems::DevTimingRecorder* recorder, FlowUi::WindowId window
+#endif
+) noexcept {
 	if (swapchain.swapchain == VK_NULL_HANDLE)
 		return VK_SUCCESS;
 	if (presentationRetired)
@@ -329,8 +334,8 @@ VkResult SwapchainGeneration::waitForPresentCompletion(VulkanContext& vk) noexce
 		for (size_t index = 0; index < presentComplete.size(); ++index) {
 			if (index >= presentPending.size() || presentPending[index] == 0u)
 				continue;
-			const VkResult result =
-				vkWaitForFences(vk.device, 1, &presentComplete[index], VK_TRUE, UINT64_MAX);
+			const VkResult result = FLOWUI_VULKAN_WAIT(recorder, window, "flowui.wait.retire_present_fence",
+				vkWaitForFences(vk.device, 1, &presentComplete[index], VK_TRUE, UINT64_MAX));
 			vk.observeNativeResult(result, FlowUi::ErrorSite::VulkanSwapchainPresent);
 			if (result != VK_SUCCESS)
 				return result;
@@ -342,8 +347,8 @@ VkResult SwapchainGeneration::waitForPresentCompletion(VulkanContext& vk) noexce
 		if (lastCompletedPresentId >= lastPresentId)
 			return VK_SUCCESS;
 		const uint64_t requestedPresentId = lastPresentId;
-		const VkResult result =
-			vk.waitForPresent(swapchain.swapchain, requestedPresentId, UINT64_MAX);
+		const VkResult result = FLOWUI_VULKAN_WAIT(recorder, window, "flowui.wait.retire_present_id",
+			vk.waitForPresent(swapchain.swapchain, requestedPresentId, UINT64_MAX));
 		if (result == VK_SUCCESS) {
 			lastCompletedPresentId = std::max(lastCompletedPresentId, requestedPresentId);
 			std::fill(presentPending.begin(), presentPending.end(), 0u);
@@ -357,7 +362,8 @@ VkResult SwapchainGeneration::waitForPresentCompletion(VulkanContext& vk) noexce
 		return VK_SUCCESS;
 	// Unextended WSI has no exact host completion signal at shutdown. Use its
 	// conventional compatibility fallback, separately from graphics/storage proofs.
-	const VkResult result = vkDeviceWaitIdle(vk.device);
+	const VkResult result = FLOWUI_VULKAN_WAIT(recorder, window, "flowui.wait.retire_present_device_idle",
+		vkDeviceWaitIdle(vk.device));
 	vk.observeNativeResult(result, FlowUi::ErrorSite::VulkanSwapchainPresent);
 	if (result == VK_SUCCESS) {
 		std::fill(presentPending.begin(), presentPending.end(), 0u);

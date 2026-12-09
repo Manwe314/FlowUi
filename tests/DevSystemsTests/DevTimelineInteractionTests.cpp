@@ -14,7 +14,11 @@
 #include <cstdlib>
 #include <iostream>
 #if defined(FLOWUI_TEST_RECORDING_RENDERER)
+#include "recording/RecordingPlatformProvider.hpp"
 #include "recording/RecordingRendererService.hpp"
+namespace FlowUi::test::recording_resources {
+void rejectNextRecordingForTest() noexcept;
+}
 #endif
 
 using namespace FlowUi;
@@ -47,7 +51,8 @@ constexpr auto card_id = Global<kDevDrillDownTimelineCard>("timeline.test.card")
 void draw_frame(App& app, DevTimelineState& state, DevPerformanceSelection& selection,
 				FlowElementID control = {}, int pointer_event = 0, float pointer_x = -10,
 				float pointer_y = -10, bool middle = false, float wheel = 0, bool focused = true,
-				int key_code = 0) {
+				int key_code = 0, uint16_t topInset = 0, void (*beforeSubmit)() = nullptr,
+				void (*beforePrepare)() = nullptr) {
 #if defined(FLOWUI_TEST_RECORDING_RENDERER)
 	FlowUi::test::recording_resources::RendererService::activeService()->advanceCompletions();
 #endif
@@ -78,6 +83,7 @@ void draw_frame(App& app, DevTimelineState& state, DevPerformanceSelection& sele
 	root.layout.sizing = {.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_GROW(0)};
 	root.layout.layoutDirection = CLAY_TOP_TO_BOTTOM;
 	root.layout.childGap = 12;
+	root.layout.padding.top = topInset;
 	root.backgroundColor = interface_theme::kDepth0Keel;
 	CLAY(CLAY_ID("timeline-test-root"), root) {
 		manager.createElement(kDevWorkbenchHeader, header_id)
@@ -91,8 +97,23 @@ void draw_frame(App& app, DevTimelineState& state, DevPerformanceSelection& sele
 				.setParameters({&state, &selection, 0})
 				.draw();
 	}
-	require(app.endFrame(), "end frame");
-	require(app.drawFrame(), "render frame");
+	if (beforePrepare)
+		beforePrepare();
+	const auto prepared = app.endFrame();
+	if (beforePrepare) {
+		require(!prepared && prepared.error().code == ErrorCode::AllocationFailed,
+				"Recording rejects timeline target allocation before submission");
+		return;
+	}
+	require(prepared, "end frame");
+	if (beforeSubmit)
+		beforeSubmit();
+	const auto submitted = app.drawFrame();
+	if (beforeSubmit)
+		require(!submitted && submitted.error().code == ErrorCode::ViewportRecordingFailed,
+				"Recording rejects the prepared timeline candidate");
+	else
+		require(submitted, "render frame");
 }
 void click(App& app, DevTimelineState& state, DevPerformanceSelection& selection,
 		   FlowElementID control) {
@@ -189,6 +210,49 @@ int main() {
 	require(sample != macro_layout.items.end(), "Macro has sample geometry");
 	const float sample_x = macro_bounds.x + sample->bounds.x + sample->bounds.width / 2;
 	const float sample_y = macro_bounds.y + 28 + sample->bounds.y + sample->bounds.height / 2;
+#if defined(FLOWUI_TEST_RECORDING_RENDERER)
+	const auto* controller = ::FlowUi::test::requireValue(app.ui()).get().timeline_controller();
+	FrameInput acceptedPointer{};
+	acceptedPointer.mouseX = sample_x;
+	acceptedPointer.mouseY = sample_y;
+	require(controller->owns_scroll(acceptedPointer), "The presented timeline owns the plot pointer");
+	const auto* renderer = FlowUi::test::recording_resources::RendererService::activeService();
+	const auto acceptedTraceCount = renderer->traces().size();
+	draw_frame(app, state, selection, {}, 0, sample_x, sample_y, false, 0, true, 0, 100,
+			   FlowUi::test::recording_resources::rejectNextRecordingForTest);
+	require(controller->owns_scroll(acceptedPointer) && renderer->traces().size() == acceptedTraceCount &&
+				state.cards.empty(),
+			"Rejected timeline placement preserves the previous hit bounds and selection");
+	draw_frame(app, state, selection);
+	require(controller->owns_scroll(acceptedPointer) && renderer->traces().size() > acceptedTraceCount,
+			"Timeline retry presents the same reachable plot");
+	auto& ui = ::FlowUi::test::requireValue(app.ui()).get();
+	const auto body = ::FlowUi::detail::element_id::resolveLocal(
+		FlowElementID{.value = macro_id.value}, DevContiguousTimelineStrip::definitionId,
+		LocalElementName{"body"}.token);
+	const auto viewportKey = "performance.timeline." + std::to_string(app.mainWindowId()) + '.' +
+		std::to_string(ui.toClayEID(body).id);
+	const auto* macroViewport = ::FlowUi::test::requireValue(
+		::FlowUi::test::requireValue(app.viewPorts()).get().getViewPort(ResourceKey::fromName(viewportKey)));
+	require(macroViewport != nullptr, "Locate the presented typed Timeline producer");
+	const auto original = macroViewport->metrics();
+	auto* host = static_cast<FlowUi::test::recording_resources::RecordingWindowState*>(
+		::FlowUi::test::requireValue(app.nativeWindowHandle()));
+	require(host->resizeForTest({1200, 800}, {1500, 1000}, {1.25f, 1.25f}),
+			"Increase Timeline output demand without moving the logical plot");
+	draw_frame(app, state, selection, {}, 0, sample_x, sample_y, false, 0, true, 0, 0, nullptr,
+			   [] { FlowUi::test::recording_resources::RendererService::activeService()
+				   ->resourceOps().setFailureCountdown(1); });
+	require(controller->owns_scroll(acceptedPointer) && state.cards.empty() &&
+				macroViewport->metrics().targetGeneration == original.targetGeneration,
+			"Failed common Timeline resize retains the accepted viewport, hit bounds and selection");
+	draw_frame(app, state, selection);
+	require(controller->owns_scroll(acceptedPointer) &&
+				macroViewport->metrics().pixelExtent.width > original.pixelExtent.width,
+			"Timeline retries the larger viewport target and preserves logical pointer hits");
+	require(host->resizeForTest({1200, 800}, {1200, 800}, {1, 1}), "Restore the Timeline host scale");
+	draw_frame(app, state, selection);
+#endif
 	draw_frame(app, state, selection, {}, 1, sample_x, sample_y);
 	draw_frame(app, state, selection, {}, 2, sample_x, sample_y);
 	draw_frame(app, state, selection);

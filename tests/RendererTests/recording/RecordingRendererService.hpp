@@ -16,6 +16,9 @@
 #include "RecordingPlatformBridge.hpp"
 #include "RecordingRendererFwd.hpp"
 #include "RecordingRendererTypes.hpp"
+#if defined(FLOWUI_TEST_CPU_NATIVE_VIEWPORT)
+#include "CpuNativeViewport.hpp"
+#endif
 #include <memory>
 #include <span>
 #include <utility>
@@ -62,10 +65,29 @@ struct CommandTrace {
 
 using RecordingPreparedFrame = RecordingViewportPreparedFrame;
 
+#if defined(FLOWUI_TEST_CPU_NATIVE_VIEWPORT)
+/** The optional CPU viewport role has no pass or command-buffer types. */
+struct CpuNativeViewportApi {
+	using Renderer = RendererService;
+	using GraphicsTypes = recording_resources::GraphicsTypes;
+	static constexpr uint32_t contractRevision = renderer::nativeViewportContractRevision;
+	explicit CpuNativeViewportApi(const RendererService& service) noexcept : service_(service) {}
+	[[nodiscard]] Result<cpu::NativeResources>
+	getNativeResources(const ViewPortManager& manager) const noexcept;
+	[[nodiscard]] bool nativeViewportsAvailable() const noexcept;
+
+private:
+	const RendererService& service_;
+};
+#endif
+
 /** Complete deterministic CPU execution provider for the actual FlowUi library. */
 class RendererService {
 public:
-	using Manifest = RecordingRendererManifest;
+	using Manifest = SelectedRecordingRendererManifest;
+#if defined(FLOWUI_TEST_CPU_NATIVE_VIEWPORT)
+	using NativeViewportApi = CpuNativeViewportApi;
+#endif
 	using GraphicsTypes = Manifest::GraphicsTypes;
 	using ResourceOps = recording_resources::ResourceOps;
 	using DeviceContext = RecordingDeviceContext;
@@ -279,6 +301,9 @@ public:
 		if (!requirements)
 			return unexpectedError(requirements.error());
 		context_ = {operations_.domainIdentity(), operations_.deviceEpoch()};
+#if defined(FLOWUI_TEST_CPU_NATIVE_VIEWPORT)
+		context_.nativeViewportService = this;
+#endif
 		typename Bridge::BootstrapContext bootstrap{context_.domainIdentity, context_.deviceEpoch};
 		auto attachment = bridge.attach(platform, target, bootstrap);
 		if (!attachment)
@@ -472,10 +497,9 @@ public:
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
 	/** Report actual app-wide owned CPU trace backing separately from per-window payloads. */
 	void appendDomainMemorySamples(devSystems::MemorySampleSink& sink) const noexcept;
+	/** Report per-window slot, binding and in-progress trace backing. */
 	void appendWindowMemorySamples(const WindowState& window, devSystems::MemorySampleSink& sink,
-								   const PreparedFrame* prepared) const noexcept {
-		window.encoder.appendDevMemorySamples(sink, prepared);
-	}
+								   const PreparedFrame* prepared) const noexcept;
 #endif
 	[[nodiscard]] Status initializeDiagnostics(devSystems::DevMonitoringAndReporting&,
 											   devSystems::DevTimingRecorder&) noexcept;
@@ -580,7 +604,6 @@ private:
 	uint64_t readyThroughSerial_ = 0;
 	size_t revealedTraceCount_ = 0;
 	uint64_t readbackFailures_ = 0;
-	bool gpuTimingRequested_ = false;
 	bool gpuMemoryRequested_ = false;
 	size_t windowProgressCursor_ = 0;
 	uint64_t pendingFrameCount_ = 0;

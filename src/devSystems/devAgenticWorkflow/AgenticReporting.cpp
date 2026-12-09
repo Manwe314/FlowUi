@@ -1,4 +1,9 @@
 #include "devSystems/devAgenticWorkflow/AgenticAdapters.hpp"
+#if FLOWUI_DEV_ERROR_LEVEL >= 2
+#include "FlowUi/Private/Core/application/AppConstructionBridge.hpp"
+#include "FlowUi/Private/Contracts/renderer/RendererWorkReports.hpp"
+#endif
+#include "devSystems/devInterface/Memory/Analysis/DevMemorySession.hpp"
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #include "devSystems/devMonitoringAndReporting/errors/DevErrorRecorder.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemory.hpp"
@@ -8,6 +13,7 @@
 #include "devSystems/devMonitoringAndReporting/timing/DevTiming.hpp"
 #include <algorithm>
 #include <filesystem>
+#include <map>
 #include <ostream>
 #include <sstream>
 #include <streambuf>
@@ -178,10 +184,196 @@ void timing_coverage(AgenticCaptureSnapshot& snapshot, const TimingCaptureSnapsh
 		snapshot.partial = true;
 	snapshot.coverage.emplace_back("performance", std::move(coverage));
 }
+[[nodiscard]] Json memory_checkpoint_value(const MemoryValueSample& value) {
+	Json result = Json::make_object({
+		{"value_fields", Json::number(value.value_fields)},
+		{"flags", Json::number(static_cast<uint16_t>(value.flags))},
+	});
+	const auto field = [&](MemoryValueField identity, std::string_view key, uint64_t measured) {
+		if (value.value_fields & static_cast<uint16_t>(identity))
+			result.set(std::string(key), decimal(measured));
+	};
+	field(MemoryValueField::LogicalLive, "logical_live_bytes", value.logicalLiveBytes);
+	field(MemoryValueField::Backing, "backing_bytes", value.backingAllocatedBytes);
+	field(MemoryValueField::Reusable, "reusable_bytes", value.reusableBytes);
+	field(MemoryValueField::Retired, "retired_bytes", value.retiredBytes);
+	field(MemoryValueField::PeakLogical, "peak_logical_bytes", value.peakLogicalBytes);
+	field(MemoryValueField::Objects, "object_count", value.objectCount);
+	field(MemoryValueField::Capacity, "capacity_count", value.capacityCount);
+	if (value.value_fields & static_cast<uint16_t>(MemoryValueField::Backing))
+		result.set("peak_backing_bytes", decimal(value.peakBackingAllocatedBytes));
+	if (value.value_fields & static_cast<uint16_t>(MemoryValueField::Objects))
+		result.set("peak_object_count", decimal(value.peakObjectCount));
+	return result;
+}
+
+[[nodiscard]] Status write_memory_checkpoint(AgenticCaptureSnapshot& snapshot,
+	const MemoryLiveRead& live, const MemoryReportingConfig& config,
+	std::span<const MemorySampleSegment> segments) {
+	BoundedOutput buffer(snapshot.request.limits.maximum_artifact_bytes);
+	std::ostream output(&buffer);
+	uint64_t row_count = 0;
+	const auto append = [&](std::string_view kind, Json row) {
+		if (row_count == snapshot.request.limits.maximum_records)
+			return false;
+		row.set("record_kind", Json(kind));
+		output << write_json(row) << '\n';
+		++row_count;
+		return bool(output);
+	};
+	const auto budget_error = [] {
+		return unexpectedError(agentic_error(AgenticError::budget_exhausted));
+	};
+	const auto& status = live.status;
+	if (!append("checkpoint", Json::make_object({
+			{"schema", "FlowUi.Agentic.MemoryCheckpoint"}, {"schema_version", "1.0"},
+			{"capture_id", snapshot.capture_id}, {"run_id", snapshot.run_id},
+			{"generation", decimal(status.generation)}, {"epoch", decimal(status.history_epoch)},
+			{"history_storage_generation", decimal(status.history_storage_generation)},
+			{"last_consumed_tick", decimal(status.lastConsumedAppTick)},
+			{"last_consumed_ns", decimal(status.last_consumed_ns)},
+			{"sample_sequence_cutoff", decimal(status.segments.newestRetainedSequence)},
+			{"event_sequence_cutoff", decimal(status.events.newestRetainedSequence)},
+			{"first_app_tick", decimal(snapshot.first_app_tick)},
+			{"end_app_tick_exclusive", decimal(snapshot.end_app_tick_exclusive)},
+			{"begin_ns", decimal(snapshot.measurement_begin_ns)},
+			{"end_ns", decimal(snapshot.measurement_end_ns)},
+			{"compiled_level", Json::number(static_cast<uint8_t>(status.compiledLevel))},
+			{"runtime_level", Json::number(static_cast<uint8_t>(status.runtimeLevel))},
+			{"manager_sample_every_ticks", decimal(config.managerSampleEveryTicks)},
+			{"retains_lifetime_events", config.retainLifetimeEvents},
+			{"storage_growth_factor", Json::number(live.storage_growth_factor)},
+			{"allow_runtime_growth", live.allow_runtime_growth},
+			{"flags", Json::number(static_cast<uint32_t>(status.flags))},
+			{"dropped_operations", decimal(status.quality.droppedOperations)},
+		})))
+		return budget_error();
+	for (const auto& current : live.sources) {
+		if (!append("source", Json::make_object({
+				{"source_id", decimal(current.key.source)}, {"window_id", decimal(current.key.window)},
+				{"measured_at_ns", decimal(current.measured_at_ns)},
+				{"last_sampled_tick", decimal(current.lastSampledTick)},
+				{"active_segment", decimal(current.activeSegment)},
+				{"value", memory_checkpoint_value(current.value)},
+				{"session_peak", memory_checkpoint_value(current.sessionPeak)},
+				{"logical_churn_bytes", decimal(current.cumulativeLogicalChurnBytes)},
+				{"backing_churn_bytes", decimal(current.cumulativeBackingChurnBytes)},
+				{"resource_churn_bytes", decimal(current.cumulativeResourceChurnBytes)},
+				{"retirement_pressure_byte_ticks", decimal(current.retirementPressureByteTicks)},
+			})))
+			return budget_error();
+	}
+	for (const auto& target : FlowUi::detail::initial_capacity_definitions) {
+		const auto& peak = live.capacity_high_water[static_cast<size_t>(target.target)];
+		if (!append("capacity_target", Json::make_object({
+				{"target_id", decimal(target.id())},
+				{"initial_capacity", decimal(live.initial_capacities.get(target.target))},
+				{"valid_fields", Json::number(peak.valid_fields)},
+				{"active_bytes", decimal(peak.active_bytes)},
+				{"active_entries", decimal(peak.active_entries)},
+				{"first_measured_ns", decimal(peak.first_measured_ns)},
+				{"peak_ns", decimal(peak.peak_ns)},
+				{"revision", decimal(peak.revision)},
+			})))
+			return budget_error();
+	}
+	std::map<std::pair<MemorySourceId, WindowId>, std::vector<TickRange>> source_ranges;
+	for (const auto& current : live.sources)
+		source_ranges.try_emplace({current.key.source, current.key.window});
+	for (const auto& segment : segments)
+		source_ranges[{segment.value.source, segment.value.window}].emplace_back(
+			TickRange{segment.beginTick, segment.endTickExclusive});
+	for (auto& [key, ranges] : source_ranges) {
+		std::ranges::sort(ranges, {}, &TickRange::first_app_tick);
+		auto covered = Json::make_array();
+		if (!ranges.empty()) {
+			auto active = ranges.front();
+			const auto add_range = [&] {
+				covered.array.emplace_back(Json::make_object({
+					{"first_app_tick", decimal(active.first_app_tick)},
+					{"end_app_tick_exclusive", decimal(active.end_app_tick_exclusive)},
+				}));
+			};
+			for (const auto& range : std::span(ranges).subspan(1)) {
+				if (range.first_app_tick <= active.end_app_tick_exclusive)
+					active.end_app_tick_exclusive =
+						std::max(active.end_app_tick_exclusive, range.end_app_tick_exclusive);
+				else {
+					add_range();
+					active = range;
+				}
+			}
+			add_range();
+		}
+		if (!append("source_coverage", Json::make_object({
+				{"source_id", decimal(key.first)}, {"window_id", decimal(key.second)},
+				{"sampled_in_interval", !ranges.empty()},
+				{"covered_ranges", std::move(covered)},
+			})))
+			return budget_error();
+	}
+	if (live.storage) {
+		const auto& storage = *live.storage;
+		using SnapshotFlag = FlowUi::detail::storage::StorageMemorySnapshot::Flag;
+		if (!append("storage", Json::make_object({
+				{"mutation_sequence", decimal(storage.mutationSequence)},
+				{"resource_metadata_bytes", decimal(storage.resourceMetadataBytes)},
+				{"resource_metadata_live_bytes", decimal(storage.resourceMetadataLiveBytes)},
+				{"resource_metadata_estimated",
+				 storage.flags.has_flag(SnapshotFlag::resource_metadata_estimated)},
+				{"gpu_live_bytes", decimal(storage.totals.gpuLiveBytes)},
+				{"gpu_retired_bytes", decimal(storage.totals.gpuRetiredBytes)},
+				{"gpu_peak_bytes", decimal(storage.totals.gpuPeakBytes)},
+				{"queued_upload_bytes", decimal(storage.totals.queuedUploadBytes)},
+				{"completed_submission_serial", decimal(storage.totals.completedSubmissionSerial)},
+			})))
+			return budget_error();
+	}
+	if (live.environment) {
+		const auto& environment = *live.environment;
+		const auto& process = environment.process;
+		if (!append("environment", Json::make_object({
+				{"process_sample_ns", decimal(process.capturedAtNs)},
+				{"process_available_fields", Json::number(process.availableFields)},
+				{"process_accuracy", Json::number(static_cast<uint8_t>(process.accuracy))},
+				{"process_resident_bytes", decimal(process.residentBytes)},
+				{"process_virtual_bytes", decimal(process.virtualBytes)},
+				{"flowui_attributable_cpu_bytes", decimal(environment.safelyAttributableFlowUiCpuBytes)},
+				{"unattributed_resident_bytes", decimal(environment.unattributedResidentResidual)},
+				{"residual_flags", Json::number(static_cast<uint16_t>(environment.residualFlags))},
+				{"gpu_sample_ns", decimal(environment.gpu.capturedAtNs)},
+				{"gpu_available", environment.gpu.available},
+				{"gpu_budget_available", environment.gpu.budgetAvailable},
+				{"gpu_detailed_statistics", environment.gpu.detailedStatisticsIncluded},
+			})))
+			return budget_error();
+		for (const auto& heap : environment.gpu.heaps)
+			if (!append("gpu_heap", Json::make_object({
+					{"heap_index", Json::number(heap.heapIndex)},
+					{"heap_size_bytes", decimal(heap.heapSizeBytes)},
+					{"allocator_usage_bytes", decimal(heap.allocatorUsageBytes)},
+					{"allocator_budget_bytes", decimal(heap.allocatorBudgetBytes)},
+					{"allocation_bytes", decimal(heap.allocationBytes)},
+					{"block_bytes", decimal(heap.blockBytes)},
+					{"allocation_count", decimal(heap.allocationCount)},
+					{"block_count", decimal(heap.blockCount)},
+					{"classification", Json::number(static_cast<uint8_t>(heap.classification))},
+					{"flags", Json::number(static_cast<uint16_t>(heap.flags))},
+				})))
+				return budget_error();
+	}
+	return add_text_artifact(snapshot, "memory_checkpoint", "memory/checkpoint.jsonl",
+		"application/x-ndjson", "FlowUi.Agentic.MemoryCheckpoint", buffer.take());
+}
+
 [[nodiscard]] Status copy_memory(AgenticCaptureSnapshot& snapshot, DevMemoryReporting& reporting,
-								 const MemoryReportingStatus& baseline) {
+								 const MemoryReportingStatus& baseline,
+								 interface_elements::MemoryDataset* dataset,
+								 AgenticMemoryCheckpoint* memory_checkpoint) {
 	SectionCoverage coverage;
-	const auto status = reporting.status();
+	auto live = memory_checkpoint ? std::move(memory_checkpoint->live) : reporting.read_live();
+	const auto config = memory_checkpoint ? memory_checkpoint->config : reporting.config();
+	const auto& status = live.status;
 	coverage.generation = status.generation;
 	coverage.finalization_watermark = status.lastConsumedAppTick;
 	// Publication generation advances on every consume tick; history identity detects resets.
@@ -189,6 +381,8 @@ void timing_coverage(AgenticCaptureSnapshot& snapshot, const TimingCaptureSnapsh
 						 status.history_storage_generation != baseline.history_storage_generation;
 	coverage.dropped_records = counter_delta(
 		status.quality.droppedOperations, baseline.quality.droppedOperations, coverage.uncertain);
+	coverage.dropped_records +=
+		counter_delta(status.consumeFailures, baseline.consumeFailures, coverage.uncertain);
 	coverage.evicted_records = counter_delta(status.segments.overwriteCount,
 											 baseline.segments.overwriteCount, coverage.uncertain);
 	std::vector<MemorySampleSegment> segments;
@@ -216,7 +410,16 @@ void timing_coverage(AgenticCaptureSnapshot& snapshot, const TimingCaptureSnapsh
 				clipped.beginNs = std::max(retained.beginNs, snapshot.measurement_begin_ns);
 				clipped.endNs = std::min(
 					{retained.endNs, snapshot.measurement_end_ns, status.last_consumed_ns});
-				if (clipped.endNs > clipped.beginNs)
+				// A sample taken at the checkpoint is valid for its tick even before it accrues
+				// any elapsed time. Only preserve a point at an actual in-range sample boundary.
+				const bool sampled_point = clipped.endNs == clipped.beginNs &&
+					clipped.beginNs == retained.beginNs &&
+					clipped.beginTick < clipped.endTickExclusive &&
+					retained.beginTick >= snapshot.first_app_tick &&
+					clipped.beginNs < snapshot.measurement_end_ns;
+				if (sampled_point)
+					clipped.endTickExclusive = clipped.beginTick + 1;
+				if (clipped.endNs > clipped.beginNs || sampled_point)
 					segments.emplace_back(std::move(clipped));
 			}
 		},
@@ -228,9 +431,12 @@ void timing_coverage(AgenticCaptureSnapshot& snapshot, const TimingCaptureSnapsh
 		status.history_storage_generation, 0, snapshot.first_app_tick,
 		snapshot.end_app_tick_exclusive ? snapshot.end_app_tick_exclusive - 1 : 0,
 		static_cast<std::size_t>(maximum_records), events);
+	std::erase_if(events, [&](const RetainedMemoryEvent& event) {
+		return event.sequence > status.events.newestRetainedSequence;
+	});
 	const auto after_read = reporting.status();
 	coverage.uncertain = coverage.uncertain || !coherent || event_read.reset ||
-						 event_read.evicted || after_read.generation != status.generation ||
+						 event_read.evicted ||
 						 after_read.history_epoch != status.history_epoch;
 	coverage.retained_records = segments.size() + events.size();
 	coverage.producer_records =
@@ -277,7 +483,8 @@ void timing_coverage(AgenticCaptureSnapshot& snapshot, const TimingCaptureSnapsh
 	std::ostream csv(&csv_buffer);
 	csv << "source_id,window_id,sequence,epoch,first_app_tick,end_app_tick_exclusive,begin_ns,end_"
 		   "ns,logical_live_bytes,backing_bytes,reusable_bytes,retired_bytes,object_count,capacity_"
-		   "count,value_fields,flags\n";
+		   "count,value_fields,flags,peak_logical_bytes,peak_backing_bytes,peak_object_count,"
+		   "allocation_ops,logical_release_ops,physical_release_ops,growth_ops\n";
 	long double weighted_live = 0;
 	std::uint64_t total_weight = 0;
 	for (const auto& segment : segments) {
@@ -287,7 +494,11 @@ void timing_coverage(AgenticCaptureSnapshot& snapshot, const TimingCaptureSnapsh
 			<< ',' << segment.beginNs << ',' << segment.endNs << ',' << value.logicalLiveBytes
 			<< ',' << value.backingAllocatedBytes << ',' << value.reusableBytes << ','
 			<< value.retiredBytes << ',' << value.objectCount << ',' << value.capacityCount << ','
-			<< value.value_fields << ',' << static_cast<std::uint16_t>(value.flags) << '\n';
+			<< value.value_fields << ',' << static_cast<std::uint16_t>(value.flags) << ','
+			<< value.peakLogicalBytes << ',' << value.peakBackingAllocatedBytes << ','
+			<< value.peakObjectCount << ',' << value.allocationOps << ','
+			<< value.logicalReleaseOps << ',' << value.physicalReleaseOps << ','
+			<< value.growthOps << '\n';
 		if (value.value_fields & static_cast<std::uint16_t>(MemoryValueField::LogicalLive)) {
 			const auto weight = segment.endNs - segment.beginNs;
 			weighted_live += static_cast<long double>(value.logicalLiveBytes) * weight;
@@ -309,7 +520,9 @@ void timing_coverage(AgenticCaptureSnapshot& snapshot, const TimingCaptureSnapsh
 			 {"name", descriptor.name},
 			 {"domain", Json::number(static_cast<std::uint8_t>(descriptor.domain))},
 			 {"kind", Json::number(static_cast<std::uint8_t>(descriptor.kind))},
-			 {"accuracy", Json::number(static_cast<std::uint8_t>(descriptor.accuracy))}}));
+			 {"accuracy", Json::number(static_cast<std::uint8_t>(descriptor.accuracy))},
+			 {"tuning_target_id", decimal(descriptor.tuningTarget)},
+			 {"active_only", descriptor.activeOnly}}));
 	auto sources_added =
 		add_text_artifact(snapshot, "memory_sources", "memory/sources.json", "application/json",
 						  "FlowUi.Agentic.MemorySources",
@@ -330,23 +543,28 @@ void timing_coverage(AgenticCaptureSnapshot& snapshot, const TimingCaptureSnapsh
 			 {"sequence", decimal(retained.sequence)},
 			 {"generation", decimal(event_read.generation)},
 			 {"source_id", decimal(event.source)},
+			 {"lifetime_id", decimal(event.lifetime)},
 			 {"app_tick", decimal(event.appTick)},
+			 {"detail_level", Json::number(static_cast<uint8_t>(event.detailLevel))},
+			 {"producer_track", Json::number(event.threadTrack)},
 			 {"operation", Json::number(static_cast<std::uint8_t>(event.operation))},
 			 {"monotonic_ns", decimal(event.timestampNs)},
 			 {"bytes_before", decimal(event.bytesBefore)},
 			 {"bytes_after", decimal(event.bytesAfter)},
 			 {"bytes_changed", decimal(event.bytesChanged)}});
-		if (event.frame) {
+		if (event.frame.window)
 			record.set("window_id", decimal(event.frame.window));
+		if (event.frame)
 			record.set("window_frame", decimal(event.frame.frameNumber));
-		}
+		if (event.debugName)
+			record.set("debug_name_id", decimal(event.debugName));
 		if (event.submissionSerial)
 			record.set("submission_serial", decimal(event.submissionSerial));
 		event_output << write_json(record) << '\n';
 	}
 	if (!event_output)
 		return unexpectedError(agentic_error(AgenticError::budget_exhausted));
-	if (reporting.config().retainLifetimeEvents) {
+	if (config.retainLifetimeEvents) {
 		auto events_added = add_text_artifact(snapshot, "memory_events", "memory/events.jsonl",
 											  "application/x-ndjson", "FlowUi.Agentic.MemoryEvent",
 											  events_buffer.take());
@@ -354,6 +572,12 @@ void timing_coverage(AgenticCaptureSnapshot& snapshot, const TimingCaptureSnapsh
 			return events_added;
 	} else
 		coverage.reasons.emplace_back("lifetime_event_retention_disabled");
+	const auto checkpoint = write_memory_checkpoint(snapshot, live, config, segments);
+	if (!checkpoint) {
+		coverage.status = SectionStatus::partial;
+		coverage.reasons.emplace_back("memory_checkpoint_budget_exhausted");
+		snapshot.partial = true;
+	}
 	const auto summary = Json::make_object(
 		{{"schema", "FlowUi.Agentic.MemorySummary"},
 		 {"schema_version", "1.0"},
@@ -368,14 +592,99 @@ void timing_coverage(AgenticCaptureSnapshot& snapshot, const TimingCaptureSnapsh
 						  "FlowUi.Agentic.MemorySummary", write_json(summary));
 	if (!summary_added)
 		return summary_added;
+	if (checkpoint && dataset) {
+		dataset->name = "Agentic " + snapshot.capture_id;
+		dataset->begin_ns = snapshot.measurement_begin_ns;
+		dataset->end_ns = snapshot.measurement_end_ns;
+		dataset->sample_every_ticks = config.managerSampleEveryTicks;
+		dataset->complete = coverage.status == SectionStatus::complete;
+		dataset->live = std::move(live);
+		dataset->segments = std::move(segments);
+	}
 	snapshot.coverage.emplace_back("memory", std::move(coverage));
 	return {};
 }
+#if FLOWUI_DEV_ERROR_LEVEL >= 2
+void copy_renderer_events(AgenticCaptureSnapshot& snapshot, const App& application) {
+	using FlowUi::detail::renderer::RuntimeEvent;
+	using FlowUi::detail::renderer::RuntimeEventKind;
+	struct EventOutput {
+		BoundedOutput buffer;
+		std::ostream stream{&buffer};
+		uint64_t maximum_records;
+		uint64_t records = 0u;
+		explicit EventOutput(uint64_t bytes, uint64_t record_limit) :
+			buffer(bytes), maximum_records(record_limit) {}
+	} output(snapshot.request.limits.maximum_artifact_bytes, snapshot.request.limits.maximum_records);
+	const auto complete = FlowUi::detail::AppConstructionBridge::visitRendererEvents(
+		application, snapshot.first_app_tick, snapshot.end_app_tick_exclusive, &output,
+		[](void* context, uint64_t delivery_tick, const RuntimeEvent& event) {
+			auto& destination = *static_cast<EventOutput*>(context);
+			if (destination.records == destination.maximum_records)
+				return false;
+			auto record = Json::make_object({
+				{"schema", "FlowUi.Agentic.RendererEvent"}, {"schema_version", "1.0"},
+				{"sequence", decimal(event.sequence)}, {"app_tick", decimal(delivery_tick)},
+				{"graphics_domain", decimal(event.graphicsDomainIdentity)},
+				{"device_epoch", decimal(event.deviceEpoch)},
+				{"target_generation", decimal(event.targetGeneration)},
+				{"window_id", decimal(event.window)},
+				{"event_kind", Json::number(static_cast<uint8_t>(event.kind))},
+			});
+			if (event.kind == RuntimeEventKind::DomainState)
+				record.set("domain_state", Json::number(static_cast<uint8_t>(event.domainState)));
+			if (event.kind == RuntimeEventKind::WindowState)
+				record.set("target_state", Json::number(static_cast<uint8_t>(event.targetState)));
+			if (event.kind == RuntimeEventKind::Work) {
+				const auto& work = event.work;
+				record.set("operation", Json::number(static_cast<uint8_t>(work.operation)));
+				record.set("stage", Json::number(static_cast<uint8_t>(work.stage)));
+				record.set("outcome", Json::number(static_cast<uint8_t>(work.outcome)));
+				record.set("scope", Json::number(static_cast<uint8_t>(work.scope)));
+				record.set("attempt_identity", decimal(work.attemptIdentity));
+				record.set("frame_epoch", decimal(work.frameEpoch));
+				if (work.receipt)
+					record.set("receipt", Json::make_object({
+						{"serial", decimal(work.receipt.serial)},
+						{"storage_domain", decimal(work.receipt.domainIdentity)},
+						{"storage_epoch", decimal(work.receipt.domainEpoch)},
+						{"completion_lane", Json::number(work.receipt.completionLane)},
+						{"window_id", decimal(work.receipt.window)},
+						{"frame_slot", Json::number(work.receipt.frameSlot)},
+					}));
+				if (work.error)
+					record.set("error", Json::make_object({
+						{"code", errorName(work.error.code)}, {"site", errorSiteName(work.error.site)},
+						{"native_code", Json::number(work.error.nativeCode)},
+					}));
+			}
+			destination.stream << write_json(record) << '\n';
+			++destination.records;
+			return bool(destination.stream);
+		});
+	const bool available = complete && output.stream && add_text_artifact(snapshot, "renderer_events",
+		"diagnostics/renderer-events.jsonl", "application/x-ndjson", "FlowUi.Agentic.RendererEvent",
+		output.buffer.take());
+	if (available && *complete)
+		return;
+	snapshot.partial = true;
+	for (auto& [section, coverage] : snapshot.coverage)
+		if (section == "runtime_diagnostics") {
+			if (coverage.status == SectionStatus::complete)
+				coverage.status = SectionStatus::partial;
+			coverage.reasons.emplace_back("renderer_event_cutoff");
+			break;
+		}
+}
+#endif
 } // namespace
 
 Status materialize_reporting(AgenticCaptureSnapshot& snapshot,
 							 DevMonitoringAndReporting& monitoring,
-							 const AgenticProducerBaseline& baseline) noexcept {
+								 const AgenticProducerBaseline& baseline,
+								 interface_elements::MemoryDataset* memory_dataset,
+								 [[maybe_unused]] const App* application,
+								 AgenticMemoryCheckpoint* memory_checkpoint) noexcept {
 	try {
 		std::optional<TimingCaptureSnapshot> timing;
 		if (snapshot.request.performance != SectionRequirement::omit) {
@@ -407,18 +716,8 @@ Status materialize_reporting(AgenticCaptureSnapshot& snapshot,
 										  ? relative_source(text[1])
 										  : std::string{};
 						timing->bind_descriptor_text();
-						// This App has one graphics device/queue. Normalize native process-local
-						// handles into the same run-scoped identities carried by frame/image
-						// stamps.
-						for (auto& tick : timing->reports)
-							for (auto& window : tick.windows)
-								for (auto& frame : window.frames)
-									for (auto& gpu : frame.gpuZones) {
-										gpu.device_identity = 1;
-										gpu.queue_identity = 1;
-									}
 						snapshot.provenance.set("submission_identity_policy",
-												"run_scoped_device_1_graphics_queue_1");
+													"provider_domain_and_queue");
 						BoundedOutput buffer(snapshot.request.limits.maximum_artifact_bytes);
 						std::ostream output(&buffer);
 						const auto serialized = write_performance_capture_csv(
@@ -666,8 +965,14 @@ Status materialize_reporting(AgenticCaptureSnapshot& snapshot,
 			}
 		} else
 			snapshot.coverage.emplace_back("runtime_diagnostics", SectionCoverage{});
+#if FLOWUI_DEV_ERROR_LEVEL >= 2
+		if (application && snapshot.request.runtime_diagnostics != SectionRequirement::omit &&
+			monitoring.errors().config().level >= DevErrorCaptureLevel::Causal)
+			copy_renderer_events(snapshot, *application);
+#endif
 		if (snapshot.request.memory != SectionRequirement::omit) {
-			const auto memory_status = monitoring.memoryReporting().status();
+			const auto memory_status = memory_checkpoint ? memory_checkpoint->live.status
+														 : monitoring.memoryReporting().status();
 			if (FLOWUI_DEV_MEMORY_LEVEL == 0 ||
 				memory_status.runtimeLevel == MemoryMonitoringLevel::Disabled) {
 				SectionCoverage coverage;
@@ -676,7 +981,8 @@ Status materialize_reporting(AgenticCaptureSnapshot& snapshot,
 				if (snapshot.request.memory == SectionRequirement::required)
 					snapshot.partial = true;
 			} else {
-				auto copied = copy_memory(snapshot, monitoring.memoryReporting(), baseline.memory);
+				auto copied = copy_memory(snapshot, monitoring.memoryReporting(), baseline.memory,
+										  memory_dataset, memory_checkpoint);
 				if (!copied)
 					note_failure(snapshot, "memory", {}, errorName(copied.error().code));
 			}

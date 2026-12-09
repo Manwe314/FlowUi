@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp"
+#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 #include "TestHarness.hpp"
 
 #include <memory>
@@ -118,7 +119,7 @@ void declarationsCopiedAndDetachedRegistrationFails() {
 	declared.handle = {};
 	FLOWUI_CHECK(owned->inputs[0].handle == TextureHandle(3, 7));
 	ViewPortManager detached{};
-	const auto result = detached.createNativeViewPort(
+	const auto result = FlowUi::vulkan::createLegacyNativeViewport(detached,
 		ResourceKey{"native"}, {},
 		[payload = std::make_unique<int>(11)](const ViewPortRenderContext&) noexcept -> Status {
 			return *payload == 11 ? Status{}

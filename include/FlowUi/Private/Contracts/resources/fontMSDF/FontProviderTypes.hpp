@@ -1,4 +1,5 @@
 #pragma once
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #include "FlowUi/Private/Contracts/resources/common/Rgba8Image.hpp"
 #include "FlowUi/Public/Core/managers/types/FontTypes.hpp"
 #include <cstddef>
@@ -62,6 +63,38 @@ enum class FontCharsetMode : uint8_t {
 	FileSpecification,
 };
 
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+/** Font CPU backing exposed by the default codec or baker. */
+enum class DevFontAllocation : uint8_t { Decode, Atlas, Geometry, Bitmap, Count };
+
+/** Synchronous, optional observation callback for an App-owned font operation. */
+struct DevFontMemoryObserver {
+	void* state = nullptr;
+	void (*observe)(void*, DevFontAllocation, size_t) noexcept = nullptr;
+
+	/** Begin a backed allocation, or release it when bytes reaches zero. */
+	void set(DevFontAllocation allocation, size_t bytes) const noexcept {
+		if (observe)
+			observe(state, allocation, bytes);
+	}
+};
+
+/** Track a temporary provider allocation for the duration of a CPU operation. */
+class DevFontTemporary final {
+public:
+	DevFontTemporary(DevFontMemoryObserver observer, DevFontAllocation allocation,
+					 size_t bytes) noexcept : observer_(observer), allocation_(allocation) {
+		observer_.set(allocation_, bytes);
+	}
+	~DevFontTemporary() noexcept { observer_.set(allocation_, 0u); }
+	DevFontTemporary(const DevFontTemporary&) = delete;
+	DevFontTemporary& operator=(const DevFontTemporary&) = delete;
+private:
+	DevFontMemoryObserver observer_;
+	DevFontAllocation allocation_;
+};
+#endif
+
 struct FontBakeRequest {
 	std::span<const std::byte> sourceBytes{};
 	std::string_view faceName{};
@@ -75,6 +108,9 @@ struct FontBakeRequest {
 	uint32_t workerThreadCount = 1;
 	uint32_t weight = 400;
 	FontCharsetMode charsetMode = FontCharsetMode::RuntimeAscii;
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	DevFontMemoryObserver devMemory{};
+#endif
 };
 /** Legacy renderer format values, independent of any font serialization library. */
 [[nodiscard]] constexpr uint32_t legacyImageType(FontDistanceFieldKind kind) noexcept {

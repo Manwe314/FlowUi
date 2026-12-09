@@ -18,12 +18,17 @@ DevExternalMemoryScope::DevExternalMemoryScope(
 	uint64_t bytes,
 	MemoryLifetimeId lifetime) noexcept
 	: recorder_(recorder), source_(source), lifetime_(lifetime), bytes_(bytes) {
-	if (!recorder_ || source_ == 0u || bytes_ == 0u) return;
-	(void)recorder_->tryRecord(MemoryOperationRecord{
+	if (!recorder_ || source_ == 0u || bytes_ == 0u ||
+		!recorder_->accepts(MemoryMonitoringLevel::SubsystemCapacity)) {
+		recorder_ = nullptr;
+		return;
+	}
+	if (!recorder_->tryRecord(MemoryOperationRecord{
 		.source = source_, .lifetime = lifetime_, .operation = MemoryOperation::ExternalAcquire,
 		.detailLevel = MemoryMonitoringLevel::SubsystemCapacity,
 		.timestampNs = nowNs(), .bytesAfter = bytes_, .bytesChanged = bytes_,
-	});
+	}))
+		recorder_ = nullptr;
 }
 
 DevExternalMemoryScope::~DevExternalMemoryScope() noexcept {

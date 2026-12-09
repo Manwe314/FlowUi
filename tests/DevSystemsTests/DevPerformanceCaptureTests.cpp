@@ -208,6 +208,21 @@ void startup_retention_and_first_open() {
 	assert(early_open.capture.request_capture(normal_capture));
 	assert(!early_open.capture.startup_capture());
 }
+void failed_observation_seals_finalizing_capture() {
+	Fixture fixture;
+	fixture.capture.request_startup_capture();
+	fixture.boundary(1, 100);
+	fixture.capture.request_interface_open(2, 200);
+	assert(fixture.capture.status().phase == PerformanceCapturePhase::Finalizing);
+	const auto generation = fixture.capture.status().generation;
+	fixture.capture.fail_capture(3, 300);
+	assert(fixture.capture.status().phase == PerformanceCapturePhase::Sealed);
+	assert(fixture.capture.status().generation == generation);
+	assert(fixture.capture.status().end_app_tick_exclusive == 2);
+	assert(fixture.capture.status().stop_reason == PerformanceCaptureStopReason::Failure);
+	assert(fixture.capture.status().incomplete);
+	assert(fixture.reporting.status().capture_sealed);
+}
 } // namespace
 int main() {
 	FlowUi::detail::InputQueue input;
@@ -218,6 +233,7 @@ int main() {
 	input.dev_shortcut_presses.fill(0);
 	assert(input.dev_shortcut_presses[297] == 0);
 	startup_retention_and_first_open();
+	failed_observation_seals_finalizing_capture();
 	retention_and_statistics();
 	duration_and_manual_exclusion();
 	shortcut_and_event_tail();

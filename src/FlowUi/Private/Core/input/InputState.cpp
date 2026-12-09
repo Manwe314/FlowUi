@@ -1,8 +1,48 @@
 #include "FlowUi/Private/Core/input/InputState.hpp"
 #include <algorithm>
+#include <optional>
 #include <type_traits>
 
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#include "devSystems/devMonitoringAndReporting/memory/DevContainerMemory.hpp"
+#include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
+#endif
+
 namespace FlowUi::detail::input {
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+void InputState::appendDevMemorySamples(devSystems::MemorySampleSink& sink,
+									   WindowId window) const noexcept {
+	devSystems::DevContainerMemoryAccumulator memory{};
+	memory.flags = devSystems::MemorySampleFlag::None;
+	accumulateDevMemory(memory);
+	devSystems::appendManagerSample(sink, devSystems::memory_sources::kInputWindow.id, memory,
+									window);
+}
+
+void InputState::accumulateDevMemory(devSystems::DevContainerMemoryAccumulator& memory) const noexcept {
+	memory.add(queue_.queuedTextInput_);
+	memory.add(ingress_);
+	memory.add(pendingEvents_);
+	memory.add(frameEvents_);
+	memory.add(pendingPointerEvents_);
+	memory.add(framePointerEvents_);
+	memory.add(framePointers_);
+	memory.add(contributions_);
+	const auto pending = sink_.devStorage();
+	memory.liveBytes += pending.events * sizeof(InputEvent);
+	memory.capacityBytes += pending.capacity * sizeof(InputEvent);
+	memory.objectCount += pending.events;
+	memory.capacityCount += pending.capacity;
+	if (syntheticState_) {
+		memory.liveBytes += sizeof(InputState);
+		memory.capacityBytes += sizeof(InputState);
+		++memory.objectCount;
+		++memory.capacityCount;
+		syntheticState_->accumulateDevMemory(memory);
+	}
+}
+#endif
+
 namespace {
 [[nodiscard]] Status overflowStatus(WindowId target) noexcept {
 	return unexpectedError(
@@ -37,7 +77,10 @@ InputState::InputState(std::size_t textCapacity, InputQueueOverflowPolicy overfl
 	ingress_.reserve(eventCapacity);
 	pendingEvents_.reserve(eventCapacity);
 	frameEvents_.reserve(eventCapacity);
+	pendingPointerEvents_.reserve(eventCapacity);
+	framePointerEvents_.reserve(eventCapacity);
 	contributions_.reserve(128);
+	framePointers_.reserve(contributions_.capacity());
 }
 
 bool InputState::keyDown(Key key) const noexcept {
@@ -118,7 +161,13 @@ void InputState::reset() noexcept {
 	contributions_.clear();
 	ingress_.clear();
 	pendingEvents_.clear();
+	pendingPointerEvents_.clear();
+	if (pendingPointerEvents_.capacity() != 0)
+		pendingPointerEvents_.emplace_back(PointerObservation{
+			.kind = PointerObservationKind::Cancel, .wholeSource = true});
 	frameEvents_.clear();
+	framePointerEvents_.clear();
+	framePointers_.clear();
 	frameSerial_ = 0;
 	syntheticFrameSerial_ = 0;
 	syntheticFrame_ = false;
@@ -133,9 +182,36 @@ void InputState::reset() noexcept {
 #endif
 }
 
+PointerSample InputState::sample(const Contribution& source) noexcept {
+	uint8_t buttons = 0;
+	for (size_t buttonIndex = 0; buttonIndex < source.buttons.size(); ++buttonIndex)
+		if (source.buttons[buttonIndex])
+			buttons |= static_cast<uint8_t>(1u << buttonIndex);
+	return {.device = source.device,
+			.source = source.source,
+			.contact = source.contact,
+			.horizontal = source.pointerX,
+			.vertical = source.pointerY,
+			.kind = source.kind,
+			.buttons = buttons,
+			.inside = source.pointerInside,
+			.valid = source.pointerValid};
+}
+
+void InputState::replacePendingWithReset() noexcept {
+	pendingEvents_.clear();
+	pendingPointerEvents_.clear();
+	if (pendingEvents_.capacity() != 0)
+		pendingEvents_.emplace_back(DeviceResetEvent{.target = target_});
+	if (pendingPointerEvents_.capacity() != 0)
+		pendingPointerEvents_.emplace_back(PointerObservation{
+			.kind = PointerObservationKind::Cancel, .wholeSource = true});
+}
+
 Status InputState::accept(InputEvent event) noexcept {
 	bool changed = true;
 	Status status{};
+	std::optional<PointerObservation> observation;
 	std::visit(
 		[&](auto& value) {
 			using Event = std::decay_t<decltype(value)>;
@@ -149,13 +225,25 @@ Status InputState::accept(InputEvent event) noexcept {
 				changed = focused_ != value.focused;
 				focused_ = value.focused;
 				queue_.setWindowFocused(value.focused);
-				if (!value.focused)
+				if (!value.focused) {
 					cancel();
+					observation = PointerObservation{
+						.kind = PointerObservationKind::Cancel, .wholeSource = true};
+				}
 			} else if constexpr (std::is_same_v<Event, DeviceResetEvent>) {
 				cancel(value.device, value.source);
+				observation = PointerObservation{
+					.pointer = {.device = value.device, .source = value.source},
+					.kind = PointerObservationKind::Cancel,
+					.wholeSource = true};
 			} else if constexpr (std::is_same_v<Event, DeviceConnectionEvent>) {
-				if (!value.connected)
+				if (!value.connected) {
 					cancel(value.device, value.source);
+					observation = PointerObservation{
+						.pointer = {.device = value.device, .source = value.source},
+						.kind = PointerObservationKind::Cancel,
+						.wholeSource = true};
+				}
 			} else if constexpr (std::is_same_v<Event, TextInputEvent>) {
 				if (!focused_) {
 					changed = false;
@@ -169,6 +257,18 @@ Status InputState::accept(InputEvent event) noexcept {
 				}
 				queue_.pushScroll(value.x, value.y);
 				changed = value.x != 0 || value.y != 0;
+				const auto source = std::find_if(
+					contributions_.begin(), contributions_.end(), [&](const Contribution& candidate) {
+						return candidate.device == value.device && candidate.source == value.source &&
+							   candidate.primary && candidate.pointerValid;
+					});
+				observation = PointerObservation{
+					.pointer = source == contributions_.end()
+								   ? PointerSample{.device = value.device, .source = value.source}
+								   : sample(*source),
+					.scrollX = value.x,
+					.scrollY = value.y,
+					.kind = PointerObservationKind::Scroll};
 			} else if constexpr (std::is_same_v<Event, KeyEvent>) {
 				if (!focused_ && value.pressed) {
 					changed = false;
@@ -225,6 +325,7 @@ Status InputState::accept(InputEvent event) noexcept {
 				source->pointerY = value.y;
 				source->pointerInside = value.inside;
 				source->pointerValid = true;
+				observation = PointerObservation{.pointer = sample(*source)};
 				const bool anotherContactCaptured =
 					std::any_of(contributions_.begin(), contributions_.end(),
 								[&](const Contribution& candidate) {
@@ -264,6 +365,12 @@ Status InputState::accept(InputEvent event) noexcept {
 				}
 				changed = source->buttons[button] != pressed;
 				source->buttons[button] = pressed;
+				observation = PointerObservation{
+					.pointer = sample(*source),
+					.kind = value.phase == InputPhase::Cancel ? PointerObservationKind::Cancel
+														  : pressed ? PointerObservationKind::Press
+																	: PointerObservationKind::Release,
+					.button = value.button};
 				if (!pressed &&
 					(value.kind == PointerKind::Touch || value.kind == PointerKind::Pen))
 					std::erase_if(contributions_, [&](const Contribution& candidate) {
@@ -282,17 +389,19 @@ Status InputState::accept(InputEvent event) noexcept {
 			}
 		},
 		event);
-	if (!status || (changed && pendingEvents_.size() == pendingEvents_.capacity())) {
+	const bool trackPointer = observation && (changed || observation->kind == PointerObservationKind::Cancel);
+	if (!status || (changed && pendingEvents_.size() == pendingEvents_.capacity()) ||
+		(trackPointer && pendingPointerEvents_.size() == pendingPointerEvents_.capacity())) {
 		pendingPrimaryPointerCanceled_ =
 			pendingPrimaryPointerCanceled_ || lastConsumedPrimaryPointerDown_;
 		cancel();
-		pendingEvents_.clear();
-		if (pendingEvents_.capacity() != 0)
-			pendingEvents_.emplace_back(DeviceResetEvent{.target = target_});
+		replacePendingWithReset();
 		return status ? overflowStatus(target_) : status;
 	}
 	if (changed)
 		pendingEvents_.emplace_back(std::move(event));
+	if (trackPointer)
+		pendingPointerEvents_.emplace_back(*observation);
 	return {};
 }
 
@@ -304,9 +413,7 @@ Status InputState::processPending() noexcept {
 			pendingPrimaryPointerCanceled_ || lastConsumedPrimaryPointerDown_;
 		cancel();
 		ingress_.clear();
-		pendingEvents_.clear();
-		if (pendingEvents_.capacity() != 0)
-			pendingEvents_.emplace_back(DeviceResetEvent{.target = target_});
+		replacePendingWithReset();
 		return overflowStatus(target_);
 	}
 	for (const auto& event : ingress_) {
@@ -329,6 +436,14 @@ FrameInput InputState::consume(double deltaSeconds) {
 	pendingPrimaryPointerCanceled_ = false;
 	frameEvents_.clear();
 	frameEvents_.swap(pendingEvents_);
+	framePointerEvents_.clear();
+	framePointerEvents_.swap(pendingPointerEvents_);
+	framePointers_.clear();
+	for (const auto& source : contributions_) {
+		const auto pointer = sample(source);
+		if (pointer.valid || pointer.buttons != 0)
+			framePointers_.emplace_back(pointer);
+	}
 	return frame;
 }
 

@@ -10,6 +10,9 @@
 #include "devSystems/devAgenticWorkflow/AgenticManifest.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticProvenance.hpp"
 #include "devSystems/devAgenticWorkflow/detail/AgenticProvenanceState.hpp"
+#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#include "devSystems/devInterface/Memory/Analysis/DevMemorySession.hpp"
+#endif
 #include "devSystems/devInterface/Permanents/Backend/DevInterface.hpp"
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #include "devSystems/devMonitoringAndReporting/errors/DevError.hpp"
@@ -131,6 +134,9 @@ struct AgenticWorkflowService::Impl {
 		AgenticCaptureSnapshot snapshot;
 		AgenticJobStatus status;
 		AgenticProducerBaseline baseline;
+#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+		std::optional<AgenticMemoryCheckpoint> memory_checkpoint;
+#endif
 		std::string request_digest, idempotency_key;
 		std::uint64_t prepare_tick = 0, finalizing_ns = 0;
 		std::uint64_t admitted_images = 0, image_bytes = 0, image_failure_baseline = 0;
@@ -140,6 +146,7 @@ struct AgenticWorkflowService::Impl {
 		bool controller_requested = false, scenario_setup = false, scenario_verified = false,
 			 provenance_prepared = false;
 		bool scenario_cleanup = false, stop_requested = false;
+		bool observation_failed = false;
 		bool verification_owned = false, checkpoint_active = false;
 		bool checkpoint_image = false, checkpoint_tree = false, checkpoint_admitted = false,
 			 checkpoint_tree_recorded = false;
@@ -591,6 +598,23 @@ struct AgenticWorkflowService::Impl {
 		job.baseline.error_producers = dependencies.monitoring->errors().producer_scope();
 		job.baseline.memory = dependencies.monitoring->memoryReporting().status();
 	}
+#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+	void seal_memory_checkpoint(Job& job) {
+		if (job.snapshot.request.memory == SectionRequirement::omit || job.memory_checkpoint)
+			return;
+		try {
+			auto& reporting = dependencies.monitoring->memoryReporting();
+			const auto status = reporting.status();
+			auto live = status.runtimeLevel == MemoryMonitoringLevel::Disabled
+							? MemoryLiveRead{.status = status}
+							: reporting.read_live();
+			job.memory_checkpoint.emplace(AgenticMemoryCheckpoint{std::move(live), reporting.config()});
+		} catch (...) {
+			job.snapshot.partial = true;
+			job.snapshot.limitations.emplace_back("memory_measurement_cutoff_unavailable");
+		}
+	}
+#endif
 	void materialize(Job& job) {
 		job.status.phase = JobPhase::materializing;
 		if (observationFailures.load(std::memory_order_relaxed) !=
@@ -607,7 +631,22 @@ struct AgenticWorkflowService::Impl {
 		}
 		for (auto& frame : job.snapshot.frames)
 			frame.key.run_id = job.snapshot.run_id;
-		auto copied = materialize_reporting(job.snapshot, *dependencies.monitoring, job.baseline);
+#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+		std::optional<interface_elements::MemoryDataset> memory_dataset;
+		if (dependencies.interface && job.snapshot.request.memory != SectionRequirement::omit)
+			memory_dataset.emplace();
+		auto copied = materialize_reporting(job.snapshot, *dependencies.monitoring, job.baseline,
+											memory_dataset ? &*memory_dataset : nullptr,
+											dependencies.application,
+											job.memory_checkpoint ? &*job.memory_checkpoint : nullptr);
+		job.memory_checkpoint.reset();
+		if (memory_dataset && !memory_dataset->name.empty())
+			job.snapshot.provenance.set("dev_interface_memory_dataset",
+				dependencies.interface->store_memory_capture(std::move(*memory_dataset)));
+#else
+		auto copied = materialize_reporting(job.snapshot, *dependencies.monitoring, job.baseline,
+											nullptr, dependencies.application);
+#endif
 		if (!copied) {
 			job.snapshot.partial = true;
 			job.snapshot.limitations.emplace_back(std::string(errorName(copied.error().code)));
@@ -691,6 +730,11 @@ struct AgenticWorkflowService::Impl {
 					return;
 			}
 			fail_job(*job, "canceled", true);
+			return;
+		}
+		if (safe_point.observationFailure.code != ErrorCode::None &&
+			job->status.phase != JobPhase::recording && job->status.phase != JobPhase::finalizing) {
+			fail_job(*job, std::string(errorName(safe_point.observationFailure.code)));
 			return;
 		}
 		if (job->status.phase == JobPhase::queued) {
@@ -788,6 +832,12 @@ struct AgenticWorkflowService::Impl {
 			else
 				return;
 		}
+		if (safe_point.observationFailure.code != ErrorCode::None && !job->observation_failed) {
+			job->observation_failed = true;
+			job->stop_requested = true;
+			job->snapshot.partial = true;
+			job->snapshot.limitations.emplace_back(errorName(safe_point.observationFailure.code));
+		}
 		if (job->status.phase == JobPhase::recording) {
 			job->status.measured_ticks = safe_point.app_tick - job->snapshot.first_app_tick;
 			const bool capacity_reached =
@@ -846,24 +896,34 @@ struct AgenticWorkflowService::Impl {
 				job->finalizing_ns = safe_point.monotonic_ns;
 				job->snapshot.partial = job->snapshot.partial || capacity_reached;
 			}
+#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+			if (job->status.phase == JobPhase::finalizing)
+				seal_memory_checkpoint(*job);
+#endif
 		}
 		if (job->status.phase != JobPhase::finalizing)
 			return;
 		if (job->controller_requested &&
 			controller.status().phase != PerformanceCapturePhase::Sealed)
 			return;
-		if (interaction && !interaction->ready_to_materialize(job->status.job_id))
-			return;
+		const bool timed_out = job->observation_failed ||
+			safe_point.monotonic_ns - job->finalizing_ns >= request.limits.finalization_timeout_ns;
+		if (interaction && !interaction->ready_to_materialize(job->status.job_id)) {
+			if (!timed_out)
+				return;
+			job->snapshot.partial = true;
+			job->snapshot.limitations.emplace_back("interaction_release_unavailable_at_cutoff");
+		}
 		const auto diagnostics = dependencies.monitoring->errorReporting().status();
 		const bool grace_pending = request.runtime_diagnostics != SectionRequirement::omit &&
 								   diagnostics.pendingOccurrences != 0;
 		const bool images_pending =
 			request.visual != SectionRequirement::omit && safe_point.pending_images != 0;
-		const bool timed_out =
-			safe_point.monotonic_ns - job->finalizing_ns >= request.limits.finalization_timeout_ns;
 		if ((grace_pending || images_pending) && !timed_out)
 			return;
-		if (images_pending || safe_point.image_failures != job->image_failure_baseline) {
+		if (request.visual != SectionRequirement::omit &&
+			(images_pending || job->observation_failed ||
+			 safe_point.image_failures != job->image_failure_baseline)) {
 			job->snapshot.partial = true;
 			job->snapshot.limitations.emplace_back("image_completion_failed_or_timed_out");
 		}
@@ -2149,8 +2209,14 @@ Status AgenticWorkflowService::shutdown(const AgenticShutdownPolicy& policy) noe
 					impl_->dependencies.monitoring->performance_capture().shutdown(
 						impl_->safe_point.app_tick, monotonic_nanoseconds());
 				job->snapshot.partial = true;
-				job->snapshot.end_app_tick_exclusive = impl_->safe_point.app_tick;
-				job->snapshot.measurement_end_ns = monotonic_nanoseconds();
+				if (job->status.phase != JobPhase::finalizing) {
+					job->snapshot.end_app_tick_exclusive = impl_->safe_point.app_tick;
+					job->snapshot.measurement_end_ns = monotonic_nanoseconds();
+#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+					if (policy.publish_partial && job->snapshot.first_app_tick)
+						impl_->seal_memory_checkpoint(*job);
+#endif
+				}
 				job->snapshot.limitations.emplace_back("application_shutdown");
 				if (policy.device_lost)
 					job->snapshot.limitations.emplace_back(

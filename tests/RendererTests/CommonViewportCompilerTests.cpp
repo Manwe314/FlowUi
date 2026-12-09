@@ -1,14 +1,15 @@
 #include "FlowUi/Private/Core/renderPreparation/CommonViewportCompiler.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererWorkReports.hpp"
+#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/text/TextLayoutService.hpp"
 #include "TestHarness.hpp"
 
 #include <array>
 #if FLOW_UI_DEV_MODE
-#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
 #include "devSystems/devTooling/overlay/DevOverlayService.hpp"
-#include <deque>
 #endif
 #include <cmath>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -53,6 +54,376 @@ prepare(renderer::CommonViewportCompiler& compiler, renderer::OwnedCommonViewpor
 	if (!finalized)
 		return unexpectedError(finalized.error());
 	return finalized->view();
+}
+
+template <typename Callback>
+[[nodiscard]] Result<render::RenderPacket>
+prepareTyped(renderer::CommonViewportCompiler& compiler, Callback callback,
+			 const ViewportCameraSnapshot& camera, renderer::CommonViewportResolvers resolvers = {}) {
+	const renderer::CommonViewportInvocation invocation{&callback,
+		[](void* state, ViewportContext& context, renderer::ViewportPrimitiveSink sink) noexcept -> Status {
+			const auto result = (*static_cast<Callback*>(state))(context);
+			if (!result)
+				return unexpectedError(result.error());
+			return sink(*result);
+		}};
+	const auto finalized = compiler.prepare(invocation, {.pixelExtent = camera.pixelExtent}, resolvers,
+											camera, {}, 1, MainWindowId, 1, 1);
+	if (!finalized)
+		return unexpectedError(finalized.error());
+	return finalized->view();
+}
+
+void typedCameraAutomaticExtentZoomAndInverse() {
+	using FlowUi::test::requireValue;
+	ViewportCamera settings{.center = {-20, 8}};
+	const auto original = requireValue(renderer::resolveViewportCamera(settings, ViewportWorldYAxis::Up,
+		{100, 80}, 41));
+	const auto widened = requireValue(renderer::resolveViewportCamera(settings, ViewportWorldYAxis::Up,
+		{200, 80}, 42));
+	FLOWUI_CHECK(original.configurationRevision == 41 && widened.configurationRevision == 42);
+	FLOWUI_CHECK(original.visibleBounds.width == 100 && widened.visibleBounds.width == 200);
+	FLOWUI_CHECK(original.visibleBounds.x == -70 && widened.visibleBounds.x == -120);
+	FLOWUI_CHECK(requireValue(original.worldToSurface(Point2D{-10, 10})) == Point2D(60, 38));
+	FLOWUI_CHECK(requireValue(widened.worldToSurface(Point2D{-10, 10})) == Point2D(110, 38));
+	FLOWUI_CHECK(requireValue(widened.surfaceToWorld({110, 38})) == Point2D(-10, 10));
+
+	settings.viewExtent.width = 200;
+	const auto mixed = requireValue(renderer::resolveViewportCamera(settings, ViewportWorldYAxis::Down,
+		{100, 80}));
+	FLOWUI_CHECK(requireValue(mixed.worldToSurface(Point2D{0, 10})) == Point2D(60, 42));
+	settings.zoom = 2;
+	const auto zoomed = requireValue(renderer::resolveViewportCamera(settings, ViewportWorldYAxis::Down,
+		{100, 80}));
+	FLOWUI_CHECK(zoomed.visibleBounds.width == 100 && zoomed.visibleBounds.height == 40);
+	FLOWUI_CHECK(requireValue(zoomed.worldToSurface(Point2D{0, 10})) == Point2D(70, 44));
+
+	settings.aspect = ViewportCameraAspect::Expand;
+	FLOWUI_CHECK(!renderer::resolveViewportCamera(settings, ViewportWorldYAxis::Down, {100, 80}));
+	settings.viewExtent = {200, 40};
+	const auto expanded = requireValue(renderer::resolveViewportCamera(settings, ViewportWorldYAxis::Down,
+		{100, 80}));
+	FLOWUI_CHECK(expanded.scaleX == expanded.scaleY && expanded.visibleBounds.height == 80);
+	const auto zoomedOut = requireValue(renderer::resolveViewportCamera({.zoom = 0.5f},
+		ViewportWorldYAxis::Up, {100, 80}));
+	FLOWUI_CHECK(zoomedOut.visibleBounds.width == 200 && zoomedOut.visibleBounds.height == 160);
+	const auto projected = requireValue(zoomedOut.worldToSurface(ViewportRect{-4, 2, 8, 6}));
+	FLOWUI_CHECK(projected.x == 48 && projected.y == 36 && projected.width == 4 && projected.height == 3);
+	const auto minimum = requireValue(zoomedOut.surfaceToWorld(
+		{projected.x, projected.y + projected.height}));
+	FLOWUI_CHECK(minimum == Point2D(-4, 2));
+	FLOWUI_CHECK(!renderer::resolveViewportCamera({.zoom = 0}, ViewportWorldYAxis::Down, {100, 80}));
+	FLOWUI_CHECK(!renderer::resolveViewportCamera({.center = {std::numeric_limits<float>::max(), 0}},
+		ViewportWorldYAxis::Down, {100, 80}));
+	FLOWUI_CHECK(!renderer::resolveViewportCamera({.zoom = std::numeric_limits<float>::denorm_min()},
+		ViewportWorldYAxis::Down, {100, 80}));
+	for (const auto invalid : std::array{-1.0f, std::numeric_limits<float>::infinity(),
+										std::numeric_limits<float>::quiet_NaN()}) {
+		FLOWUI_CHECK(!renderer::resolveViewportCamera({.viewExtent = {invalid, 0}},
+			ViewportWorldYAxis::Down, {100, 80}));
+		FLOWUI_CHECK(!renderer::resolveViewportCamera({.zoom = invalid},
+			ViewportWorldYAxis::Down, {100, 80}));
+	}
+	FLOWUI_CHECK(!renderer::resolveViewportCamera({}, ViewportWorldYAxis::Down, {0, 80}));
+	const auto doubled = requireValue(renderer::resolveViewportCamera({.zoom = 2}, ViewportWorldYAxis::Down,
+		{100, 80}));
+	FLOWUI_CHECK(!doubled.worldToSurface(Point2D{std::numeric_limits<float>::max(), 0}));
+}
+
+void typedOutputPreservesPainterOrderAndImageMask() {
+	using FlowUi::test::requireValue;
+	renderer::CommonViewportCompiler compiler{3, 1};
+	Resolver resolver{&compiler};
+	const auto camera = requireValue(renderer::resolveViewportCamera({}, ViewportWorldYAxis::Up, {100, 80}));
+	const auto packet = requireValue(prepareTyped(compiler,
+		[](ViewportContext& context) noexcept -> Result<std::array<ViewportPrimitive, 3>> {
+			const auto image = context.resources().useTexture({.handle = {4, 2}, .sourceWidth = 80,
+				.sourceHeight = 20});
+			if (!image)
+				return unexpectedError(image.error());
+			return std::array<ViewportPrimitive, 3>{
+				ViewportSolid{.placement = {.bounds = {-20, 10, 30, 20}},
+					.cornerRadii = {.topLeft = 24, .topRight = 6}, .borderWidths = {.left = 40},
+					.fillRgba8 = 0x800000ffu, .borderRgba8 = 0x8000ff00u},
+				ViewportTexturedSolid{.image = *image,
+					.placement = {.bounds = {0, 0, 40, 40}, .surfaceClip = ViewportRect{5, 6, 50, 30},
+								  .space = ViewportSpace::SurfacePixels},
+					.cornerRadii = {.bottomRight = 10}, .sampling = ViewportSampling::NearestClamp,
+					.fit = TextureFitMode::Contain},
+				ViewportSolid{.placement = {.bounds = {20, 10, 1, 1}, .space = ViewportSpace::SurfacePixels}}};
+		}, camera, resolver.bindings()));
+	FLOWUI_CHECK(packet.primitives.size() == 4 && packet.resources.size() == 1);
+	const auto& fill = packet.primitives[0];
+	const auto& border = packet.primitives[1];
+	const auto& image = packet.primitives[2];
+	FLOWUI_CHECK(fill.bounds.x == 30 && fill.bounds.y == 10 && fill.bounds.width == 30);
+	FLOWUI_CHECK(fill.cornerRadii[0] == 20 && fill.cornerRadii[1] == 5 && fill.explicitCoverage);
+	FLOWUI_CHECK(fill.colorRgba8 == 0x800000ffu && !fill.border);
+	FLOWUI_CHECK(border.border && border.colorRgba8 == 0x8000ff00u && border.borderWidths[0] == 30);
+	FLOWUI_CHECK(image.kind == render::PrimitiveKind::Image && image.explicitCoverage);
+	FLOWUI_CHECK(image.bounds.width == 40 && image.bounds.height == 10 && image.bounds.y == 15);
+	FLOWUI_CHECK(image.imageMaskBounds.height == 40 && image.imageMaskBounds.y == 0);
+	FLOWUI_CHECK(image.samplingFilter == render::SamplingFilter::NearestClamp);
+	FLOWUI_CHECK(packet.clipIntervals.size() == 3 && packet.clipIntervals[1].clip.x == 5 &&
+		packet.clipIntervals[1].clip.width == 35 && packet.clipIntervals[1].clip.height == 30);
+	FLOWUI_CHECK(packet.primitives[3].bounds.y == 10);
+}
+
+void typedOutputFailureLatchesAndScratchCopies() {
+	using FlowUi::test::requireValue;
+	renderer::CommonViewportCompiler compiler{1, 1};
+	const auto camera = requireValue(renderer::resolveViewportCamera({}, ViewportWorldYAxis::Down, {100, 80}));
+	const auto rejected = prepareTyped(compiler,
+		[](ViewportContext& context) noexcept -> Result<std::span<const ViewportPrimitive>> {
+			const auto first = context.buffer().solid({.placement = {.bounds = {0, 0, 3, 4}}});
+			if (!first)
+				return unexpectedError(first.error());
+			static_cast<void>(context.buffer().solid({}));
+			return std::span<const ViewportPrimitive>{};
+		}, camera);
+	FLOWUI_CHECK(!rejected && rejected.error().code == ErrorCode::StorageCapacityExceeded);
+	const auto invalid = prepareTyped(compiler,
+		[](ViewportContext&) noexcept -> Result<std::array<ViewportPrimitive, 1>> {
+			return std::array<ViewportPrimitive, 1>{ViewportSolid{
+				.placement = {.bounds = {0, 0, 3, 4}},
+				.cornerRadii = {.topLeft = std::numeric_limits<float>::quiet_NaN()}}};
+		}, camera);
+	FLOWUI_CHECK(!invalid);
+	const auto packet = requireValue(prepareTyped(compiler,
+		[](ViewportContext& context) noexcept -> Result<std::span<const ViewportPrimitive>> {
+			std::array<ViewportPrimitive, 1> source{ViewportSolid{
+				.placement = {.bounds = {2, 4, 3, 4}, .space = ViewportSpace::SurfacePixels}}};
+			const auto copied = context.copyPrimitives(source);
+			std::get<ViewportSolid>(source.front()).placement.bounds.x = 78;
+			return copied;
+		}, camera));
+	FLOWUI_CHECK(packet.primitives.size() == 1 && packet.primitives.front().bounds.x == 2);
+}
+
+void typedWarmOutputReusesReservedStorage() {
+	using FlowUi::test::requireValue;
+	constexpr size_t leafCapacity = 3;
+	renderer::CommonViewportCompiler compiler{leafCapacity, 1};
+	Resolver resolver{&compiler};
+	const auto camera = requireValue(renderer::resolveViewportCamera({}, ViewportWorldYAxis::Down, {100, 80}));
+	uint64_t reservedBytes = 0;
+	const ViewportPrimitive* scratchAddress = nullptr;
+	const render::RenderPrimitive* primitiveAddress = nullptr;
+	const render::ClipInterval* clipAddress = nullptr;
+	for (size_t leafCount : {leafCapacity, size_t{1}, size_t{2}, leafCapacity}) {
+		const ViewportPrimitive* attemptScratch = nullptr;
+		size_t attemptCapacity = 0;
+		const auto packet = requireValue(prepareTyped(compiler,
+			[&](ViewportContext& context) noexcept -> Result<std::span<const ViewportPrimitive>> {
+				auto& output = context.buffer();
+				attemptCapacity = output.capacity();
+				const auto image = context.resources().useTexture({.handle = {4, 2}});
+				if (!image)
+					return unexpectedError(image.error());
+				for (size_t index = 0; index < leafCount; ++index) {
+					const auto added = output.image({.image = *image, .placement = {
+						.bounds = {4, 4, 12, 12},
+						.surfaceClip = ViewportRect{4, 4, 8.0f + static_cast<float>(index), 8},
+						.space = ViewportSpace::SurfacePixels}});
+					if (!added)
+						return unexpectedError(added.error());
+				}
+				const auto result = output.finish();
+				if (result)
+					attemptScratch = result->data();
+				return result;
+			}, camera, resolver.bindings()));
+		if (!scratchAddress) {
+			reservedBytes = compiler.capacityBytes();
+			scratchAddress = attemptScratch;
+			primitiveAddress = packet.primitives.data();
+			clipAddress = packet.clipIntervals.data();
+		}
+		FLOWUI_CHECK(attemptCapacity == leafCapacity && attemptScratch && attemptScratch == scratchAddress);
+		FLOWUI_CHECK(compiler.capacityBytes() == reservedBytes && packet.primitives.data() == primitiveAddress &&
+			packet.clipIntervals.data() == clipAddress);
+		FLOWUI_CHECK(packet.primitives.size() == leafCount && packet.clipIntervals.size() == leafCount &&
+			packet.resources.size() == 1);
+		const auto& stats = compiler.resourceStats();
+		FLOWUI_CHECK(stats.requests == leafCount && stats.inserts == 1 && stats.reuseHits == leafCount - 1 &&
+			stats.probes >= leafCount);
+	}
+}
+
+void typedMixedSpacesAndClippedValidation() {
+	using FlowUi::test::requireValue;
+	renderer::CommonViewportCompiler compiler{4, 1};
+	Resolver resolver{&compiler};
+	const auto emit = [](ViewportContext& context) noexcept -> Result<std::array<ViewportPrimitive, 4>> {
+		const auto use = context.resources().useTexture({.handle = {4, 2}, .uv0x = 0.125f,
+			.uv0y = 0.25f, .uv1x = 0.75f, .uv1y = 1, .sourceWidth = 8, .sourceHeight = 8});
+		if (!use)
+			return unexpectedError(use.error());
+		return std::array<ViewportPrimitive, 4>{
+			ViewportTexturedSolid{.image = *use, .placement = {.bounds = {2, 8, 10, 4}}},
+			ViewportSolid{.placement = {.bounds = {2, 3, 10, 4}, .space = ViewportSpace::SurfacePixels},
+				.cornerRadii = {.topLeft = 1}},
+			ViewportSolid{.placement = {.bounds = {-2048, -2048, 3, 4}}},
+			ViewportSolid{.placement = {.bounds = {-2048, -2048, 0, 10}}}};
+	};
+	const auto first = requireValue(renderer::resolveViewportCamera({}, ViewportWorldYAxis::Up, {100, 80}));
+	const auto initial = requireValue(prepareTyped(compiler, emit, first, resolver.bindings()));
+	FLOWUI_CHECK(initial.primitives.size() == 3);
+	FLOWUI_CHECK(initial.primitives[0].bounds.x == 52 && initial.primitives[0].bounds.y == 28);
+	FLOWUI_CHECK(initial.primitives[2].bounds.x < 0 && initial.primitives[2].bounds.y > 80);
+	const auto marker = initial.primitives[1].bounds;
+	const auto second = requireValue(renderer::resolveViewportCamera(
+		{.center = {16, 5}, .viewExtent = {100, 0}}, ViewportWorldYAxis::Up, {200, 80}));
+	const auto panned = requireValue(prepareTyped(compiler, emit, second, resolver.bindings()));
+	FLOWUI_CHECK(panned.primitives[0].bounds.x == 72 && panned.primitives[0].bounds.y == 33);
+	FLOWUI_CHECK(panned.primitives[0].bounds.width == 20 && panned.primitives[0].bounds.height == 4);
+	FLOWUI_CHECK(panned.primitives[0].uv.left == 0.125f && panned.primitives[0].uv.top == 0.25f &&
+		panned.primitives[0].uv.right == 0.75f && panned.primitives[0].uv.bottom == 1);
+	FLOWUI_CHECK(panned.primitives[1].bounds.x == marker.x && panned.primitives[1].bounds.y == marker.y &&
+		panned.primitives[1].bounds.width == marker.width && panned.primitives[1].bounds.height == marker.height);
+	FLOWUI_CHECK(panned.primitives[1].cornerRadii[0] == 1);
+
+	const auto rejectRoundWorld = prepareTyped(compiler,
+		[](ViewportContext&) noexcept -> Result<std::array<ViewportPrimitive, 1>> {
+			return std::array<ViewportPrimitive, 1>{ViewportSolid{
+				.placement = {.bounds = {2, 8, 10, 4}}, .cornerRadii = {.topLeft = 1}}};
+		}, second);
+	FLOWUI_CHECK(!rejectRoundWorld && rejectRoundWorld.error().code == ErrorCode::ViewportConfigurationInvalid);
+	const auto rejectHiddenMalformed = prepareTyped(compiler,
+		[](ViewportContext&) noexcept -> Result<std::array<ViewportPrimitive, 1>> {
+			return std::array<ViewportPrimitive, 1>{ViewportSolid{
+				.placement = {.bounds = {-2000, -2000, 4, 4}, .surfaceClip = ViewportRect{-10, -10, 1, 1}},
+				.borderWidths = {.left = -1}}};
+		}, first);
+	FLOWUI_CHECK(!rejectHiddenMalformed &&
+		rejectHiddenMalformed.error().code == ErrorCode::ViewportConfigurationInvalid);
+}
+
+void typedTextCopiesProviderPlacementAndRetainsAtlas() {
+	using FlowUi::test::requireValue;
+	Font::FontVariantData variant{};
+	variant.fontSizePx = 10;
+	variant.emSize = 10;
+	variant.ascender = 8;
+	variant.descender = -2;
+	variant.lineHeight = 12;
+	variant.distanceRange = 4;
+	variant.glyphs.emplace_back(Font::GlyphData{.codepoint = 'A', .planeRight = 5, .planeTop = 8,
+		.imageRight = 5, .imageTop = 8, .advanceX = 6});
+	variant.unicodeToGlyphIndex.emplace('A', 0);
+	std::deque<Font::FontFaceData> faces;
+	auto& face = faces.emplace_back();
+	face.faceGeneration = 2;
+	face.metricsRevision = 3;
+	face.atlasLayer = 1;
+	face.atlasWidth = face.atlasHeight = face.sourceAtlasWidth = face.sourceAtlasHeight = 16;
+	face.variants.emplace_back(std::move(variant));
+	detail::manager_storage::FontFrameView fonts{.fonts = &faces, .fontCount = 1,
+		.atlasTexture = {3, 5}};
+	detail::text::TextLayoutService layout;
+	const auto resolvers = renderer::CommonViewportResolvers{.state = &fonts,
+		.atlasTexture = fonts.atlasTexture, .atlasLayerCount = 2,
+		.glyph = [](void* opaque, const PositionedGlyph& glyph, uint32_t color) noexcept -> Result<render::RenderPrimitive> {
+			const auto& fontView = *static_cast<const detail::manager_storage::FontFrameView*>(opaque);
+			if (!fontView.managedGlyph(glyph.glyph))
+				return unexpectedError(makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ViewportPrepare));
+			return render::RenderPrimitive{.uv = {0, 0, 5.0f / 16, 8.0f / 16}, .colorRgba8 = color,
+				.atlasLayer = 1, .distanceRange = 4, .kind = render::PrimitiveKind::Glyph};
+		}, .textLayout = &layout, .fontView = &fonts};
+	renderer::CommonViewportCompiler compiler{4, 1};
+	const auto camera = requireValue(renderer::resolveViewportCamera({}, ViewportWorldYAxis::Up, {100, 80}));
+	float observedAdvance = 0;
+	const auto packet = requireValue(prepareTyped(compiler,
+		[&](ViewportContext& context) noexcept -> Result<std::span<const ViewportPrimitive>> {
+			auto* text = context.textLayout();
+			if (!text)
+				return unexpectedError(makeError(ErrorCode::ViewportConfigurationInvalid, ErrorSite::ViewportPrepare));
+			const auto first = text->append(context.buffer(), {.text = "AA\n\nA", .baseline = {0, 5},
+				.fontSize = 12.5f, .letterSpacing = 0.5f, .space = ViewportSpace::World});
+			if (!first)
+				return unexpectedError(first.error());
+			observedAdvance = first->advance;
+			const auto second = text->append(context.buffer(), {.text = "A", .baseline = {4, 25},
+				.fontSize = 12.5f, .colorRgba8 = 0xff0000ffu});
+			if (!second)
+				return unexpectedError(second.error());
+			return context.buffer().finish();
+		}, camera, resolvers));
+	FLOWUI_CHECK(observedAdvance == 16 && packet.primitives.size() == 4 && packet.resources.size() == 1);
+	FLOWUI_CHECK(packet.resources[0].texture == fonts.atlasTexture &&
+		packet.resources[0].role == render::PacketResourceRole::GlyphDistanceFieldAtlas);
+	FLOWUI_CHECK(packet.primitives[0].bounds.x == 50 && packet.primitives[0].bounds.y == 25 &&
+		packet.primitives[0].bounds.height == 10 && packet.primitives[0].atlasLayer == 1);
+	FLOWUI_CHECK(packet.primitives[1].bounds.x == 58 && packet.primitives[1].bounds.y == 25);
+	FLOWUI_CHECK(packet.primitives[2].bounds.x == 50 && packet.primitives[2].bounds.y == 55);
+	FLOWUI_CHECK(packet.primitives[3].bounds.x == 4 && packet.primitives[3].bounds.y == 15 &&
+		packet.primitives[3].colorRgba8 == 0xff0000ffu);
+
+	const auto denser = requireValue(renderer::resolveViewportCamera(
+		{.viewExtent = {100, 80}}, ViewportWorldYAxis::Up, {200, 160}));
+	const auto denserPacket = requireValue(prepareTyped(compiler,
+		[](ViewportContext& context) noexcept -> Result<std::span<const ViewportPrimitive>> {
+			auto* text = context.textLayout();
+			if (!text)
+				return unexpectedError(makeError(ErrorCode::ViewportConfigurationInvalid, ErrorSite::ViewportPrepare));
+			const auto placed = text->append(context.buffer(), {.text = "A", .baseline = {4, 25},
+				.fontSize = 12.5f});
+			if (!placed)
+				return unexpectedError(placed.error());
+			return context.buffer().finish();
+		}, denser, resolvers));
+	FLOWUI_CHECK(denserPacket.primitives.size() == 1 && denserPacket.primitives[0].bounds.x == 4 &&
+		denserPacket.primitives[0].bounds.y == 15 && denserPacket.primitives[0].bounds.height == 10);
+
+	ViewportGlyphSample stale;
+	const auto captured = prepareTyped(compiler,
+		[&](ViewportContext& context) noexcept -> Result<std::span<const ViewportPrimitive>> {
+			const auto sample = context.resources().useGlyph({.metricsRevision = 3, .faceGeneration = 2});
+			if (!sample)
+				return unexpectedError(sample.error());
+			stale = *sample;
+			return context.buffer().finish();
+		}, camera, resolvers);
+	FLOWUI_CHECK(captured && stale);
+	const auto rejected = prepareTyped(compiler,
+		[&](ViewportContext&) noexcept -> Result<std::array<ViewportPrimitive, 1>> {
+			return std::array<ViewportPrimitive, 1>{ViewportGlyph{.placement = {.bounds = {0, 0, 8, 8}},
+				.glyph = stale}};
+		}, camera, resolvers);
+	FLOWUI_CHECK(!rejected && rejected.error().code == ErrorCode::ResourceHandleInvalid);
+
+	const auto missingFont = prepareTyped(compiler,
+		[](ViewportContext& context) noexcept -> Result<std::span<const ViewportPrimitive>> {
+			auto* text = context.textLayout();
+			if (!text)
+				return unexpectedError(makeError(ErrorCode::ViewportConfigurationInvalid, ErrorSite::ViewportPrepare));
+			static_cast<void>(text->append(context.buffer(), {.text = "A", .font = 77}));
+			return std::span<const ViewportPrimitive>{};
+		}, camera, resolvers);
+	FLOWUI_CHECK(!missingFont && missingFont.error().code == ErrorCode::ResourceHandleInvalid);
+	for (const auto invalid : std::array{
+			 ManagedGlyphReference{.metricsRevision = 3, .faceGeneration = 2, .face = 77},
+			 ManagedGlyphReference{.metricsRevision = 3, .faceGeneration = 1},
+			 ManagedGlyphReference{.metricsRevision = 2, .faceGeneration = 2},
+			 ManagedGlyphReference{.metricsRevision = 3, .faceGeneration = 2, .catalogueIndex = 99}}) {
+		const auto wrongGlyph = prepareTyped(compiler,
+			[invalid](ViewportContext& context) noexcept -> Result<std::span<const ViewportPrimitive>> {
+				static_cast<void>(context.resources().useGlyph(invalid));
+				return std::span<const ViewportPrimitive>{};
+			}, camera, resolvers);
+		FLOWUI_CHECK(!wrongGlyph && wrongGlyph.error().code == ErrorCode::ResourceHandleInvalid);
+	}
+	auto wrongLayerResolvers = resolvers;
+	wrongLayerResolvers.atlasLayerCount = 1;
+	const auto wrongLayer = prepareTyped(compiler,
+		[](ViewportContext& context) noexcept -> Result<std::array<ViewportPrimitive, 1>> {
+			const auto sample = context.resources().useGlyph({.metricsRevision = 3, .faceGeneration = 2});
+			if (!sample)
+				return unexpectedError(sample.error());
+			return std::array<ViewportPrimitive, 1>{ViewportGlyph{
+				.placement = {.bounds = {0, 0, 8, 8}}, .glyph = *sample}};
+		}, camera, wrongLayerResolvers);
+	FLOWUI_CHECK(!wrongLayer && wrongLayer.error().code == ErrorCode::RenderCommandInvalid);
 }
 
 void geometryOwnershipAndUnits() {
@@ -883,6 +1254,18 @@ void boundedWorkReportsRetainRejectedSinkAndReservedCompletion() {
 
 int main() {
 	FlowUi::test::Runner runner;
+	runner.run("typed camera resolves auto extents, zoom, aspect and inverse",
+			   typedCameraAutomaticExtentZoomAndInverse);
+	runner.run("typed leaves preserve painter order, visual edges and fitted image masks",
+			   typedOutputPreservesPainterOrderAndImageMask);
+	runner.run("typed output errors latch and scratch copies local ranges",
+			   typedOutputFailureLatchesAndScratchCopies);
+	runner.run("warm typed output reuses reserved leaf and packet storage",
+			   typedWarmOutputReusesReservedStorage);
+	runner.run("mixed spaces preserve surface markers and validate invisible typed geometry",
+			   typedMixedSpacesAndClippedValidation);
+	runner.run("typed text copies placement before provider reuse and retains exact glyph atlas",
+			   typedTextCopiesProviderPlacementAndRetainsAtlas);
 	runner.run("geometry snapshot and logical units", geometryOwnershipAndUnits);
 	runner.run("painter order and frozen clips", painterOrderAndFrozenClips);
 	runner.run("latched failures discard partial candidates",
