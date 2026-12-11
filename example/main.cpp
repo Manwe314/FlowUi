@@ -2,15 +2,15 @@
 #include <iostream>
 #include <string>
 #include <string_view>
-#include <vector>
 
 #include <FSEL/Button.hpp>
 #include <FSEL/TextInput.hpp>
 #include <FlowUi/Public/Core/application/Flow.hpp>
+#include <FlowUi/Public/Core/graphics/Color.hpp>
 
 namespace {
 
-bool checkStatus(const FlowUi::Status& status) {
+[[nodiscard]] bool checkStatus(const FlowUi::Status& status) {
 	if (status)
 		return true;
 	std::cerr << "FlowUi example failed: " << FlowUi::errorName(status.error().code) << '\n';
@@ -20,7 +20,6 @@ bool checkStatus(const FlowUi::Status& status) {
 struct DemoState {
 	std::string text = "Hello from the main window";
 	std::string status = "Type some text, then open a window.";
-	std::vector<FlowUi::WindowId> textWindows{};
 	uint64_t nextWindowNumber = 1;
 	bool createWindowRequested = false;
 };
@@ -67,10 +66,8 @@ void drawMainWindow(FlowUi::UiManager& ui, DemoState& state) {
 	const auto pageId = ui.toClaySID("example/main/page");
 	const auto headingText = ui.toClayString("Multi-window text demo");
 	const auto statusText = ui.toClayString(state.status);
-	if (!pageId || !headingText || !statusText)
-		return;
-	CLAY(*pageId, pageStyle()) {
-		CLAY_TEXT(*headingText, CLAY_TEXT_CONFIG(heading));
+	CLAY(pageId, pageStyle()) {
+		CLAY_TEXT(headingText, CLAY_TEXT_CONFIG(heading));
 
 		drawElement(ui, FlowUi::FSEL::kTextInput, "example/main/text-input", FlowUi::FSEL::TextInputParameters{
 				.value = &state.text,
@@ -97,7 +94,7 @@ void drawMainWindow(FlowUi::UiManager& ui, DemoState& state) {
 				.contentMode = FlowUi::FSEL::ButtonContentMode::TextOnly,
 			});
 
-		CLAY_TEXT(*statusText, CLAY_TEXT_CONFIG(helper));
+		CLAY_TEXT(statusText, CLAY_TEXT_CONFIG(helper));
 	}
 }
 
@@ -111,34 +108,14 @@ void drawTextWindow(FlowUi::UiManager& ui, const DemoState& state) {
 	const auto pageId = ui.toClaySID("example/text-window/page");
 	const auto headingText = ui.toClayString("Text from the main window:");
 	const auto bodyText = ui.toClayString(visibleText);
-	if (!pageId || !headingText || !bodyText)
-		return;
-	CLAY(*pageId, pageStyle()) {
-		CLAY_TEXT(*headingText, CLAY_TEXT_CONFIG(heading));
-		CLAY_TEXT(*bodyText, CLAY_TEXT_CONFIG(content));
+	CLAY(pageId, pageStyle()) {
+		CLAY_TEXT(headingText, CLAY_TEXT_CONFIG(heading));
+		CLAY_TEXT(bodyText, CLAY_TEXT_CONFIG(content));
 	}
 }
 
-FlowUi::Status closeRequestedTextWindows(FlowUi::App& app, DemoState& state) {
-	for (size_t index = 0; index < state.textWindows.size();) {
-		const FlowUi::WindowId window = state.textWindows[index];
-		const auto closed = app.shouldClose(window);
-		if (!closed)
-			return FlowUi::unexpectedError(closed.error());
-		if (!*closed) {
-			++index;
-			continue;
-		}
-		const auto destroyed = app.destroyWindow(window);
-		if (!destroyed)
-			return destroyed;
-		state.textWindows.erase(state.textWindows.begin() + static_cast<std::ptrdiff_t>(index));
-	}
-	return {};
-}
-
-void createRequestedTextWindow(FlowUi::App& app, DemoState& state) {
-	if (!state.createWindowRequested) return;
+[[nodiscard]] FlowUi::Result<FlowUi::WindowId> requestTextWindow(
+	FlowUi::AppService& app, DemoState& state, bool& secondaryBuilt) {
 	state.createWindowRequested = false;
 
 	FlowUi::WindowConfig config{};
@@ -146,60 +123,71 @@ void createRequestedTextWindow(FlowUi::App& app, DemoState& state) {
 	config.height = 260;
 	config.title = "FlowUi text window " + std::to_string(state.nextWindowNumber++);
 
-	auto created = app.createWindow(config);
-	if (!created) {
-		state.status = std::string("Could not create the window: ") +
-			std::string(FlowUi::errorName(created.error().code));
-		return;
-	}
-	state.textWindows.push_back(*created);
-	state.status = "Opened " + config.title + ".";
+	return app.requestWindow(config,
+		[&state, &secondaryBuilt, title = config.title, opened = false](
+			FlowUi::AppService&, FlowUi::UiManager& ui) mutable {
+			drawTextWindow(ui, state);
+			if (!opened) {
+				state.status = "Opened " + title + ".";
+				opened = true;
+			}
+			secondaryBuilt = true;
+		});
 }
 
 } // namespace
 
-int main() {
+int main(int argumentCount, char** arguments) {
+	const bool smoke = argumentCount == 2 && std::string_view(arguments[1]) == "--smoke";
+	if (argumentCount != 1 && !smoke) {
+		std::cerr << "Usage: flowui_multi_window_example [--smoke]\n";
+		return 2;
+	}
+
 	FlowUi::AppConfig config{};
 	config.window.title = "FlowUi multi-window example";
 	config.window.width = 680;
 	config.window.height = 360;
-	config.ui.fontAtlasSize = 512;
+	config.ui.fontAtlasSize = 1024;
 
-	auto createdApp = FlowUi::makeApplication(config);
-	if (!createdApp) {
-		std::cerr << "Could not initialize FlowUi: " << FlowUi::errorName(createdApp.error().code) << '\n';
-		return 1;
-	}
-	FlowUi::App app = std::move(*createdApp);
 	DemoState state{};
+	state.createWindowRequested = smoke;
+	FlowUi::WindowId smokeWindow = FlowUi::InvalidWindowId;
+	std::uint32_t smokeMainFrames = 0;
+	bool secondaryBuilt = false;
+	bool smokeCompleted = false;
 
-	while (true) {
-		if (!checkStatus(app.pollEvents()))
-			return 1;
-		const auto closed = app.shouldClose();
-		if (!closed) {
-			app.reportError(closed.error());
+	const auto status = FlowUi::run(config,
+		[&](FlowUi::AppService& app, FlowUi::UiManager& ui) -> FlowUi::Status {
+			if (smoke && ++smokeMainFrames > 1 && secondaryBuilt && app.hasWindow(smokeWindow)) {
+				smokeCompleted = true;
+				return app.requestStop();
+			}
+			if (smoke && smokeMainFrames >= 120)
+				return app.requestStop();
+
+			drawMainWindow(ui, state);
+			if (!state.createWindowRequested)
+				return {};
+			const auto requested = requestTextWindow(app, state, secondaryBuilt);
+			if (!requested) {
+				if (smoke)
+					return FlowUi::unexpectedError(requested.error());
+				state.status = std::string("Could not create the window: ") +
+					std::string(FlowUi::errorName(requested.error().code));
+			} else if (smoke) {
+				smokeWindow = *requested;
+			}
+			return {};
+		});
+	if (!checkStatus(status))
+		return 1;
+	if (smoke) {
+		if (!smokeCompleted) {
+			std::cerr << "FlowUi example smoke ended before both managed builders ran\n";
 			return 1;
 		}
-		if (*closed)
-			break;
-		if (!checkStatus(closeRequestedTextWindows(app, state)))
-			return 1;
-		if (!checkStatus(app.runFrame(app.mainWindowId(),
-			[&](FlowUi::UiManager& ui, FlowUi::WindowId) { drawMainWindow(ui, state); })))
-			return 1;
-
-		createRequestedTextWindow(app, state);
-		for (const FlowUi::WindowId window : state.textWindows) {
-			if (!checkStatus(app.runFrame(window,
-				[&](FlowUi::UiManager& ui, FlowUi::WindowId) { drawTextWindow(ui, state); })))
-				return 1;
-		}
-	}
-
-	for (const FlowUi::WindowId window : state.textWindows) {
-		if (app.hasWindow(window) && !checkStatus(app.destroyWindow(window)))
-			return 1;
+		std::cout << "FlowUi example smoke passed: both managed builders ran and the secondary window committed\n";
 	}
 	return 0;
 }

@@ -175,7 +175,7 @@ constexpr auto change_decision =
 struct QueueRow {
 	struct Parameters {
 		std::string title{}, preview{}, operation{}, tooltip{};
-		App* app = nullptr;
+		AppService* app = nullptr;
 		DevChangesState* changes = nullptr;
 		DevChangesWorkbench::State* workbench = nullptr;
 		FlowElementID queue_parent{};

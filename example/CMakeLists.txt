@@ -18,4 +18,5 @@ endif()
 
 add_executable(flowui_multi_window_example main.cpp)
 target_link_libraries(flowui_multi_window_example PRIVATE FlowUi::FlowUi)
+flowui_package_resources(flowui_multi_window_example)
 

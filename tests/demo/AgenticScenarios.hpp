@@ -6,7 +6,7 @@
 
 namespace agentic = FlowUi::devSystems::agentic;
 
-/* Application-owned scenario state; it outlives the App and its registered callbacks. */
+/* Application-owned scenario state that outlives the managed run and its registered callbacks. */
 struct DemoAgenticHarness {
 	std::optional<DemoState> previous_state;
 	DemoParameters previous_parameters;
@@ -29,9 +29,11 @@ run_demo_scenario_step(Function&& function) noexcept {
 	}
 }
 
-[[nodiscard]] DemoState* scenario_demo_state(App& application, DemoAgenticHarness& harness) {
+[[nodiscard]] DemoState* scenario_demo_state(AppService& application, DemoAgenticHarness& harness) {
 	if (!harness.state_id) {
-		const auto& tree = ::FlowUi::test::requireValue(application.ui()).get().devTreeSnapshot();
+		const auto& ui = ::FlowUi::test::requireValue(
+			devSystems::devUi(application, application.mainWindowId())).get();
+		const auto& tree = ui.devTreeSnapshot();
 		for (const auto& node : tree.flow.nodes)
 			if (node.definition == Demo::definitionId) {
 				harness.state_id.value = node.instance.value;
@@ -43,7 +45,7 @@ run_demo_scenario_step(Function&& function) noexcept {
 							: nullptr;
 }
 
-[[nodiscard]] std::string active_demo_theme(App& application) {
+[[nodiscard]] std::string active_demo_theme(AppService& application) {
 	struct ActiveVariant {
 		std::string name;
 		bool failed = false;
@@ -180,7 +182,9 @@ run_demo_scenario_step(Function&& function) noexcept {
 				assertion.arguments = agentic::Json::make_object(
 					{{"expected", std::move(expected)}, {"observed", std::move(observed)}});
 				if (context.application) {
-					const auto& tree = ::FlowUi::test::requireValue(context.application->ui()).get().devTreeSnapshot();
+					const auto& ui = ::FlowUi::test::requireValue(
+						devSystems::devUi(*context.application, context.application->mainWindowId())).get();
+					const auto& tree = ui.devTreeSnapshot();
 					assertion.state_revision = tree.generation;
 				}
 				requireStatus(context.record_action(assertion));
@@ -226,7 +230,7 @@ run_demo_scenario_step(Function&& function) noexcept {
 	return scenario;
 }
 
-[[nodiscard]] Status register_demo_agentic_scenarios(App& application, DemoParameters& parameters,
+[[nodiscard]] Status register_demo_agentic_scenarios(AppService& application, DemoParameters& parameters,
 													 DemoAgenticHarness& harness) noexcept {
 	try {
 		const FSELTheme original = ::FlowUi::test::requireValue(::FlowUi::test::requireValue(application.themes()).get().getActiveTheme<FSELTheme>()).get();
@@ -244,8 +248,8 @@ run_demo_scenario_step(Function&& function) noexcept {
 			return registered;
 		for (const auto fixture : {DemoAgenticFixture::gallery, DemoAgenticFixture::writing,
 								   DemoAgenticFixture::theme_matrix}) {
-			registered = ::FlowUi::test::requireValue(application.agentic_workflow()).get().register_scenario(
-				make_demo_scenario(fixture, parameters, harness));
+			registered = ::FlowUi::test::requireValue(devSystems::agentic_workflow(application))
+				.get().register_scenario(make_demo_scenario(fixture, parameters, harness));
 			if (!registered)
 				return registered;
 		}

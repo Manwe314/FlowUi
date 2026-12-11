@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Inspector/DevThemeInspector.hpp"
 #include "devSystems/devInterface/Inspect/DevThemeEditorData.hpp"
 #if FLOW_UI_DEV_MODE
@@ -11,7 +12,7 @@ using namespace theme_editor;
 namespace {
 // Actions resolve theme coordinates at invocation, while retained UI state owns the selection.
 constexpr auto kActivateTheme =
-	UiAction("flowui.dev_interface.theme.activate", [](App& app, DevInterfaceState& state) {
+	UiAction("flowui.dev_interface.theme.activate", [](AppService& app, DevInterfaceState& state) {
 		const auto status = FlowUi::ValueOrThrow(app.themes()).get().set_dev_active_variant(state.inspect_theme_type,
 																state.inspect_theme_variant);
 		state.lastActionMessage =
@@ -33,7 +34,7 @@ constexpr auto kCloneTheme =
 										 : "Clone failed: enter a new, nonempty variant name";
 	});
 constexpr auto kToggleScope =
-	UiAction("flowui.dev_interface.theme.scope", [](App& app, DevInterfaceState& state) {
+	UiAction("flowui.dev_interface.theme.scope", [](AppService& app, DevInterfaceState& state) {
 		if (state.inspect_theme_all_variants) {
 			const auto catalogue = themes(app);
 			if (const auto* selected = selected_theme(catalogue, state))
@@ -50,9 +51,9 @@ constexpr auto kThemeFieldAction = UiAction(
 	[](DevThemeInspector::State& target, tooling::DevFieldIndex index, uint8_t operation) {
 		if (!target.app || !target.interface_state)
 			return;
-		App& app = *target.app;
+		AppService& app = *target.app;
 		auto& state = *target.interface_state;
-		const auto schema = FlowUi::ValueOrThrow(app.devTooling()).get().schemas().view();
+		const auto schema = FlowUi::ValueOrThrow(devTooling(app)).get().schemas().view();
 		const auto catalogue = themes(app);
 		const auto* selected = selected_theme(catalogue, state);
 		if (!schema || !selected)
@@ -81,7 +82,7 @@ constexpr auto kThemeFieldAction = UiAction(
 		transaction.description =
 			operation == 2 ? "Propagate theme token to all variants" : "Revert theme token";
 		if (operation == 2) {
-			for (const auto& record : FlowUi::ValueOrThrow(app.devTooling()).get().overrides().themeBakeRecords()) {
+			for (const auto& record : FlowUi::ValueOrThrow(devTooling(app)).get().overrides().themeBakeRecords()) {
 				if (record.target.themeType != selected->type || record.target.variant == "*" ||
 					record.field != command.field || record.preview_only)
 					continue;
@@ -98,7 +99,7 @@ constexpr auto kThemeFieldAction = UiAction(
 		transaction.forward.emplace_back(command);
 		auto inverse = command;
 		inverse.kind = tooling::DevOverrideCommandKind::ClearThemeField;
-		for (const auto& record : FlowUi::ValueOrThrow(app.devTooling()).get().overrides().themeBakeRecords())
+		for (const auto& record : FlowUi::ValueOrThrow(devTooling(app)).get().overrides().themeBakeRecords())
 			if (record.target == command.theme && record.field == command.field &&
 				!record.preview_only) {
 				inverse.kind = tooling::DevOverrideCommandKind::SetThemeField;
@@ -107,7 +108,7 @@ constexpr auto kThemeFieldAction = UiAction(
 			}
 		transaction.inverse.emplace_back(std::move(inverse));
 		tooling::DevChangeSet changes{state.nextEditTransaction++, transaction.forward};
-		if (FlowUi::ValueOrThrow(app.devTooling()).get().overrides().submit(std::move(changes))) {
+		if (FlowUi::ValueOrThrow(devTooling(app)).get().overrides().submit(std::move(changes))) {
 			state.editUndoStack.emplace_back(std::move(transaction));
 			state.editRedoStack.clear();
 		}
@@ -120,7 +121,7 @@ void DevThemeInspector::buildElement(BuildContext& context) {
 	auto* state = context.params.interfaceState;
 	if (!app || !state)
 		return;
-	const auto schema = FlowUi::ValueOrThrow(app->devTooling()).get().schemas().view();
+	const auto schema = FlowUi::ValueOrThrow(devTooling(*app)).get().schemas().view();
 	auto& model = state->theme_editor_model;
 	if (!model.refresh(*app))
 		return;

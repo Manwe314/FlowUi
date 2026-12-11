@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Performance/Workbench/DevPerformanceWorkbench.hpp"
 #if FLOW_UI_DEV_MODE
 #include "FSEL/SplitterHandle.hpp"
@@ -15,7 +16,7 @@ void DevPerformanceWorkbench::buildElement(BuildContext& context) {
 		return;
 	auto& state = context.params.interfaceState->performance_timeline;
 	auto& selection = context.params.interfaceState->performance_selection;
-	auto& reporting = FlowUi::ValueOrThrow(context.params.app->devMonitoring()).get().timingReporting();
+	auto& reporting = FlowUi::ValueOrThrow(devMonitoring(*context.params.app)).get().timingReporting();
 	const auto status = reporting.status();
 	auto capture = reporting.read_capture();
 	if (capture.generation != state.capture_generation)
@@ -33,9 +34,9 @@ void DevPerformanceWorkbench::buildElement(BuildContext& context) {
 		state.snapshot = extract_timeline(capture, selection);
 		state.capture_generation = capture.generation;
 		state.capture_event_ns =
-			FlowUi::ValueOrThrow(context.params.app->devMonitoring()).get().performance_capture().status().event_end_ns;
+			FlowUi::ValueOrThrow(devMonitoring(*context.params.app)).get().performance_capture().status().event_end_ns;
 		if (generation_changed) {
-			const auto live_windows = FlowUi::ValueOrThrow(context.params.app->devWindowSnapshot());
+			const auto live_windows = FlowUi::ValueOrThrow(devWindowSnapshot(*context.params.app));
 			auto& captured_windows = context.params.interfaceState->capture_windows;
 			for (const auto segment : {capture.first, capture.second})
 				for (const auto& tick : segment)
@@ -91,7 +92,7 @@ void DevPerformanceWorkbench::buildElement(BuildContext& context) {
 		return;
 	}
 	CLAY(context.clayID(), root) {
-		const auto& progress = FlowUi::ValueOrThrow(context.params.app->devMonitoring()).get().performance_capture().status();
+		const auto& progress = FlowUi::ValueOrThrow(devMonitoring(*context.params.app)).get().performance_capture().status();
 		auto snapshot_header = timeline_ui::row(0);
 		snapshot_header.layout.sizing.height = CLAY_SIZING_FIT(0);
 		snapshot_header.layout.sizing.width = CLAY_SIZING_PERCENT(1);

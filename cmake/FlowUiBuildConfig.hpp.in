@@ -1,5 +1,10 @@
 #pragma once
 
+#if defined(FLOWUI_CONFIG_NATIVE_ORCHESTRATOR)
+#error "Application orchestrator selection is fixed when FlowUi is built."
+#endif
+#define FLOWUI_CONFIG_NATIVE_ORCHESTRATOR 1
+
 #if defined(FLOWUI_RENDERER_ABI_SYMBOL) || defined(FLOWUI_RENDERER_ABI_ID)
 #error "Renderer ABI identity belongs to the configured FlowUi package."
 #endif

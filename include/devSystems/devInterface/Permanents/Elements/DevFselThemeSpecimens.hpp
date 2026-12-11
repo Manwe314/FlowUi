@@ -22,7 +22,7 @@ inline constexpr auto kFselThemeToggleSample =
 	UiAction("flowui.dev_interface.theme.toggle-sample", [](bool& value) { value = !value; });
 /* Reusable built-in FSEL component scene; callers choose passive or interactive scope. */
 template <class Context, class SpecimenState>
-void draw_fsel_theme_specimens(Context& context, App& app, SpecimenState& sandbox) {
+void draw_fsel_theme_specimens(Context& context, AppService& app, SpecimenState& sandbox) {
 	const auto host = Clay_GetElementData(Clay_ElementId{.id = Clay_GetOpenElementId()});
 	const float available_width = host.found ? std::max(24.0f, host.boundingBox.width - 40) : 260;
 	const auto specimen_row = [&] {

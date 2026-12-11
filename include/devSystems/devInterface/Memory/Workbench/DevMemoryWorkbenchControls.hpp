@@ -20,7 +20,7 @@ struct DevMemoryControlResources {
 		 interface_icons::kRevertKey,	interface_icons::kExpandKey,
 		 interface_icons::kCollapseKey});
 	std::array<TextureRef, keys.size()> textures{};
-	explicit DevMemoryControlResources(App& app);
+	explicit DevMemoryControlResources(AppService& app);
 	/* Resolve a registered action without exposing the backing icon manager. */
 	[[nodiscard]] TextureRef texture(ResourceKey key) const noexcept {
 		for (size_t key_index = 0; key_index < keys.size(); ++key_index)

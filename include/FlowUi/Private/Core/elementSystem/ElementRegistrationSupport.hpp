@@ -33,7 +33,7 @@ template <typename T>
 		"FlowUi element state/resource destructors must be noexcept.");
 	return element::ElementTypeOperations{
 		.defaultConstruct = +[](void* destination) { ::new (destination) T(); },
-		.constructWithApp = nullptr,
+		.constructWithService = nullptr,
 		.destroy = +[](void* object) noexcept { static_cast<T*>(object)->~T(); },
 	};
 }
@@ -41,16 +41,16 @@ template <typename T>
 template <typename T>
 [[nodiscard]] consteval element::ElementTypeOperations makeResourceTypeOperations() noexcept {
 	static_assert(
-		std::is_constructible_v<T, App&> || std::is_default_constructible_v<T>,
-		"FlowUi element resources must be constructible from App& or default constructible.");
+		std::is_constructible_v<T, AppService&> || std::is_default_constructible_v<T>,
+		"FlowUi element resources must be constructible from AppService& or default constructible.");
 	static_assert(std::is_nothrow_destructible_v<T>,
 		"FlowUi element state/resource destructors must be noexcept.");
 	element::ElementTypeOperations operations{};
 	if constexpr (std::is_default_constructible_v<T>) {
 		operations.defaultConstruct = +[](void* destination) { ::new (destination) T(); };
 	}
-	if constexpr (std::is_constructible_v<T, App&>) {
-		operations.constructWithApp = +[](void* destination, App& app) {
+	if constexpr (std::is_constructible_v<T, AppService&>) {
+		operations.constructWithService = +[](void* destination, AppService& app) {
 			::new (destination) T(app);
 		};
 	}

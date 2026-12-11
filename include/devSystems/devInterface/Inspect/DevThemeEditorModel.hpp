@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace FlowUi {
-class App;
+class AppService;
 }
 namespace FlowUi::devSystems::interface_elements::theme_editor {
 using ThemeView = ThemeManager::DevThemePayloadView;
@@ -52,7 +52,7 @@ struct ThemePresentation {
 class ThemeEditorModel {
 public:
 	/* Refresh views, rebuilding only variants whose schema, identity or revision changed. */
-	[[nodiscard]] Status refresh(App& app) noexcept;
+	[[nodiscard]] Status refresh(AppService& app) noexcept;
 	/* Current catalogue views, valid until the next refresh or theme mutation. */
 	[[nodiscard]] std::span<const ThemeView> catalogue() const noexcept { return catalogue_; }
 	/* Find revision-dependent presentation for a view in the current catalogue. */

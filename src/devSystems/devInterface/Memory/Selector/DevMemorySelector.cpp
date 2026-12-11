@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Memory/Selector/DevMemorySelector.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devInterface/Inspect/Selector/DevInspectSelectorElements.hpp"
@@ -32,7 +33,7 @@ void section(Context& context, LocalElementName identity, std::string_view label
 	}
 }
 void update_windows(Context& context, DevMemorySelection& selection) {
-	auto windows = FlowUi::ValueOrThrow(context.params.app->devWindowSnapshot());
+	auto windows = FlowUi::ValueOrThrow(devWindowSnapshot(*context.params.app));
 	if (const auto* saved = interface_elements::selected_memory_dataset(context.params.interfaceState->memory_workbench.analysis)) {
 		windows.clear();
 		for (const auto& source : saved->live.sources) if (source.key.window && !std::ranges::any_of(windows, [&](const auto& window) { return window.id == source.key.window; }))
@@ -158,7 +159,7 @@ void DevMemorySelector::buildElement(BuildContext& context) {
 		auto& selection = context.params.interfaceState->memory_selection;
 		update_windows(context, selection);
 		const auto* dataset = selected_memory_dataset(context.params.interfaceState->memory_workbench.analysis);
-		const auto environment = dataset ? dataset->live.environment : FlowUi::ValueOrThrow(context.params.app->devMonitoring()).get().memoryReporting().environmentSnapshot();
+		const auto environment = dataset ? dataset->live.environment : FlowUi::ValueOrThrow(devMonitoring(*context.params.app)).get().memoryReporting().environmentSnapshot();
 		const bool valid_heap =
 			selection.selected_node >= memory_heap_node_base && environment &&
 			environment->gpu.available &&

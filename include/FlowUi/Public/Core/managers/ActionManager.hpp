@@ -30,7 +30,9 @@ namespace FlowUi {
  * @{
  */
 
-class App;
+namespace detail {
+class AppRuntime;
+}
 class UiManager;
 class ActionManager;
 
@@ -253,7 +255,7 @@ private:
 /**
  * @brief App-owned dispatcher for retained semantic actions and compact UI calls.
  *
- * Obtain the initialized manager through App::actions() or UiManager::actions().
+ * Obtain the initialized manager through AppService::actions() or UiManager::actions().
  * Calls run synchronously on the caller's thread. The manager owns retained
  * binding records, while callables and resource references follow the borrowing
  * contracts of AppActions::bind() and UiActions::make().
@@ -275,7 +277,7 @@ public:
 		static_cast<void>(detail::FLOWUI_RENDERER_ABI_SYMBOL());
 	}
 	/**
-	 * @brief Release owned service data. The App controls this manager lifetime.
+	 * @brief Release owned service data. The application runtime controls this manager lifetime.
 	 *
 	 * @see docs/api/action_manager.md
 	 */
@@ -416,7 +418,7 @@ public:
 #endif
 
 private:
-	friend class App;
+	friend class detail::AppRuntime;
 	friend class UiManager;
 	friend class AppActions;
 	friend class UiActions;
@@ -451,9 +453,8 @@ private:
 		void* payload_ = nullptr;
 	};
 
-	void init(App& app, detail::storage::StorageBinding& storage);
+	void init(detail::storage::StorageBinding& storage);
 	void destroy() noexcept;
-	void rebindOwner(App& app) noexcept;
 	void attachTo(UiManager& ui) noexcept;
 
 	[[nodiscard]] detail::manager_storage::ActionManagerState& state();
@@ -497,7 +498,6 @@ private:
 		Callable&& callable,
 		Resources&&... resources);
 
-	App* app_ = nullptr;
 	detail::storage::StorageBinding* storage_ = nullptr;
 	uint64_t stateHandle_ = 0;
 	uint64_t stateName_ = 0;

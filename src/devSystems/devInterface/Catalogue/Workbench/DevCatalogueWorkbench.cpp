@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Catalogue/Workbench/DevCatalogueWorkbench.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
 #if FLOW_UI_DEV_MODE
@@ -316,7 +317,7 @@ void specimen_text(Context& context, const DevCatalogueAsset& asset, std::string
 }
 [[nodiscard]] const tooling::DevSchemaRegistry::ElementPreview*
 element_adapter(Context& context, const DevCatalogueAsset& asset) {
-	const auto adapters = FlowUi::ValueOrThrow(context.params.app->devTooling()).get().schemas().elementPreviews();
+	const auto adapters = FlowUi::ValueOrThrow(devTooling(*context.params.app)).get().schemas().elementPreviews();
 	const auto found = std::ranges::find(adapters, asset.element.definition,
 										 &tooling::DevSchemaRegistry::ElementPreview::definition);
 	return found == adapters.end() ? nullptr : &*found;
@@ -350,7 +351,7 @@ void theme_tokens(Context& context, const DevCatalogueAsset& asset, size_t maxim
 				 interface_theme::kTextMuted, 11);
 		return;
 	}
-	const auto schema = FlowUi::ValueOrThrow(context.params.app->devTooling()).get().schemas().view();
+	const auto schema = FlowUi::ValueOrThrow(devTooling(*context.params.app)).get().schemas().view();
 	std::string_view previous_group{};
 	const auto field_count =
 		std::min({maximum, presentation->fields.size(), presentation->values.size()});
@@ -583,7 +584,7 @@ void thumbnail(Context& context, const DevCatalogueAsset& asset, float width) {
 			break;
 		case Domain::Themes: {
 			const auto* presentation = theme_presentation(context, asset);
-			const auto schema = FlowUi::ValueOrThrow(context.params.app->devTooling()).get().schemas().view();
+			const auto schema = FlowUi::ValueOrThrow(devTooling(*context.params.app)).get().schemas().view();
 			std::vector<Clay_Color> palette;
 			palette.reserve(8);
 			if (presentation && schema)

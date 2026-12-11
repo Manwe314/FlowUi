@@ -3,6 +3,7 @@
 #include <string_view>
 
 #include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 
 namespace FlowUi {
 

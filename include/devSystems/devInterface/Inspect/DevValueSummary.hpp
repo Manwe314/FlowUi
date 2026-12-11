@@ -12,7 +12,7 @@
 #include <string>
 
 namespace FlowUi {
-class App;
+class AppService;
 }
 namespace FlowUi::devSystems::interface_elements {
 
@@ -41,7 +41,7 @@ enum class DevSummaryAvailability : std::uint8_t {
 /* Build a bounded semantic value summary without dereferencing unsupported metadata. */
 [[nodiscard]] DevQuickView
 format_value_summary(const tooling::DevSchemaGeneration& schema, const tooling::DevTypeSchema* type,
-					 const void* value, App* app = nullptr,
+					 const void* value, AppService* app = nullptr,
 					 const tooling::DevFieldSchema* field = nullptr,
 					 DevSummaryAvailability availability = DevSummaryAvailability::NotCaptured);
 

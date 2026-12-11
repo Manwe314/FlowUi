@@ -18,31 +18,29 @@ struct DemoAgenticVerificationHarness {
 };
 
 /* Resolve the developer window through application metadata, without assuming an identity. */
-[[nodiscard]] WindowId demo_agentic_interface_window(const App& application) {
-	for (const auto& window : ::FlowUi::test::requireValue(application.devWindowSnapshot()))
+[[nodiscard]] WindowId demo_agentic_interface_window(const AppService& application) {
+	for (const auto& window : ::FlowUi::test::requireValue(devSystems::devWindowSnapshot(application)))
 		if (window.title == "FlowUi Developer Interface")
 			return window.id;
 	return InvalidWindowId;
 }
 
 #if !FLOW_UI_DEV_CAPTURE_CLAY
-/* This demo owns only its main window and the built-in managed developer window.
- * Main drawFrame() dispatches the latter synchronously, leaving its completed Clay
- * context current. Verify both unique header roots before borrowing that context;
- * no callback is replaced and no private manager storage is inspected. */
+/* Publish the developer window's Clay context after its presentation handoff.
+ * Verify that both unique header roots belong to the completed layout. */
 [[nodiscard]] Status
-observe_demo_agentic_verification_window(App& application,
-										 DemoAgenticVerificationHarness& harness) noexcept {
+observe_demo_agentic_verification_window(AppService& application,
+										 DemoAgenticVerificationHarness& harness, WindowId window,
+										 Clay_Context* context) noexcept {
 	try {
+		if (window != demo_agentic_interface_window(application))
+			return {};
 		harness.interfaceClayContext = nullptr;
 		harness.capturedWindowFrame = 0;
-		const auto window = demo_agentic_interface_window(application);
-		if (window == InvalidWindowId)
-			return {};
-		for (const auto& observed : ::FlowUi::test::requireValue(application.devWindowSnapshot()))
+		for (const auto& observed : ::FlowUi::test::requireValue(devSystems::devWindowSnapshot(application)))
 			if (observed.id != application.mainWindowId() && observed.id != window)
 				return unexpectedError(agentic::agentic_error(agentic::AgenticError::unavailable));
-		const auto& ui = ::FlowUi::test::requireValue(application.ui(window)).get();
+		const auto& ui = ::FlowUi::test::requireValue(devSystems::devUi(application, window)).get();
 		const auto& tree = ui.devTreeSnapshot();
 		if (!tree.frameNumber || tree.frameNumber != ui.dev_completed_window_frame() ||
 			tree.app_tick != ui.dev_completed_app_tick())
@@ -62,12 +60,17 @@ observe_demo_agentic_verification_window(App& application,
 				headerRoots[header] = node.expectedClayId;
 			}
 		}
-		if (!Clay_GetCurrentContext() || !headerRoots[0] || !headerRoots[1])
+		if (!context || !headerRoots[0] || !headerRoots[1])
 			return {};
+		struct ContextScope {
+			Clay_Context* previous = Clay_GetCurrentContext();
+			~ContextScope() noexcept { Clay_SetCurrentContext(previous); }
+		} scope;
+		Clay_SetCurrentContext(context);
 		for (const auto identity : headerRoots)
 			if (!Clay_GetElementData(Clay_ElementId{.id = identity}).found)
 				return {};
-		harness.interfaceClayContext = Clay_GetCurrentContext();
+		harness.interfaceClayContext = context;
 		harness.capturedWindowFrame = tree.frameNumber;
 		return {};
 	} catch (const FlowUiException& exception) {
@@ -80,10 +83,10 @@ observe_demo_agentic_verification_window(App& application,
 
 /* Compile a real pointer click against a unique completed developer-header element. */
 [[nodiscard]] Result<agentic::Json>
-demo_agentic_interface_click(App& application, WindowId window, std::string_view suffix,
+demo_agentic_interface_click(AppService& application, WindowId window, std::string_view suffix,
 							 [[maybe_unused]] DemoAgenticVerificationHarness& harness) noexcept {
 	try {
-		const auto& ui = ::FlowUi::test::requireValue(application.ui(window)).get();
+		const auto& ui = ::FlowUi::test::requireValue(devSystems::devUi(application, window)).get();
 		const auto& tree = ui.devTreeSnapshot();
 		std::uint64_t instance_id = 0;
 #if !FLOW_UI_DEV_CAPTURE_CLAY
@@ -139,7 +142,7 @@ demo_agentic_interface_click(App& application, WindowId window, std::string_view
 		target.window_frame = tree.frameNumber;
 		target.observe = [&application, window, clayId](
 							 const auto&) -> Result<agentic::AgenticCustomInteractionObservation> {
-			const auto& interaction = ::FlowUi::test::requireValue(application.ui(window))
+			const auto& interaction = ::FlowUi::test::requireValue(devSystems::devUi(application, window))
 										  .get()
 										  .dev_completed_interaction();
 			const auto member = [clayId](const auto& identities) {
@@ -155,7 +158,7 @@ demo_agentic_interface_click(App& application, WindowId window, std::string_view
 		const auto selector =
 			agentic::Json::make_object({{"custom_id", target.target_id},
 										{"custom_revision", agentic::decimal(target.revision)}});
-		auto runtime = ::FlowUi::test::requireValue(application.agentic_workflow())
+		auto runtime = ::FlowUi::test::requireValue(devSystems::agentic_workflow(application))
 						   .get()
 						   .interaction_runtime();
 		if (!runtime)
@@ -188,7 +191,7 @@ demo_agentic_interface_click(App& application, WindowId window, std::string_view
 
 /* Exercise developer navigation through pointer routing and restore the closed fixture. */
 [[nodiscard]] Status
-register_demo_agentic_verification_scenario(App& application,
+register_demo_agentic_verification_scenario(AppService& application,
 											DemoAgenticVerificationHarness& harness) noexcept {
 	try {
 		agentic::AgenticScenario scenario;
@@ -219,23 +222,23 @@ register_demo_agentic_verification_scenario(App& application,
 					harness.interface_window = demo_agentic_interface_window(application);
 					if (harness.interface_window != InvalidWindowId)
 						harness.opening_frame =
-							::FlowUi::test::requireValue(application.ui(harness.interface_window))
+							::FlowUi::test::requireValue(devSystems::devUi(application, harness.interface_window))
 								.get()
 								.dev_completed_window_frame();
 					harness.opening_requested = true;
-					application.request_dev_interface_toggle();
+					devSystems::request_dev_interface_toggle(application);
 					return agentic::AgenticScenarioProgress::pending;
 				}
 				harness.interface_window = demo_agentic_interface_window(application);
 				if (harness.interface_window == InvalidWindowId ||
-					::FlowUi::test::requireValue(application.ui(harness.interface_window))
+					::FlowUi::test::requireValue(devSystems::devUi(application, harness.interface_window))
 							.get()
 							.dev_completed_window_frame() <= harness.opening_frame)
 					return agentic::AgenticScenarioProgress::pending;
 #if !FLOW_UI_DEV_CAPTURE_CLAY
 				if (!harness.interfaceClayContext ||
 					harness.capturedWindowFrame !=
-						::FlowUi::test::requireValue(application.ui(harness.interface_window))
+						::FlowUi::test::requireValue(devSystems::devUi(application, harness.interface_window))
 							.get()
 							.dev_completed_window_frame())
 					return agentic::AgenticScenarioProgress::pending;
@@ -251,14 +254,14 @@ register_demo_agentic_verification_scenario(App& application,
 															 "/tab-catalogue", harness);
 					if (!plan)
 						return unexpectedError(plan.error());
-					auto started = ::FlowUi::test::requireValue(application.agentic_workflow())
+					auto started = ::FlowUi::test::requireValue(devSystems::agentic_workflow(application))
 									   .get()
 									   .start_interaction(*plan);
 					if (!started)
 						return unexpectedError(started.error());
 					harness.click_job_id = *started;
 				}
-				const auto result = ::FlowUi::test::requireValue(application.agentic_workflow())
+				const auto result = ::FlowUi::test::requireValue(devSystems::agentic_workflow(application))
 										.get()
 										.query_interaction(harness.click_job_id);
 				if (!result)
@@ -275,13 +278,13 @@ register_demo_agentic_verification_scenario(App& application,
 		scenario.verify = [&harness](const agentic::AgenticScenarioContext& context) {
 			return run_demo_scenario_step([&]() -> Result<agentic::AgenticScenarioProgress> {
 				auto& application = *context.application;
-				const auto result = ::FlowUi::test::requireValue(application.agentic_workflow())
+				const auto result = ::FlowUi::test::requireValue(devSystems::agentic_workflow(application))
 										.get()
 										.query_interaction(harness.click_job_id);
 				if (!result)
 					return unexpectedError(result.error());
 				const auto& tree =
-					::FlowUi::test::requireValue(application.ui(harness.interface_window))
+					::FlowUi::test::requireValue(devSystems::devUi(application, harness.interface_window))
 						.get()
 						.devTreeSnapshot();
 				const auto contains_definition = [&](FlowDefinitionID identity) {
@@ -293,7 +296,7 @@ register_demo_agentic_verification_scenario(App& application,
 					contains_definition(DefinitionID("flowui.dev_interface.catalogue.selector")) &&
 					contains_definition(DefinitionID("flowui.dev_interface.catalogue.workbench"));
 				const auto capabilities =
-					::FlowUi::test::requireValue(application.agentic_workflow())
+					::FlowUi::test::requireValue(devSystems::agentic_workflow(application))
 						.get()
 						.capabilities();
 				if (!capabilities)
@@ -334,14 +337,14 @@ register_demo_agentic_verification_scenario(App& application,
 															 "/tab-inspect", harness);
 					if (!plan)
 						return unexpectedError(plan.error());
-					auto started = ::FlowUi::test::requireValue(application.agentic_workflow())
+					auto started = ::FlowUi::test::requireValue(devSystems::agentic_workflow(application))
 									   .get()
 									   .start_interaction(*plan);
 					if (!started)
 						return unexpectedError(started.error());
 					harness.cleanup_job_id = *started;
 				}
-				const auto result = ::FlowUi::test::requireValue(application.agentic_workflow())
+				const auto result = ::FlowUi::test::requireValue(devSystems::agentic_workflow(application))
 										.get()
 										.query_interaction(harness.cleanup_job_id);
 				if (!result)
@@ -353,7 +356,7 @@ register_demo_agentic_verification_scenario(App& application,
 				if (result->phase != agentic::AgenticInteractionPhase::completed)
 					return agentic::AgenticScenarioProgress::pending;
 				if (!harness.closing_requested) {
-					application.request_dev_interface_toggle();
+					devSystems::request_dev_interface_toggle(application);
 					harness.closing_requested = true;
 					return agentic::AgenticScenarioProgress::pending;
 				}
@@ -361,7 +364,7 @@ register_demo_agentic_verification_scenario(App& application,
 				return agentic::AgenticScenarioProgress::complete;
 			});
 		};
-		return ::FlowUi::test::requireValue(application.agentic_workflow())
+		return ::FlowUi::test::requireValue(devSystems::agentic_workflow(application))
 			.get()
 			.register_scenario(std::move(scenario));
 	} catch (...) {

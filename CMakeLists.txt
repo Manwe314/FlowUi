@@ -51,7 +51,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
 else()
     set(FLOWUI_BUILD_TESTS_DEFAULT OFF)
 endif()
-option(FLOWUI_BUILD_TESTS "Build FlowUi unit and storage integration tests." ${FLOWUI_BUILD_TESTS_DEFAULT})
+option(FLOWUI_BUILD_TESTS "Build FlowUi managed runtime verification targets." ${FLOWUI_BUILD_TESTS_DEFAULT})
 option(
     FLOWUI_REQUIRE_VULKAN_TEST_DEVICE
     "Fail storage integration tests instead of skipping when no headless Vulkan device is available."
@@ -231,7 +231,7 @@ endif()
 
 # Link-time identity for construction across installed generated-header/library boundaries.
 string(SHA256 FLOWUI_RENDERER_ABI_HASH
-    "renderer4;viewport4;native-viewport2;storage-bridge2;storage-contract5;storage11;resource-key1;packet4;common3;dev-observation1;${FLOWUI_RENDERER_MANIFEST_HEADER};${FLOWUI_RENDERER_MANIFEST_TYPE};${FLOWUI_RENDERER_SERVICE_HEADER};${FLOWUI_RENDERER_RESOURCE_OPS_HEADER};${FLOWUI_RENDERER_FORWARD_HEADER};${FLOWUI_RENDERER_PLATFORM_BRIDGE_HEADER};${FLOWUI_PLATFORM_PROVIDER_HEADER};${FLOWUI_PLATFORM_PROVIDER_TYPE};${FLOWUI_STORAGE_SYSTEM_HEADER};${FLOWUI_STORAGE_SYSTEM_TYPE};${FLOWUI_RENDERER_VULKAN_VALUE};${FLOWUI_VIEWPORT_INTEROP_VALUE};${FLOW_UI_DEV_MODE_VALUE};${FLOW_UI_HAS_BAKED_CHANGES_VALUE};${FLOW_UI_AGENTIC_WORKFLOW_VALUE};${FLOW_UI_DEV_CAPTURE_CLAY_VALUE};${FLOWUI_INCLUDE_ICON_MANAGER_VALUE};${COMPILE_FSELI_VALUE};${FLOWUI_DEV_MEMORY_LEVEL};${FLOWUI_DEV_TIMING_LEVEL};${FLOWUI_DEV_ERROR_LEVEL}")
+    "managed-run1;move-only-callback1;element-service1;native-orchestrator1;renderer4;viewport4;native-viewport2;storage-bridge2;storage-contract5;storage11;resource-key1;packet4;common3;dev-observation1;${FLOWUI_RENDERER_MANIFEST_HEADER};${FLOWUI_RENDERER_MANIFEST_TYPE};${FLOWUI_RENDERER_SERVICE_HEADER};${FLOWUI_RENDERER_RESOURCE_OPS_HEADER};${FLOWUI_RENDERER_FORWARD_HEADER};${FLOWUI_RENDERER_PLATFORM_BRIDGE_HEADER};${FLOWUI_PLATFORM_PROVIDER_HEADER};${FLOWUI_PLATFORM_PROVIDER_TYPE};${FLOWUI_STORAGE_SYSTEM_HEADER};${FLOWUI_STORAGE_SYSTEM_TYPE};${FLOWUI_RENDERER_VULKAN_VALUE};${FLOWUI_VIEWPORT_INTEROP_VALUE};${FLOW_UI_DEV_MODE_VALUE};${FLOW_UI_HAS_BAKED_CHANGES_VALUE};${FLOW_UI_AGENTIC_WORKFLOW_VALUE};${FLOW_UI_DEV_CAPTURE_CLAY_VALUE};${FLOWUI_INCLUDE_ICON_MANAGER_VALUE};${COMPILE_FSELI_VALUE};${FLOWUI_DEV_MEMORY_LEVEL};${FLOWUI_DEV_TIMING_LEVEL};${FLOWUI_DEV_ERROR_LEVEL}")
 string(SUBSTRING "${FLOWUI_RENDERER_ABI_HASH}" 0 16 FLOWUI_RENDERER_ABI_ID)
 set(FLOWUI_RENDERER_ABI_SYMBOL "flowui_renderer_abi_${FLOWUI_RENDERER_ABI_ID}")
 
@@ -567,7 +567,10 @@ add_dependencies(flowui flowui_shaders)
 target_sources(flowui
     PRIVATE
         src/FlowUi/Private/Core/layout/clay/Clay.cpp
-        src/FlowUi/Public/Core/application/App.cpp
+        src/FlowUi/Public/Core/application/AppService.cpp
+        src/FlowUi/Public/Core/application/Run.cpp
+        src/FlowUi/Private/Core/application/AppRuntimeTurn.cpp
+        src/FlowUi/Private/Providers/application/native/NativeOrchestrator.cpp
         src/FlowUi/Private/Core/application/AppRuntime.cpp
         src/FlowUi/Public/Core/graphics/Color.cpp
         src/FlowUi/Public/Core/resources/Resources.cpp
@@ -624,6 +627,7 @@ else()
         src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_UiRenderer.cpp
         src/FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/VulkanResourceOps.cpp
         src/FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/Vma.cpp
+        src/FlowUi/Private/Core/application/NativeAppAccess.cpp
         src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanApplication.cpp
         src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererService.cpp
         src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererReadback.cpp
@@ -668,6 +672,7 @@ if(FLOW_UI_DEV_MODE)
 			src/devSystems/devTooling/inspect/DevInspectInteractionController.cpp
 			src/devSystems/devInterface/Permanents/Backend/DevInspectSelection.cpp
 			src/devSystems/devInterface/Permanents/Elements/DevInspectOverlayMenu.cpp
+			src/FlowUi/Private/Core/application/DevAppAccess.cpp
 			src/devSystems/devTooling/override/DevOverrideApply.cpp
 			src/devSystems/devTooling/override/DevOverrideCapture.cpp
 			src/devSystems/devTooling/override/DevOverrideEngine.cpp
@@ -1002,7 +1007,7 @@ flowui_configure_baking(flowui)
 
 if(FLOWUI_BUILD_TESTS)
     enable_testing()
-    add_subdirectory(tests)
+    add_subdirectory(tests/RuntimeVerification)
 endif()
 
 if(FLOWUI_INSTALL)

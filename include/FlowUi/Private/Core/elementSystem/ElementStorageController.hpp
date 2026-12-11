@@ -17,7 +17,7 @@
 #include "FlowUi/Private/Core/elementSystem/ElementInstanceKey.hpp"
 #include "FlowUi/Private/Core/elementSystem/ElementRegistration.hpp"
 #include "FlowUi/Private/Core/providerSelection/storage/StorageSystemSelection.hpp"
-#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/application/AppService.hpp"
 #include "FlowUi/Public/Contracts/elementSystem/ElementStatePolicy.hpp"
 #include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
 
@@ -169,7 +169,7 @@ public:
 		const element::ElementRegistrationDescriptor& descriptor);
 	[[nodiscard]] const void* resolveOrCreateResources(
 		const element::ElementRegistrationDescriptor& descriptor,
-		App& app,
+		AppService& app,
 		bool retryFailed);
 	[[nodiscard]] ResolvedElementState resolveOrCreateStateForInvocation(
 		WindowId window,

@@ -1,6 +1,6 @@
 #include "devSystems/devAgenticWorkflow/AgenticAdapters.hpp"
 #if FLOWUI_DEV_ERROR_LEVEL >= 2
-#include "FlowUi/Private/Core/application/AppConstructionBridge.hpp"
+#include "FlowUi/Private/Core/application/DevAppAccess.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererWorkReports.hpp"
 #endif
 #include "devSystems/devInterface/Memory/Analysis/DevMemorySession.hpp"
@@ -605,7 +605,7 @@ void timing_coverage(AgenticCaptureSnapshot& snapshot, const TimingCaptureSnapsh
 	return {};
 }
 #if FLOWUI_DEV_ERROR_LEVEL >= 2
-void copy_renderer_events(AgenticCaptureSnapshot& snapshot, const App& application) {
+void copy_renderer_events(AgenticCaptureSnapshot& snapshot, const AppService& application) {
 	using FlowUi::detail::renderer::RuntimeEvent;
 	using FlowUi::detail::renderer::RuntimeEventKind;
 	struct EventOutput {
@@ -616,7 +616,7 @@ void copy_renderer_events(AgenticCaptureSnapshot& snapshot, const App& applicati
 		explicit EventOutput(uint64_t bytes, uint64_t record_limit) :
 			buffer(bytes), maximum_records(record_limit) {}
 	} output(snapshot.request.limits.maximum_artifact_bytes, snapshot.request.limits.maximum_records);
-	const auto complete = FlowUi::detail::AppConstructionBridge::visitRendererEvents(
+	const auto complete = FlowUi::detail::DevAppAccess::visitRendererEvents(
 		application, snapshot.first_app_tick, snapshot.end_app_tick_exclusive, &output,
 		[](void* context, uint64_t delivery_tick, const RuntimeEvent& event) {
 			auto& destination = *static_cast<EventOutput*>(context);
@@ -683,7 +683,7 @@ Status materialize_reporting(AgenticCaptureSnapshot& snapshot,
 							 DevMonitoringAndReporting& monitoring,
 								 const AgenticProducerBaseline& baseline,
 								 interface_elements::MemoryDataset* memory_dataset,
-								 [[maybe_unused]] const App* application,
+								 [[maybe_unused]] const AppService* application,
 								 AgenticMemoryCheckpoint* memory_checkpoint) noexcept {
 	try {
 		std::optional<TimingCaptureSnapshot> timing;

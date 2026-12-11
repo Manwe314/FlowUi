@@ -20,7 +20,7 @@ struct DevPerformanceInspectorActionParameters {
 	TimelineCommand command{};
 	std::string label{}, clipboard_text{};
 	DevTimelineState* timeline = nullptr;
-	App* app = nullptr;
+	AppService* app = nullptr;
 	size_t* expanded_row = nullptr;
 	size_t row_identity = timeline_no_parent;
 	bool enabled = true;

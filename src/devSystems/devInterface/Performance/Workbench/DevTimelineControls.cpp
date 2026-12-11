@@ -5,7 +5,7 @@
 #include <algorithm>
 namespace FlowUi::devSystems::interface_elements {
 namespace interaction = FSEL::detail::selectable_surface;
-DevTimelineButtonResources::DevTimelineButtonResources([[maybe_unused]] App& app) {
+DevTimelineButtonResources::DevTimelineButtonResources([[maybe_unused]] AppService& app) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	auto& icons = FlowUi::ValueOrThrow(app.icons()).get();
 	interface_icons::registerDevInterfaceIcons(icons);

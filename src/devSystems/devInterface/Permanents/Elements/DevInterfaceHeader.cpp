@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevInterfaceHeader.hpp"
 
 #if FLOW_UI_DEV_MODE
@@ -32,11 +33,11 @@ inline constexpr LocalElementName kRedoAction{"redo"};
 inline constexpr LocalElementName kConfigurationsAction{"configurations"};
 
 bool submitHistoryCommands(
-	App& app,
+	AppService& app,
 	DevInterfaceState& state,
 	const std::vector<tooling::DevOverrideCommand>& commands) {
 	if (commands.empty()) return true;
-	return FlowUi::ValueOrThrow(app.devTooling()).get().overrides().submit(tooling::DevChangeSet{
+	return FlowUi::ValueOrThrow(devTooling(app)).get().overrides().submit(tooling::DevChangeSet{
 		.transaction = state.nextEditTransaction++,
 		.commands = commands,
 	});
@@ -44,7 +45,7 @@ bool submitHistoryCommands(
 
 constexpr auto kUndoEditorTransaction = UiAction(
 	"flowui.dev_interface.editor.undo",
-	[](App& app, DevInterfaceState& state) {
+	[](AppService& app, DevInterfaceState& state) {
 		if (state.editUndoStack.empty()) return;
 		DevInterfaceEditTransaction transaction = state.editUndoStack.back();
 		if (!submitHistoryCommands(app, state, transaction.inverse)) return;
@@ -58,7 +59,7 @@ constexpr auto kUndoEditorTransaction = UiAction(
 
 constexpr auto kRedoEditorTransaction = UiAction(
 	"flowui.dev_interface.editor.redo",
-	[](App& app, DevInterfaceState& state) {
+	[](AppService& app, DevInterfaceState& state) {
 		if (state.editRedoStack.empty()) return;
 		DevInterfaceEditTransaction transaction = state.editRedoStack.back();
 		if (!submitHistoryCommands(app, state, transaction.forward)) return;
@@ -92,13 +93,13 @@ std::string formatBytes(uint64_t bytes) {
 	return buffer;
 }
 
-uint64_t currentMemoryBytes(const App& app) {
-	const auto environment = FlowUi::ValueOrThrow(app.devMonitoring()).get().memoryReporting().environmentSnapshot();
+uint64_t currentMemoryBytes(const AppService& app) {
+	const auto environment = FlowUi::ValueOrThrow(devMonitoring(app)).get().memoryReporting().environmentSnapshot();
 	if (environment && environment->process.residentBytes > 0u) {
 		return environment->process.residentBytes;
 	}
 
-	return FlowUi::ValueOrThrow(app.devMonitoring()).get().memoryReporting().current_backing_bytes();
+	return FlowUi::ValueOrThrow(devMonitoring(app)).get().memoryReporting().current_backing_bytes();
 }
 
 void drawInsetSeparator(DevInterfaceHeader::BuildContext& context) {
@@ -187,7 +188,7 @@ void draw_telemetry_section(DevInterfaceHeader::BuildContext& context, LocalElem
 	}
 }
 
-void drawHeaderContents(DevInterfaceHeader::BuildContext& context, App* app,
+void drawHeaderContents(DevInterfaceHeader::BuildContext& context, AppService* app,
 						DevInterfaceState* state, const std::vector<DevWindowInfo>& windows) {
 	const float available_width = Clay_GetLayoutDimensions().width;
 	const Clay_TextElementConfig titleStyle = textConfig(interface_theme::kTextCanvas, 15);
@@ -211,7 +212,7 @@ void drawHeaderContents(DevInterfaceHeader::BuildContext& context, App* app,
 		}
 		if (app->hasWindow(state->selectedWindowId)) {
 			const double frame_delta_seconds =
-				FlowUi::ValueOrThrow(app->ui(state->selectedWindowId)).get().getCurrentFrameInput().dt;
+				FlowUi::ValueOrThrow(devUi(*app, state->selectedWindowId)).get().getCurrentFrameInput().dt;
 			frames_per_second = frame_delta_seconds > 0.0 ? 1.0 / frame_delta_seconds : 0.0;
 		}
 	}
@@ -287,7 +288,7 @@ void drawHeaderContents(DevInterfaceHeader::BuildContext& context, App* app,
 
 } // namespace
 
-DevInterfaceHeaderResources::DevInterfaceHeaderResources(App& app) {
+DevInterfaceHeaderResources::DevInterfaceHeaderResources(AppService& app) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	IconManager& icons = FlowUi::ValueOrThrow(app.icons()).get();
 	interface_icons::registerDevInterfaceIcons(icons);
@@ -307,10 +308,10 @@ DevInterfaceHeaderResources::DevInterfaceHeaderResources(App& app) {
 }
 
 void DevInterfaceHeader::buildElement(BuildContext& context) {
-	App* const app = context.params.app;
+	AppService* const app = context.params.app;
 	DevInterfaceState* const state = context.params.interfaceState;
 
-	std::vector<DevWindowInfo> windows = app ? FlowUi::ValueOrThrow(app->devWindowSnapshot()) : std::vector<DevWindowInfo>{};
+	std::vector<DevWindowInfo> windows = app ? FlowUi::ValueOrThrow(devWindowSnapshot(*app)) : std::vector<DevWindowInfo>{};
 	std::erase_if(windows, [&](const DevWindowInfo& window) {
 		return window.id == context.params.interfaceWindowId;
 	});

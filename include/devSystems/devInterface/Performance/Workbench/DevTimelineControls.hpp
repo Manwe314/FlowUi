@@ -35,7 +35,7 @@ struct DevTimelineButtonResources {
 		 interface_icons::kUnpinKey, interface_icons::kMoveUpKey, interface_icons::kMoveDownKey,
 		 interface_icons::kCopyKey, interface_icons::kInspectKey});
 	std::array<TextureRef, keys.size()> textures{};
-	explicit DevTimelineButtonResources(App& app);
+	explicit DevTimelineButtonResources(AppService& app);
 	/* Resolve a registered action without exposing the backing icon manager. */
 	[[nodiscard]] TextureRef texture(ResourceKey key) const noexcept {
 		for (size_t key_index = 0; key_index < keys.size(); ++key_index)

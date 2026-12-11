@@ -4,7 +4,7 @@
 #include "FlowUi/Private/Core/memory/capacity/InitialMemoryCapacity.hpp"
 #include "FlowUi/Private/Core/memory/capacity/MemoryCapacityProfile.hpp"
 #include "FlowUi/Private/Core/memory/capacity/MemoryDemandPeaks.hpp"
-#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/application/AppService.hpp"
 #include "FlowUi/Public/Core/resources/Resources.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/memory/DevContainerMemory.hpp"
@@ -75,7 +75,9 @@
 #include <unordered_set>
 #include <vector>
 
-#include "FlowUi/Private/Core/application/AppConstructionBridge.hpp"
+#if FLOW_UI_DEV_MODE
+#include "FlowUi/Private/Core/application/DevAppAccess.hpp"
+#endif
 #include "FlowUi/Private/Core/application/AppRuntime.hpp"
 #include "FlowUi/Private/Core/managers/inputFields/InputFieldRenderOverrides.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererConfigurationValidation.hpp"
@@ -291,25 +293,30 @@ AppErrorObserver::~AppErrorObserver() {
 	(void)active_.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
 }
 
-void AppErrorObserver::report(const FlowUi::ErrorEventView& event) const noexcept {
-	switch (config_.mode) {
+void routeConfiguredError(const FlowUi::ErrorObserverConfig& config,
+						  const FlowUi::ErrorEventView& event) noexcept {
+	switch (config.mode) {
 	case FlowUi::ErrorReportingMode::SinkAndDefault:
-		writeDefaultErrorEvent(config_.output, event);
-		config_.sink.notify(event);
+		writeDefaultErrorEvent(config.output, event);
+		config.sink.notify(event);
 		break;
 	case FlowUi::ErrorReportingMode::SinkOrDefault:
-		if (config_.sink)
-			config_.sink.notify(event);
+		if (config.sink)
+			config.sink.notify(event);
 		else
-			writeDefaultErrorEvent(config_.output, event);
+			writeDefaultErrorEvent(config.output, event);
 		break;
 	case FlowUi::ErrorReportingMode::SinkOnly:
-		config_.sink.notify(event);
+		config.sink.notify(event);
 		break;
 	case FlowUi::ErrorReportingMode::DefaultOnly:
-		writeDefaultErrorEvent(config_.output, event);
+		writeDefaultErrorEvent(config.output, event);
 		break;
 	}
+}
+
+void AppErrorObserver::report(const FlowUi::ErrorEventView& event) const noexcept {
+	routeConfiguredError(config_, event);
 }
 
 #if FLOW_UI_DEV_MODE
@@ -413,6 +420,16 @@ using detail::app_runtime::requireSuccess;
 using detail::app_runtime::requireValue;
 
 namespace detail {
+
+void reportLaunchError(const ErrorObserverConfig& config, FlowUiError error) noexcept {
+	if (reportingErrorEvent)
+		return;
+	struct ReportingScope {
+		ReportingScope() noexcept { reportingErrorEvent = true; }
+		~ReportingScope() { reportingErrorEvent = false; }
+	} reporting;
+	app_runtime::routeConfiguredError(config, {.error = error, .kind = ErrorEventKind::Reported});
+}
 
 #if FLOW_UI_DEV_MODE
 void reportErrorEvent(const ErrorEventView& event, const char* file, const char* function,
@@ -815,7 +832,7 @@ public:
 		}
 		if (window_->phase != AppWindow::Phase::Closing && window_->phase != AppWindow::Phase::Stopped)
 			window_->phase = AppWindow::Phase::Idle;
-		if (*activeWindow_ == window_->id)
+		if (ownershipReturned && *activeWindow_ == window_->id)
 			*activeWindow_ = InvalidWindowId;
 #if FLOW_UI_DEV_MODE
 		const devSystems::TimingRecordFlag finalTimingResult =
@@ -854,50 +871,42 @@ private:
 #endif
 };
 
-App::Impl::Impl(const AppConfig& initialConfig,
-				const detail::renderer::RendererInitializationConfig& initialization)
+detail::AppRuntime::RuntimeState::RuntimeState(AppConfig& initialConfig)
 #if FLOW_UI_DEV_MODE
 	: devMonitoring(initialConfig.dev.monitoring), devTooling(initialConfig.dev.tooling),
 	  platformErrorAttachment(devMonitoring.errors().attachCurrentThread("flowui.platform")),
 	  errorObserver(initialConfig.errors.observer, &devMonitoring.errors()),
 	  platformTimingAttachment(devMonitoring.timing().attachCurrentThread("flowui.platform")),
 	  config(initialConfig) {
-	requireRendererSuccess(*this, rendererService.configureOptions(initialization.options));
 	devMonitoring.memoryReporting().set_capacity_baseline(initialConfig.memoryCapacityProfile);
 }
 #else
-	: errorObserver(initialConfig.errors.observer), config(initialConfig) {
-	requireRendererSuccess(*this, rendererService.configureOptions(initialization.options));
-}
+	: errorObserver(initialConfig.errors.observer), config(initialConfig) {}
 #endif
 
-App::Impl::~Impl() {
-	cleanup();
-}
-
 #if FLOW_UI_DEV_MODE
-devSystems::DevTimingRecorder& App::Impl::timingRecorder() noexcept {
+devSystems::DevTimingRecorder& detail::AppRuntime::RuntimeState::timingRecorder() noexcept {
 	return platformTimingAttachment.recorder();
 }
 #endif
 
 #if FLOW_UI_DEV_MODE
-devSystems::DevErrorRecorder& App::Impl::errorRecorder() noexcept {
+devSystems::DevErrorRecorder& detail::AppRuntime::RuntimeState::errorRecorder() noexcept {
 	return platformErrorAttachment.recorder();
 }
 #endif
 
 #if FLOW_UI_DEV_MODE
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
-void App::Impl::sample_app_memory(const void* owner,
+void detail::AppRuntime::RuntimeState::sample_app_memory(const void* owner,
 								  devSystems::MemoryProbeContext& context) noexcept {
-	const auto& app = *static_cast<const Impl*>(owner);
+	const auto& app = *static_cast<const RuntimeState*>(owner);
 	app.rendererService.appendDomainMemorySamples(context.sink);
 	app.inputService.appendDevMemorySamples(context.sink);
 	app.imageManager.appendDevMemorySamples(context.sink);
 	devSystems::DevContainerMemoryAccumulator appMemory{};
 	appMemory.addNodeContainer(app.windows);
-	appMemory.add(app.managedWindows);
+	appMemory.add(app.windowRequests);
 	appMemory.add(app.dispatch_order);
 	appMemory.add(app.pending_window_operations);
 #if FLOWUI_DEV_ERROR_LEVEL >= 2
@@ -906,8 +915,8 @@ void App::Impl::sample_app_memory(const void* owner,
 	devSystems::appendManagerSample(context.sink, devSystems::memory_sources::kRendererEventEvidence.id,
 									diagnosticsMemory);
 #endif
-	appMemory.liveBytes += sizeof(Impl);
-	appMemory.capacityBytes += sizeof(Impl);
+	appMemory.liveBytes += sizeof(RuntimeState);
+	appMemory.capacityBytes += sizeof(RuntimeState);
 	const auto sampleWindowOwner = [&](const AppWindow& window) noexcept {
 		appMemory.liveBytes += sizeof(window);
 		appMemory.capacityBytes += sizeof(window);
@@ -948,7 +957,7 @@ void App::Impl::sample_app_memory(const void* owner,
 									   app.windows, app.capacity_demand);
 	devSystems::append_capacity_demand(context.sink,
 									   FlowUi::detail::InitialCapacityTarget::app_managed,
-									   app.managedWindows, app.capacity_demand);
+									   app.windowRequests, app.capacity_demand);
 	devSystems::append_capacity_demand(context.sink,
 									   FlowUi::detail::InitialCapacityTarget::app_dispatch,
 									   app.dispatch_order, app.capacity_demand);
@@ -958,7 +967,7 @@ void App::Impl::sample_app_memory(const void* owner,
 
 #if FLOW_UI_DEV_MODE
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
-void App::Impl::sampleElementMemory(const void* owner,
+void detail::AppRuntime::RuntimeState::sampleElementMemory(const void* owner,
 									devSystems::MemoryProbeContext& context) noexcept {
 	static_cast<const ElementManager*>(owner)->appendDevMemorySamples(context.sink);
 }
@@ -967,7 +976,7 @@ void App::Impl::sampleElementMemory(const void* owner,
 
 #if FLOW_UI_DEV_MODE
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
-void App::Impl::sampleFontMemory(const void* owner,
+void detail::AppRuntime::RuntimeState::sampleFontMemory(const void* owner,
 								 devSystems::MemoryProbeContext& context) noexcept {
 	static_cast<const FontManager*>(owner)->appendDevMemorySamples(context.sink);
 }
@@ -977,7 +986,7 @@ void App::Impl::sampleFontMemory(const void* owner,
 #if FLOW_UI_DEV_MODE
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
 #if FLOWUI_INCLUDE_ICON_MANAGER
-void App::Impl::sampleIconMemory(const void* owner,
+void detail::AppRuntime::RuntimeState::sampleIconMemory(const void* owner,
 								 devSystems::MemoryProbeContext& context) noexcept {
 	static_cast<const IconManager*>(owner)->appendDevMemorySamples(context.sink);
 }
@@ -987,7 +996,7 @@ void App::Impl::sampleIconMemory(const void* owner,
 
 #if FLOW_UI_DEV_MODE
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
-void App::Impl::sampleActionMemory(const void* owner,
+void detail::AppRuntime::RuntimeState::sampleActionMemory(const void* owner,
 								   devSystems::MemoryProbeContext& context) noexcept {
 	static_cast<const ActionManager*>(owner)->appendDevMemorySamples(context.sink);
 }
@@ -996,7 +1005,7 @@ void App::Impl::sampleActionMemory(const void* owner,
 
 #if FLOW_UI_DEV_MODE
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
-void App::Impl::sampleThemeMemory(const void* owner,
+void detail::AppRuntime::RuntimeState::sampleThemeMemory(const void* owner,
 								  devSystems::MemoryProbeContext& context) noexcept {
 	static_cast<const ThemeManager*>(owner)->appendDevMemorySamples(context.sink);
 }
@@ -1005,7 +1014,7 @@ void App::Impl::sampleThemeMemory(const void* owner,
 
 #if FLOW_UI_DEV_MODE
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
-void App::Impl::sampleDevToolingMemory(const void* owner,
+void detail::AppRuntime::RuntimeState::sampleDevToolingMemory(const void* owner,
 									   devSystems::MemoryProbeContext& context) noexcept {
 	static_cast<const devSystems::DevTooling*>(owner)->appendDevMemorySamples(context.sink);
 }
@@ -1014,7 +1023,7 @@ void App::Impl::sampleDevToolingMemory(const void* owner,
 
 #if FLOW_UI_DEV_MODE
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
-void App::Impl::sampleWindowMemory(const void* owner,
+void detail::AppRuntime::RuntimeState::sampleWindowMemory(const void* owner,
 								   devSystems::MemoryProbeContext& context) noexcept {
 	const auto& window = *static_cast<const AppWindow*>(owner);
 	window.inputState.appendDevMemorySamples(context.sink, window.id);
@@ -1097,9 +1106,9 @@ void App::Impl::sampleWindowMemory(const void* owner,
 #if FLOW_UI_DEV_MODE
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
 #if FLOW_UI_AGENTIC_WORKFLOW
-void App::Impl::sample_agentic_memory(const void* owner,
+void detail::AppRuntime::RuntimeState::sample_agentic_memory(const void* owner,
 									  devSystems::MemoryProbeContext& context) noexcept {
-	const auto& application = *static_cast<const Impl*>(owner);
+	const auto& application = *static_cast<const RuntimeState*>(owner);
 	const auto cpu_bytes =
 		application.agentic_service ? application.agentic_service->owned_memory_bytes() : 0;
 	context.sink.append(devSystems::MemoryValueSample{
@@ -1134,7 +1143,7 @@ void registerMemoryProbe(devSystems::DevMemory& memory,
 }
 } // namespace
 
-void App::Impl::registerAppMemoryProbes() {
+void detail::AppRuntime::RuntimeState::registerAppMemoryProbes() {
 	auto& memory = devMonitoring.memory();
 #if FLOW_UI_AGENTIC_WORKFLOW
 	if (!memory.registerSource(devSystems::memory_sources::kAgenticCpu) ||
@@ -1168,7 +1177,7 @@ void App::Impl::registerAppMemoryProbes() {
 
 #if FLOW_UI_DEV_MODE
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
-void App::Impl::registerWindowMemoryProbe(AppWindow& window) {
+void detail::AppRuntime::RuntimeState::registerWindowMemoryProbe(AppWindow& window) {
 	registerMemoryProbe(devMonitoring.memory(),
 		{devSystems::memory_sources::kUiLayout.id, &window, &sampleWindowMemory});
 }
@@ -1177,7 +1186,7 @@ void App::Impl::registerWindowMemoryProbe(AppWindow& window) {
 
 #if FLOW_UI_DEV_MODE
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
-void App::Impl::unregisterWindowMemoryProbe(AppWindow& window) noexcept {
+void detail::AppRuntime::RuntimeState::unregisterWindowMemoryProbe(AppWindow& window) noexcept {
 	devMonitoring.memory().unregisterProbe(devSystems::memory_sources::kUiLayout.id, &window);
 }
 #endif
@@ -1185,7 +1194,7 @@ void App::Impl::unregisterWindowMemoryProbe(AppWindow& window) noexcept {
 
 #if FLOW_UI_DEV_MODE
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
-void App::Impl::unregisterAppMemoryProbes() noexcept {
+void detail::AppRuntime::RuntimeState::unregisterAppMemoryProbes() noexcept {
 	auto& memory = devMonitoring.memory();
 #if FLOW_UI_AGENTIC_WORKFLOW
 	memory.unregisterProbe(devSystems::memory_sources::kAgenticCpu.id, this);
@@ -1206,7 +1215,7 @@ void App::Impl::unregisterAppMemoryProbes() noexcept {
 #endif
 #endif
 
-AppWindow& App::Impl::requireWindow(WindowId id) {
+AppWindow& detail::AppRuntime::RuntimeState::requireWindow(WindowId id) {
 	const auto found = windows.find(id);
 	if (id == InvalidWindowId || found == windows.end() || !found->second) {
 		throw FlowUiException(
@@ -1219,7 +1228,7 @@ AppWindow& App::Impl::requireWindow(WindowId id) {
 	return *found->second;
 }
 
-const AppWindow& App::Impl::requireWindow(WindowId id) const {
+const AppWindow& detail::AppRuntime::RuntimeState::requireWindow(WindowId id) const {
 	const auto found = windows.find(id);
 	if (id == InvalidWindowId || found == windows.end() || !found->second) {
 		throw FlowUiException(
@@ -1232,16 +1241,16 @@ const AppWindow& App::Impl::requireWindow(WindowId id) const {
 	return *found->second;
 }
 
-AppWindow& App::Impl::mainWindow() {
+AppWindow& detail::AppRuntime::RuntimeState::mainWindow() {
 	return requireWindow(mainWindowId);
 }
 
-const AppWindow& App::Impl::mainWindow() const {
+const AppWindow& detail::AppRuntime::RuntimeState::mainWindow() const {
 	return requireWindow(mainWindowId);
 }
 
-void App::Impl::initializeDefaultFont() {
-	config.ui.defaultFontFamilyKey =
+void detail::AppRuntime::RuntimeState::initializeDefaultFont() {
+	const auto defaultFontFamilyKey =
 		detail::managerStorage::retainResourceKey(config.ui.defaultFontFamilyKey);
 	bool defaultFontLoaded = false;
 	{
@@ -1253,7 +1262,7 @@ void App::Impl::initializeDefaultFont() {
 				face.path = path ? *path : std::filesystem::path{};
 			}
 		}
-		auto created = fonts.createFamily(config.ui.defaultFontFamilyKey, default_family);
+		auto created = fonts.createFamily(defaultFontFamilyKey, default_family);
 		if (created) {
 			const FontManager::FontId defaultFontId = detail::requireApiValue(fonts.resolveFont(*created));
 			defaultFontLoaded = fonts.getFontById(defaultFontId) != nullptr;
@@ -1266,7 +1275,7 @@ void App::Impl::initializeDefaultFont() {
 	}
 
 	if (!defaultFontLoaded && fonts.getFontById(0) == nullptr) {
-		const ResourceKey fallbackFamilyName = config.ui.defaultFontFamilyKey;
+		const ResourceKey fallbackFamilyName = defaultFontFamilyKey;
 		if (detail::requireApiValue(fonts.getFamilyId(fallbackFamilyName)) ==
 			std::numeric_limits<FontManager::FontFamilyId>::max()) {
 			FontFamilyCreateInfo fallbackFamily{};
@@ -1326,13 +1335,7 @@ void App::Impl::initializeDefaultFont() {
 	}
 }
 
-void App::Impl::init(App& owner) {
-	requireSuccess(detail::renderer::validateRendererConfiguration(config.renderer));
-	if (detail::renderer::ActiveRendererManifest::initializationModel !=
-			RendererInitializationModel::Immediate ||
-		config.renderer.initializationModel != RendererInitializationModel::Immediate)
-		throw FlowUiException(
-			makeError(ErrorCode::RendererConfigurationInvalid, ErrorSite::AppInitialize));
+void detail::AppRuntime::RuntimeState::initializePlatform() {
 #if FLOW_UI_DEV_MODE
 	FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::Lifecycle,
 						   devSystems::TimingZoneRole::Work, "flowui.app.init");
@@ -1352,6 +1355,14 @@ void App::Impl::init(App& owner) {
 	requireSuccess(inputService.initialize());
 	previousInputTickTimestamp = std::chrono::steady_clock::now();
 	initializeWindowPlatform(*mainPointer);
+	mainPointer->observedTarget = platformService.hostTargetSnapshot(mainPointer->platformState).identity;
+}
+
+detail::renderer::DomainInitializationState detail::AppRuntime::RuntimeState::initializeRenderer(
+	const renderer::RendererInitializationConfig& initialization) {
+	auto& window = *windows.at(MainWindowId);
+	requireRendererSuccess(*this, rendererService.configureOptions(initialization.options));
+
 #if FLOW_UI_DEV_MODE
 	rendererService.configureDiagnostics(
 #if FLOWUI_DEV_TIMING_LEVEL >= 1
@@ -1367,14 +1378,13 @@ void App::Impl::init(App& owner) {
 #endif
 	);
 #endif
-	const auto domainReadiness = requireRendererValue(
-		*this, rendererService.initializeDomain(
-				   platformBridge, platformService,
-				   platformService.presentationTarget(mainPointer->platformState),
-				   mainPointer->graphics, config));
-	if (domainReadiness != detail::renderer::DomainInitializationState::Ready)
-		throw FlowUiException(
-			makeError(ErrorCode::RendererConfigurationInvalid, ErrorSite::AppInitialize));
+	return requireRendererValue(
+		*this, rendererService.initializeDomain(platformBridge, platformService,
+					platformService.presentationTarget(window.platformState), window.graphics, config));
+}
+
+void detail::AppRuntime::RuntimeState::initializeManagers(AppService& owner) {
+	auto* mainPointer = windows.at(MainWindowId).get();
 #if FLOW_UI_AGENTIC_WORKFLOW
 	auto agentic_configuration = config.agentic_workflow;
 	const auto agentic_device_properties = rendererService.hardwareSnapshot();
@@ -1468,7 +1478,7 @@ void App::Impl::init(App& owner) {
 		windows,
 		storageSystem->initial_memory_capacity(FlowUi::detail::InitialCapacityTarget::app_windows));
 	detail::reserve_initial_capacity(
-		managedWindows,
+		windowRequests,
 		storageSystem->initial_memory_capacity(FlowUi::detail::InitialCapacityTarget::app_managed));
 	detail::reserve_initial_capacity(dispatch_order,
 									 storageSystem->initial_memory_capacity(
@@ -1497,7 +1507,7 @@ void App::Impl::init(App& owner) {
 	if (!standard_theme_status)
 		throw FlowUiException(standard_theme_status.error());
 #endif
-	actionManager.init(owner, storageBinding);
+	actionManager.init(storageBinding);
 	elementManager.init(owner, storageBinding);
 #if FLOW_UI_DEV_MODE
 	elementManager.setDevTimingRecorder(&timingRecorder());
@@ -1582,6 +1592,7 @@ void App::Impl::init(App& owner) {
 	requireRendererSuccess(*this, rendererService.drainTransfers());
 	collectRendererReports();
 	mainPointer->phase = AppWindow::Phase::Idle;
+	dispatch_order.emplace_back(MainWindowId);
 #if FLOW_UI_DEV_MODE
 	Status devInterfaceStatus = devInterface.initialize(mainPointer->ui, config.dev);
 	if (!devInterfaceStatus)
@@ -1591,15 +1602,15 @@ void App::Impl::init(App& owner) {
 #endif
 }
 
-void App::Impl::requireQuiescent() const {
+void detail::AppRuntime::RuntimeState::requireQuiescent() const {
 	if (activeWindowFrame != InvalidWindowId) {
 		throw FlowUiException(makeError(ErrorCode::FrameAlreadyActive,
 										ErrorSite::AppRequireQuiescent, activeWindowFrame));
 	}
 }
 
-void App::Impl::requireGraphicsRunning() const {
-	if (cleanupPhase != CleanupPhase::Running || pendingWindow)
+void detail::AppRuntime::RuntimeState::requireGraphicsRunning() const {
+	if (cleanupPhase != CleanupPhase::Running)
 		throw FlowUiException(makeError(ErrorCode::FramePhaseViolation, ErrorSite::AppDrawFrame));
 	if (sharedGraphicsFailure)
 		throw FlowUiException(sharedGraphicsFailure);
@@ -1607,7 +1618,7 @@ void App::Impl::requireGraphicsRunning() const {
 		throw FlowUiException(makeError(ErrorCode::ObjectNotInitialized, ErrorSite::AppDrawFrame));
 }
 
-void App::Impl::stopWindowRendering(AppWindow& window) noexcept {
+void detail::AppRuntime::RuntimeState::stopWindowRendering(AppWindow& window) noexcept {
 	if (window.phase != AppWindow::Phase::Closing)
 		window.phase = AppWindow::Phase::Stopped;
 	cancelStorageFrame(window);
@@ -1615,14 +1626,14 @@ void App::Impl::stopWindowRendering(AppWindow& window) noexcept {
 }
 
 
-void App::Impl::requirePlatformThread() const {
+void detail::AppRuntime::RuntimeState::requirePlatformThread() const {
 	if (std::this_thread::get_id() != platformThread) {
 		throw FlowUiException(
 			makeError(ErrorCode::WrongThread, ErrorSite::AppRequirePlatformThread));
 	}
 }
 
-void App::Impl::initializeWindowPlatform(AppWindow& window) {
+void detail::AppRuntime::RuntimeState::initializeWindowPlatform(AppWindow& window) {
 	requireSuccess(inputService.registerTarget(window.id, window.inputState));
 	const auto initialized = platformService.initializeWindow(
 		window.platformState, window.id, window.config.native, window.inputState.sink());
@@ -1633,12 +1644,12 @@ void App::Impl::initializeWindowPlatform(AppWindow& window) {
 	attachPlatformServices(window);
 }
 
-void App::Impl::attachPlatformServices(AppWindow& window) {
+void detail::AppRuntime::RuntimeState::attachPlatformServices(AppWindow& window) {
 	window.platformServices.bind(platformService, window.platformState);
 	window.ui.setPlatformServices(&window.platformServices);
 }
 
-void App::Impl::quiesceWindowPlatform(AppWindow& window) noexcept {
+void detail::AppRuntime::RuntimeState::quiesceWindowPlatform(AppWindow& window) noexcept {
 	window.ui.setPlatformServices(nullptr);
 	window.platformServices.detach();
 	inputService.unregisterTarget(window.id);
@@ -1646,7 +1657,7 @@ void App::Impl::quiesceWindowPlatform(AppWindow& window) noexcept {
 }
 
 Result<WindowOperationCapabilities>
-App::Impl::window_operation_capabilities(WindowId window_id) const noexcept {
+detail::AppRuntime::RuntimeState::window_operation_capabilities(WindowId window_id) const noexcept {
 	if (std::this_thread::get_id() != platformThread)
 		return unexpectedError(
 			makeError(ErrorCode::WrongThread, ErrorSite::AppRequirePlatformThread));
@@ -1660,8 +1671,9 @@ App::Impl::window_operation_capabilities(WindowId window_id) const noexcept {
 	return platformService.windowOperationCapabilities(window_entry->second->platformState);
 }
 
-Status App::Impl::execute_window_operation(WindowId window_id,
-										   NativeWindowOperation operation) noexcept {
+Status detail::AppRuntime::RuntimeState::execute_window_operation(WindowId window_id,
+										   NativeWindowOperation operation, std::string title,
+							   const WindowInputConfig& input) noexcept try {
 	const auto window_entry = windows.find(window_id);
 	if (window_entry == windows.end() ||
 		window_entry->second->phase == AppWindow::Phase::Initializing ||
@@ -1685,6 +1697,16 @@ Status App::Impl::execute_window_operation(WindowId window_id,
 	case NativeWindowOperation::Fullscreen:
 		status = platformService.toggleWindowFullscreen(platformState);
 		break;
+	case NativeWindowOperation::Title:
+		status = platformService.setTitle(platformState, title);
+		if (status)
+			window_entry->second->config.native.title = std::move(title);
+		break;
+	case NativeWindowOperation::Input:
+		status = platformService.setInputConfig(platformState, input);
+		if (status)
+			window_entry->second->config.native.input = input;
+		break;
 	}
 	if (!status) {
 		auto error = status.error();
@@ -1693,9 +1715,11 @@ Status App::Impl::execute_window_operation(WindowId window_id,
 		return unexpectedError(error);
 	}
 	return {};
+} catch (...) {
+	return unexpectedError(detail::currentExceptionError(ErrorSite::AppAccessWindow));
 }
 
-Status App::Impl::request_window_operation(WindowId window_id,
+Status detail::AppRuntime::RuntimeState::request_window_operation(WindowId window_id,
 										   NativeWindowOperation operation) noexcept {
 	const auto capabilities = window_operation_capabilities(window_id);
 	if (!capabilities)
@@ -1719,20 +1743,21 @@ Status App::Impl::request_window_operation(WindowId window_id,
 	}
 }
 
-void App::Impl::drain_window_operations() noexcept {
-	while (!pending_window_operations.empty() && activeWindowFrame == InvalidWindowId) {
-		// Error observers can destroy a window and cancel its remaining requests.
-		// Keep no queue references alive across execution or error reporting.
-		const auto pending = pending_window_operations.front();
-		pending_window_operations.erase(pending_window_operations.begin());
-		const auto status = execute_window_operation(pending.window_id, pending.operation);
+void detail::AppRuntime::RuntimeState::drain_window_operations() noexcept {
+	const auto operationCount = pending_window_operations.size();
+	for (size_t operationIndex = 0; operationIndex < operationCount; ++operationIndex) {
+		auto pending = std::move(pending_window_operations[operationIndex]);
+		const auto status = execute_window_operation(
+			pending.window_id, pending.operation, std::move(pending.title), pending.input);
 		if (!status)
 			detail::reportErrorEvent(
 				ErrorEventView{.error = status.error(), .kind = ErrorEventKind::Reported});
 	}
+	pending_window_operations.erase(
+		pending_window_operations.begin(), pending_window_operations.begin() + operationCount);
 }
 
-Status App::Impl::install_default_window_shortcuts(AppWindow& window) {
+Status detail::AppRuntime::RuntimeState::install_default_window_shortcuts(AppWindow& window) {
 	const auto& settings = window.config.ui.shortcuts.window;
 	if (!settings.enabled)
 		return {};
@@ -1838,7 +1863,7 @@ Status App::Impl::install_default_window_shortcuts(AppWindow& window) {
 	return {};
 }
 
-Status App::Impl::destroyUnsubmittedWindow(AppWindow& window) noexcept try {
+Status detail::AppRuntime::RuntimeState::destroyUnsubmittedWindow(AppWindow& window) noexcept try {
 	quiesceWindowPlatform(window);
 	if (const auto returned = tryCancelStorageFrame(window); !returned)
 		return returned;
@@ -1862,7 +1887,7 @@ Status App::Impl::destroyUnsubmittedWindow(AppWindow& window) noexcept try {
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppDestroyWindow));
 }
 
-WindowId App::Impl::reserveWindowId() {
+WindowId detail::AppRuntime::RuntimeState::reserveWindowId() {
 	if (lifecycle_flags.has_flag(LifecycleFlag::window_ids_exhausted)) {
 		detail::terminateForFatalError(
 			makeError(ErrorCode::WindowIdSpaceExhausted, ErrorSite::AppCreateWindow));
@@ -1880,25 +1905,24 @@ WindowId App::Impl::reserveWindowId() {
 	return id;
 }
 
-WindowId App::Impl::createWindow(const WindowConfig& nativeConfig) {
+void detail::AppRuntime::RuntimeState::createWindow(PendingWindowRequest request) {
 	requirePlatformThread();
 	RuntimeOperationScope operation(runtimeOperationDepth);
 	requireGraphicsRunning();
 	requireQuiescent();
-	if (nativeConfig.width <= 0 || nativeConfig.height <= 0) {
-		throw FlowUiException(
-			makeError(ErrorCode::InvalidWindowConfiguration, ErrorSite::AppCreateWindow));
-	}
-	const WindowId id = reserveWindowId();
+	const WindowId id = request.id;
+	dispatch_order.reserve(dispatch_order.size() + 1);
 #if FLOW_UI_DEV_MODE
 	FLOWUI_DEV_TIMING_ZONE_ENTITY(timingRecorder(), devSystems::TimingCategory::Lifecycle,
 								  devSystems::TimingZoneRole::Work, "flowui.window.create",
 								  devSystems::TimingEntityRef::window(id));
 #endif
-	pendingWindow = std::make_unique<AppWindow>(id, makeWindowConfig(config, nativeConfig), config);
+	pendingWindow = std::make_unique<AppWindow>(id, makeWindowConfig(config, request.config), config);
+	pendingWindow->build = std::move(request.build);
 	auto& pending = pendingWindow;
 	try {
 		initializeWindowPlatform(*pending);
+		pending->observedTarget = platformService.hostTargetSnapshot(pending->platformState).identity;
 		requireRendererSuccess(
 			*this,
 			rendererService.attachWindow(platformBridge, platformService,
@@ -1972,7 +1996,7 @@ WindowId App::Impl::createWindow(const WindowConfig& nativeConfig) {
 				makeError(ErrorCode::WindowRegistryCollision, ErrorSite::AppCreateWindow, id));
 		}
 		entry->second = std::move(pending);
-		return id;
+		dispatch_order.emplace_back(id);
 	} catch (...) {
 		if (pending) {
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
@@ -1996,7 +2020,7 @@ WindowId App::Impl::createWindow(const WindowConfig& nativeConfig) {
 	}
 }
 
-void App::Impl::pollEventsAndAdvanceSharedManagers() {
+void detail::AppRuntime::RuntimeState::pollEventsAndAdvanceSharedManagers() {
 	requirePlatformThread();
 	RuntimeOperationScope operation(runtimeOperationDepth);
 	requireGraphicsRunning();
@@ -2120,7 +2144,7 @@ void App::Impl::pollEventsAndAdvanceSharedManagers() {
 }
 
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_ERROR_LEVEL >= 2
-void App::Impl::recordRendererEvidence(const detail::renderer::RuntimeEvent& event) noexcept {
+void detail::AppRuntime::RuntimeState::recordRendererEvidence(const detail::renderer::RuntimeEvent& event) noexcept {
 	if (!collectingRendererEvidence || rendererEventEvidence.capacity() <
 		detail::renderer::WorkReportQueue::capacity) {
 		rendererEvidenceMissingThroughTick = appTick;
@@ -2139,32 +2163,12 @@ void App::Impl::recordRendererEvidence(const detail::renderer::RuntimeEvent& eve
 	rendererEventEvidence.emplace_back(DeliveredRendererEvent{event, appTick});
 }
 
-Result<bool> detail::AppConstructionBridge::visitRendererEvents(
-	const App& app, uint64_t firstAppTick, uint64_t endAppTickExclusive, void* state,
-	bool (*visit)(void*, uint64_t, const detail::renderer::RuntimeEvent&)) noexcept try {
-	if (!app.impl_)
-		return unexpectedError(makeError(ErrorCode::AppUnavailable, ErrorSite::RendererProgress));
-	app.impl_->requirePlatformThread();
-	const auto& runtime = *app.impl_;
-	const auto& evidence = runtime.rendererEventEvidence;
-	for (size_t offset = 0; offset < evidence.size(); ++offset) {
-		const auto& delivered = evidence[(runtime.rendererEvidenceHead + offset) % evidence.size()];
-		if (delivered.deliveryTick >= firstAppTick &&
-			delivered.deliveryTick < endAppTickExclusive &&
-			!visit(state, delivered.deliveryTick, delivered.event))
-			return false;
-	}
-	return !runtime.rendererEvidenceMissingThroughTick ||
-		*runtime.rendererEvidenceMissingThroughTick < firstAppTick;
-} catch (...) {
-	return unexpectedError(detail::currentExceptionError(ErrorSite::RendererProgress));
-}
 #endif
 
-bool App::Impl::acceptRendererEvent(void* state,
+bool detail::AppRuntime::RuntimeState::acceptRendererEvent(void* state,
 									const detail::renderer::RuntimeEvent& event) noexcept {
 	using namespace detail::renderer;
-	auto& application = *static_cast<Impl*>(state);
+	auto& application = *static_cast<RuntimeState*>(state);
 	auto& snapshot = application.rendererDiagnostics;
 	if (event.sequence <= snapshot.lastEventSequence)
 		return true;
@@ -2221,7 +2225,7 @@ bool App::Impl::acceptRendererEvent(void* state,
 #endif
 	return true;
 }
-void App::Impl::collectRendererReports(bool draining) {
+void detail::AppRuntime::RuntimeState::collectRendererReports(bool draining) {
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 2
 	devSystems::CpuTimingZone deliveryTiming(timingRecorder(), kDeliverRendererReportsTiming, {},
 		devSystems::TimingDescriptorPolicy::PreparedOnly);
@@ -2244,13 +2248,14 @@ void App::Impl::collectRendererReports(bool draining) {
 		observeRendererFailure(*this, collected.error());
 		throw FlowUiException(collected.error());
 	}
+	runnableMaintenance |= collected->remaining;
 	if (draining && collected->remaining) {
 		detail::reportErrorEvent({.error = makeError(ErrorCode::FrameNotReady, ErrorSite::RendererProgress),
 								  .kind = ErrorEventKind::Reported});
 	}
 }
 
-void App::Impl::progressRendererWork() {
+void detail::AppRuntime::RuntimeState::progressRendererWork() {
 	using Access = detail::renderer::ViewportManagerAccess;
 	if (!storageSystem)
 		return;
@@ -2264,6 +2269,15 @@ void App::Impl::progressRendererWork() {
 		observeRendererFailure(*this, transfers.error());
 		throw FlowUiException(transfers.error());
 	}
+	const auto recordDemand = [this](const renderer::ProgressReport& report) {
+		if (!report.remaining)
+			return;
+		if (report.deliveredCompletions || report.deliveredReports)
+			runnableMaintenance = true;
+		else
+			pendingMaintenance = true;
+	};
+	recordDemand(*transfers);
 	for (auto& [windowId, ownedWindow] : windows) {
 		auto& window = *ownedWindow;
 		if (window.phase == AppWindow::Phase::Initializing ||
@@ -2274,12 +2288,32 @@ void App::Impl::progressRendererWork() {
 			observeRendererFailure(*this, progress.error());
 			throw FlowUiException(progress.error());
 		}
+		recordDemand(*progress);
 		collectRetiredSwapchains(window);
-		if (window.phase == AppWindow::Phase::Idle &&
+		const auto host = platformService.hostTargetSnapshot(window.platformState);
+		if (host.identity != window.observedTarget) {
+			// A stale native attachment cannot admit new work.
+			const auto error = makeError(
+				ErrorCode::RendererGenerationStale, ErrorSite::WindowSurfaceCreate, window.id);
+			if (window.id == mainWindowId && config.stopOnMainWindowClose)
+				throw FlowUiException(error);
+			window.closeRequested = true;
+			detail::reportErrorEvent({.error = error, .kind = ErrorEventKind::Reported});
+			continue;
+		}
+		if (window.phase == AppWindow::Phase::Idle && host.available &&
 			(window.flags.has_flag(AppWindow::Flag::framebuffer_resized) ||
-			 window.observedFramebufferExtent !=
-				 platformService.framebufferExtent(window.platformState)))
-			static_cast<void>(recreateSwapchainIfNeeded(window));
+			 window.observedFramebufferExtent != host.drawableExtent)) {
+			try {
+				static_cast<void>(recreateSwapchainIfNeeded(window));
+			} catch (const FlowUiException& failure) {
+				if (sharedGraphicsFailure || (window.id == mainWindowId && config.stopOnMainWindowClose))
+					throw;
+				window.closeRequested = true;
+				detail::reportErrorEvent({.error = failure.error(), .kind = ErrorEventKind::Reported});
+				continue;
+			}
+		}
 		if (window.phase != AppWindow::Phase::Idle ||
 			!Access::selectOffscreenProduction(window.viewPorts))
 			continue;
@@ -2377,11 +2411,7 @@ void App::Impl::progressRendererWork() {
 	collectRendererReports();
 }
 
-void App::Impl::pollEvents() {
-	pollEventsAndAdvanceSharedManagers();
-}
-
-Status App::Impl::tryCancelStorageFrame(AppWindow& window
+Status detail::AppRuntime::RuntimeState::tryCancelStorageFrame(AppWindow& window
 #if FLOW_UI_DEV_MODE
 										,
 										devSystems::TimingRecordFlag timingResult
@@ -2451,7 +2481,7 @@ Status App::Impl::tryCancelStorageFrame(AppWindow& window
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppSubmitFrame));
 }
 
-void App::Impl::cancelStorageFrame(AppWindow& window
+void detail::AppRuntime::RuntimeState::cancelStorageFrame(AppWindow& window
 #if FLOW_UI_DEV_MODE
 								   ,
 								   devSystems::TimingRecordFlag timingResult
@@ -2469,7 +2499,7 @@ void App::Impl::cancelStorageFrame(AppWindow& window
 	}
 }
 
-void App::Impl::completeAllSubmissionsAfterIdle() {
+void detail::AppRuntime::RuntimeState::completeAllSubmissionsAfterIdle() {
 	if (!storageSystem)
 		return;
 	for (auto& [windowId, window] : windows) {
@@ -2483,7 +2513,7 @@ void App::Impl::completeAllSubmissionsAfterIdle() {
 	storageSystem->collect();
 }
 
-void App::Impl::drainWindowGraphics(AppWindow& window) {
+void detail::AppRuntime::RuntimeState::drainWindowGraphics(AppWindow& window) {
 	requireRendererSuccess(*this, rendererService.drainWindow(window.graphics, window.id
 #if FLOW_UI_DEV_MODE
 															  ,
@@ -2494,12 +2524,12 @@ void App::Impl::drainWindowGraphics(AppWindow& window) {
 		storageSystem->collect();
 }
 
-void App::Impl::collectRetiredSwapchains(AppWindow& window) {
+void detail::AppRuntime::RuntimeState::collectRetiredSwapchains(AppWindow& window) {
 	requireRendererSuccess(*this,
 						   rendererService.collectRetiredTargets(window.graphics, window.id));
 }
 
-void App::Impl::beginFrame(WindowId id) {
+void detail::AppRuntime::RuntimeState::beginFrame(WindowId id) {
 	requirePlatformThread();
 	RuntimeOperationScope operation(runtimeOperationDepth);
 	requireGraphicsRunning();
@@ -2773,7 +2803,7 @@ void App::Impl::beginFrame(WindowId id) {
 	}
 }
 
-void App::Impl::endFrame(WindowId id) {
+void detail::AppRuntime::RuntimeState::endFrame(WindowId id) {
 	requirePlatformThread();
 	RuntimeOperationScope operation(runtimeOperationDepth);
 	AppWindow& window = requireWindow(id);
@@ -3090,7 +3120,7 @@ void App::Impl::endFrame(WindowId id) {
 	}
 }
 
-void App::Impl::drawFrame(WindowId id) {
+detail::WindowFrameOutcome detail::AppRuntime::RuntimeState::drawFrame(WindowId id, AppRuntime& runtime) {
 	requirePlatformThread();
 	RuntimeOperationScope operation(runtimeOperationDepth);
 	AppWindow& window = requireWindow(id);
@@ -3121,7 +3151,8 @@ void App::Impl::drawFrame(WindowId id) {
 		drawTiming.end(devSystems::TimingRecordFlag::Minimized);
 		frameExit.setTimingResult(devSystems::TimingRecordFlag::Minimized);
 #endif
-		return;
+		requireSuccess(tryCancelStorageFrame(window));
+		return WindowFrameOutcome::Deferred;
 	}
 	if (!window.storageReadLease) {
 		detail::terminateForFatalError(
@@ -3153,19 +3184,18 @@ void App::Impl::drawFrame(WindowId id) {
 		drawTiming.end(result);
 		frameExit.setTimingResult(result);
 #endif
-		cancelStorageFrame(window
+		requireSuccess(tryCancelStorageFrame(window
 #if FLOW_UI_DEV_MODE
-						   ,
-						   result
+										   , result
 #endif
-		);
+		));
 		const bool recreated = recreateSwapchainIfNeeded(window);
 		detail::reportErrorEvent(ErrorEventView{
 			.error = makeError(ErrorCode::SwapchainOutOfDate, ErrorSite::AppRecreateWindow, id),
 			.kind = ErrorEventKind::Resolved,
 			.resolution = recreated ? ErrorResolution::RecreatedWindow : ErrorResolution::Skipped,
 		});
-		return;
+		return WindowFrameOutcome::Deferred;
 	}
 
 	const auto acquired =
@@ -3176,8 +3206,8 @@ void App::Impl::drawFrame(WindowId id) {
 		drawTiming.end(devSystems::TimingRecordFlag::Canceled);
 		frameExit.setTimingResult(devSystems::TimingRecordFlag::Canceled);
 #endif
-		cancelStorageFrame(window);
-		return;
+		requireSuccess(tryCancelStorageFrame(window));
+		return WindowFrameOutcome::Deferred;
 	}
 
 	if (acquired.state == detail::renderer::FrameAcquisitionState::OutOfDate) {
@@ -3188,7 +3218,7 @@ void App::Impl::drawFrame(WindowId id) {
 		drawTiming.end(result);
 		frameExit.setTimingResult(result);
 #endif
-		cancelStorageFrame(window);
+		requireSuccess(tryCancelStorageFrame(window));
 		const bool recreated = recreateSwapchainIfNeeded(window);
 		detail::reportErrorEvent(ErrorEventView{
 			.error = makeError(ErrorCode::SwapchainOutOfDate, ErrorSite::AppAcquireFrame, id, 0u,
@@ -3196,7 +3226,7 @@ void App::Impl::drawFrame(WindowId id) {
 			.kind = ErrorEventKind::Resolved,
 			.resolution = recreated ? ErrorResolution::RecreatedWindow : ErrorResolution::Skipped,
 		});
-		return;
+		return WindowFrameOutcome::Deferred;
 	}
 	frameExit.acquiredNativeImage();
 	if ((acquired.state != detail::renderer::FrameAcquisitionState::Ready &&
@@ -3259,6 +3289,7 @@ void App::Impl::drawFrame(WindowId id) {
 	}();
 	const auto submittedFrame = window.storageFrame;
 	window.lastSubmissionSerial = std::max(window.lastSubmissionSerial, accepted.receipt.serial);
+	++window.acceptedVisibleFrames;
 	window.preparedUi = {};
 	window.storageReadLease = {};
 #if FLOW_UI_DEV_MODE
@@ -3307,6 +3338,8 @@ void App::Impl::drawFrame(WindowId id) {
 		FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::RendererCpu,
 							   devSystems::TimingZoneRole::Work, "flowui.renderer.present_frame");
 #endif
+		if (runtime.beforePresent_)
+			runtime.beforePresent_(runtime, id);
 		const auto presented = rendererService.present(window.graphics, std::move(accepted.output));
 		if (!presented) {
 			observeRendererFailure(*this, presented.error());
@@ -3314,6 +3347,9 @@ void App::Impl::drawFrame(WindowId id) {
 			throw FlowUiException(presented.error());
 		}
 		presentResult = *presented;
+		if (presentResult.state == renderer::PresentationState::Presented ||
+			presentResult.state == renderer::PresentationState::Suboptimal)
+			++window.presentedVisibleFrames;
 #if FLOW_UI_AGENTIC_WORKFLOW
 		window.agentic_frame.present_ns = devSystems::agentic::monotonic_nanoseconds();
 		window.agentic_frame.presented =
@@ -3360,9 +3396,10 @@ void App::Impl::drawFrame(WindowId id) {
 	timingRecorder().clearFrameContext();
 	frameExit.setTimingResult(devSystems::TimingRecordFlag::Completed);
 #endif
+	return WindowFrameOutcome::Submitted;
 }
 
-bool App::Impl::recreateSwapchainIfNeeded(AppWindow& window) {
+bool detail::AppRuntime::RuntimeState::recreateSwapchainIfNeeded(AppWindow& window) {
 	const auto extent = platformService.framebufferExtent(window.platformState);
 	window.observedFramebufferExtent = extent;
 
@@ -3390,13 +3427,9 @@ bool App::Impl::recreateSwapchainIfNeeded(AppWindow& window) {
 	return *configured;
 }
 
-void App::Impl::destroyWindow(WindowId id) {
+void detail::AppRuntime::RuntimeState::destroyWindow(WindowId id) {
 	requirePlatformThread();
 	RuntimeOperationScope operation(runtimeOperationDepth);
-	if (id == mainWindowId) {
-		throw FlowUiException(
-			makeError(ErrorCode::MainWindowDestructionForbidden, ErrorSite::AppDestroyWindow, id));
-	}
 	const auto found = windows.find(id);
 	if (id == InvalidWindowId || found == windows.end() || !found->second ||
 		found->second->phase == AppWindow::Phase::Initializing) {
@@ -3459,35 +3492,18 @@ void App::Impl::destroyWindow(WindowId id) {
 	}
 	storageSystem->collect();
 	platformService.shutdownWindow(window.platformState);
-	windows.erase(id);
-	std::erase_if(managedWindows, [id](const ManagedWindowEntry& entry) { return entry.id == id; });
+	auto retired = std::move(found->second);
+	windows.erase(found);
+	std::erase(dispatch_order, id);
+	if (mainWindowId == id)
+		mainWindowId = InvalidWindowId;
 }
 
-#if FLOW_UI_DEV_MODE
-Status detail::AppConstructionBridge::withReplayStorageBorrow(
-	App& app, void* state, void (*whileBorrowed)(void*) noexcept) noexcept try {
-	if (!app.impl_ || !whileBorrowed)
-		return unexpectedError(makeError(ErrorCode::AppUnavailable, ErrorSite::ViewportPublish));
-	const auto context = app.impl_->replayStorageContext;
-	if (!context)
-		return unexpectedError(
-			makeError(ErrorCode::ObjectNotInitialized, ErrorSite::ViewportPublish));
-	const std::lock_guard lock(context->mutex);
-	if (!context->storage)
-		return unexpectedError(
-			makeError(ErrorCode::ObjectNotInitialized, ErrorSite::ViewportPublish));
-	whileBorrowed(state);
-	return {};
-} catch (...) {
-	return unexpectedError(detail::currentExceptionError(ErrorSite::ViewportPublish));
-}
-#endif
-
-Result<detail::renderer::TerminalReleasePermit> App::Impl::prepareCleanup() noexcept try {
+Result<detail::renderer::TerminalReleasePermit> detail::AppRuntime::RuntimeState::prepareCleanup() noexcept try {
 	if (std::this_thread::get_id() != platformThread)
 		return unexpectedError(
 			makeError(ErrorCode::WrongThread, ErrorSite::AppRequirePlatformThread));
-	bool callbackActive = dispatch_flags.has_flag(DispatchFlag::dispatching_managed_windows);
+	bool callbackActive = false;
 #if FLOW_UI_AGENTIC_WORKFLOW
 	callbackActive |= dispatch_flags.has_flag(DispatchFlag::advancing_agentic);
 #endif
@@ -3552,7 +3568,7 @@ Result<detail::renderer::TerminalReleasePermit> App::Impl::prepareCleanup() noex
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppDestroyWindow));
 }
 
-Status App::Impl::disposePreparedCleanup(detail::renderer::TerminalReleasePermit&& permit) noexcept
+Status detail::AppRuntime::RuntimeState::disposePreparedCleanup(detail::renderer::TerminalReleasePermit&& permit) noexcept
 	try {
 	if (std::this_thread::get_id() != platformThread)
 		return unexpectedError(
@@ -3709,7 +3725,8 @@ Status App::Impl::disposePreparedCleanup(detail::renderer::TerminalReleasePermit
 		platformService.shutdownWindow(pendingWindow->platformState);
 	windows.clear();
 	pendingWindow.reset();
-	managedWindows.clear();
+	windowRequests.clear();
+	dispatch_order.clear();
 	inputService.shutdown();
 	platformService.shutdown();
 	activeWindowFrame = InvalidWindowId;
@@ -3738,7 +3755,7 @@ Status App::Impl::disposePreparedCleanup(detail::renderer::TerminalReleasePermit
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppDestroyWindow));
 }
 
-Status App::Impl::shutdownChecked() noexcept {
+Status detail::AppRuntime::RuntimeState::shutdownChecked() noexcept {
 	if (std::this_thread::get_id() != platformThread)
 		return unexpectedError(makeError(ErrorCode::WrongThread, ErrorSite::AppRequirePlatformThread));
 	if (cleanupPhase == CleanupPhase::Destroyed)
@@ -3751,10 +3768,7 @@ Status App::Impl::shutdownChecked() noexcept {
 	return disposePreparedCleanup(std::move(*prepared));
 }
 
-void App::Impl::cleanup() noexcept {
-	if (cleanupPhase == CleanupPhase::Destroyed)
-		return;
-	const auto fatal = [this](FlowUiError error) noexcept {
+void detail::AppRuntime::RuntimeState::failUnprovedRelease(FlowUiError error) const noexcept {
 		const auto snapshot = rendererService.terminalReleaseSnapshot();
 		std::fprintf(
 			stderr,
@@ -3782,10 +3796,6 @@ void App::Impl::cleanup() noexcept {
 			snapshot.error.nativeCode, static_cast<unsigned>(error.code),
 			static_cast<unsigned>(error.site));
 		detail::terminateForFatalError(error);
-	};
-	const auto disposed = shutdownChecked();
-	if (!disposed)
-		fatal(disposed.error());
 }
 
 } // namespace FlowUi

@@ -7,7 +7,7 @@
 
 #if FLOW_UI_DEV_MODE
 
-#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/application/AppService.hpp"
 #include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
@@ -24,7 +24,7 @@ struct DevInterfaceFooterResources {
 	TextureRef unbakedChangesIcon{};
 
 	DevInterfaceFooterResources() = default;
-	explicit DevInterfaceFooterResources(App& app);
+	explicit DevInterfaceFooterResources(AppService& app);
 };
 
 /* Closed, build-only owner of the permanent developer-interface footer. */

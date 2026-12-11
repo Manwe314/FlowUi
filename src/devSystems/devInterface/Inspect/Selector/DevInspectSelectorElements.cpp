@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Selector/DevInspectSelectorElements.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInspectSelection.hpp"
 
@@ -273,7 +274,7 @@ void DevNode::onReleased(InteractionContext& context) {
 								context.params.selectionKey, true);
 }
 
-DevNodeResources::DevNodeResources(App& app) {
+DevNodeResources::DevNodeResources(AppService& app) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	IconManager& icons = FlowUi::ValueOrThrow(app.icons()).get();
 	interface_icons::registerDevInterfaceIcons(icons);
@@ -522,10 +523,10 @@ void DevInterfaceSelectorForest::buildElement(BuildContext& context) {
 		content.layout.layoutDirection = CLAY_TOP_TO_BOTTOM;
 		CLAY(FlowUi::ValueOrThrow(context.clayID(kForestContent)), content) {
 			DevInterfaceState* state = context.params.interfaceState;
-			App* app = context.params.app;
+			AppService* app = context.params.app;
 			const tooling::DevTreeSnapshot* snapshotPointer =
 				state && app && app->hasWindow(state->selectedWindowId)
-					? &FlowUi::ValueOrThrow(app->ui(state->selectedWindowId)).get().devTreeSnapshot() : nullptr;
+					? &FlowUi::ValueOrThrow(devUi(*app, state->selectedWindowId)).get().devTreeSnapshot() : nullptr;
 			if (!snapshotPointer) {
 				drawEmptyForestMessage(context, "No captured UI tree");
 			} else {

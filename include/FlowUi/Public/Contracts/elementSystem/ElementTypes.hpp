@@ -2,7 +2,7 @@
 
 namespace FlowUi {
 
-class App;
+class AppService;
 
 /** Empty builder parameter object used when an element omits Parameters. */
 struct NoElementParameters {};

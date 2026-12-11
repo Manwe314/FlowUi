@@ -10,7 +10,7 @@
 #include "devSystems/devMonitoringAndReporting/reporting/DevErrorReporting.hpp"
 #include "devSystems/devMonitoringAndReporting/reporting/DevMemoryReporting.hpp"
 namespace FlowUi {
-class App;
+class AppService;
 class ThemeManager;
 }
 namespace FlowUi::devSystems {
@@ -49,7 +49,7 @@ struct AgenticMemoryCheckpoint {
 										   DevMonitoringAndReporting& monitoring,
 										   const AgenticProducerBaseline& baseline,
 										   interface_elements::MemoryDataset* memory_dataset = nullptr,
-										   [[maybe_unused]] const App* application = nullptr,
+										   [[maybe_unused]] const AppService* application = nullptr,
 										   AgenticMemoryCheckpoint* memory_checkpoint = nullptr) noexcept;
 /**
  * @brief Copy registered tooling and theme evidence into an owned snapshot before asynchronous

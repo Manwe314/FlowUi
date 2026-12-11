@@ -25,7 +25,7 @@ struct DevClayCodeGeneratorParameters {
 struct DevClayCodeGeneratorResources {
 	TextureRef copy_icon{};
 	DevClayCodeGeneratorResources() = default;
-	explicit DevClayCodeGeneratorResources(App& app);
+	explicit DevClayCodeGeneratorResources(AppService& app);
 };
 
 /*

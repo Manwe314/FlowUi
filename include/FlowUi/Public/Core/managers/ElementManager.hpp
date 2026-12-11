@@ -15,7 +15,10 @@
 
 namespace FlowUi {
 
-class App;
+namespace detail {
+class AppRuntime;
+}
+class AppService;
 class UiManager;
 #if FLOW_UI_DEV_MODE
 namespace devSystems { class DevTimingRecorder; class MemorySampleSink; }
@@ -38,7 +41,7 @@ struct ElementDefinitionRecord;
 /**
  * @brief App-wide owner and public access point for Flow element runtime data.
  *
- * Obtain the initialized manager through App::elements(). State belongs to an
+ * Obtain the initialized manager through AppService::elements(). State belongs to an
  * element instance in a particular window; resource payloads are shared by all
  * instances of one definition within the app. Use prepare() to create resources
  * ahead of the first invocation. Definitions without state/resources remain valid.
@@ -53,7 +56,7 @@ public:
 	 */
 	ElementManager() = default;
 	/**
-	 * @brief Release owned service data. The App controls this manager lifetime.
+	 * @brief Release owned service data. The application runtime controls this manager lifetime.
 	 *
 	 * @see docs/api/elements.md
 	 */
@@ -401,7 +404,7 @@ public:
 	template <FlowElement Element>
 	[[nodiscard]] Status prepare(const Element&) {
 		if constexpr (HasResources<Element>) {
-			if (!app_ || !controller_ || !storage_)
+			if (!service_ || !controller_ || !storage_)
 				return unexpectedError(makeError(ErrorCode::ObjectNotInitialized, ErrorSite::ElementResolveResource));
 			(void)resolveResourcesErased(detail::element::elementDescriptor<Element>, true);
 		}
@@ -428,7 +431,7 @@ public:
 	template <FlowElement... Elements>
 	[[nodiscard]] Status prepare(const ElementSet<Elements...>&) {
 		if constexpr ((HasResources<Elements> || ...)) {
-			if (!app_ || !controller_ || !storage_)
+			if (!service_ || !controller_ || !storage_)
 				return unexpectedError(makeError(ErrorCode::ObjectNotInitialized, ErrorSite::ElementResolveResource));
 		}
 		auto prepareElementType = [this]<typename Element>() {
@@ -447,15 +450,14 @@ public:
 	void appendDevMemorySamples(devSystems::MemorySampleSink& sink) const noexcept;
 #endif
 private:
-	friend class App;
+	friend class detail::AppRuntime;
 	// ElementInvocation is the narrow internal owner of registration, state lease,
 	// and lazy resource access used by the compile-time builder pipeline.
 	template <typename Element>
 	friend class detail::element::ElementInvocation;
 
-	void init(App& app, detail::storage::StorageBinding& storage);
+	void init(AppService& app, detail::storage::StorageBinding& storage);
 	void destroy() noexcept;
-	void rebindOwner(App& app) noexcept;
 	void registerWindow(WindowId window);
 	void destroyWindow(WindowId window) noexcept;
 	void beginWindowFrame(WindowId window, uint64_t epoch);
@@ -498,9 +500,8 @@ private:
 		ElementStatePolicy policy);
 	void endStateInvocation(WindowId window) noexcept;
 
-	// Kept private so element resource construction can receive the owning App&
-	// without exposing an App mutation backdoor on the public manager surface.
-	App* app_ = nullptr;
+	// Borrowed by element resource construction for the application lifetime.
+	AppService* service_ = nullptr;
 	detail::storage::StorageBinding* storage_ = nullptr;
 	detail::manager_storage::ElementStorageController* controller_ = nullptr;
 	uint64_t controllerHandle_ = 0;

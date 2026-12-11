@@ -33,7 +33,9 @@ class DevMemoryRecorder;
 class MemorySampleSink;
 }
 
-class App;
+namespace detail {
+class AppRuntime;
+}
 
 /** @addtogroup flowui_image_manager
  * @{
@@ -44,7 +46,7 @@ class App;
  *
  * Recoverable operations return checked Result/Status values. A successful bool
  * payload may be false; inspect the payload only after checking the Result.
- * Obtain App-owned managers through the checked App getter and unwrap its
+ * Obtain App-owned managers through the checked AppService accessor and unwrap its
  * reference_wrapper with result->get().
  * Returned text, metadata, resource views, and pointers remain borrowed under
  * each operation's documented invalidation rules.
@@ -207,7 +209,7 @@ public:
 	void setDevMemoryRecorder(devSystems::DevMemoryRecorder* recorder) noexcept { devMemoryRecorder_ = recorder; }
 #endif
 private:
-	friend class App;
+	friend class detail::AppRuntime;
 	friend struct detail::image::ImageManagerAccess;
 
 	void init(detail::storage::StorageBinding& storageSystem, MissingVisualPolicy missingPolicy);

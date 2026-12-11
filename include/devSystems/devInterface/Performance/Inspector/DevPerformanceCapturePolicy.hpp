@@ -5,7 +5,7 @@
 namespace FlowUi::devSystems::interface_elements {
 /* Shared UI validation before converting floating capture values to nanoseconds. */
 [[nodiscard]] inline std::string_view
-performance_capture_policy_error(const DevInterfaceState& state, const App* app) noexcept {
+performance_capture_policy_error(const DevInterfaceState& state, const AppService* app) noexcept {
 	if (state.capture_start_mode > 1 || state.capture_end_mode > 2)
 		return "Choose a valid capture start and stop mode.";
 	if (!std::isfinite(state.capture_duration_seconds) || state.capture_duration_seconds < .001f ||

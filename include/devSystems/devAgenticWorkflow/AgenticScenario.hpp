@@ -9,7 +9,7 @@
 #include <functional>
 
 namespace FlowUi {
-class App;
+class AppService;
 }
 namespace FlowUi::devSystems::agentic {
 /** Callback result; pending steps resume through normal application polling. */
@@ -82,7 +82,7 @@ struct AgenticScenarioDescriptor {
 /** Safe-point callback context; callbacks must never wait for a future UI frame. */
 struct AgenticScenarioContext {
 	/** @brief Borrowed application dependency; it must outlive this operation or service. */
-	App* application = nullptr;
+	AppService* application = nullptr;
 	/** @brief Borrowed live job identity valid only during this scenario callback. */
 	std::string_view job_id;
 	/**

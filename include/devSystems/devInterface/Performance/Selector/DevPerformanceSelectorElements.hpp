@@ -23,7 +23,7 @@ struct DevPerformanceRowParameters {
 struct DevPerformanceRowResources {
 	TextureRef expanded_icon{};
 	TextureRef collapsed_icon{};
-	explicit DevPerformanceRowResources(App& app);
+	explicit DevPerformanceRowResources(AppService& app);
 };
 
 struct DevPerformanceRow {

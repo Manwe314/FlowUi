@@ -5,7 +5,7 @@
 
 namespace FlowUi::devSystems::interface_elements {
 struct DevInspectOverlayMenuParameters {
-	App* app = nullptr;
+	AppService* app = nullptr;
 };
 struct DevInspectOverlayMenuState {
 	uint8_t focused_row = 0u;
@@ -20,7 +20,7 @@ struct DevInspectOverlayMenuResources {
 	TextureRef clear_icon{};
 	TextureRef pick_icon{};
 	DevInspectOverlayMenuResources() = default;
-	explicit DevInspectOverlayMenuResources(App& app);
+	explicit DevInspectOverlayMenuResources(AppService& app);
 };
 
 /* Inspect-only contextual controls and their custom overlay configuration popup. */

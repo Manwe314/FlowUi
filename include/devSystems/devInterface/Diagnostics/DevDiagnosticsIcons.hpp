@@ -2,7 +2,7 @@
 #pragma once
 #include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_DEV_MODE
-#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/application/AppService.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceIcons.hpp"
 #include <array>
 #include <string_view>
@@ -114,7 +114,7 @@ inline constexpr std::array<Descriptor, 24> catalogue = {
 /* Registered texture handles; repeated surface use reuses the shared semantic keys. */
 struct Resources {
 	std::array<TextureRef, static_cast<std::size_t>(Icon::Count)> textures{};
-	explicit Resources([[maybe_unused]] App& app) {
+	explicit Resources([[maybe_unused]] AppService& app) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 		auto& icons = FlowUi::ValueOrThrow(app.icons()).get();
 		interface_icons::registerDevInterfaceIcons(icons);

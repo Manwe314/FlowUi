@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsModel.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceState.hpp"
@@ -714,7 +715,7 @@ std::string_view diagnostics_collection_name(DevErrorOccurrenceState state) noex
 	return "Unknown collection state";
 }
 
-Status navigate_diagnostics_performance(App& app, DevInterfaceState& interface_state) {
+Status navigate_diagnostics_performance(AppService& app, DevInterfaceState& interface_state) {
 	auto& state = interface_state.diagnostics;
 	if (!state.selected)
 		return unexpectedError(
@@ -723,7 +724,7 @@ Status navigate_diagnostics_performance(App& app, DevInterfaceState& interface_s
 	if (correlation.state != DevErrorCorrelationState::Available || !correlation.capture_generation)
 		return unexpectedError(
 			makeError(ErrorCode::ObjectNotInitialized, ErrorSite::AppAccessDevMonitoring));
-	auto capture = FlowUi::ValueOrThrow(app.devMonitoring()).get().timingReporting().read_capture();
+	auto capture = FlowUi::ValueOrThrow(devMonitoring(app)).get().timingReporting().read_capture();
 	if (capture.generation != correlation.capture_generation)
 		return unexpectedError(
 			makeError(ErrorCode::ObjectNotInitialized, ErrorSite::AppAccessDevMonitoring));
@@ -764,13 +765,13 @@ Status navigate_diagnostics_performance(App& app, DevInterfaceState& interface_s
 	interface_state.activeTab = static_cast<uint64_t>(DevInterfaceTab::Performance);
 	return {};
 }
-Status navigate_diagnostics_memory(App& app, DevInterfaceState& interface_state) {
+Status navigate_diagnostics_memory(AppService& app, DevInterfaceState& interface_state) {
 	auto& state = interface_state.diagnostics;
 	if (!state.selected)
 		return unexpectedError(
 			makeError(ErrorCode::ObjectNotInitialized, ErrorSite::AppAccessDevMonitoring));
 	const auto& correlation = state.selected->memory;
-	auto& reporting = FlowUi::ValueOrThrow(app.devMonitoring()).get().memoryReporting();
+	auto& reporting = FlowUi::ValueOrThrow(devMonitoring(app)).get().memoryReporting();
 	const auto status = reporting.status();
 	if (correlation.state != DevErrorCorrelationState::Available ||
 		status.history_storage_generation != correlation.history_generation)
@@ -881,16 +882,16 @@ Status navigate_diagnostics_memory(App& app, DevInterfaceState& interface_state)
 	return {};
 }
 
-void service_diagnostics(App& app, DevInterfaceState& interface_state, bool visible) {
+void service_diagnostics(AppService& app, DevInterfaceState& interface_state, bool visible) {
 	auto& state = interface_state.diagnostics;
-	auto& reporting = FlowUi::ValueOrThrow(app.devMonitoring()).get().errorReporting();
+	auto& reporting = FlowUi::ValueOrThrow(devMonitoring(app)).get().errorReporting();
 	const auto command = std::exchange(state.pending, DevDiagnosticsCommand::None);
 	const auto now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
 											   std::chrono::steady_clock::now().time_since_epoch())
 											   .count());
 	try {
 		if (visible || command != DevDiagnosticsCommand::None) {
-			state.live_capture_config = FlowUi::ValueOrThrow(app.devMonitoring()).get().errors().config();
+			state.live_capture_config = FlowUi::ValueOrThrow(devMonitoring(app)).get().errors().config();
 			state.live_reporting_config = reporting.config();
 		}
 		if (command != DevDiagnosticsCommand::None)
@@ -913,12 +914,12 @@ void service_diagnostics(App& app, DevInterfaceState& interface_state, bool visi
 			state.message = "Selection cleared";
 			break;
 		case DevDiagnosticsCommand::ApplyCaptureLevel: {
-			auto config = FlowUi::ValueOrThrow(app.devMonitoring()).get().errors().config();
+			auto config = FlowUi::ValueOrThrow(devMonitoring(app)).get().errors().config();
 			config.level = static_cast<DevErrorCaptureLevel>(
 				std::min(state.capture_level, static_cast<uint64_t>(compiledDevErrorLevel())));
-			FlowUi::ValueOrThrow(app.devMonitoring()).get().errors().setConfig(config);
+			FlowUi::ValueOrThrow(devMonitoring(app)).get().errors().setConfig(config);
 			state.capture_level =
-				static_cast<uint64_t>(FlowUi::ValueOrThrow(app.devMonitoring()).get().errors().config().level);
+				static_cast<uint64_t>(FlowUi::ValueOrThrow(devMonitoring(app)).get().errors().config().level);
 			state.message = "Effective capture level updated for future evidence";
 			state.last_refresh_ns = 0;
 			break;
@@ -1061,7 +1062,7 @@ void service_diagnostics(App& app, DevInterfaceState& interface_state, bool visi
 							std::to_string(state.groups.size()) + " groups";
 		}
 		if (command != DevDiagnosticsCommand::None) {
-			state.live_capture_config = FlowUi::ValueOrThrow(app.devMonitoring()).get().errors().config();
+			state.live_capture_config = FlowUi::ValueOrThrow(devMonitoring(app)).get().errors().config();
 			state.live_reporting_config = reporting.config();
 			state.capture_level = static_cast<uint64_t>(state.live_capture_config.level);
 		}

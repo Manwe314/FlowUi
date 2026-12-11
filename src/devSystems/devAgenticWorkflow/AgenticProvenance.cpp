@@ -3,7 +3,8 @@
 #include "devSystems/devAgenticWorkflow/detail/AgenticProvenanceState.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
 #include "FlowUi/Private/Core/providerSelection/renderer/RendererTypesSelection.hpp"
-#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/application/AppService.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "FlowUi/Public/Core/resources/Resources.hpp"
 #include "FlowUi/Public/Core/managers/ThemeManager.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticAdapters.hpp"
@@ -261,7 +262,7 @@ Result<std::string> detail::processBinaryIdentity(AgenticBinaryIdentity& identit
 		return unexpectedError(FlowUi::detail::currentExceptionError(ErrorSite::AgenticSnapshot));
 	}
 }
-Status detail::complete_provenance(AgenticCaptureSnapshot& snapshot, App& application,
+Status detail::complete_provenance(AgenticCaptureSnapshot& snapshot, AppService& application,
 						   DevMonitoringAndReporting& monitoring, DevTooling& tooling,
 						   const ResourceConfig& resources,
 						   AgenticBinaryIdentity& binaryIdentity) noexcept {
@@ -323,7 +324,7 @@ Status detail::complete_provenance(AgenticCaptureSnapshot& snapshot, App& applic
 		}
 		Json windows = Json::make_array();
 		bool settings_known = true;
-		const auto registered = FlowUi::detail::requireApiValue(application.devWindowSnapshot());
+		const auto registered = FlowUi::detail::requireApiValue(devWindowSnapshot(application));
 		for (const auto window_id : snapshot.request.window_ids) {
 			if (window_id > UINT32_MAX ||
 				!application.hasWindow(static_cast<WindowId>(window_id))) {
@@ -571,7 +572,7 @@ Status detail::complete_provenance(AgenticCaptureSnapshot& snapshot, App& applic
 		return unexpectedError(makeError(ErrorCode::AllocationFailed, ErrorSite::AgenticSnapshot));
 	}
 }
-Status complete_provenance(AgenticCaptureSnapshot& snapshot, App& application,
+Status complete_provenance(AgenticCaptureSnapshot& snapshot, AppService& application,
 	DevMonitoringAndReporting& monitoring, DevTooling& tooling,
 	const ResourceConfig& resources) noexcept {
 	detail::AgenticBinaryIdentity binaryIdentity;

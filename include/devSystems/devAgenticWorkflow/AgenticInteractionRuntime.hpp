@@ -12,7 +12,7 @@
 #include <memory>
 
 namespace FlowUi {
-class App;
+class AppService;
 }
 namespace FlowUi::devSystems::agentic {
 class AgenticWorkflowService;
@@ -25,7 +25,7 @@ public:
 	 * @brief Bind platform-thread execution to borrowed service/application dependencies and
 	 * copied control policy.
 	 */
-	AgenticInteractionRuntime(AgenticWorkflowService& service, App& application,
+	AgenticInteractionRuntime(AgenticWorkflowService& service, AppService& application,
 							  const AgenticWorkflowConfig& configuration);
 	/**
 	 * @brief Release owned execution state; borrowed application dependencies must still be
@@ -61,8 +61,6 @@ public:
 	[[nodiscard]] bool ready_to_materialize(std::string_view capture_job_id) noexcept;
 	/** Stop execution and record unavailable release observations when no further frame can run. */
 	void shutdown() noexcept;
-	/** Carry the non-owning App dependency across movement of the public App wrapper. */
-	void rebind_application(App& application) noexcept;
 	/**
 	 * @brief Return whether this runtime has admitted execution work that remains active.
 	 */

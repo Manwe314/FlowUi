@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Changes/Inspector/DevChangesInspector.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
 #if FLOW_UI_DEV_MODE
@@ -351,12 +352,12 @@ void runtime_option(Context& context, const tooling::DevChangesReviewRow& row,
 	static constexpr std::array<ui::Icon, 4> icons{ui::Icon::Check, ui::Icon::History,
 												   ui::Icon::Close, ui::Icon::Refresh};
 	auto& changes = context.params.interfaceState->changes;
-	const auto schema = context.params.app ? FlowUi::ValueOrThrow(context.params.app->devTooling()).get().schemas().view()
+	const auto schema = context.params.app ? FlowUi::ValueOrThrow(devTooling(*context.params.app)).get().schemas().view()
 										   : tooling::DevSchemaView{};
 	tooling::DevChangesRuntimeEdit draft{};
 	if (schema)
 		draft = tooling::prepare_changes_runtime_edit(
-			*schema, FlowUi::ValueOrThrow(context.params.app->devTooling()).get().overrides(), FlowUi::ValueOrThrow(context.params.app->themes()).get(),
+			*schema, FlowUi::ValueOrThrow(devTooling(*context.params.app)).get().overrides(), FlowUi::ValueOrThrow(context.params.app->themes()).get(),
 			row, context.params.interfaceState->selectedWindowId,
 			static_cast<tooling::DevChangesRuntimeAction>(action_index));
 	const bool enabled = draft.available && !changes.runtime_transaction;

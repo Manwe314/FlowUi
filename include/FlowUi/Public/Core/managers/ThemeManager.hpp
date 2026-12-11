@@ -27,7 +27,10 @@
 
 namespace FlowUi {
 
-class App;
+namespace detail {
+class AppRuntime;
+}
+class AppService;
 class UiManager;
 
 namespace detail::storage {
@@ -48,7 +51,7 @@ namespace devSystems::tooling { class DevOverrideCapture; class DevOverrideEngin
  * @brief Manages registrable themes, named theme variants, and active theme dispatch.
  *
  * ThemeManager owns registered user and library theme structs. Applications access
- * ThemeManager via App::themes() to register theme structs, select active variants,
+ * ThemeManager via AppService::themes() to register theme structs, select active variants,
  * query theme values, or queue frame-boundary theme updates.
  */
 class ThemeManager {
@@ -60,7 +63,7 @@ public:
 	 */
 	ThemeManager() noexcept;
 	/**
-	 * @brief Release owned service data. The App controls this manager lifetime.
+	 * @brief Release owned service data. The application runtime controls this manager lifetime.
 	 *
 	 * @see docs/api/theme_manager.md
 	 */
@@ -347,7 +350,7 @@ public:
 	}
 
 	/**
-	 * @brief Framework lifecycle wiring to the App-owned storage system. Application code obtains this manager through App::themes().
+	 * @brief Framework lifecycle wiring to the App-owned storage system. Application code obtains this manager through AppService::themes().
 	 *
 	 * @see docs/api/theme_manager.md
 	 */
@@ -361,7 +364,7 @@ public:
 	void destroy() noexcept;
 
 	/**
-	 * @brief Apply queued mutations at an application safe point. App normally calls this service; avoid changing themes while UI output is being built.
+	 * @brief Apply queued mutations at an application safe point. The application runtime calls this service; avoid changing themes while UI output is being built.
 	 *
 	 * Arbitrary mutator exceptions propagate; a mutator may already have changed its target. Remaining detached callbacks are abandoned after failure, with no automatic retry. Rejection before detaching retains the queued batch.
 	 *
@@ -374,7 +377,7 @@ public:
 	 * Scenes declaring uses_local_theme resolve themes exclusively through UiManager::theme(). */
 	struct DevThemePreview {
 		/** @brief Retained example drawing callback invoked synchronously by the preview host. */
-		std::function<void(App&, UiManager&)> draw{};
+		std::function<void(AppService&, UiManager&)> draw{};
 		/** @brief Owned name identifying this example within its theme type. */
 		std::string debug_name{};
 		/** @brief Whether all nested theme reads support UiManager's local theme resolver. */
@@ -387,8 +390,8 @@ public:
 	 * The complete ExampleCounter definition is provided in the element API reference.
 	 * @code{.cpp}
 	 * #if FLOW_UI_DEV_MODE
-	 * const std::function<void(FlowUi::App&, FlowUi::UiManager&)> draw =
-	 *     [](FlowUi::App&, FlowUi::UiManager& ui) {
+	 * const std::function<void(FlowUi::AppService&, FlowUi::UiManager&)> draw =
+	 *     [](FlowUi::AppService&, FlowUi::UiManager& ui) {
 	 *         auto themeResult = ui.flowTheme();
 	 *         if (!themeResult) throw FlowUi::FlowUiException(themeResult.error());
 	 *         const FlowUi::FlowUiTheme& theme = themeResult->get();
@@ -407,7 +410,7 @@ public:
 	 */
 	template <typename T>
 	[[nodiscard]] Status registerDevPreview(std::string_view debug_name,
-											const std::function<void(App&, UiManager&)>& draw,
+											const std::function<void(AppService&, UiManager&)>& draw,
 											bool uses_local_theme = false) noexcept {
 		if (debug_name.empty() || !draw)
 			return unexpectedError(
@@ -436,7 +439,7 @@ public:
 	 * @code{.cpp}
 	 * #if FLOW_UI_DEV_MODE
 	 * auto status = themes.registerDevPreview<FlowUi::FlowUiTheme>("Counter",
-	 *     [](FlowUi::App&, FlowUi::UiManager& ui) {
+	 *     [](FlowUi::AppService&, FlowUi::UiManager& ui) {
 	 *         auto themeResult = ui.flowTheme();
 	 *         if (!themeResult) throw FlowUi::FlowUiException(themeResult.error());
 	 *         const FlowUi::FlowUiTheme& theme = themeResult->get();
@@ -453,12 +456,12 @@ public:
 	 * @see docs/api/theme_manager.md
 	 */
 	template <typename T, typename Draw>
-		requires (!std::is_same_v<std::remove_cvref_t<Draw>, std::function<void(App&, UiManager&)>>)
+		requires (!std::is_same_v<std::remove_cvref_t<Draw>, std::function<void(AppService&, UiManager&)>>)
 	[[nodiscard]] Status registerDevPreview(std::string_view debugName, Draw&& draw,
 										 bool usesLocalTheme = false) noexcept {
 		return detail::catchResult<Status>(ErrorSite::ThemeRegisterVariant, [&] {
 			return registerDevPreview<T>(debugName,
-				std::function<void(App&, UiManager&)>(std::forward<Draw>(draw)), usesLocalTheme);
+				std::function<void(AppService&, UiManager&)>(std::forward<Draw>(draw)), usesLocalTheme);
 		});
 	}
 
@@ -563,7 +566,7 @@ public:
 #endif
 
 private:
-	friend class App;
+	friend class detail::AppRuntime;
 	friend class UiManager;
 #if FLOW_UI_DEV_MODE
 	friend class devSystems::tooling::DevOverrideEngine;

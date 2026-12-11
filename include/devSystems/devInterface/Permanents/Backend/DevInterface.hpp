@@ -13,7 +13,7 @@
 #include "FlowUi/Public/Core/managers/types/ShortcutTypes.hpp"
 
 namespace FlowUi {
-class App;
+class AppService;
 class UiManager;
 namespace detail::storage {
 class StorageBinding;
@@ -42,7 +42,7 @@ public:
 	[[nodiscard]] Status initialize(UiManager& mainUi, const DevToolsConfig& config);
 	/* Reserve the panel chord in each window shortcut dispatcher. */
 	[[nodiscard]] Status attachWindow(UiManager& ui);
-	[[nodiscard]] Status synchronize(App& app);
+	[[nodiscard]] Status synchronize(AppService& app);
 	/* Release borrowed backend inspection leases before App destroys its storage system. */
 	void release_inspection_resources(::FlowUi::detail::storage::StorageBinding* storage) noexcept;
 	/* Queue a manual toggle for the next platform safe point. */

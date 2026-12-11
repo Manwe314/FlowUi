@@ -206,7 +206,7 @@ struct DevPreview {
 		std::shared_ptr<DevPreviewViewPortRenderer> viewportRenderer{};
 
 		Resources() = default;
-		explicit Resources(App& app);
+		explicit Resources(AppService& app);
 	};
 	using BuildContext = ElementBuildContext<DevPreview>;
 

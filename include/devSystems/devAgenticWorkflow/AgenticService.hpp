@@ -13,7 +13,7 @@
 #include <memory>
 
 namespace FlowUi {
-class App;
+class AppService;
 class ThemeManager;
 struct ResourceConfig;
 struct FrameInput;
@@ -32,7 +32,7 @@ struct AgenticFrameCaptureRequest;
 /** Non-owning application dependencies; the service shuts down before their destruction. */
 struct AgenticDependencies {
 	/** @brief Borrowed application dependency; it must outlive this operation or service. */
-	App* application = nullptr;
+	AppService* application = nullptr;
 	/** @brief Borrowed monitoring dependency; it must outlive the service. */
 	DevMonitoringAndReporting* monitoring = nullptr;
 	/** @brief Borrowed developer tooling dependency; it must outlive the service. */
@@ -193,11 +193,6 @@ public:
 	/** Observe that transport and CPU publication workers have joined, even if artifact output
 	 * failed. The platform owner serializes this query with shutdown. */
 	[[nodiscard]] bool shutdownQuiescent() const noexcept;
-	/** Keep scenario/App references valid when the movable public App wrapper moves.
-	 * Requires the platform thread and a quiescent App: no frame, scenario callback or other
-	 * concurrent access to either App wrapper may overlap the move. Transport workers retain
-	 * service identity and do not read the borrowed App pointer. */
-	void rebind_application(App& application) noexcept;
 
 private:
 	friend class AgenticInteractionRuntime;

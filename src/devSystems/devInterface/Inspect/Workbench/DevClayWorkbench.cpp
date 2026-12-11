@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Workbench/DevClayWorkbench.hpp"
 
 #if FLOW_UI_DEV_MODE && FLOW_UI_DEV_CAPTURE_CLAY
@@ -47,12 +48,12 @@ const tooling::DevClayNode* findClayNodeForWorkbench(
 
 void DevClayWorkbench::buildElement(BuildContext& context) {
 	DevInterfaceState* const state = context.params.inspect.interfaceState;
-	App* const app = context.params.inspect.app;
+	AppService* const app = context.params.inspect.app;
 	const tooling::DevTreeSnapshot* snapshot = nullptr;
 	const tooling::DevClayNode* selectedClayNode = nullptr;
 
 	if (state && app && app->hasWindow(state->selectedWindowId)) {
-		snapshot = &FlowUi::ValueOrThrow(app->ui(state->selectedWindowId)).get().devTreeSnapshot();
+		snapshot = &FlowUi::ValueOrThrow(devUi(*app, state->selectedWindowId)).get().devTreeSnapshot();
 		if (snapshot && context.params.selectionKey != 0u) {
 			selectedClayNode = findClayNodeForWorkbench(*snapshot, context.params.selectionKey);
 		}

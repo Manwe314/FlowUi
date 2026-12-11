@@ -12,7 +12,7 @@
 #include <vector>
 
 namespace FlowUi {
-class App;
+class AppService;
 }
 namespace FlowUi::devSystems {
 struct DevInterfaceState;
@@ -149,6 +149,6 @@ void rebuild_catalogue_filter(DevCatalogueState& state);
 [[nodiscard]] const DevCatalogueAsset*
 selected_catalogue_asset(const DevCatalogueState& state) noexcept;
 /* Apply explicit requests and publish copied observations outside Clay construction. */
-void service_catalogue(App& app, DevInterfaceState& interface_state, bool visible);
+void service_catalogue(AppService& app, DevInterfaceState& interface_state, bool visible);
 } // namespace FlowUi::devSystems
 #endif

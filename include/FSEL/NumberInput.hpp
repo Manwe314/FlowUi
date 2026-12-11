@@ -183,7 +183,7 @@ struct NumberInputResources {
 	 * FlowUi::FSEL::NumberInputResources artwork{application};
 	 * @endcode
 	 */
-	explicit NumberInputResources(App& app) {
+	explicit NumberInputResources(AppService& app) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 		IconManager& icons = FlowUi::ValueOrThrow(app.icons()).get();
 		if (FlowUi::ValueOrThrow(icons.contains(standard_icons::kIncrementKey))) {

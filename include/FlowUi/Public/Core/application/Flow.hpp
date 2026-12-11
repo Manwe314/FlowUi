@@ -3,7 +3,8 @@
  */
 #pragma once
 
-#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/application/Run.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #include "FlowUi/Public/Core/application/RendererBuildInfo.hpp"
 #include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
@@ -28,7 +29,7 @@
 #include "FlowUi/Public/Core/managers/IconManager.hpp"
 #endif
 #include "FlowUi/Public/Core/managers/UiManager.hpp"
-#include "FlowUi/Public/Core/application/AppElementWindows.hpp"
+#include "FlowUi/Public/Core/application/ManagedElementWindows.hpp"
 #include "clay.h"
 #include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
 #if COMPILE_FSELI

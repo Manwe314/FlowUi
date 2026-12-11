@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Inspector/DevInspectInspector.hpp"
 
 #if FLOW_UI_DEV_MODE
@@ -52,7 +53,7 @@ void DevInspectInspector::buildElement(BuildContext& context) {
 	const tooling::DevFlowNode* selected = nullptr;
 	if (state && state->selectedElementId && context.params.app &&
 		context.params.app->hasWindow(state->selectedWindowId)) {
-		snapshot = &FlowUi::ValueOrThrow(context.params.app->ui(state->selectedWindowId)).get().devTreeSnapshot();
+		snapshot = &FlowUi::ValueOrThrow(devUi(*context.params.app, state->selectedWindowId)).get().devTreeSnapshot();
 		const auto found = std::ranges::find_if(
 			snapshot->flow.nodes,
 			[state](const tooling::DevFlowNode& node) {

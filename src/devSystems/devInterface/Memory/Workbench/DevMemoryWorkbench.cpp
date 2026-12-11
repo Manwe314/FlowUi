@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Memory/Workbench/DevMemoryWorkbench.hpp"
 #if FLOW_UI_DEV_MODE
 #include "FSEL/RadioChoice.hpp"
@@ -73,7 +74,7 @@ void DevMemoryWorkbench::buildElement(BuildContext& context) {
 		return;
 	auto& state = context.params.interfaceState->memory_workbench;
 	const auto& selection = context.params.interfaceState->memory_selection;
-	auto& reporting = FlowUi::ValueOrThrow(context.params.app->devMonitoring()).get().memoryReporting();
+	auto& reporting = FlowUi::ValueOrThrow(devMonitoring(*context.params.app)).get().memoryReporting();
 	const auto now = memory_now_ns();
 	update_memory_session(state.analysis, reporting);
 	if (state.analysis.previous_dataset != state.analysis.dataset) {

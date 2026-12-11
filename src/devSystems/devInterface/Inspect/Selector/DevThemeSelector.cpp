@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Selector/DevThemeSelector.hpp"
 #include "devSystems/devInterface/Inspect/DevThemeEditorData.hpp"
 #if FLOW_UI_DEV_MODE
@@ -11,7 +12,7 @@ void DevThemeSelector::buildElement(BuildContext& context) {
 	auto* state = context.params.interfaceState;
 	if (!app || !state)
 		return;
-	const auto schema = FlowUi::ValueOrThrow(app->devTooling()).get().schemas().view();
+	const auto schema = FlowUi::ValueOrThrow(devTooling(*app)).get().schemas().view();
 	auto& model = state->theme_editor_model;
 	if (!model.refresh(*app))
 		return;
@@ -200,7 +201,7 @@ void DevThemeSelector::buildElement(BuildContext& context) {
 				 interface_theme::kTextMuted);
 			text(context.uiManager,
 				 "Live Changes: " +
-					 std::to_string(FlowUi::ValueOrThrow(app->devTooling()).get().overrides().themeBakeRecords().size()),
+					 std::to_string(FlowUi::ValueOrThrow(devTooling(*app)).get().overrides().themeBakeRecords().size()),
 				 10, interface_theme::kTextMuted);
 		}
 	}

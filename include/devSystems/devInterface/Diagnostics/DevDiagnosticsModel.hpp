@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace FlowUi {
-class App;
+class AppService;
 }
 namespace FlowUi::devSystems {
 struct DevInterfaceState;
@@ -131,7 +131,7 @@ void refresh_diagnostics_model(DevDiagnosticsState& state, DevErrorReporting& re
 											  bool selected_only = false,
 											  uint64_t byte_budget = 32u * 1024u * 1024u) noexcept;
 /* Process capture, freeze, export and navigation commands at the application safe point. */
-void service_diagnostics(App& app, DevInterfaceState& interface_state, bool visible);
+void service_diagnostics(AppService& app, DevInterfaceState& interface_state, bool visible);
 /* Pin the newest matching retained occurrence for a full group key. */
 void select_diagnostics_group(DevDiagnosticsState& state, const DevErrorGroupKey& key,
 							  DevErrorGroupMode mode);
@@ -176,8 +176,8 @@ selected_diagnostics_group(const DevDiagnosticsState& state) noexcept;
 /* Occurrence-level collection state never implies resolution of the defect. */
 [[nodiscard]] std::string_view diagnostics_collection_name(DevErrorOccurrenceState state) noexcept;
 /* Validate the captured generation and exact target before changing another tab. */
-[[nodiscard]] Status navigate_diagnostics_performance(App& app, DevInterfaceState& interface_state);
+[[nodiscard]] Status navigate_diagnostics_performance(AppService& app, DevInterfaceState& interface_state);
 /* Select a retained memory operation/checkpoint, preserving the Diagnostics return context. */
-[[nodiscard]] Status navigate_diagnostics_memory(App& app, DevInterfaceState& interface_state);
+[[nodiscard]] Status navigate_diagnostics_memory(AppService& app, DevInterfaceState& interface_state);
 } // namespace FlowUi::devSystems
 #endif

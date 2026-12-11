@@ -160,7 +160,7 @@ struct ComboBoxResources {
 	 * FlowUi::FSEL::ComboBoxResources artwork{application};
 	 * @endcode
 	 */
-	explicit ComboBoxResources(App& app) {
+	explicit ComboBoxResources(AppService& app) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 		IconManager& icons = FlowUi::ValueOrThrow(app.icons()).get();
 		if (FlowUi::ValueOrThrow(icons.contains(standard_icons::kComboBoxOpenKey))) {

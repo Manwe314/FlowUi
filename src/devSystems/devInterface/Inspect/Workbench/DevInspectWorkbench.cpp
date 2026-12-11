@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Workbench/DevInspectWorkbench.hpp"
 
 #if FLOW_UI_DEV_MODE
@@ -258,7 +259,7 @@ PreviewSelection resolvePreviewSelection(const DevInspectContentParameters& para
 	PreviewSelection result{};
 	if (!params.app || !params.interfaceState ||
 		!params.app->hasWindow(params.interfaceState->selectedWindowId)) return result;
-	result.snapshot = &FlowUi::ValueOrThrow(params.app->ui(
+	result.snapshot = &FlowUi::ValueOrThrow(devUi(*params.app,
 		params.interfaceState->selectedWindowId)).get().devTreeSnapshot();
 
 #if FLOW_UI_DEV_CAPTURE_CLAY
@@ -694,8 +695,8 @@ void populateFrameStatistics(
 	telemetry.frameContextSummary = frameContext;
 }
 
-uint64_t definitionSchemaBytes(const App& app, FlowDefinitionID definition) {
-	const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(app.devTooling()).get().schemas().view();
+uint64_t definitionSchemaBytes(const AppService& app, FlowDefinitionID definition) {
+	const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(devTooling(app)).get().schemas().view();
 	if (!schema) return 0u;
 	const tooling::DevElementSchema* element = schema->findElement(definition);
 	if (!element) return 0u;
@@ -838,7 +839,7 @@ OverviewTelemetry collectOverviewTelemetry(
 	if (schemaBytes > 0u) telemetry.schemaMemory = formatBytes(schemaBytes);
 
 	const DevTimingReporting& reporting =
-		FlowUi::ValueOrThrow(parameters.app->devMonitoring()).get().timingReporting();
+		FlowUi::ValueOrThrow(devMonitoring(*parameters.app)).get().timingReporting();
 	const TimingReportingStatus timingStatus = reporting.status();
 	std::vector<uint64_t> invokeSamples{};
 	std::vector<uint64_t> subtreeSamples{};
@@ -898,7 +899,7 @@ OverviewTelemetry collectOverviewTelemetry(
 	const uint32_t compiledLevel = FLOWUI_DEV_TIMING_LEVEL;
 	uint32_t activeLevel = compiledLevel;
 	if (parameters.app) {
-		const DevTimingConfig config = FlowUi::ValueOrThrow(parameters.app->devMonitoring()).get().timing().config();
+		const DevTimingConfig config = FlowUi::ValueOrThrow(devMonitoring(*parameters.app)).get().timing().config();
 		activeLevel = std::min<uint32_t>(compiledLevel, static_cast<uint32_t>(config.cpuLevel));
 	}
 	std::string levelName = "BALANCED";
@@ -930,7 +931,7 @@ OverviewTelemetry collectOverviewTelemetry(
 	}
 
 	const auto environment =
-		FlowUi::ValueOrThrow(parameters.app->devMonitoring()).get().memoryReporting().environmentSnapshot();
+		FlowUi::ValueOrThrow(devMonitoring(*parameters.app)).get().memoryReporting().environmentSnapshot();
 	if (environment) {
 		telemetry.engineMemory = formatBytes(
 			environment->safelyAttributableFlowUiCpuBytes);
@@ -1081,7 +1082,7 @@ std::string overrideFieldPath(
 }
 
 std::string overrideValueSummary(const tooling::DevSchemaGeneration& schema,
-								 const tooling::DevOverrideApply::Record& record, App* app) {
+								 const tooling::DevOverrideApply::Record& record, AppService* app) {
 	const tooling::DevFieldSchema* field = overrideField(schema, record.fieldIndex);
 	const tooling::DevTypeSchema* type = field ? schema.type(field->valueType) : nullptr;
 	return format_value_summary(schema, type, record.value.data(), app, field).detail;
@@ -1222,8 +1223,8 @@ DevChangeAndIssuePanelData queryChangeAndIssueData(
 	const tooling::DevTreeSnapshot& snapshot = *selection.snapshot;
 	const tooling::DevFlowNode& flow = *selection.flow;
 	const WindowId window = parameters.interfaceState->selectedWindowId;
-	const auto& apply = FlowUi::ValueOrThrow(parameters.app->devTooling()).get().overrides().appliedOverrides();
-	const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(parameters.app->devTooling()).get().schemas().view();
+	const auto& apply = FlowUi::ValueOrThrow(devTooling(*parameters.app)).get().overrides().appliedOverrides();
+	const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(devTooling(*parameters.app)).get().schemas().view();
 	if (schema) {
 		for (const tooling::DevOverrideApply::Record& record : apply.records()) {
 			if (!record.schemaValid || !record.value ||
@@ -1307,7 +1308,7 @@ DevChangeAndIssuePanelData queryChangeAndIssueData(
 #endif
 
 	for (const auto& occurrence :
-		 FlowUi::ValueOrThrow(parameters.app->devMonitoring()).get().errorReporting().occurrence_summaries()) {
+		 FlowUi::ValueOrThrow(devMonitoring(*parameters.app)).get().errorReporting().occurrence_summaries()) {
 		const std::optional<tooling::DevOverrideScope> scope =
 			resolve_occurrence_scope(occurrence, flow.definition, flow.instance.value, window);
 		if (!scope) continue;
@@ -1458,7 +1459,7 @@ void drawIssueCard(
 
 } // namespace
 
-DevPreview::Resources::Resources(App& app) {
+DevPreview::Resources::Resources(AppService& app) {
 	viewportRenderer = std::make_shared<DevPreviewViewPortRenderer>();
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	IconManager& icons = FlowUi::ValueOrThrow(app.icons()).get();
@@ -2150,7 +2151,7 @@ void DevPreviewCanvas::buildElement(BuildContext& context) {
 				state->retainedReplayWindow = sourceWindow;
 			}
 			if (sourceWindow != InvalidWindowId && state->lastSelectedNodeKey != 0u) {
-				auto replay = inspect.app->devUiReplaySource(sourceWindow);
+				auto replay = devUiReplaySource(*inspect.app, sourceWindow);
 				if (replay && replay.requestKey == state->lastSelectedNodeKey)
 					state->retainedReplay = std::move(replay);
 			}
@@ -2190,9 +2191,9 @@ void DevPreview::buildElement(BuildContext& context) {
 	if (selectionKey != state.lastSelectedNodeKey || sourceWindow != state.retainedReplayWindow) {
 		if (sourceWindow != state.retainedReplayWindow && state.lastSelectedNodeKey != 0u &&
 			context.params.app && context.params.app->hasWindow(state.retainedReplayWindow)) {
-			const auto replay = context.params.app->devUiReplaySource(state.retainedReplayWindow);
+			const auto replay = devUiReplaySource(*context.params.app, state.retainedReplayWindow);
 			if (replay.requestKey == 0u || replay.requestKey == state.lastSelectedNodeKey)
-				FlowUi::ValueOrThrow(context.params.app->requestDevUiReplay(
+				FlowUi::ValueOrThrow(requestDevUiReplay(*context.params.app,
 					state.retainedReplayWindow, 0u, {}, {}));
 		}
 		state.lastSelectedNodeKey = selectionKey;
@@ -2208,7 +2209,7 @@ void DevPreview::buildElement(BuildContext& context) {
 	if (context.params.app && context.params.app->hasWindow(sourceWindow)) {
 		const auto commandIds = previewReplayCommandIds(selection, rawClay);
 		if (selectionKey == 0u || !commandIds.empty())
-			FlowUi::ValueOrThrow(context.params.app->requestDevUiReplay(
+			FlowUi::ValueOrThrow(requestDevUiReplay(*context.params.app,
 				sourceWindow, selectionKey, commandIds,
 				selection.clay ? selection.clay->bounds : Clay_BoundingBox{}));
 	}
@@ -2830,12 +2831,12 @@ void DevClaySubTree::buildElement(BuildContext& context) {
 		}
 #else
 		DevInterfaceState* state = context.params.interfaceState;
-		App* app = context.params.app;
+		AppService* app = context.params.app;
 		const tooling::DevTreeSnapshot* snapshot = nullptr;
 		tooling::DevFlowNodeIndex selectedFlowIndex = tooling::InvalidFlowNode;
 
 		if (state && state->selectedElementId && app && app->hasWindow(state->selectedWindowId)) {
-			snapshot = &FlowUi::ValueOrThrow(app->ui(state->selectedWindowId)).get().devTreeSnapshot();
+			snapshot = &FlowUi::ValueOrThrow(devUi(*app, state->selectedWindowId)).get().devTreeSnapshot();
 			for (std::size_t i = 0; i < snapshot->flow.nodes.size(); ++i) {
 				if (snapshot->flow.nodes[i].instance.value == state->selectedElementId.value) {
 					selectedFlowIndex = static_cast<tooling::DevFlowNodeIndex>(i);
@@ -3157,11 +3158,11 @@ void DevInspectWorkbench::buildElement(BuildContext& context) {
 		return;
 	}
 
-	App* app = context.params.app;
+	AppService* app = context.params.app;
 	const tooling::DevTreeSnapshot* snapshot = nullptr;
 	const tooling::DevFlowNode* selected = nullptr;
 	if (state && state->selectedElementId && app && app->hasWindow(state->selectedWindowId)) {
-		snapshot = &FlowUi::ValueOrThrow(app->ui(state->selectedWindowId)).get().devTreeSnapshot();
+		snapshot = &FlowUi::ValueOrThrow(devUi(*app, state->selectedWindowId)).get().devTreeSnapshot();
 		const auto found = std::ranges::find_if(snapshot->flow.nodes,
 			[state](const tooling::DevFlowNode& node) {
 				return node.instance.value == state->selectedElementId.value;
@@ -3197,7 +3198,7 @@ void DevInspectWorkbench::buildElement(BuildContext& context) {
 		directClayNodes = selected->directClayCount;
 #endif
 		for (const tooling::DevOverrideApply::Record& record :
-			FlowUi::ValueOrThrow(app->devTooling()).get().overrides().appliedOverrides().records()) {
+			FlowUi::ValueOrThrow(devTooling(*app)).get().overrides().appliedOverrides().records()) {
 			if (record.layer == tooling::DevOverrideLayer::EphemeralPreview ||
 				record.target.definition != selected->definition) continue;
 			if (record.target.scope == tooling::DevOverrideScope::Definition ||

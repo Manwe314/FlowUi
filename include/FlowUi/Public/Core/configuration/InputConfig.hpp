@@ -6,7 +6,7 @@
 namespace FlowUi {
 
 /**
- * Window input modes applied at creation or by App::setWindowInputConfig().
+ * Window input modes applied at creation or by AppService::setWindowInputConfig().
  * Backend support can limit raw motion and lock-key reporting.
  */
 struct WindowInputConfig {

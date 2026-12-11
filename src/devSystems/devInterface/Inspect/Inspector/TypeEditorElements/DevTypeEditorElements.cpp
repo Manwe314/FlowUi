@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Inspector/TypeEditorElements/DevTypeEditorElements.hpp"
 
 #if FLOW_UI_DEV_MODE
@@ -386,7 +387,7 @@ bool updateEditorPreview(DevTypeEditorState& editor) {
 	if (editor.local_value) return editor.editable && editor.editValue;
 	if (!editor.app || !editor.interfaceState || !editor.editable ||
 		!editor.currentValue) return false;
-	const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(editor.app->devTooling()).get().schemas().view();
+	const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(devTooling(*editor.app)).get().schemas().view();
 	if (!schema) return false;
 	tooling::DevChangeSet changes{};
 	changes.transaction = editor.interfaceState->nextEditTransaction++;
@@ -397,14 +398,14 @@ bool updateEditorPreview(DevTypeEditorState& editor) {
 			? tooling::DevOverrideCommandKind::UpdateBatchDrag
 			: tooling::DevOverrideCommandKind::BeginBatchDrag,
 		editor.currentValue));
-	if (!FlowUi::ValueOrThrow(editor.app->devTooling()).get().overrides().submit(std::move(changes))) return false;
+	if (!FlowUi::ValueOrThrow(devTooling(*editor.app)).get().overrides().submit(std::move(changes))) return false;
 	editor.previewActive = true;
 	return true;
 }
 
 void cancelEditorPreview(DevTypeEditorState& editor) {
 	if (!editor.previewActive || !editor.app || !editor.interfaceState) return;
-	const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(editor.app->devTooling()).get().schemas().view();
+	const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(devTooling(*editor.app)).get().schemas().view();
 	if (!schema) return;
 	tooling::DevOverrideCommand clear = editorFieldCommand(
 		*schema, editor, tooling::DevOverrideCommandKind::ClearElementField);
@@ -412,23 +413,23 @@ void cancelEditorPreview(DevTypeEditorState& editor) {
 	tooling::DevChangeSet changes{};
 	changes.transaction = editor.interfaceState->nextEditTransaction++;
 	changes.commands.push_back(std::move(clear));
-	if (FlowUi::ValueOrThrow(editor.app->devTooling()).get().overrides().submit(std::move(changes))) {
+	if (FlowUi::ValueOrThrow(devTooling(*editor.app)).get().overrides().submit(std::move(changes))) {
 		editor.previewActive = false;
 	}
 }
 
-const tooling::DevOwnedValue* currentEditorOverride(const App& app,
+const tooling::DevOwnedValue* currentEditorOverride(const AppService& app,
 													const tooling::DevSchemaGeneration& schema,
 													const DevTypeEditorState& editor) {
 	const tooling::DevOverrideCommand key = editorFieldCommand(
 		schema, editor, tooling::DevOverrideCommandKind::ClearElementField);
 	if (key.theme.themeType != 0) {
-		for (const auto& record : FlowUi::ValueOrThrow(app.devTooling()).get().overrides().themeBakeRecords())
+		for (const auto& record : FlowUi::ValueOrThrow(devTooling(app)).get().overrides().themeBakeRecords())
 			if (record.target == key.theme && record.field == key.field && !record.preview_only)
 				return &record.value;
 		return nullptr;
 	}
-	const auto& records = FlowUi::ValueOrThrow(app.devTooling()).get().overrides().appliedOverrides().records();
+	const auto& records = FlowUi::ValueOrThrow(devTooling(app)).get().overrides().appliedOverrides().records();
 	const auto found = std::ranges::find_if(records,
 		[&key](const tooling::DevOverrideApply::Record& record) {
 			return record.target == key.element && record.field == key.field &&
@@ -437,18 +438,18 @@ const tooling::DevOwnedValue* currentEditorOverride(const App& app,
 	return found == records.end() ? nullptr : &found->value;
 }
 
-const tooling::DevOwnedValue* currentOverride(const App& app,
+const tooling::DevOwnedValue* currentOverride(const AppService& app,
 											  const tooling::DevSchemaGeneration& schema,
 											  const DevEditorCardState& card) {
 	const tooling::DevOverrideCommand key = fieldCommand(
 		schema, card, tooling::DevOverrideCommandKind::ClearElementField);
 	if (key.theme.themeType != 0) {
-		for (const auto& record : FlowUi::ValueOrThrow(app.devTooling()).get().overrides().themeBakeRecords())
+		for (const auto& record : FlowUi::ValueOrThrow(devTooling(app)).get().overrides().themeBakeRecords())
 			if (record.target == key.theme && record.field == key.field && !record.preview_only)
 				return &record.value;
 		return nullptr;
 	}
-	const auto& records = FlowUi::ValueOrThrow(app.devTooling()).get().overrides().appliedOverrides().records();
+	const auto& records = FlowUi::ValueOrThrow(devTooling(app)).get().overrides().appliedOverrides().records();
 	const auto found = std::ranges::find_if(
 		records,
 		[&key](const tooling::DevOverrideApply::Record& record) {
@@ -480,15 +481,15 @@ OverrideRelation overrideRelation(
 }
 
 DevOverridePresence overridePresence(
-	const App& app,
+	const AppService& app,
 	const tooling::DevSchemaGeneration& schema,
 	const DevEditorCardState& card) {
 	const tooling::DevOverrideCommand key = fieldCommand(
 		schema, card, tooling::DevOverrideCommandKind::ClearElementField);
-	const auto& records = FlowUi::ValueOrThrow(app.devTooling()).get().overrides().appliedOverrides().records();
+	const auto& records = FlowUi::ValueOrThrow(devTooling(app)).get().overrides().appliedOverrides().records();
 	DevOverridePresence result{};
 	if (key.theme.themeType != 0) {
-		for (const auto& record : FlowUi::ValueOrThrow(app.devTooling()).get().overrides().themeBakeRecords()) {
+		for (const auto& record : FlowUi::ValueOrThrow(devTooling(app)).get().overrides().themeBakeRecords()) {
 			if (record.target.themeType != key.theme.themeType ||
 				(record.target.variant != key.theme.variant && record.target.variant != "*"))
 				continue;
@@ -535,7 +536,7 @@ DevOverridePresence overridePresence(
 }
 
 bool submitEditTransaction(
-	App& app,
+	AppService& app,
 	DevInterfaceState& state,
 	DevInterfaceEditTransaction transaction) {
 	tooling::DevChangeSet changes{
@@ -543,7 +544,7 @@ bool submitEditTransaction(
 		.commands = transaction.forward,
 	};
 	if (!changes.commands.empty() &&
-		!FlowUi::ValueOrThrow(app.devTooling()).get().overrides().submit(std::move(changes))) return false;
+		!FlowUi::ValueOrThrow(devTooling(app)).get().overrides().submit(std::move(changes))) return false;
 	state.editUndoStack.push_back(std::move(transaction));
 	state.editRedoStack.clear();
 	return true;
@@ -553,9 +554,9 @@ bool commitEditorValue(DevTypeEditorState& editor, std::string description) {
 	if (editor.local_value) return editor.editable && editor.editValue;
 	if (!editor.app || !editor.interfaceState || !editor.editable ||
 		!editor.currentValue) return false;
-	App& app = *editor.app;
+	AppService& app = *editor.app;
 	DevInterfaceState& state = *editor.interfaceState;
-	const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(app.devTooling()).get().schemas().view();
+	const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(devTooling(app)).get().schemas().view();
 	if (!schema) return false;
 	DevInterfaceEditTransaction transaction{};
 	transaction.description = std::move(description);
@@ -614,7 +615,7 @@ bool parseNumericDraft(std::string_view draft, long double& value) {
 
 bool applyEditorDraft(DevTypeEditorState& editor) {
 	if (!editor.app || !editor.currentValue || !editor.editValue) return false;
-	const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(editor.app->devTooling()).get().schemas().view();
+	const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(devTooling(*editor.app)).get().schemas().view();
 	const tooling::DevTypeSchema* type = schema ? schema->type(editor.operationType) : nullptr;
 	const tooling::DevTypeOps* operations = schema
 		? typeOperations(*schema, editor.operationType) : nullptr;
@@ -650,7 +651,7 @@ constexpr auto kCommitEditorDraft = UiAction(
 
 bool applyEditorDragValue(DevTypeEditorState& editor) {
 	if (!editor.app || !editor.currentValue || !editor.editValue) return false;
-	const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(editor.app->devTooling()).get().schemas().view();
+	const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(devTooling(*editor.app)).get().schemas().view();
 	const tooling::DevTypeSchema* type = schema ? schema->type(editor.operationType) : nullptr;
 	const tooling::DevTypeOps* operations = schema
 		? typeOperations(*schema, editor.operationType) : nullptr;
@@ -699,7 +700,7 @@ constexpr auto kToggleEditorValue = UiAction(
 	"flowui.dev_interface.type-editor.toggle",
 	[](DevTypeEditorState& editor) {
 		if (!editor.app || !editor.currentValue) return;
-		const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(editor.app->devTooling()).get().schemas().view();
+		const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(devTooling(*editor.app)).get().schemas().view();
 		const tooling::DevTypeOps* operations = schema
 			? typeOperations(*schema, editor.operationType) : nullptr;
 		long double current = 0.0L;
@@ -715,7 +716,7 @@ constexpr auto kChooseEditorEnum = UiAction(
 	"flowui.dev_interface.type-editor.choose-enum",
 	[](DevTypeEditorState& editor) {
 		if (!editor.app || !editor.currentValue) return;
-		const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(editor.app->devTooling()).get().schemas().view();
+		const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(devTooling(*editor.app)).get().schemas().view();
 		const tooling::DevTypeOps* operations = schema
 			? typeOperations(*schema, editor.operationType) : nullptr;
 		if (operations && operations->assignNumericValue &&
@@ -730,7 +731,7 @@ constexpr auto kChooseCatalogueNumeric = UiAction(
 	"flowui.dev_interface.type-editor.choose-catalogue-numeric",
 	[](DevTypeEditorState& editor) {
 		if (!editor.app || !editor.currentValue || !editor.editValue) return;
-		const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(editor.app->devTooling()).get().schemas().view();
+		const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(devTooling(*editor.app)).get().schemas().view();
 		const tooling::DevTypeOps* operations = schema
 			? typeOperations(*schema, editor.operationType) : nullptr;
 		if (operations && operations->assignNumericValue &&
@@ -745,7 +746,7 @@ constexpr auto kToggleEditorFlag = UiAction(
 	"flowui.dev_interface.type-editor.toggle-flag",
 	[](DevTypeEditorState& editor, uint64_t mask) {
 		if (!editor.app || !editor.currentValue) return;
-		const auto schema = FlowUi::ValueOrThrow(editor.app->devTooling()).get().schemas().view();
+		const auto schema = FlowUi::ValueOrThrow(devTooling(*editor.app)).get().schemas().view();
 		const auto* operations = schema ? typeOperations(*schema, editor.operationType) : nullptr;
 		long double current = 0.0L;
 		if (!operations || !operations->numericValue || !operations->assignNumericValue ||
@@ -761,7 +762,7 @@ constexpr auto kToggleOptional = UiAction(
 	"flowui.dev_interface.type-editor.toggle-optional",
 	[](DevTypeEditorState& editor) {
 		if (!editor.app || !editor.currentValue) return;
-		const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(editor.app->devTooling()).get().schemas().view();
+		const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(devTooling(*editor.app)).get().schemas().view();
 		const tooling::DevTypeOps* operations = schema
 			? typeOperations(*schema, editor.typeIndex) : nullptr;
 		if (!operations || !operations->optionalHasValue || !operations->setOptionalPresence) return;
@@ -942,7 +943,7 @@ constexpr auto kCommitColorHex = UiAction(
 
 bool applySpatialValues(DevTypeEditorState& editor, std::uint64_t changedIndex) {
 	if (!editor.app || !editor.currentValue || !editor.editValue) return false;
-	const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(editor.app->devTooling()).get().schemas().view();
+	const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(devTooling(*editor.app)).get().schemas().view();
 	const tooling::DevTypeSchema* type = schema ? schema->type(editor.operationType) : nullptr;
 	const std::string_view name = schema && type ? schemaTypeName(*schema, type) : std::string_view{};
 	if (editor.semanticLinked && changedIndex < 4u) {
@@ -1135,7 +1136,7 @@ constexpr auto kAddSequenceItem = UiAction(
 	"flowui.dev_interface.type-editor.sequence-add",
 	[](DevTypeEditorState& editor) {
 		if (!editor.app || !editor.currentValue) return;
-		const auto schema = FlowUi::ValueOrThrow(editor.app->devTooling()).get().schemas().view();
+		const auto schema = FlowUi::ValueOrThrow(devTooling(*editor.app)).get().schemas().view();
 		const auto* operations = schema ? typeOperations(*schema, editor.typeIndex) : nullptr;
 		if (operations && operations->sequenceAppendDefault &&
 			operations->sequenceAppendDefault(editor.currentValue.data()) ==
@@ -1148,7 +1149,7 @@ constexpr auto kRemoveSequenceItem = UiAction(
 	"flowui.dev_interface.type-editor.sequence-remove",
 	[](DevTypeEditorState& editor, std::size_t index) {
 		if (!editor.app || !editor.currentValue) return;
-		const auto schema = FlowUi::ValueOrThrow(editor.app->devTooling()).get().schemas().view();
+		const auto schema = FlowUi::ValueOrThrow(devTooling(*editor.app)).get().schemas().view();
 		const auto* operations = schema ? typeOperations(*schema, editor.typeIndex) : nullptr;
 		if (operations && operations->sequenceErase &&
 			operations->sequenceErase(editor.currentValue.data(), index) ==
@@ -1163,7 +1164,7 @@ constexpr auto kMoveSequenceItem = UiAction(
 		if (!editor.app || !editor.currentValue) return;
 		const std::size_t from = static_cast<std::size_t>(packedMove >> 32u);
 		const std::size_t to = static_cast<std::size_t>(packedMove & 0xffffffffu);
-		const auto schema = FlowUi::ValueOrThrow(editor.app->devTooling()).get().schemas().view();
+		const auto schema = FlowUi::ValueOrThrow(devTooling(*editor.app)).get().schemas().view();
 		const auto* operations = schema ? typeOperations(*schema, editor.typeIndex) : nullptr;
 		if (operations && operations->sequenceMove &&
 			operations->sequenceMove(editor.currentValue.data(), from, to) ==
@@ -1203,9 +1204,9 @@ constexpr auto kPasteField = UiAction(
 	"flowui.dev_interface.editor-card.paste",
 	[](DevEditorCardState& card) {
 		if (!card.app || !card.interfaceState) return;
-		App& app = *card.app;
+		AppService& app = *card.app;
 		DevInterfaceState& state = *card.interfaceState;
-		const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(app.devTooling()).get().schemas().view();
+		const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(devTooling(app)).get().schemas().view();
 		if (!schema || !card.editable || !state.editorClipboard ||
 			state.editorClipboard.type != card.fieldType) return;
 		DevInterfaceEditTransaction transaction{};
@@ -1231,9 +1232,9 @@ constexpr auto kResetField = UiAction(
 	"flowui.dev_interface.editor-card.reset",
 	[](DevEditorCardState& card) {
 		if (!card.app || !card.interfaceState) return;
-		App& app = *card.app;
+		AppService& app = *card.app;
 		DevInterfaceState& state = *card.interfaceState;
-		const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(app.devTooling()).get().schemas().view();
+		const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(devTooling(app)).get().schemas().view();
 		if (!schema || !card.editable) return;
 		const tooling::DevOverrideCommand scope = fieldCommand(
 			*schema, card, tooling::DevOverrideCommandKind::ClearElementField);
@@ -1243,7 +1244,7 @@ constexpr auto kResetField = UiAction(
 			? "Reset nested changes in " + card.typeName
 			: "Reset " + card.typeName;
 		if (scope.theme.themeType != 0) {
-			for (const auto& record : FlowUi::ValueOrThrow(app.devTooling()).get().overrides().themeBakeRecords()) {
+			for (const auto& record : FlowUi::ValueOrThrow(devTooling(app)).get().overrides().themeBakeRecords()) {
 				if (record.target != scope.theme || record.preview_only)
 					continue;
 				tooling::DevOverrideApply::Record proxy{};
@@ -1266,7 +1267,7 @@ constexpr auto kResetField = UiAction(
 			card.overridePresence.instanceLive ? tooling::DevOverrideLayer::LiveInstance
 											   : tooling::DevOverrideLayer::LiveDefinition;
 		for (const tooling::DevOverrideApply::Record& record :
-			FlowUi::ValueOrThrow(app.devTooling()).get().overrides().appliedOverrides().records()) {
+			FlowUi::ValueOrThrow(devTooling(app)).get().overrides().appliedOverrides().records()) {
 			if (record.layer != winningLayer ||
 				overrideRelation(record, scope) == OverrideRelation::None) continue;
 			tooling::DevOverrideCommand clear = scope;
@@ -1313,9 +1314,9 @@ bool recordTargetsSelection(
 }
 
 const tooling::DevOverrideApply::Record* winningLiveRecord(
-	const App& app,
+	const AppService& app,
 	const DevChangeCardState& card) {
-	const auto& records = FlowUi::ValueOrThrow(app.devTooling()).get().overrides().appliedOverrides().records();
+	const auto& records = FlowUi::ValueOrThrow(devTooling(app)).get().overrides().appliedOverrides().records();
 	for (const tooling::DevOverrideLayer layer : {
 		tooling::DevOverrideLayer::LiveInstance,
 		tooling::DevOverrideLayer::LiveDefinition}) {
@@ -1333,7 +1334,7 @@ constexpr auto kRevertChange = UiAction(
 	"flowui.dev_interface.change-card.revert",
 	[](DevChangeCardState& card) {
 		if (!card.app || !card.interfaceState) return;
-		App& app = *card.app;
+		AppService& app = *card.app;
 		DevInterfaceState& state = *card.interfaceState;
 		const tooling::DevOverrideApply::Record* winner = winningLiveRecord(app, card);
 		if (!winner) return;
@@ -1352,11 +1353,11 @@ constexpr auto kElevateChange = UiAction(
 	"flowui.dev_interface.change-card.elevate",
 	[](DevChangeCardState& card) {
 		if (!card.app || !card.interfaceState) return;
-		App& app = *card.app;
+		AppService& app = *card.app;
 		DevInterfaceState& state = *card.interfaceState;
 		const tooling::DevOverrideApply::Record* winner = winningLiveRecord(app, card);
 		if (!winner || winner->layer != tooling::DevOverrideLayer::LiveInstance) return;
-		const auto& records = FlowUi::ValueOrThrow(app.devTooling()).get().overrides().appliedOverrides().records();
+		const auto& records = FlowUi::ValueOrThrow(devTooling(app)).get().overrides().appliedOverrides().records();
 		const auto prior = std::ranges::find_if(records,
 			[&](const tooling::DevOverrideApply::Record& record) {
 				return record.layer == tooling::DevOverrideLayer::LiveDefinition &&
@@ -1393,12 +1394,12 @@ constexpr auto kRevertAllChanges = UiAction(
 	"flowui.dev_interface.changes.revert-all",
 	[](DevChangesHeaderState& header) {
 		if (!header.app || !header.interfaceState) return;
-		App& app = *header.app;
+		AppService& app = *header.app;
 		DevInterfaceState& state = *header.interfaceState;
 		DevInterfaceEditTransaction transaction{};
 		transaction.description = "Revert all live changes";
 		for (const tooling::DevOverrideApply::Record& record :
-			FlowUi::ValueOrThrow(app.devTooling()).get().overrides().appliedOverrides().records()) {
+			FlowUi::ValueOrThrow(devTooling(app)).get().overrides().appliedOverrides().records()) {
 			if ((record.layer != tooling::DevOverrideLayer::LiveInstance &&
 				record.layer != tooling::DevOverrideLayer::LiveDefinition) ||
 				!recordTargetsSelection(record, header.definition, header.window, header.instance)) {
@@ -1419,9 +1420,9 @@ constexpr auto kElevateAllChanges = UiAction(
 	"flowui.dev_interface.changes.elevate-all",
 	[](DevChangesHeaderState& header) {
 		if (!header.app || !header.interfaceState) return;
-		App& app = *header.app;
+		AppService& app = *header.app;
 		DevInterfaceState& state = *header.interfaceState;
-		const auto& records = FlowUi::ValueOrThrow(app.devTooling()).get().overrides().appliedOverrides().records();
+		const auto& records = FlowUi::ValueOrThrow(devTooling(app)).get().overrides().appliedOverrides().records();
 		DevInterfaceEditTransaction transaction{};
 		transaction.description = "Elevate all instance changes";
 		for (const tooling::DevOverrideApply::Record& record : records) {
@@ -1462,7 +1463,7 @@ constexpr auto kElevateAllChanges = UiAction(
 		}
 	});
 
-[[nodiscard]] TextureRef editor_action_icon([[maybe_unused]] App* app,
+[[nodiscard]] TextureRef editor_action_icon([[maybe_unused]] AppService* app,
 											[[maybe_unused]] ResourceKey key) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	if (app) {
@@ -1703,7 +1704,7 @@ void drawCard(
 
 } // namespace
 
-DevEditorCardHeaderResources::DevEditorCardHeaderResources(App& app) {
+DevEditorCardHeaderResources::DevEditorCardHeaderResources(AppService& app) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	IconManager& icons = FlowUi::ValueOrThrow(app.icons()).get();
 	interface_icons::registerDevInterfaceIcons(icons);
@@ -1987,7 +1988,7 @@ void DevEditorCardHeader::runLogic(InteractionContext& context) {
 void DevEditorCardHeader::buildElement(BuildContext& context) {
 	DevEditorCardState* card = context.params.cardState;
 	if (!card) return;
-	App* app = context.params.app;
+	AppService* app = context.params.app;
 	DevInterfaceState* interfaceState = context.params.interfaceState;
 	ActionCall collapseAction = context.params.onToggle;
 	ActionCall copyAction{};
@@ -2002,7 +2003,7 @@ void DevEditorCardHeader::buildElement(BuildContext& context) {
 		resetAction = ActionCall{FlowUi::ValueOrThrow(actions.make(kResetField, *card))};
 		canPaste = card->editable && interfaceState->editorClipboard &&
 			interfaceState->editorClipboard.type == card->fieldType;
-		const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(app->devTooling()).get().schemas().view();
+		const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(devTooling(*app)).get().schemas().view();
 		canReset = card->editable && card->overridePresence.hasCommittedChange();
 	}
 
@@ -2324,7 +2325,7 @@ void DevCatalogueChoice::buildElement(BuildContext& context) {
 	}
 }
 
-DevNineSplitEditorResources::DevNineSplitEditorResources(App& app) {
+DevNineSplitEditorResources::DevNineSplitEditorResources(AppService& app) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	constexpr ResourceKey key{"flowui/dev-interface/nine-split/link"};
 	(void)FlowUi::ValueOrThrow(app.icons()).get().registerSvg(key, kLinkIconSvg);
@@ -2842,7 +2843,7 @@ void DevAttachmentPointsTypeEditor::buildElement(BuildContext& context) {
 void DevBooleanTypeEditor::buildElement(BuildContext& context) {
 	DevTypeEditorState* editor = context.params.editor;
 	if (!editor || !editor->app || !editor->editValue) return;
-	const auto schema = FlowUi::ValueOrThrow(editor->app->devTooling()).get().schemas().view();
+	const auto schema = FlowUi::ValueOrThrow(devTooling(*editor->app)).get().schemas().view();
 	const auto* operations = schema
 		? typeOperations(*schema, editor->operationType) : nullptr;
 	long double current = 0.0L;
@@ -2879,7 +2880,7 @@ void DevBooleanTypeEditor::buildElement(BuildContext& context) {
 void DevNumericTypeEditor::buildElement(BuildContext& context) {
 	DevTypeEditorState* editor = context.params.editor;
 	if (!editor || !editor->app || !editor->editValue) return;
-	const auto schema = FlowUi::ValueOrThrow(editor->app->devTooling()).get().schemas().view();
+	const auto schema = FlowUi::ValueOrThrow(devTooling(*editor->app)).get().schemas().view();
 	const auto* type = schema ? schema->type(editor->operationType) : nullptr;
 	const auto* operations = schema
 		? typeOperations(*schema, editor->operationType) : nullptr;
@@ -2986,7 +2987,7 @@ void DevNumericTypeEditor::buildElement(BuildContext& context) {
 void DevTextTypeEditor::buildElement(BuildContext& context) {
 	DevTypeEditorState* editor = context.params.editor;
 	if (!editor || !editor->app) return;
-	const auto schema = FlowUi::ValueOrThrow(editor->app->devTooling()).get().schemas().view();
+	const auto schema = FlowUi::ValueOrThrow(devTooling(*editor->app)).get().schemas().view();
 	const auto* field = schema ? fieldAt(*schema, editor->binding.field) : nullptr;
 	const auto* operations = schema
 		? typeOperations(*schema, editor->operationType) : nullptr;
@@ -3031,7 +3032,7 @@ void DevTextTypeEditor::buildElement(BuildContext& context) {
 void DevEnumTypeEditor::buildElement(BuildContext& context) {
 	DevTypeEditorState* editor = context.params.editor;
 	if (!editor || !editor->app || !editor->editValue) return;
-	const auto schema = FlowUi::ValueOrThrow(editor->app->devTooling()).get().schemas().view();
+	const auto schema = FlowUi::ValueOrThrow(devTooling(*editor->app)).get().schemas().view();
 	const auto* type = schema ? schema->type(editor->operationType) : nullptr;
 	const auto* operations = schema
 		? typeOperations(*schema, editor->operationType) : nullptr;
@@ -3310,10 +3311,10 @@ void DevTypeEditor::buildElement(BuildContext& context) {
 			}
 			state.enumSelection = static_cast<std::uint64_t>(current);
 			const std::span<const tooling::DevFontCatalogEntry> fonts =
-				state.app ? FlowUi::ValueOrThrow(state.app->devTooling()).get().catalogues().queryFonts()
+				state.app ? FlowUi::ValueOrThrow(devTooling(*state.app)).get().catalogues().queryFonts()
 				: std::span<const tooling::DevFontCatalogEntry>{};
 			const std::uint64_t revision = state.app
-				? FlowUi::ValueOrThrow(state.app->devTooling()).get().catalogues().revisions().fontRevision : 0u;
+				? FlowUi::ValueOrThrow(devTooling(*state.app)).get().catalogues().revisions().fontRevision : 0u;
 			if (state.choiceType != type->id || state.choiceDomain != field->choiceDomain ||
 				state.choiceRevision != revision ||
 				state.choiceCurrentIdentity != state.enumSelection) {
@@ -3378,10 +3379,10 @@ void DevTypeEditor::buildElement(BuildContext& context) {
 		if (kind == tooling::DevEditorKind::ActionChoice) {
 			const ActionCall& action = *static_cast<const ActionCall*>(state.editValue);
 			const std::span<const tooling::DevActionCatalogEntry> actions = state.app
-				? FlowUi::ValueOrThrow(state.app->devTooling()).get().catalogues().queryActions()
+				? FlowUi::ValueOrThrow(devTooling(*state.app)).get().catalogues().queryActions()
 				: std::span<const tooling::DevActionCatalogEntry>{};
 			const std::uint64_t revision = state.app
-				? FlowUi::ValueOrThrow(state.app->devTooling()).get().catalogues().actionRevision() : 0u;
+				? FlowUi::ValueOrThrow(devTooling(*state.app)).get().catalogues().actionRevision() : 0u;
 			std::uint8_t currentDomain = 0u;
 			std::uint64_t currentStableId = 0u;
 			if (action && state.app) {
@@ -3484,14 +3485,14 @@ void DevTypeEditor::buildElement(BuildContext& context) {
 		if (kind == tooling::DevEditorKind::ResourceChoice) {
 			const TextureRef& texture = *static_cast<const TextureRef*>(state.editValue);
 			const std::span<const tooling::DevImageCatalogEntry> images = state.app
-				? FlowUi::ValueOrThrow(state.app->devTooling()).get().catalogues().queryImages()
+				? FlowUi::ValueOrThrow(devTooling(*state.app)).get().catalogues().queryImages()
 				: std::span<const tooling::DevImageCatalogEntry>{};
 			const std::span<const tooling::DevIconCatalogEntry> icons = state.app
-				? FlowUi::ValueOrThrow(state.app->devTooling()).get().catalogues().queryIcons()
+				? FlowUi::ValueOrThrow(devTooling(*state.app)).get().catalogues().queryIcons()
 				: std::span<const tooling::DevIconCatalogEntry>{};
 			const std::uint64_t revision = state.app
-				? FlowUi::ValueOrThrow(state.app->devTooling()).get().catalogues().imageRevision() ^
-					(FlowUi::ValueOrThrow(state.app->devTooling()).get().catalogues().iconRevision() << 1u) : 0u;
+				? FlowUi::ValueOrThrow(devTooling(*state.app)).get().catalogues().imageRevision() ^
+					(FlowUi::ValueOrThrow(devTooling(*state.app)).get().catalogues().iconRevision() << 1u) : 0u;
 			if (state.choiceDomain != tooling::DevChoiceDomain::TextureResource ||
 				state.choiceRevision != revision) {
 				state.choiceDomain = tooling::DevChoiceDomain::TextureResource;
@@ -3579,7 +3580,7 @@ void DevTypeEditor::buildElement(BuildContext& context) {
 				}
 			}
 			if (!state.catalogLease.isValid() && state.app) {
-				state.catalogLease = FlowUi::ValueOrThrow(state.app->devTooling()).get().catalogues().acquireInspectionLease();
+				state.catalogLease = FlowUi::ValueOrThrow(devTooling(*state.app)).get().catalogues().acquireInspectionLease();
 			}
 			ActionCall sourceChanged{};
 			if (state.app && state.interfaceState && state.editable) sourceChanged = ActionCall{
@@ -3917,7 +3918,7 @@ void DevChangesHeader::buildElement(BuildContext& context) {
 	bool canRevert = false;
 	if (state.app) {
 		for (const tooling::DevOverrideApply::Record& record :
-			FlowUi::ValueOrThrow(state.app->devTooling()).get().overrides().appliedOverrides().records()) {
+			FlowUi::ValueOrThrow(devTooling(*state.app)).get().overrides().appliedOverrides().records()) {
 			if (!recordTargetsSelection(
 				record, state.definition, state.window, state.instance)) continue;
 			canRevert |= record.layer == tooling::DevOverrideLayer::LiveDefinition ||
@@ -4029,7 +4030,7 @@ void DevChangeCard::buildElement(BuildContext& context) {
 	const tooling::DevOverrideApply::Record* liveInstance = nullptr;
 	if (state.app) {
 		for (const tooling::DevOverrideApply::Record& record :
-			FlowUi::ValueOrThrow(state.app->devTooling()).get().overrides().appliedOverrides().records()) {
+			FlowUi::ValueOrThrow(devTooling(*state.app)).get().overrides().appliedOverrides().records()) {
 			if (record.field != state.field || !recordTargetsSelection(
 				record, state.definition, state.window, state.instance)) continue;
 			if (record.layer == tooling::DevOverrideLayer::LiveDefinition) liveDefinition = &record;
@@ -4048,7 +4049,7 @@ void DevChangeCard::buildElement(BuildContext& context) {
 
 	auto liveSummary = [&](const tooling::DevOverrideApply::Record* record) {
 		if (!record || !state.app || !record->value) return std::string{};
-		const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(state.app->devTooling()).get().schemas().view();
+		const tooling::DevSchemaView schema = FlowUi::ValueOrThrow(devTooling(*state.app)).get().schemas().view();
 		if (!schema) return std::string{"Value unavailable"};
 		const tooling::DevFieldSchema* field = fieldAt(*schema, record->fieldIndex);
 		const tooling::DevTypeSchema* type = field && schema
@@ -4131,7 +4132,7 @@ void DevChangeCard::buildElement(BuildContext& context) {
 }
 
 void DevInterfaceInspectorFields::buildElement(BuildContext& context) {
-	App* app = context.params.app;
+	AppService* app = context.params.app;
 	DevInterfaceState* state = context.params.interfaceState;
 	if (state &&
 		state->inspectInspectorTab > static_cast<uint64_t>(DevInspectorTab::Changes)) {
@@ -4141,7 +4142,7 @@ void DevInterfaceInspectorFields::buildElement(BuildContext& context) {
 		? static_cast<DevInspectorTab>(state->inspectInspectorTab)
 		: DevInspectorTab::Parameters;
 	const tooling::DevSchemaView schema = app
-		? FlowUi::ValueOrThrow(app->devTooling()).get().schemas().view() : tooling::DevSchemaView{};
+		? FlowUi::ValueOrThrow(devTooling(*app)).get().schemas().view() : tooling::DevSchemaView{};
 	const tooling::DevElementSchema* element = schema
 		? schema->findElement(context.params.definition) : nullptr;
 
@@ -4172,7 +4173,7 @@ void DevInterfaceInspectorFields::buildElement(BuildContext& context) {
 		? schema->type(rootType) : nullptr;
 	const tooling::DevTypeId rootOwnerType = rootSchema ? rootSchema->id : 0u;
 	const tooling::DevElementCaptureSnapshot* capture = app && state
-		? &FlowUi::ValueOrThrow(app->devTooling()).get().overrides().elementSnapshot(state->selectedWindowId)
+		? &FlowUi::ValueOrThrow(devTooling(*app)).get().overrides().elementSnapshot(state->selectedWindowId)
 		: nullptr;
 	const tooling::DevCapturedElement* capturedElement = nullptr;
 	const bool matching_schema =
@@ -4206,7 +4207,7 @@ void DevInterfaceInspectorFields::buildElement(BuildContext& context) {
 		return nullptr;
 	};
 	const auto availability = [&](const tooling::DevCapturedField* field, bool authored = false) {
-		if (app && !FlowUi::ValueOrThrow(app->devTooling()).get().overrides().value_collection())
+		if (app && !FlowUi::ValueOrThrow(devTooling(*app)).get().overrides().value_collection())
 			return DevSummaryAvailability::CollectionDisabled;
 		if (capture && capture->schema && !matching_schema)
 			return DevSummaryAvailability::SchemaChanged;
@@ -4220,7 +4221,7 @@ void DevInterfaceInspectorFields::buildElement(BuildContext& context) {
 	};
 	const std::vector<tooling::DevBakeDiffEntry> changes =
 		app && tab == DevInspectorTab::Changes
-			? FlowUi::ValueOrThrow(app->devTooling()).get().queryBakeDiff()
+			? FlowUi::ValueOrThrow(devTooling(*app)).get().queryBakeDiff()
 			: std::vector<tooling::DevBakeDiffEntry>{};
 	struct ChangeModel {
 		tooling::DevOverrideFieldKey field{};
@@ -4233,7 +4234,7 @@ void DevInterfaceInspectorFields::buildElement(BuildContext& context) {
 	std::vector<ChangeModel> changeModels{};
 	if (app && state && schema && tab == DevInspectorTab::Changes) {
 		for (const tooling::DevOverrideApply::Record& record :
-			FlowUi::ValueOrThrow(app->devTooling()).get().overrides().appliedOverrides().records()) {
+			FlowUi::ValueOrThrow(devTooling(*app)).get().overrides().appliedOverrides().records()) {
 			if ((record.layer != tooling::DevOverrideLayer::LiveDefinition &&
 				record.layer != tooling::DevOverrideLayer::LiveInstance) ||
 				!recordTargetsSelection(record, context.params.definition,

@@ -63,7 +63,7 @@ struct DevNodeParameters {
 	std::string_view detailText{};
 	std::string_view badgeText{};
 	DevInterfaceState* interfaceState = nullptr;
-	App* app = nullptr;
+	AppService* app = nullptr;
 	Clay_ElementId forest_scroll_id{};
 	bool force_expanded = false;
 	bool reveal_selected = false;
@@ -92,7 +92,7 @@ struct DevNodeResources {
 	TextureRef collapsedIcon{};
 
 	DevNodeResources() = default;
-	explicit DevNodeResources(App& app);
+	explicit DevNodeResources(AppService& app);
 };
 
 struct DevNode {
@@ -117,7 +117,7 @@ struct DevNode {
 };
 
 struct DevInterfaceSelectorForestParameters {
-	App* app = nullptr;
+	AppService* app = nullptr;
 	DevInterfaceState* interfaceState = nullptr;
 };
 

@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Performance/Selector/DevPerformanceSelector.hpp"
 #if FLOW_UI_DEV_MODE
 #include "FSEL/RadioChoice.hpp"
@@ -63,11 +64,11 @@ void draw_scope(Context& context, DevPerformanceSelection& selection) {
 	const auto windows =
 		context.params.interfaceState && context.params.interfaceState->capture_metadata_generation
 			? context.params.interfaceState->capture_windows
-		: context.params.app ? FlowUi::ValueOrThrow(context.params.app->devWindowSnapshot())
+		: context.params.app ? FlowUi::ValueOrThrow(devWindowSnapshot(*context.params.app))
 							 : std::vector<DevWindowInfo>{};
 	const auto threads =
 		context.params.app
-			? FlowUi::ValueOrThrow(context.params.app->devMonitoring()).get().timingReporting().cpuTrackSnapshot()
+			? FlowUi::ValueOrThrow(devMonitoring(*context.params.app)).get().timingReporting().cpuTrackSnapshot()
 			: std::vector<TimingTrackDescriptor>{};
 	auto& scope = selection.selected_scope;
 	if (scope.id != 0) {
@@ -149,7 +150,7 @@ void draw_scope(Context& context, DevPerformanceSelection& selection) {
 void draw_zones(Context& context, DevPerformanceSelection& selection) {
 	auto descriptors =
 		context.params.app
-			? FlowUi::ValueOrThrow(context.params.app->devMonitoring()).get().timingReporting().descriptorSnapshot()
+			? FlowUi::ValueOrThrow(devMonitoring(*context.params.app)).get().timingReporting().descriptorSnapshot()
 			: std::vector<TimingZoneDescriptor>{};
 	std::ranges::sort(descriptors, [](const auto& left, const auto& right) {
 		if (left.category != right.category)

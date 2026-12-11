@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #pragma once
 #include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #if FLOW_UI_DEV_MODE
@@ -15,7 +16,7 @@
 #include <cctype>
 
 namespace FlowUi::devSystems::interface_elements::theme_editor {
-[[nodiscard]] inline std::vector<ThemeView> themes(App& app) {
+[[nodiscard]] inline std::vector<ThemeView> themes(AppService& app) {
 	std::vector<ThemeView> result;
 	result.reserve(FlowUi::ValueOrThrow(app.themes()).get().devThemeCount());
 	const auto visitor = [](void* destination, const ThemeView& view) noexcept {
@@ -27,7 +28,7 @@ namespace FlowUi::devSystems::interface_elements::theme_editor {
 		}
 	};
 	(void)FlowUi::ValueOrThrow(app.themes()).get().visitDevCatalogueThemes(&result, visitor);
-	const auto schema = FlowUi::ValueOrThrow(app.devTooling()).get().schemas().view();
+	const auto schema = FlowUi::ValueOrThrow(devTooling(app)).get().schemas().view();
 	if (schema)
 		for (auto& theme : result) {
 			const auto* reflected = schema->findTheme(theme.type);
@@ -149,7 +150,7 @@ inline void text(UiManager& ui, std::string_view label, uint16_t size = 11,
 	style.wrapMode = CLAY_TEXT_WRAP_WORDS;
 	CLAY_TEXT(ui.toClayString(label), CLAY_TEXT_CONFIG(style));
 }
-[[nodiscard]] inline TextureRef action_icon([[maybe_unused]] App* app,
+[[nodiscard]] inline TextureRef action_icon([[maybe_unused]] AppService* app,
 											[[maybe_unused]] ResourceKey key) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	if (app) {

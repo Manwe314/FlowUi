@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/managers/types/DevSnapshotTypes.hpp"
 #include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
 #include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsModel.hpp"

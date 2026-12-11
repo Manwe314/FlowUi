@@ -4,7 +4,7 @@
 
 #if FLOW_UI_DEV_MODE
 
-#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/graphics/Color.hpp"
 
 namespace FlowUi::devSystems::interface_theme {
 

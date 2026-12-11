@@ -1,7 +1,7 @@
 #include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticAction.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
-#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/application/AppService.hpp"
 #include "FlowUi/Public/Core/managers/ActionManager.hpp"
 #include <algorithm>
 #include <limits>
@@ -112,7 +112,7 @@ Status AgenticActionRegistry::unregister_action(std::string_view action_id,
 		}
 	return rejected(AgenticError::unavailable);
 }
-Result<Json> AgenticActionRegistry::list(App& application, std::size_t limit,
+Result<Json> AgenticActionRegistry::list(AppService& application, std::size_t limit,
 										 std::size_t cursor) const noexcept {
 	try {
 		if (!limit || limit > 1000 || cursor > entries_.size())
@@ -145,7 +145,7 @@ Result<Json> AgenticActionRegistry::list(App& application, std::size_t limit,
 	}
 }
 Result<AgenticActionReceipt>
-AgenticActionRegistry::invoke(App& application,
+AgenticActionRegistry::invoke(AppService& application,
 							  const AgenticActionInvocation& invocation) noexcept {
 	try {
 		const auto* selected = find(invocation.action_id);
@@ -244,7 +244,7 @@ AgenticActionRegistry::invoke(App& application,
 	}
 }
 Result<AgenticActionReceipt>
-AgenticActionRegistry::poll(App& application, const AgenticActionReceipt& receipt) noexcept {
+AgenticActionRegistry::poll(AppService& application, const AgenticActionReceipt& receipt) noexcept {
 	try {
 		if (receipt.completed || receipt.completionObservationFailed)
 			return receipt;
@@ -288,7 +288,7 @@ AgenticActionRegistry::poll(App& application, const AgenticActionReceipt& receip
 		return unexpectedError(FlowUi::detail::currentExceptionError(ErrorSite::AgenticCommand));
 	}
 }
-Status AgenticActionRegistry::cancel(App& application,
+Status AgenticActionRegistry::cancel(AppService& application,
 									 const AgenticActionReceipt& receipt) noexcept {
 	try {
 		const auto* entry = find(receipt.invocation.action_id);

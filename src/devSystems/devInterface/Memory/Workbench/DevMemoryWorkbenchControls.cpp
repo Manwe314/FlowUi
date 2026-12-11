@@ -6,7 +6,7 @@
 #include "FlowUi/Public/Core/managers/UiManager.hpp"
 namespace FlowUi::devSystems::interface_elements {
 namespace interaction = FSEL::detail::selectable_surface;
-DevMemoryControlResources::DevMemoryControlResources([[maybe_unused]] App& app) {
+DevMemoryControlResources::DevMemoryControlResources([[maybe_unused]] AppService& app) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	auto& icons = FlowUi::ValueOrThrow(app.icons()).get();
 	interface_icons::registerDevInterfaceIcons(icons);

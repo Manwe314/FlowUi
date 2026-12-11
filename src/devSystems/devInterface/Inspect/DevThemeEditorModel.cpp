@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/DevThemeEditorModel.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devInterface/Inspect/DevInspectContentParameters.hpp"
@@ -320,9 +321,9 @@ bool ThemeEditorModel::mixed(tooling::DevTypeId type, tooling::DevFieldId group)
 		return entry.type == type && entry.group == group;
 	});
 }
-Status ThemeEditorModel::refresh(App& app) noexcept {
+Status ThemeEditorModel::refresh(AppService& app) noexcept {
 	try {
-		const auto schema = FlowUi::ValueOrThrow(app.devTooling()).get().schemas().view();
+		const auto schema = FlowUi::ValueOrThrow(devTooling(app)).get().schemas().view();
 		auto& catalogue = pending_catalogue_;
 		catalogue.clear();
 		catalogue.reserve(FlowUi::ValueOrThrow(app.themes()).get().devThemeCount());

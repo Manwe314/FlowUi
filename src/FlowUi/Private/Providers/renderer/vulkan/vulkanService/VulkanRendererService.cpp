@@ -2,12 +2,13 @@
 #include "FlowUi/Private/Core/errorManagement/ErrorReporting.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererCompletionProof.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererTeardownAuthority.hpp"
+#include "FlowUi/Private/Providers/renderer/vulkan/VulkanOptionValidation.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererReadback.hpp"
 #include "VulkanCpuTiming.hpp"
 #include "VulkanTransferTiming.hpp"
 
 #include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
-#include "FlowUi/Private/Core/application/AppConstructionBridge.hpp"
+#include "FlowUi/Private/Core/application/NativeAppAccess.hpp"
 
 #include "FlowUi/Public/Core/defaults/TextureDefaults.hpp"
 
@@ -16,6 +17,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <limits>
 #include <utility>
@@ -76,11 +78,7 @@ void VulkanRendererService::adoptPendingNativeLoss() noexcept {
 		markLost();
 }
 
-Status VulkanRendererService::configureOptions(const Manifest::Options& options) noexcept try {
-	if (snapshot_.state != RendererDomainState::Uninitialized ||
-		context_.instance != VK_NULL_HANDLE)
-		return unexpectedError(
-			makeError(ErrorCode::ObjectAlreadyInitialized, ErrorSite::AppInitialize));
+Status validateVulkanOptions(const vulkan::Options& options) noexcept {
 	for (const auto& extension : options.requiredDeviceExtensions)
 		if (extension.empty() || extension.find('\0') != std::string::npos)
 			return unexpectedError(
@@ -91,6 +89,16 @@ Status VulkanRendererService::configureOptions(const Manifest::Options& options)
 		if (feature > VK_TRUE)
 			return unexpectedError(
 				makeError(ErrorCode::RendererConfigurationInvalid, ErrorSite::AppInitialize));
+	return {};
+}
+
+Status VulkanRendererService::configureOptions(const Manifest::Options& options) noexcept try {
+	if (snapshot_.state != RendererDomainState::Uninitialized ||
+		context_.instance != VK_NULL_HANDLE)
+		return unexpectedError(
+			makeError(ErrorCode::ObjectAlreadyInitialized, ErrorSite::AppInitialize));
+	if (const auto valid = validateVulkanOptions(options); !valid)
+		return valid;
 	Manifest::Options candidate(options);
 	context_.options = std::move(candidate);
 	return {};
@@ -1395,52 +1403,47 @@ Status VulkanRendererService::unregisterNativeCleanup(
 
 namespace FlowUi::vulkan {
 
-Status retainNativeUse(App& app, NativeUseReceipt receipt) noexcept {
-	const auto service = ::FlowUi::detail::AppConstructionBridge::viewportRenderer(app);
+Status retainNativeUse(AppService& app, NativeUseReceipt receipt) noexcept {
+	const auto service = ::FlowUi::detail::NativeAppAccess::viewportRenderer(app);
 	if (!service)
 		return unexpectedError(service.error());
 	return service->get().nativeViewportUses().retain(receipt);
 }
 
-Result<NativeUseSnapshot> pollNativeUse(const App& app, NativeUseReceipt receipt) noexcept {
-	const auto service = ::FlowUi::detail::AppConstructionBridge::viewportRenderer(app);
+Result<NativeUseSnapshot> pollNativeUse(const AppService& app, NativeUseReceipt receipt) noexcept {
+	const auto service = ::FlowUi::detail::NativeAppAccess::receiptRenderer(app);
 	if (!service)
 		return unexpectedError(service.error());
 	return service->get().nativeViewportUses().poll(receipt);
 }
 
-Status releaseNativeUse(App& app, NativeUseReceipt receipt) noexcept {
-	const auto service = ::FlowUi::detail::AppConstructionBridge::viewportRenderer(app);
+Status releaseNativeUse(AppService& app, NativeUseReceipt receipt) noexcept {
+	const auto service = ::FlowUi::detail::NativeAppAccess::receiptRenderer(app);
 	if (!service)
 		return unexpectedError(service.error());
 	return service->get().nativeViewportUses().release(receipt);
 }
 
-Result<bool> pollNativeRetirement(const App& app, NativeRetirementReceipt receipt) noexcept {
-	const auto service = ::FlowUi::detail::AppConstructionBridge::viewportRenderer(app);
+Result<bool> pollNativeRetirement(const AppService& app, NativeRetirementReceipt receipt) noexcept {
+	const auto service = ::FlowUi::detail::NativeAppAccess::receiptRenderer(app);
 	if (!service)
 		return unexpectedError(service.error());
 	return service->get().nativeViewportRetired(receipt);
 }
 
-Result<NativeCleanupRegistration> registerNativeCleanup(App& app, NativeCleanupAction action) noexcept {
-	const auto service = ::FlowUi::detail::AppConstructionBridge::viewportRenderer(app, true);
+Result<NativeCleanupRegistration> registerNativeCleanup(AppService& app, NativeCleanupAction action) noexcept {
+	const auto service = ::FlowUi::detail::NativeAppAccess::viewportRenderer(app, true);
 	if (!service)
 		return unexpectedError(service.error());
 	return service->get().registerNativeCleanup(action);
 }
 
-Status unregisterNativeCleanup(App& app, NativeCleanupRegistration registration) noexcept {
-	const auto service = ::FlowUi::detail::AppConstructionBridge::viewportRenderer(app, true);
+Status unregisterNativeCleanup(AppService& app, NativeCleanupRegistration registration) noexcept {
+	const auto service = ::FlowUi::detail::NativeAppAccess::viewportRenderer(app, true);
 	if (!service)
 		return unexpectedError(service.error());
 	return service->get().unregisterNativeCleanup(registration);
 }
 
-Status shutdownApplication(App& app) noexcept {
-	if (!FLOWUI_VIEWPORT_INTEROP)
-		return unexpectedError(makeError(ErrorCode::UnsupportedBuildFeature, ErrorSite::AppDestroyWindow));
-	return ::FlowUi::detail::AppConstructionBridge::shutdown(app);
-}
 
 } // namespace FlowUi::vulkan

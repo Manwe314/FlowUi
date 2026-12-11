@@ -14,7 +14,6 @@
 #include "FlowUi/Private/Core/managers/actions/ActionManagerState.hpp"
 #include "FlowUi/Private/Core/managers/storage/ManagerStateAccess.hpp"
 #include "FlowUi/Private/Core/providerSelection/storage/StorageSystemSelection.hpp"
-#include "FlowUi/Public/Core/application/App.hpp"
 #include "FlowUi/Public/Core/managers/UiManager.hpp"
 
 namespace FlowUi {
@@ -176,7 +175,7 @@ ActionManager::~ActionManager() {
 	destroy();
 }
 
-void ActionManager::init(App& app, storage::StorageBinding& storageBinding) {
+void ActionManager::init(storage::StorageBinding& storageBinding) {
 	auto& storageSystem = storageBinding.system();
 	destroy();
 	const auto name = ResourceKey{"flowui.actions.root"}.value;
@@ -196,7 +195,6 @@ void ActionManager::init(App& app, storage::StorageBinding& storageBinding) {
 		(void)storageSystem.removeManagerRecord(key, storage::ResourceKind::ActionManager);
 		throw FlowUiException(makeError(ErrorCode::ResourcePublicationFailed, ErrorSite::ActionManagerInitialize));
 	}
-	app_ = &app;
 	storage_ = &storageBinding;
 	stateHandle_ = handle.packed();
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
@@ -251,12 +249,8 @@ void ActionManager::destroy() noexcept {
 	stateHandle_ = 0;
 	stateName_ = 0;
 	storage_ = nullptr;
-	app_ = nullptr;
 }
 
-void ActionManager::rebindOwner(App& app) noexcept {
-	if (storage_) app_ = &app;
-}
 
 void ActionManager::attachTo(UiManager& ui) noexcept {
 	ui.setActionManager(this);

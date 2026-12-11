@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevContentHeader.hpp"
 
 #if FLOW_UI_DEV_MODE
@@ -68,13 +69,13 @@ inline constexpr std::array<TabSpec, 6> kTabs{{
 }};
 
 constexpr auto kExportCapture =
-	UiAction("flowui.dev_interface.performance.export", [](App& app, DevInterfaceState& state) {
+	UiAction("flowui.dev_interface.performance.export", [](AppService& app, DevInterfaceState& state) {
 		const auto generation = state.performance_timeline.capture_generation;
 		if (generation && state.performance_export_generation == generation)
 			return;
 		const auto result =
-			export_performance_capture_csv(FlowUi::ValueOrThrow(app.devMonitoring()).get().timingReporting(), generation,
-										   FlowUi::ValueOrThrow(app.devMonitoring()).get().performance_capture().status());
+			export_performance_capture_csv(FlowUi::ValueOrThrow(devMonitoring(app)).get().timingReporting(), generation,
+										   FlowUi::ValueOrThrow(devMonitoring(app)).get().performance_capture().status());
 		if (result) {
 			state.performance_export_generation = generation;
 			state.performance_export_path = FlowUi::ValueOrThrow(path_to_utf8(*result));
@@ -86,7 +87,7 @@ constexpr auto kExportCapture =
 	});
 
 constexpr auto kMainCapture = UiAction(
-	"flowui.dev_interface.performance.main-capture", [](App& app, DevInterfaceState& state) {
+	"flowui.dev_interface.performance.main-capture", [](AppService& app, DevInterfaceState& state) {
 		const auto validation_error = performance_capture_policy_error(state, &app);
 		if (!validation_error.empty()) {
 			state.capture_error = validation_error;
@@ -104,11 +105,11 @@ constexpr auto kMainCapture = UiAction(
 		settings.start_chord.shift = (state.capture_modifiers & 2) != 0;
 		settings.start_chord.alt = (state.capture_modifiers & 4) != 0;
 		settings.start_chord.super = (state.capture_modifiers & 8) != 0;
-		auto requested = app.request_dev_performance_capture(settings);
+		auto requested = request_dev_performance_capture(app, settings);
 		state.capture_error =
 			requested ? "" : "Capture unavailable: check shortcut conflict and settings.";
 		if (requested) {
-			state.pending_capture_windows = FlowUi::ValueOrThrow(app.devWindowSnapshot());
+			state.pending_capture_windows = FlowUi::ValueOrThrow(devWindowSnapshot(app));
 			state.lastActionMessage = "Main Capture queued";
 		}
 	});
@@ -124,12 +125,12 @@ constexpr auto kBackToChanges =
 	});
 
 constexpr auto kApplyCpuReportingLevel = UiAction(
-	"flowui.dev_interface.apply-cpu-reporting-level", [](App& app, DevInterfaceState& state) {
+	"flowui.dev_interface.apply-cpu-reporting-level", [](AppService& app, DevInterfaceState& state) {
 		state.cpuReportingLevel =
 			std::min<uint64_t>(state.cpuReportingLevel, FLOWUI_DEV_TIMING_LEVEL);
-		DevTimingConfig config = FlowUi::ValueOrThrow(app.devMonitoring()).get().timing().config();
+		DevTimingConfig config = FlowUi::ValueOrThrow(devMonitoring(app)).get().timing().config();
 		config.cpuLevel = static_cast<CpuTimingLevel>(state.cpuReportingLevel);
-		FlowUi::ValueOrThrow(app.devMonitoring()).get().timing().setConfig(config);
+		FlowUi::ValueOrThrow(devMonitoring(app)).get().timing().setConfig(config);
 		state.performance_selection.cpu_detail_level = config.cpuLevel;
 		state.lastActionMessage = "CPU timeline and recording detail changed";
 	});
@@ -329,7 +330,7 @@ void drawReportingText(
 	}
 }
 
-void drawCpuReportingSelector(DevContentHeader::BuildContext& context, App* app,
+void drawCpuReportingSelector(DevContentHeader::BuildContext& context, AppService* app,
 							  DevInterfaceState& state) {
 	ActionCall changedAction{};
 	if (app) {
@@ -370,12 +371,12 @@ void drawCpuReportingSelector(DevContentHeader::BuildContext& context, App* app,
 }
 
 constexpr auto kChangeInspectWindow =
-	UiAction("flowui.dev_interface.inspect.change-window", [](App& app, DevInterfaceState& state) {
+	UiAction("flowui.dev_interface.inspect.change-window", [](AppService& app, DevInterfaceState& state) {
 		set_inspect_window(app, state, state.selectedWindowId);
 	});
 
-void drawWindowTarget(DevContentHeader::BuildContext& context, App* app, DevInterfaceState& state) {
-	const auto windows = app ? FlowUi::ValueOrThrow(app->devWindowSnapshot()) : std::vector<DevWindowInfo>{};
+void drawWindowTarget(DevContentHeader::BuildContext& context, AppService* app, DevInterfaceState& state) {
+	const auto windows = app ? FlowUi::ValueOrThrow(devWindowSnapshot(*app)) : std::vector<DevWindowInfo>{};
 	std::vector<std::string> labels;
 	std::vector<FSEL::ComboBoxOption> options;
 	labels.reserve(windows.size());
@@ -413,7 +414,7 @@ void drawWindowTarget(DevContentHeader::BuildContext& context, App* app, DevInte
 						   FSEL::ComboBox::definitionId);
 }
 
-void drawContextualControls(DevContentHeader::BuildContext& context, App* app,
+void drawContextualControls(DevContentHeader::BuildContext& context, AppService* app,
 							DevInterfaceState& state, DevInterfaceTab activeTab) {
 	switch (activeTab) {
 	case DevInterfaceTab::Inspect:
@@ -432,7 +433,7 @@ void drawContextualControls(DevContentHeader::BuildContext& context, App* app,
 						: ActionCall{},
 					app != nullptr, true);
 		const auto status =
-			app ? FlowUi::ValueOrThrow(app->devMonitoring()).get().timingReporting().status() : TimingReportingStatus{};
+			app ? FlowUi::ValueOrThrow(devMonitoring(*app)).get().timingReporting().status() : TimingReportingStatus{};
 		const auto generation = state.performance_timeline.capture_generation;
 		const bool exported = generation && state.performance_export_generation == generation;
 		const bool can_export = app && status.capture_sealed && status.hasRetainedTicks &&
@@ -476,7 +477,7 @@ void DevContentHeader::buildElement(BuildContext& context) {
 	const DevInterfaceTab activeTab = normalizedTab(*state);
 	if (context.params.app) {
 		state->cpuReportingLevel = std::min<uint64_t>(
-			static_cast<uint64_t>(FlowUi::ValueOrThrow(context.params.app->devMonitoring()).get().timing().config().cpuLevel),
+			static_cast<uint64_t>(FlowUi::ValueOrThrow(devMonitoring(*context.params.app)).get().timing().config().cpuLevel),
 			static_cast<uint64_t>(FLOWUI_DEV_TIMING_LEVEL));
 		state->performance_selection.cpu_detail_level =
 			static_cast<CpuTimingLevel>(state->cpuReportingLevel);

@@ -5,7 +5,7 @@
 #include "FlowUi/Public/Core/errorManagement/Result.hpp"
 
 namespace FlowUi {
-class App;
+class AppService;
 namespace detail::renderer {
 class VulkanNativeViewportUses;
 class VulkanRendererService;
@@ -89,21 +89,18 @@ struct NativeCleanupRegistration {
 
 /** Retain the offered receipt during the owning-thread callback to observe its eventual outcome.
  * Call once per distinct receipt and release the observation after its last app-side use. */
-[[nodiscard]] Status retainNativeUse(App& app, NativeUseReceipt receipt) noexcept;
-/** Observe one retained receipt without advancing renderer work. */
-[[nodiscard]] Result<NativeUseSnapshot> pollNativeUse(const App& app, NativeUseReceipt receipt) noexcept;
-/** Release the app's observation independently of execution and managed resource interests. */
-[[nodiscard]] Status releaseNativeUse(App& app, NativeUseReceipt receipt) noexcept;
-/** Report whether all uses of the detached generation have retired. */
-[[nodiscard]] Result<bool> pollNativeRetirement(const App& app, NativeRetirementReceipt receipt) noexcept;
+[[nodiscard]] Status retainNativeUse(AppService& app, NativeUseReceipt receipt) noexcept;
+/** Observe a retained receipt during the run or a certified cleanup callback. */
+[[nodiscard]] Result<NativeUseSnapshot> pollNativeUse(const AppService& app, NativeUseReceipt receipt) noexcept;
+/** Release the app's observation during the run or a certified cleanup callback. */
+[[nodiscard]] Status releaseNativeUse(AppService& app, NativeUseReceipt receipt) noexcept;
+/** Report whether all uses of the detached generation have retired, including during cleanup. */
+[[nodiscard]] Result<bool> pollNativeRetirement(const AppService& app, NativeRetirementReceipt receipt) noexcept;
 /** Register before creating child objects using borrowed device roots. The action runs while the
  * roots live, after exact quiescence or certified terminal disposal. */
 [[nodiscard]] Result<NativeCleanupRegistration>
-registerNativeCleanup(App& app, NativeCleanupAction action) noexcept;
+registerNativeCleanup(AppService& app, NativeCleanupAction action) noexcept;
 /** Unregister after independently retiring and destroying all objects covered by the action. */
-[[nodiscard]] Status unregisterNativeCleanup(App& app, NativeCleanupRegistration registration) noexcept;
-/** Stop admission, prove quiescence, and run registered cleanup. A cleanup failure preserves roots
- * for a subsequent owning-thread retry. */
-[[nodiscard]] Status shutdownApplication(App& app) noexcept;
+[[nodiscard]] Status unregisterNativeCleanup(AppService& app, NativeCleanupRegistration registration) noexcept;
 
 } // namespace FlowUi::vulkan

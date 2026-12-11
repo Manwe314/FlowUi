@@ -11,7 +11,7 @@ namespace FlowUi::detail::element {
 
 struct ElementTypeOperations {
 	void (*defaultConstruct)(void* destination) = nullptr;
-	void (*constructWithApp)(void* destination, App& app) = nullptr;
+	void (*constructWithService)(void* destination, AppService& app) = nullptr;
 	void (*destroy)(void* object) noexcept = nullptr;
 };
 

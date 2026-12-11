@@ -17,7 +17,7 @@ namespace FlowUi::devSystems::interface_elements {
 struct DevDiagnosticsCopyParameters {
 	std::string value{}, label{"Copy"};
 	TextureRef icon{};
-	App* app = nullptr;
+	AppService* app = nullptr;
 	float width = 0;
 	bool compact = false;
 };

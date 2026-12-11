@@ -19,7 +19,9 @@
 #include <vector>
 
 namespace FlowUi {
-class App;
+namespace detail {
+class AppRuntime;
+}
 class UiManager;
 class ViewPortManager;
 class ViewportProductionRequest;
@@ -454,7 +456,7 @@ public:
 	void appendDevMemorySamples(devSystems::MemorySampleSink& sink) const noexcept;
 #endif
 private:
-	friend class App;
+	friend class detail::AppRuntime;
 	friend class UiManager;
 	friend class ViewportProductionRequest;
 	friend struct detail::renderer::ViewportManagerAccess;

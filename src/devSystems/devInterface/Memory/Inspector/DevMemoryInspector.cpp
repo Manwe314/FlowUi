@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Memory/Inspector/DevMemoryInspector.hpp"
 #if FLOW_UI_DEV_MODE
 #include "FSEL/Button.hpp"
@@ -299,9 +300,9 @@ void update_capacity_tool(DevMemoryInspector::BuildContext& context, DevMemoryRe
 	}
 	if (action == 415 && tool.selected_target)
 		if (const auto* definition = FlowUi::detail::find_initial_capacity(tool.selected_target))
-			FlowUi::ValueOrThrow(context.params.app->setClipboardText(definition->key));
+			FlowUi::ValueOrThrow(context.params.app->setClipboardText(context.params.app->mainWindowId(), definition->key));
 	if (action == 413) {
-		auto& memory = FlowUi::ValueOrThrow(context.params.app->devMonitoring()).get().memory();
+		auto& memory = FlowUi::ValueOrThrow(devMonitoring(*context.params.app)).get().memory();
 		auto config = memory.config();
 		config.level = MemoryMonitoringLevel::SubsystemCapacity;
 		memory.setConfig(config);
@@ -459,7 +460,7 @@ void build_capacity_tool(DevMemoryInspector::BuildContext& context,
 					 interface_theme::kTextMuted, 10);
 				CLAY(FlowUi::ValueOrThrow(context.clayID("capacity-stage-evidence")), capacity_stage()) {
 					text(context, "1  Evidence", interface_theme::kTextCanvas, 12);
-					if (FlowUi::ValueOrThrow(context.params.app->devMonitoring()).get().memory().config().level <
+					if (FlowUi::ValueOrThrow(devMonitoring(*context.params.app)).get().memory().config().level <
 						MemoryMonitoringLevel::SubsystemCapacity) {
 #if FLOWUI_DEV_MEMORY_LEVEL >= 2
 						button(context, state, 413, "Enable detailed demand monitoring");
@@ -838,7 +839,7 @@ void DevMemoryInspector::buildElement(BuildContext& context) {
 		return;
 	auto& state = context.params.interfaceState->memory_workbench;
 	auto& analysis = state.analysis;
-	auto& reporting = FlowUi::ValueOrThrow(context.params.app->devMonitoring()).get().memoryReporting();
+	auto& reporting = FlowUi::ValueOrThrow(devMonitoring(*context.params.app)).get().memoryReporting();
 	const auto* track = inspected_track(state);
 	// History actions belong to the Workbench, which may process them next frame.
 	const auto action =
@@ -846,7 +847,7 @@ void DevMemoryInspector::buildElement(BuildContext& context) {
 			? std::exchange(analysis.ui_action, 0)
 			: 0;
 	if (action == 137 && track)
-		FlowUi::ValueOrThrow(context.params.app->setClipboardText(track->title + "\n" +
+		FlowUi::ValueOrThrow(context.params.app->setClipboardText(context.params.app->mainWindowId(), track->title + "\n" +
 											 memory_track_reading(*track, state.decimal)));
 	if (action == 134 && track) {
 		state.focus = track->parent_identity;

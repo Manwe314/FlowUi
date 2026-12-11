@@ -84,7 +84,7 @@ concept NothrowDestructiblePayload =
 
 template <typename Payload>
 concept ConstructibleResourcePayload = CompleteType<Payload> &&
-	(std::is_constructible_v<Payload, App&> || std::is_default_constructible_v<Payload>);
+	(std::is_constructible_v<Payload, AppService&> || std::is_default_constructible_v<Payload>);
 
 template <typename Element>
 [[nodiscard]] consteval bool hasValidCapabilityPayloads() noexcept {
@@ -398,7 +398,7 @@ template <typename Element, auto DiagnosticName>
 			if constexpr (CompleteType<Resources>) {
 				static_assert(ConstructibleResourcePayload<Resources>,
 					"FlowUi FE013: Resources must be default constructible or constructible "
-					"from FlowUi::App&. Provide a supported constructor.");
+					"from FlowUi::AppService&. Provide a supported constructor.");
 				if constexpr (ConstructibleResourcePayload<Resources>)
 					static_assert(NothrowDestructiblePayload<Resources>,
 						"FlowUi FE014: Resources destruction must be noexcept. Handle release "

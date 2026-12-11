@@ -3,7 +3,8 @@
 #if FLOW_UI_DEV_MODE
 #include "FSEL/Button.hpp"
 #include "FSEL/Checkbox.hpp"
-#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/application/AppService.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceIcons.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevActionButton.hpp"
@@ -118,14 +119,14 @@ void separator(DevInspectOverlayMenu::BuildContext& context, uint64_t index) {
 	CLAY(FlowUi::ValueOrThrow(context.clayID(Keyed("separator", index))), line);
 }
 
-[[nodiscard]] std::string target_label(App& app, tooling::DevInspectTarget target,
+[[nodiscard]] std::string target_label(AppService& app, tooling::DevInspectTarget target,
 									   std::string_view role) {
 	std::string label(role);
 	label += ": ";
 	if (target.kind == tooling::DevInspectTargetKind::Clay) {
 #if FLOW_UI_DEV_CAPTURE_CLAY
 		if (app.hasWindow(target.window)) {
-			const auto& snapshot = FlowUi::ValueOrThrow(app.ui(target.window)).get().devTreeSnapshot();
+			const auto& snapshot = FlowUi::ValueOrThrow(devUi(app, target.window)).get().devTreeSnapshot();
 			const auto resolved = tooling::resolve_inspect_target(target, snapshot);
 			if (resolved.isValid() && resolved.clayNodeIndex < snapshot.clay.nodes.size()) {
 				const auto& node = snapshot.clay.nodes[resolved.clayNodeIndex];
@@ -147,7 +148,7 @@ void separator(DevInspectOverlayMenu::BuildContext& context, uint64_t index) {
 		return label;
 	}
 	if (app.hasWindow(target.window)) {
-		const auto& snapshot = FlowUi::ValueOrThrow(app.ui(target.window)).get().devTreeSnapshot();
+		const auto& snapshot = FlowUi::ValueOrThrow(devUi(app, target.window)).get().devTreeSnapshot();
 		const auto resolved = tooling::resolve_inspect_target(target, snapshot);
 		if (resolved.isValid() && resolved.flowNodeIndex < snapshot.flow.nodes.size()) {
 			const auto& node = snapshot.flow.nodes[resolved.flowNodeIndex];
@@ -170,7 +171,7 @@ void DevInspectOverlayMenu::buildElement(BuildContext& context) {
 	if (!context.params.app)
 		return;
 	auto& app = *context.params.app;
-	auto& controller = FlowUi::ValueOrThrow(app.devTooling()).get().inspect_interaction();
+	auto& controller = FlowUi::ValueOrThrow(devTooling(app)).get().inspect_interaction();
 	auto& state = context.state();
 	auto& actions = FlowUi::ValueOrThrow(app.actions()).get().uiActions();
 	const auto popup_id = FlowUi::ValueOrThrow(context.childID("popup"));
@@ -389,7 +390,7 @@ void DevInspectOverlayMenu::buildElement(BuildContext& context) {
 	}
 }
 
-DevInspectOverlayMenuResources::DevInspectOverlayMenuResources([[maybe_unused]] App& app) {
+DevInspectOverlayMenuResources::DevInspectOverlayMenuResources([[maybe_unused]] AppService& app) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	IconManager& icons = FlowUi::ValueOrThrow(app.icons()).get();
 	interface_icons::registerDevInterfaceIcons(icons);

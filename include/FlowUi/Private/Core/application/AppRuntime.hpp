@@ -9,7 +9,9 @@
 #include "FlowUi/Private/Core/memory/capacity/InitialMemoryCapacity.hpp"
 #include "FlowUi/Private/Core/memory/capacity/MemoryCapacityProfile.hpp"
 #include "FlowUi/Private/Core/memory/capacity/MemoryDemandPeaks.hpp"
-#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/application/AppService.hpp"
+#include "FlowUi/Private/Contracts/application/RuntimeTurnTypes.hpp"
+#include "FlowUi/Private/Core/application/OwnedLaunch.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/memory/DevContainerMemory.hpp"
 #endif
@@ -188,7 +190,9 @@ struct DevUiReplayPacket {
 };
 #endif
 
+/** Stable native, renderer, and UI record for one managed window. */
 struct AppWindow {
+	detail::WindowBuild build;
 #if FLOW_UI_AGENTIC_WORKFLOW
 	devSystems::agentic::AgenticFrameRecord agentic_frame{};
 #endif
@@ -269,6 +273,11 @@ struct AppWindow {
 
 	std::chrono::steady_clock::time_point previousBeginFrameTimestamp{};
 	PixelExtent observedFramebufferExtent{};
+	detail::platform::PresentationTargetIdentity observedTarget{};
+	std::chrono::steady_clock::time_point frameRetryAt{};
+	uint64_t acceptedVisibleFrames = 0;
+	uint64_t presentedVisibleFrames = 0;
+	bool closeRequested = false;
 	float uiToFramebufferScaleX = 1.0f;
 	float uiToFramebufferScaleY = 1.0f;
 	Phase phase = Phase::Initializing;
@@ -309,7 +318,46 @@ Status runLocalOperation(Operation&& operation, ErrorSite site = ErrorSite::AppC
 
 } // namespace detail::app_runtime
 
-struct App::Impl {
+namespace detail {
+
+/** Cold launch owner and serialized Core driver for one admitted native run. */
+class AppRuntime final {
+public:
+	/** Retain launch data without constructing any provider state. */
+	explicit AppRuntime(OwnedLaunch&& launch) noexcept;
+	/** Release a cold owner or an owner with certified terminal retirement. */
+	~AppRuntime() noexcept;
+
+	AppRuntime(const AppRuntime&) = delete;
+	AppRuntime& operator=(const AppRuntime&) = delete;
+	AppRuntime(AppRuntime&&) = delete;
+	AppRuntime& operator=(AppRuntime&&) = delete;
+
+	/** Bind the calling thread before transferring the cold owner to the host. */
+	[[nodiscard]] Status bindOwnerThread() noexcept;
+	/** Run one serialized owner turn and at most one ordered visible sweep. */
+	[[nodiscard]] RuntimeProgress advance(FrameOpportunity opportunity) noexcept;
+	/** Latch stop and optionally preserve a failure attributed by the host. */
+	[[nodiscard]] Status requestStop(FlowUiError cause = {}) noexcept;
+
+private:
+	friend class ::FlowUi::AppService;
+	friend struct NativeAppAccess;
+	friend struct DevAppAccess;
+	friend struct RuntimeTestAccess;
+
+	enum class Phase { Cold, Starting, Running, Stopping, Stopped };
+	enum class StartupStage { Platform, Renderer, RendererPending, Managers, Setup };
+
+	struct PendingWindowRequest {
+		WindowConfig config;
+		WindowBuild build;
+		WindowId id;
+		bool canceled = false;
+	};
+
+	/** Provider-bearing state engaged on the bound owner thread during startup. */
+	struct RuntimeState {
 #if FLOW_UI_DEV_MODE
 	devSystems::DevMonitoringAndReporting devMonitoring;
 	devSystems::DevTooling devTooling;
@@ -336,7 +384,7 @@ struct App::Impl {
 	void recordRendererEvidence(const detail::renderer::RuntimeEvent& event) noexcept;
 #endif
 #endif
-	AppConfig config{};
+	AppConfig& config;
 	RendererDiagnosticsSnapshot rendererDiagnostics{};
 	detail::renderer::ActiveRendererService rendererService;
 	detail::renderer::ActiveRendererPlatformBridge platformBridge;
@@ -361,26 +409,22 @@ struct App::Impl {
 	std::unique_ptr<AppWindow> pendingWindow;
 	/** Private deterministic failure point immediately before final window registry insertion. */
 	uint32_t windowRegistrationFailureCountdown = 0;
-	struct ManagedWindowEntry {
-		WindowId id = InvalidWindowId;
-		UiBuildCallback buildUi;
-		ManagedWindowFlags flags{};
-	};
-	std::vector<ManagedWindowEntry> managedWindows;
+	std::vector<PendingWindowRequest> windowRequests;
 	std::vector<WindowId> dispatch_order;
-	enum class NativeWindowOperation : uint8_t { Close, Minimize, MaximizeRestore, Fullscreen };
+	enum class NativeWindowOperation : uint8_t { Close, Minimize, MaximizeRestore, Fullscreen, Title, Input };
 	struct PendingWindowOperation {
 		WindowId window_id = InvalidWindowId;
 		NativeWindowOperation operation = NativeWindowOperation::Close;
+		std::string title{};
+		WindowInputConfig input{};
 	};
 	std::vector<PendingWindowOperation> pending_window_operations;
-	enum class DispatchFlag : std::uint8_t {
-		dispatching_managed_windows = 1u << 0u,
 #if FLOW_UI_AGENTIC_WORKFLOW
-		advancing_agentic = 1u << 1u,
-#endif
-	};
+	enum class DispatchFlag : std::uint8_t { advancing_agentic = 1u << 0u };
 	detail::EnumFlags<DispatchFlag> dispatch_flags{};
+#endif
+	bool runnableMaintenance = false;
+	bool pendingMaintenance = false;
 	::FlowUi::detail::MemoryDemandPeaks capacity_demand{};
 	WindowId mainWindowId = MainWindowId;
 	WindowId nextWindowId = MainWindowId + 1;
@@ -400,10 +444,8 @@ struct App::Impl {
 	uint8_t cleanupDisposalStep = 0;
 	std::thread::id platformThread = std::this_thread::get_id();
 
-	explicit Impl(const AppConfig& initialConfig,
-				  const detail::renderer::RendererInitializationConfig& initialization);
-
-	~Impl();
+	explicit RuntimeState(AppConfig& initialConfig);
+	[[noreturn]] void failUnprovedRelease(FlowUiError error) const noexcept;
 
 #if FLOW_UI_DEV_MODE
 	devSystems::DevTimingRecorder& timingRecorder() noexcept;
@@ -449,7 +491,10 @@ struct App::Impl {
 
 	void initializeDefaultFont();
 
-	void init(App& owner);
+	void initializePlatform();
+	[[nodiscard]] renderer::DomainInitializationState initializeRenderer(
+		const renderer::RendererInitializationConfig& initialization);
+	void initializeManagers(AppService& owner);
 
 	void requireQuiescent() const;
 	void requireGraphicsRunning() const;
@@ -466,7 +511,9 @@ struct App::Impl {
 	[[nodiscard]] Status request_window_operation(WindowId window_id,
 												  NativeWindowOperation operation) noexcept;
 	[[nodiscard]] Status execute_window_operation(WindowId window_id,
-												  NativeWindowOperation operation) noexcept;
+												  NativeWindowOperation operation,
+												  std::string title = {},
+												  const WindowInputConfig& input = {}) noexcept;
 	[[nodiscard]] Status install_default_window_shortcuts(AppWindow& window);
 	void drain_window_operations() noexcept;
 
@@ -474,7 +521,7 @@ struct App::Impl {
 
 	WindowId reserveWindowId();
 
-	WindowId createWindow(const WindowConfig& nativeConfig);
+	void createWindow(PendingWindowRequest request);
 
 	void pollEventsAndAdvanceSharedManagers();
 	void progressRendererWork();
@@ -482,7 +529,6 @@ struct App::Impl {
 	[[nodiscard]] static bool
 	acceptRendererEvent(void* state, const detail::renderer::RuntimeEvent& event) noexcept;
 
-	void pollEvents();
 
 	void cancelStorageFrame(
 		AppWindow& window
@@ -511,19 +557,54 @@ struct App::Impl {
 
 	void endFrame(WindowId id);
 
-	void drawFrame(WindowId id);
+	[[nodiscard]] WindowFrameOutcome drawFrame(WindowId id, AppRuntime& runtime);
 
 	bool recreateSwapchainIfNeeded(AppWindow& window);
 
 	void destroyWindow(WindowId id);
 
-	void cleanup() noexcept;
 	/** Prepare terminal disposal without destroying unresolved dependencies. */
 	[[nodiscard]] Result<detail::renderer::TerminalReleasePermit> prepareCleanup() noexcept;
 	[[nodiscard]] Status shutdownChecked() noexcept;
 	/** Consume prepared eligibility and release children before their prerequisites. */
 	[[nodiscard]] Status
 	disposePreparedCleanup(detail::renderer::TerminalReleasePermit&& permit) noexcept;
+	};
+
+	[[nodiscard]] Status checkOwnerThread() const noexcept;
+	[[nodiscard]] RuntimeState& requireReadyState();
+	[[nodiscard]] const RuntimeState& requireReadyState() const;
+	[[nodiscard]] bool hasPendingWindow(WindowId window) const noexcept;
+	[[nodiscard]] Result<WindowId> enqueueWindow(WindowConfig config, WindowBuild build);
+	[[nodiscard]] Status requestWindowClose(WindowId window);
+	[[nodiscard]] Result<RuntimeStep> progressStartup() noexcept;
+	void commitWindowRequests(size_t requestCount);
+	void retireClosedWindows();
+	[[nodiscard]] bool canBuild(const AppWindow& window,
+								std::chrono::steady_clock::time_point now) const noexcept;
+	[[nodiscard]] Result<WindowFrameOutcome> executeWindowFrame(AppWindow& window) noexcept;
+	[[nodiscard]] RuntimeProgress advanceRetirement() noexcept;
+	[[nodiscard]] RuntimeWake collectWakeDemand() const noexcept;
+	void rememberFailure(FlowUiError cause) noexcept;
+
+	OwnedLaunch launch_;
+	AppService service_;
+	std::optional<RuntimeState> state_;
+	std::thread::id ownerThread_;
+	FlowUiError terminalFailure_{};
+	Phase phase_ = Phase::Cold;
+	StartupStage startupStage_ = StartupStage::Platform;
+	bool servicesReady_ = false;
+	bool stopRequested_ = false;
+	bool advancing_ = false;
+	uint8_t retirementFailures_ = 0;
+
+	using FrameObserver = std::move_only_function<Status(AppService&, WindowId)>;
+	FrameObserver afterLayout_;
+	FrameObserver afterPresent_;
+	void (*beforePresent_)(AppRuntime&, WindowId) noexcept = nullptr;
+	void (*startupCheckpoint_)(AppRuntime&, bool afterInitialTarget) noexcept = nullptr;
 };
 
+} // namespace detail
 } // namespace FlowUi

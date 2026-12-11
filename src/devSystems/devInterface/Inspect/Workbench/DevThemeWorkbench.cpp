@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Workbench/DevThemeWorkbench.hpp"
 #include "devSystems/devInterface/Inspect/DevThemeEditorData.hpp"
 #if FLOW_UI_DEV_MODE
@@ -16,8 +17,8 @@ namespace FlowUi::devSystems::interface_elements {
 using namespace theme_editor;
 namespace {
 constexpr auto kCopyThemeCode =
-	UiAction("flowui.dev_interface.theme.copy-code", [](App& app, DevThemeWorkbench::State& state) {
-		FlowUi::ValueOrThrow(app.setClipboardText(state.code));
+	UiAction("flowui.dev_interface.theme.copy-code", [](AppService& app, DevThemeWorkbench::State& state) {
+		FlowUi::ValueOrThrow(app.setClipboardText(app.mainWindowId(), state.code));
 		state.copy_feedback = "Copied C++";
 	});
 
@@ -70,7 +71,7 @@ void DevThemeWorkbench::buildElement(BuildContext& context) {
 	if (!app || !state)
 		return;
 	auto& sandbox = context.state();
-	const auto schema = FlowUi::ValueOrThrow(app->devTooling()).get().schemas().view();
+	const auto schema = FlowUi::ValueOrThrow(devTooling(*app)).get().schemas().view();
 	auto& model = state->theme_editor_model;
 	if (!model.refresh(*app))
 		return;

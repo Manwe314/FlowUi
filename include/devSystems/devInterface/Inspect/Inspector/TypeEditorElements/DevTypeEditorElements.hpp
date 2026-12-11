@@ -13,7 +13,7 @@
 
 #if FLOW_UI_DEV_MODE
 
-#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/application/AppService.hpp"
 #include "devSystems/devInterface/Inspect/DevValueSummary.hpp"
 #include "FSEL/ComboBox.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceState.hpp"
@@ -111,7 +111,7 @@ struct DevInterfaceInspectorTabs {
 struct DevEditorCardParameters {
 	tooling::DevSchemaView schema{};
 	DevEditorBinding binding{};
-	App* app = nullptr;
+	AppService* app = nullptr;
 	DevInterfaceState* interfaceState = nullptr;
 	const void* value = nullptr;
 	std::string_view labelOverride{};
@@ -120,7 +120,7 @@ struct DevEditorCardParameters {
 };
 
 struct DevEditorCardState {
-	App* app = nullptr;
+	AppService* app = nullptr;
 	DevInterfaceState* interfaceState = nullptr;
 	DevEditorBinding binding{};
 	tooling::DevOwnedValue currentValue{};
@@ -151,7 +151,7 @@ struct DevEditorCard {
 };
 
 struct DevEditorCardHeaderParameters {
-	App* app = nullptr;
+	AppService* app = nullptr;
 	DevInterfaceState* interfaceState = nullptr;
 	DevEditorCardState* cardState = nullptr;
 	DevQuickView quickView{};
@@ -171,7 +171,7 @@ struct DevEditorCardHeaderResources {
 	TextureRef collapseIcon{};
 
 	DevEditorCardHeaderResources() = default;
-	explicit DevEditorCardHeaderResources(App& app);
+	explicit DevEditorCardHeaderResources(AppService& app);
 };
 
 struct DevEditorCardHeader {
@@ -200,7 +200,7 @@ struct DevEditorCardHeader {
 struct DevEditingFieldParameters {
 	tooling::DevSchemaView schema{};
 	DevEditorBinding binding{};
-	App* app = nullptr;
+	AppService* app = nullptr;
 	DevInterfaceState* interfaceState = nullptr;
 	const void* value = nullptr;
 	uint16_t depth = 0u;
@@ -219,7 +219,7 @@ struct DevEditingField {
 struct DevEditorParameters {
 	tooling::DevSchemaView schema{};
 	DevEditorBinding binding{};
-	App* app = nullptr;
+	AppService* app = nullptr;
 	DevInterfaceState* interfaceState = nullptr;
 	const void* value = nullptr;
 	bool showFieldName = true;
@@ -263,7 +263,7 @@ struct DevNineSplitEditorResources {
 	TextureRef linkIcon{};
 
 	DevNineSplitEditorResources() = default;
-	explicit DevNineSplitEditorResources(App& app);
+	explicit DevNineSplitEditorResources(AppService& app);
 };
 
 struct DevNineSplitEditor {
@@ -307,7 +307,7 @@ struct DevCatalogueChoice {
 struct DevTypeEditorParameters {
 	tooling::DevSchemaView schema{};
 	DevEditorBinding binding{};
-	App* app = nullptr;
+	AppService* app = nullptr;
 	DevInterfaceState* interfaceState = nullptr;
 	const void* value = nullptr;
 };
@@ -327,7 +327,7 @@ struct DevTypeEditorState {
 	std::vector<ResourceKey> choiceResourceKeys{};
 	std::vector<std::uint64_t> choiceIdentities{};
 	std::array<std::uint64_t, 2> semanticSelections{};
-	App* app = nullptr;
+	AppService* app = nullptr;
 	DevInterfaceState* interfaceState = nullptr;
 	tooling::DevTypeId type = 0u;
 	void* editValue = nullptr;
@@ -505,7 +505,7 @@ struct DevTypeEditor {
 };
 
 struct DevChangesHeaderParameters {
-	App* app = nullptr;
+	AppService* app = nullptr;
 	DevInterfaceState* interfaceState = nullptr;
 	FlowDefinitionID definition{};
 	WindowId window = InvalidWindowId;
@@ -514,7 +514,7 @@ struct DevChangesHeaderParameters {
 };
 
 struct DevChangesHeaderState {
-	App* app = nullptr;
+	AppService* app = nullptr;
 	DevInterfaceState* interfaceState = nullptr;
 	FlowDefinitionID definition{};
 	WindowId window = InvalidWindowId;
@@ -536,7 +536,7 @@ struct DevChangesHeader {
 };
 
 struct DevChangeCardParameters {
-	App* app = nullptr;
+	AppService* app = nullptr;
 	DevInterfaceState* interfaceState = nullptr;
 	FlowDefinitionID definition{};
 	WindowId window = InvalidWindowId;
@@ -551,7 +551,7 @@ struct DevChangeCardParameters {
 };
 
 struct DevChangeCardState {
-	App* app = nullptr;
+	AppService* app = nullptr;
 	DevInterfaceState* interfaceState = nullptr;
 	FlowDefinitionID definition{};
 	WindowId window = InvalidWindowId;
@@ -579,7 +579,7 @@ struct DevChangeCard {
 };
 
 struct DevInterfaceInspectorFieldsParameters {
-	App* app = nullptr;
+	AppService* app = nullptr;
 	DevInterfaceState* interfaceState = nullptr;
 	FlowDefinitionID definition{};
 	::FlowUi::detail::element::ElementInstanceKey instance{};

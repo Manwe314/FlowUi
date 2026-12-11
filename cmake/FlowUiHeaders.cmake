@@ -4,8 +4,10 @@
 set(FLOWUI_PUBLIC_HEADERS
     FlowUi/Public/Core/application/RendererDiagnostics.hpp
     FlowUi/Public/Contracts/renderer/ViewportTypes.hpp
-    FlowUi/Public/Core/application/App.hpp
-    FlowUi/Public/Core/application/AppElementWindows.hpp
+    FlowUi/Public/Contracts/application/AppCallbacks.hpp
+    FlowUi/Public/Core/application/AppService.hpp
+    FlowUi/Public/Core/application/Run.hpp
+    FlowUi/Public/Core/application/ManagedElementWindows.hpp
     FlowUi/Public/Core/graphics/Color.hpp
     FlowUi/Public/Core/application/Flow.hpp
     FlowUi/Public/Core/defaults/FlowUiTheme.hpp
@@ -103,8 +105,6 @@ set(FLOWUI_PRIVATE_SUPPORT_HEADERS
     FlowUi/Private/Contracts/renderer/RendererReadbackTypes.hpp
     FlowUi/Private/Contracts/renderer/RendererContractTypes.hpp
     FlowUi/Private/Contracts/renderer/RendererConfigurationValidation.hpp
-    FlowUi/Private/Core/application/AppConstructionBridge.hpp
-    FlowUi/Private/Core/providerSelection/renderer/RendererInitializationConfig.hpp
     FlowUi/Private/Providers/renderer/vulkan/VulkanOptions.hpp
     FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp
     FlowUi/Private/Core/renderPreparation/CommonViewportCompiler.hpp
@@ -245,7 +245,15 @@ if(NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
 endif()
 
 set(FLOWUI_RUNTIME_ONLY_HEADERS
+    FlowUi/Private/Contracts/application/BootstrapContract.hpp
+    FlowUi/Private/Contracts/application/OrchestratorConcept.hpp
+    FlowUi/Private/Contracts/application/RuntimeTurnTypes.hpp
     FlowUi/Private/Core/application/AppRuntime.hpp
+    FlowUi/Private/Core/application/DevAppAccess.hpp
+    FlowUi/Private/Core/application/NativeAppAccess.hpp
+    FlowUi/Private/Core/application/OwnedLaunch.hpp
+    FlowUi/Private/Core/providerSelection/application/OrchestratorSelection.hpp
+    FlowUi/Private/Providers/application/native/NativeOrchestrator.hpp
     FlowUi/Private/Core/managers/actions/ActionManagerAccess.hpp
     FlowUi/Private/Core/managers/actions/ActionManagerState.hpp
     FlowUi/Private/Core/elementSystem/ElementStorageController.hpp

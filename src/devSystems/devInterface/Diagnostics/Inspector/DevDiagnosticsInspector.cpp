@@ -898,7 +898,7 @@ void DevDiagnosticsCopy::runLogic(InteractionContext& context) {
 		  !previous.keyDown[FlowUi::keyCode(FlowUi::Key::Enter)]) ||
 		 (current.keyDown[FlowUi::keyCode(FlowUi::Key::Space)] &&
 		  !previous.keyDown[FlowUi::keyCode(FlowUi::Key::Space)])))
-		FlowUi::ValueOrThrow(context.params.app->setClipboardText(context.params.value));
+		FlowUi::ValueOrThrow(context.params.app->setClipboardText(context.params.app->mainWindowId(), context.params.value));
 }
 void DevDiagnosticsCopy::onHovered(InteractionContext& context) {
 	if (context.params.app)
@@ -907,7 +907,7 @@ void DevDiagnosticsCopy::onHovered(InteractionContext& context) {
 void DevDiagnosticsCopy::onReleased(InteractionContext& context) {
 	if (FSEL::detail::selectable_surface::onReleased(context, context.params.app != nullptr)) {
 		FlowUi::ValueOrThrow(context.uiManager.shortcuts().setFocusedElement(context.clayID()));
-		FlowUi::ValueOrThrow(context.params.app->setClipboardText(context.params.value));
+		FlowUi::ValueOrThrow(context.params.app->setClipboardText(context.params.app->mainWindowId(), context.params.value));
 	}
 }
 void DevDiagnosticsCopy::buildElement(BuildContext& context) {

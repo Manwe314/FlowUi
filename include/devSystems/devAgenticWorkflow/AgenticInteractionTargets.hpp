@@ -13,7 +13,7 @@
 #include <vector>
 
 namespace FlowUi {
-class App;
+class AppService;
 struct InteractionSnapshot;
 } // namespace FlowUi
 namespace FlowUi::devSystems::tooling {
@@ -97,7 +97,7 @@ public:
 										   std::uint64_t revision) noexcept;
 	/** Resolve one exact selector against a current application's completed layout. */
 	[[nodiscard]] Result<AgenticResolvedInteractionTarget>
-	resolve(App& application, WindowId window, const AgenticInteractionTarget& selector,
+	resolve(AppService& application, WindowId window, const AgenticInteractionTarget& selector,
 			float layout_to_window_scale = 1.0f) const noexcept;
 	/** Pure completed-tree resolver, also supporting explicitly registered custom regions. */
 	[[nodiscard]] Result<AgenticResolvedInteractionTarget>
@@ -105,7 +105,7 @@ public:
 			float layout_to_window_scale = 1.0f,
 			std::optional<AgenticInteractionRegion> viewport = std::nullopt) const noexcept;
 	/** Return bounded current geometry; an empty tree is reported unavailable. */
-	[[nodiscard]] Result<Json> discover(App& application, WindowId window,
+	[[nodiscard]] Result<Json> discover(AppService& application, WindowId window,
 										float layout_to_window_scale,
 										std::size_t limit = 100) const noexcept;
 	/** Copy actual membership and all other hovered IDs; membership is not exclusive routing proof.

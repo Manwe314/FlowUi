@@ -10,7 +10,7 @@ struct DevThemeInspector {
 	using Parameters = DevInspectContentParameters;
 	struct State {
 		std::string clone_name = "custom";
-		App* app = nullptr;
+		AppService* app = nullptr;
 		DevInterfaceState* interface_state = nullptr;
 	};
 	static constexpr ElementStatePolicy statePolicy = ElementStatePolicy::windowLifetime();

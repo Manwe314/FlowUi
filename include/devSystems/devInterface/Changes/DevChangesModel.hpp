@@ -7,7 +7,7 @@
 #include <clay.h>
 
 namespace FlowUi {
-class App;
+class AppService;
 }
 namespace FlowUi::devSystems {
 struct DevInterfaceState;
@@ -119,7 +119,7 @@ void queue_changes_scope_decision(DevChangesState& state, std::string_view scope
 /* Select a canonical target and reveal its page, retaining the current group when applicable. */
 void changes_select_key(DevChangesState& state, std::string_view key);
 /* Handle review refresh, atomic commit, manifest undo/redo and authoring navigation. */
-void service_changes(App& app, DevInterfaceState& interface_state, bool visible);
+void service_changes(AppService& app, DevInterfaceState& interface_state, bool visible);
 /* Exact selected hierarchy node; stable even while hidden by filtering. */
 [[nodiscard]] const DevChangesNode* selected_changes_node(const DevChangesState& state) noexcept;
 /* Exact selected leaf, or null for an aggregate/overview. */

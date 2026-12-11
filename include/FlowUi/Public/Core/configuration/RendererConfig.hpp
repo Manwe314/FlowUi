@@ -8,7 +8,7 @@ namespace FlowUi {
 inline constexpr uint32_t maximumRendererFramesInFlight = 8u;
 
 /** Readiness model supplied by the build-selected renderer package. */
-enum class RendererInitializationModel : std::uint8_t { Immediate, Deferred };
+enum class RendererInitializationModel : std::uint8_t { Immediate, Deferred, ProviderDefault };
 
 /** @addtogroup flowui_config
  * @{
@@ -26,9 +26,9 @@ enum class PresentMode : std::uint8_t {
  * Availability-dependent preferences may fall back; rendering uses one sample per pixel.
  */
 struct RendererConfig {
-	/** The synchronous App factory accepts Immediate; deferred owners require a separate lifecycle.
+	/** ProviderDefault uses the readiness model supplied by the selected renderer.
 	 */
-	RendererInitializationModel initializationModel = RendererInitializationModel::Immediate;
+	RendererInitializationModel initializationModel = RendererInitializationModel::ProviderDefault;
 	/** Preferred presentation mode; unsupported modes fall back to FIFO (vertical synchronization).
 	 */
 	PresentMode presentMode = PresentMode::Fifo;

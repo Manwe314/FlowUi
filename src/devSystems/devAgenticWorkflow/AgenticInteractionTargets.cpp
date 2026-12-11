@@ -1,7 +1,8 @@
 #include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticInteractionTargets.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
-#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/application/AppService.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
 #include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include <algorithm>
@@ -130,7 +131,7 @@ Status AgenticInteractionTargetRegistry::unregister_target(std::string_view targ
 	return unexpectedError(agentic_error(AgenticError::unavailable));
 }
 Result<AgenticResolvedInteractionTarget>
-AgenticInteractionTargetRegistry::resolve(App& application, WindowId window,
+AgenticInteractionTargetRegistry::resolve(AppService& application, WindowId window,
 										  const AgenticInteractionTarget& selector,
 										  float layout_to_window_scale) const noexcept {
 	try {
@@ -138,7 +139,7 @@ AgenticInteractionTargetRegistry::resolve(App& application, WindowId window,
 			return resolve_error(AgenticError::invalid_scope);
 		auto scoped = selector;
 		scoped.window_id = window;
-		const auto& ui = FlowUi::detail::requireApiValue(application.ui(window)).get();
+		const auto& ui = FlowUi::detail::requireApiValue(devUi(application, window)).get();
 		if (selector.kind != AgenticTargetKind::coordinates &&
 			selector.kind != AgenticTargetKind::custom_region &&
 			(ui.devTreeSnapshot().frameNumber != ui.dev_completed_window_frame() ||
@@ -376,13 +377,13 @@ Json AgenticInteractionTargetRegistry::describe(const AgenticResolvedInteraction
 		 {"geometry_candidates", std::move(candidates)},
 		 {"exclusive_routing_proven", false}});
 }
-Result<Json> AgenticInteractionTargetRegistry::discover(App& application, WindowId window,
+Result<Json> AgenticInteractionTargetRegistry::discover(AppService& application, WindowId window,
 														float scale,
 														std::size_t limit) const noexcept {
 	try {
 		if (!application.hasWindow(window) || !limit || limit > 4096)
 			return unexpectedError(agentic_error(AgenticError::invalid_request));
-		const auto& tree = FlowUi::detail::requireApiValue(application.ui(window)).get().devTreeSnapshot();
+		const auto& tree = FlowUi::detail::requireApiValue(devUi(application, window)).get().devTreeSnapshot();
 		Json rows = Json::make_array();
 		bool truncated = false;
 #if FLOW_UI_DEV_CAPTURE_CLAY
@@ -430,8 +431,8 @@ Result<Json> AgenticInteractionTargetRegistry::discover(App& application, Window
 			 {"layout_revision", decimal(tree.frameNumber)},
 			 {"truncated", truncated},
 			 {"geometry_available", tree.stats.complete && !tree.stats.truncated &&
-				tree.frameNumber == FlowUi::detail::requireApiValue(application.ui(window)).get().dev_completed_window_frame() &&
-				tree.app_tick == FlowUi::detail::requireApiValue(application.ui(window)).get().dev_completed_app_tick()}});
+				tree.frameNumber == FlowUi::detail::requireApiValue(devUi(application, window)).get().dev_completed_window_frame() &&
+				tree.app_tick == FlowUi::detail::requireApiValue(devUi(application, window)).get().dev_completed_app_tick()}});
 	} catch (...) {
 		return unexpectedError(agentic_error(AgenticError::budget_exhausted));
 	}

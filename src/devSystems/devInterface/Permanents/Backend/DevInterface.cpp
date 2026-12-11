@@ -1,22 +1,25 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterface.hpp"
 
 #if FLOW_UI_DEV_MODE
 
-#include <functional>
 #include <algorithm>
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #include "devSystems/devMonitoringAndReporting/reporting/DevPerformanceCapture.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTiming.hpp"
 
+#include "FlowUi/Private/Core/application/DevAppAccess.hpp"
 #include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
-#include "FlowUi/Public/Core/application/AppElementWindows.hpp"
+#include "FlowUi/Public/Core/application/ManagedElementWindows.hpp"
 #include "FlowUi/Public/Core/managers/ShortcutManager.hpp"
 #include "FlowUi/Public/Core/managers/UiManager.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInspectSelection.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevInterface.hpp"
 
 namespace FlowUi::devSystems {
+using ::FlowUi::detail::DevAppAccess;
+
 DevInterface::DevInterface() noexcept = default;
 DevInterface::~DevInterface() = default;
 #if FLOW_UI_AGENTIC_WORKFLOW && FLOWUI_DEV_MEMORY_LEVEL >= 1
@@ -93,9 +96,14 @@ Status DevInterface::attachWindow(UiManager& ui) {
 	return {};
 }
 
-Status DevInterface::synchronize(App& app) {
+Status DevInterface::synchronize(AppService& app) {
 	if (!enabled_)
 		return {};
+	if (windowId_ != InvalidWindowId && !app.hasWindow(windowId_)) {
+		if (DevAppAccess::hasPendingWindow(app, windowId_))
+			return {};
+		windowId_ = InvalidWindowId;
+	}
 	synchronize_inspect_window(app, *session_, windowId_);
 	service_diagnostics(app, *session_,
 						windowId_ != InvalidWindowId && !suspended_ &&
@@ -104,31 +112,29 @@ Status DevInterface::synchronize(App& app) {
 	service_changes(app, *session_, windowId_ != InvalidWindowId && !suspended_);
 	service_catalogue(app, *session_, windowId_ != InvalidWindowId && !suspended_ &&
 		session_->activeTab == static_cast<uint64_t>(DevInterfaceTab::Catalogue));
-	auto& capture = FlowUi::ValueOrThrow(app.devMonitoring()).get().performance_capture();
+	auto& capture = FlowUi::ValueOrThrow(devMonitoring(app)).get().performance_capture();
 	const auto& progress = capture.status();
 	if (progress.generation && progress.generation != session_->capture_metadata_generation) {
 		session_->capture_windows = session_->pending_capture_windows.empty()
-										? FlowUi::ValueOrThrow(app.devWindowSnapshot())
+										? FlowUi::ValueOrThrow(devWindowSnapshot(app))
 										: std::move(session_->pending_capture_windows);
 		std::erase_if(session_->capture_windows,
 					  [&](const auto& window) { return window.id == windowId_; });
 		session_->capture_metadata_generation = progress.generation;
 	}
-	const auto tick = FlowUi::ValueOrThrow(app.devMonitoring()).get().timingReporting().current_app_tick();
-	const auto now = FlowUi::ValueOrThrow(app.devMonitoring()).get().timingReporting().current_boundary_ns();
-	const bool toggle_down = shortcutEnabled_ && FlowUi::ValueOrThrow(app.dev_shortcut_down(toggleChord_));
+	const auto tick = FlowUi::ValueOrThrow(devMonitoring(app)).get().timingReporting().current_app_tick();
+	const auto now = FlowUi::ValueOrThrow(devMonitoring(app)).get().timingReporting().current_boundary_ns();
+	const bool toggle_down = shortcutEnabled_ && FlowUi::ValueOrThrow(DevAppAccess::dev_shortcut_down(app, toggleChord_));
 	const bool requested_toggle = std::exchange(toggleRequested_, false);
 	const bool native_toggle_pressed =
 		toggleChord_.trigger == DevShortcutTrigger::Release ? !toggle_down && toggle_down_
 		: toggleChord_.trigger == DevShortcutTrigger::Down ? toggle_down
-														   : FlowUi::ValueOrThrow(app.dev_shortcut_pressed(toggleChord_));
+														   : FlowUi::ValueOrThrow(DevAppAccess::dev_shortcut_pressed(app, toggleChord_));
 	const bool toggle_pressed = requested_toggle || native_toggle_pressed;
-	const bool start_pressed = FlowUi::ValueOrThrow(app.dev_shortcut_pressed(progress.settings.start_chord));
+	const bool start_pressed = FlowUi::ValueOrThrow(DevAppAccess::dev_shortcut_pressed(app, progress.settings.start_chord));
 	toggle_down_ = toggle_down;
-	if (windowId_ != InvalidWindowId && !app.hasWindow(windowId_))
-		windowId_ = InvalidWindowId;
-	if (windowId_ != InvalidWindowId && !suspended_ && FlowUi::ValueOrThrow(app.shouldClose(windowId_))) {
-		auto closed = app.set_dev_window_suspended(windowId_, true);
+	if (windowId_ != InvalidWindowId && !suspended_ && FlowUi::ValueOrThrow(DevAppAccess::shouldClose(app, windowId_))) {
+		auto closed = DevAppAccess::set_dev_window_suspended(app, windowId_, true);
 		if (!closed)
 			return closed;
 		suspended_ = true;
@@ -136,7 +142,7 @@ Status DevInterface::synchronize(App& app) {
 	const bool capture_close = progress.phase == PerformanceCapturePhase::ClosingInterface;
 	const bool reopen = capture.take_reopen_request();
 	if (capture_close && windowId_ != InvalidWindowId) {
-		auto closed = app.set_dev_window_suspended(windowId_, true);
+		auto closed = DevAppAccess::set_dev_window_suspended(app, windowId_, true);
 		if (!closed) {
 			capture.request_interface_open(tick, now);
 			session_->capture_error = "Could not suspend developer interface.";
@@ -150,7 +156,7 @@ Status DevInterface::synchronize(App& app) {
 	bool open = reopen;
 	if (toggle_pressed) {
 		if (windowId_ != InvalidWindowId && !suspended_) {
-			auto closed = app.set_dev_window_suspended(windowId_, true);
+			auto closed = DevAppAccess::set_dev_window_suspended(app, windowId_, true);
 			if (!closed)
 				return closed;
 			suspended_ = true;
@@ -163,7 +169,7 @@ Status DevInterface::synchronize(App& app) {
 		if (reopen || (capture.startup_capture() && windowId_ == InvalidWindowId))
 			session_->activeTab = static_cast<uint64_t>(DevInterfaceTab::Performance);
 		if (windowId_ != InvalidWindowId) {
-			auto resumed = app.set_dev_window_suspended(windowId_, false);
+			auto resumed = DevAppAccess::set_dev_window_suspended(app, windowId_, false);
 			if (!resumed) {
 				capture.retry_reopen();
 				return resumed;
@@ -174,17 +180,16 @@ Status DevInterface::synchronize(App& app) {
 			overrides.title = "FlowUi Developer Interface";
 			overrides.width = 1100;
 			overrides.height = 720;
-			auto created = app.createWindow(
+			auto created = app.requestWindow(
 				overrides, interface_elements::kDevInterface,
-				std::function<void(ElementBuilder<interface_elements::DevInterface>&, WindowId)>{
-					[this, &app](ElementBuilder<interface_elements::DevInterface>& builder,
-								 WindowId window) {
-						builder.setParameters(interface_elements::DevInterfaceParameters{
-							.app = &app,
-							.interface_state = session_.get(),
-							.interfaceWindowId = window,
-							.mainWindowId = app.mainWindowId()});
-					}});
+				[this, &app](ElementBuilder<interface_elements::DevInterface>& builder, WindowId window) {
+					(void)builder.setParameters(interface_elements::DevInterfaceParameters{
+						.app = &app,
+						.interface_state = session_.get(),
+						.interfaceWindowId = window,
+						.mainWindowId = app.mainWindowId(),
+					});
+				});
 			if (!created) {
 				capture.retry_reopen();
 				return unexpectedError(created.error());

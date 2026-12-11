@@ -58,7 +58,7 @@ void requireStateDescriptor(const element::ElementRegistrationDescriptor& descri
 void requireResourcesDescriptor(const element::ElementRegistrationDescriptor& descriptor) {
 	if (!descriptor.hasResources || descriptor.resourcesSize == 0 ||
 		descriptor.resourcesAlignment == 0 ||
-		(descriptor.resourceOperations.constructWithApp == nullptr &&
+		(descriptor.resourceOperations.constructWithService == nullptr &&
 			descriptor.resourceOperations.defaultConstruct == nullptr) ||
 		descriptor.resourceOperations.destroy == nullptr) {
 		throw FlowUiException(makeError(
@@ -109,7 +109,7 @@ void destroyResourceAllocation(storage::ActiveStorageSystem& storage,
 
 ResourceAllocation createResourceRecord(storage::ActiveStorageSystem& storage,
 										const element::ElementRegistrationDescriptor& descriptor,
-										App& app) {
+										AppService& app) {
 	const storage::AlignedRecordLayout layout = storage::makeAlignedRecordLayout(
 		sizeof(ElementResourceRecordHeader),
 		alignof(ElementResourceRecordHeader),
@@ -144,8 +144,8 @@ ResourceAllocation createResourceRecord(storage::ActiveStorageSystem& storage,
 	};
 	void* const payload = layout.payload(block.data);
 	try {
-		if (descriptor.resourceOperations.constructWithApp) {
-			descriptor.resourceOperations.constructWithApp(payload, app);
+		if (descriptor.resourceOperations.constructWithService) {
+			descriptor.resourceOperations.constructWithService(payload, app);
 		} else {
 			descriptor.resourceOperations.defaultConstruct(payload);
 		}
@@ -489,7 +489,7 @@ ElementDefinitionRecord& ElementStorageController::ensureDefinition(
 
 const void* ElementStorageController::resolveOrCreateResources(
 	const element::ElementRegistrationDescriptor& descriptor,
-	App& app,
+	AppService& app,
 	bool retryFailed) {
 	if (!descriptor.hasResources) return nullptr;
 	requireResourcesDescriptor(descriptor);

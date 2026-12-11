@@ -16,7 +16,7 @@
 namespace FlowUi {
 
 /**
- * Startup configuration copied by makeApplication(). Change these values before app creation;
+ * Startup configuration copied by run(). Change these values before app creation;
  * editing the caller's copy later does not reconfigure a running app. Secondary windows inherit
  * the app's renderer and UI defaults and supply their own native-window settings.
  */
@@ -29,6 +29,8 @@ struct AppConfig {
 	 * @see FlowUi::WindowConfig
 	 */
 	WindowConfig window{};
+	/** Stop the run when the main window closes; false allows independent main retirement. */
+	bool stopOnMainWindowClose = true;
 
 	/**
 	 * @brief Graphics device, presentation, and frame scheduling defaults.

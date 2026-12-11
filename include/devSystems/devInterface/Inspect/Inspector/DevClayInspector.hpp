@@ -13,7 +13,7 @@
 namespace FlowUi::devSystems::interface_elements {
 
 struct DevClayInspectorParameters {
-	App* app = nullptr;
+	AppService* app = nullptr;
 	DevInterfaceState* interfaceState = nullptr;
 	uint64_t selectionKey = 0;
 };

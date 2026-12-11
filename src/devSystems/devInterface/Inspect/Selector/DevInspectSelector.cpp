@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Selector/DevInspectSelector.hpp"
 
 #if FLOW_UI_DEV_MODE
@@ -32,10 +33,10 @@ struct SelectorBuildData {
 };
 
 void refreshDefinitionOptions(
-	App* app,
+	AppService* app,
 	DevInspectSelectorState& cache) {
 	const tooling::DevSchemaView schema = app
-		? FlowUi::ValueOrThrow(app->devTooling()).get().schemas().view() : tooling::DevSchemaView{};
+		? FlowUi::ValueOrThrow(devTooling(*app)).get().schemas().view() : tooling::DevSchemaView{};
 	const uint64_t generation = schema ? schema->generation : 0u;
 	if (cache.definitionSchemaGeneration == generation) return;
 
@@ -73,7 +74,7 @@ void refreshDefinitionOptions(
 }
 
 SelectorBuildData selectorBuildData(
-	App* app,
+	AppService* app,
 	DevInterfaceState& state,
 	DevInspectSelectorState& cache) {
 	SelectorBuildData data{};
@@ -82,7 +83,7 @@ SelectorBuildData selectorBuildData(
 
 	const tooling::DevTreeSnapshot* snapshot = nullptr;
 	if (app && app->hasWindow(state.selectedWindowId)) {
-		snapshot = &FlowUi::ValueOrThrow(app->ui(state.selectedWindowId)).get().devTreeSnapshot();
+		snapshot = &FlowUi::ValueOrThrow(devUi(*app, state.selectedWindowId)).get().devTreeSnapshot();
 		data.generation = snapshot->generation;
 		data.flowNodeCount = static_cast<uint32_t>(snapshot->flow.nodes.size());
 #if FLOW_UI_DEV_CAPTURE_CLAY

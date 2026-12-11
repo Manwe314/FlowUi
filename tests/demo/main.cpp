@@ -1,7 +1,6 @@
 #include "../TestHarness.hpp"
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
@@ -13,12 +12,13 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <thread>
 
+#include <FlowUi/Private/Core/application/RuntimeTestAccess.hpp>
 #include <FlowUi/Public/Core/application/Flow.hpp>
 
 #include "DemoElementSchemas.hpp"
 #if FLOW_UI_DEV_MODE
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devTooling/catalogue/DevElementPreviews.hpp"
 #endif
 
@@ -121,7 +121,7 @@ struct DemoResources {
 	TextureRef comboClosedIcon{};
 
 	DemoResources() = default;
-	explicit DemoResources(App& app) {
+	explicit DemoResources(AppService& app) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 		auto& icons = ::FlowUi::test::requireValue(app.icons()).get();
 		if (::FlowUi::test::requireValue(icons.contains(standard_icons::kIncrementKey))) {
@@ -1726,95 +1726,101 @@ int main(int argument_count, char** arguments) {
 		if (observabilityPresentMode)
 			config.renderer.presentMode = *observabilityPresentMode;
 #endif
-		App app = ::FlowUi::test::requireValue(makeApplication(config));
-#if FLOW_UI_DEV_MODE
-		if (openObservabilityInterface)
-			app.request_dev_interface_toggle();
-#endif
-		if (smoke) {
-			constexpr ResourceKey smokeActionKey{"fsel.demo.smoke.action"};
-			auto& appActions = ::FlowUi::test::requireValue(app.actions()).get().appActions();
-			const auto selected = ::FlowUi::test::requireValue(appActions.select(smokeActionKey));
-			const auto bound = ::FlowUi::test::requireValue(appActions.bind(
-				smokeActionKey, [](std::uint64_t& count) { ++count; },
-				std::ref(smokeActionInvocations)));
-			if (bound.id != selected.id ||
-				appActions.invoke(selected) != ActionInvocationStatus::Invoked ||
-				smokeActionInvocations != 1 ||
-				!::FlowUi::test::requireValue(appActions.isBound(
-					smokeActionKey.withDomain(ResourceDomain::AppAction))))
-				throw std::runtime_error("Resource-key action dispatch failed");
-			if (!::FlowUi::test::requireValue(appActions.unbind(smokeActionKey)))
-				throw std::runtime_error("Resource-key action cleanup failed");
-		}
-#if FLOW_UI_DEV_MODE
-		devSystems::tooling::register_element_catalogue(
-			::FlowUi::test::requireValue(app.devTooling()).get().schemas(), "FSEL",
-			ElementSet<FSEL::Box, FSEL::Button, FSEL::Checkbox, FSEL::ComboBox,
-					   FSEL::DragValue<int>, FSEL::DragValue<unsigned int>, FSEL::DragValue<float>,
-					   FSEL::Label, FSEL::NumberInput<int>, FSEL::NumberInput<unsigned int>,
-					   FSEL::NumberInput<float>, FSEL::ProgressBar, FSEL::RadioChoice,
-					   FSEL::SelectableSurface, FSEL::Slider, FSEL::Spacer, FSEL::SplitterHandle,
-					   FSEL::Switch, FSEL::TextArea, FSEL::TextInput>{},
-			true);
-#endif
-#if FLOW_UI_AGENTIC_WORKFLOW
-		if (!agentic_changes_path.empty())
-			::FlowUi::test::requireValue(app.devTooling()).get().bakePipeline().setManifestPath(std::move(agentic_changes_path));
-		const auto agentic_capabilities = ::FlowUi::test::requireValue(app.agentic_workflow()).get().capabilities();
-		if (agentic_capabilities && agentic_capabilities->enabled) {
-			requireStatus(register_demo_agentic_scenarios(app, parameters, agentic_harness));
-			requireStatus(
-				register_demo_agentic_interactions(app, agentic_harness, interaction_harness,
-												   config.agentic_workflow.input_control_enabled,
-												   config.agentic_workflow.action_control_enabled));
-			if (agentic_dev_interface && config.agentic_workflow.input_control_enabled)
-				requireStatus(
-					register_demo_agentic_verification_scenario(app, verification_harness));
-		}
-#endif
-
 		std::uint32_t renderedFrames = 0;
-		bool frameDeferred = false;
-		const auto frameReady = [&](Status status) {
-			if (status)
-				return true;
-			const auto& error = status.error();
-			if (smoke || error.code != ErrorCode::FrameNotReady)
-				throw FlowUiException(error);
-			if (!frameDeferred)
-				printFlowUiError("FSEL frame deferred: ", error);
-			frameDeferred = true;
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
-			return false;
-		};
-		while (!::FlowUi::test::requireValue(app.shouldClose())) {
-			if (!frameReady(app.beginFrame()))
-				continue;
-			::FlowUi::test::requireValue(app.ui()).get().createElement(kDemo, "demo")
-				.setParameters(parameters)
-				.draw();
-			if (!frameReady(app.endFrame()))
-				continue;
+		constexpr std::uint32_t smokeFrameLimit = 3;
 #if FLOW_UI_AGENTIC_WORKFLOW && !FLOW_UI_DEV_CAPTURE_CLAY
-			interaction_harness.mainClayContext = Clay_GetCurrentContext();
+		Clay_Context* completedClayContext = nullptr;
 #endif
-			if (!frameReady(app.drawFrame()))
-				continue;
-			frameDeferred = false;
-			++renderedFrames;
-			if (smoke && renderedFrames >= 3)
-				break;
-#if FLOW_UI_AGENTIC_WORKFLOW && FLOW_UI_DEV_MODE && !FLOW_UI_DEV_CAPTURE_CLAY
-			requireStatus(observe_demo_agentic_verification_window(app, verification_harness));
+		const auto build = [&](AppService&, UiManager& ui) {
+			ui.createElement(kDemo, "demo").setParameters(parameters).draw();
+		};
+		const auto setup = [&](AppService& app) -> Status {
+#if FLOW_UI_DEV_MODE
+			if (openObservabilityInterface)
+				devSystems::request_dev_interface_toggle(app);
+#endif
+			if (smoke) {
+				constexpr ResourceKey smokeActionKey{"fsel.demo.smoke.action"};
+				auto& appActions = ::FlowUi::test::requireValue(app.actions()).get().appActions();
+				const auto selected = ::FlowUi::test::requireValue(appActions.select(smokeActionKey));
+				const auto bound = ::FlowUi::test::requireValue(appActions.bind(
+					smokeActionKey, [](std::uint64_t& count) { ++count; },
+					std::ref(smokeActionInvocations)));
+				if (bound.id != selected.id ||
+					appActions.invoke(selected) != ActionInvocationStatus::Invoked ||
+					smokeActionInvocations != 1 ||
+					!::FlowUi::test::requireValue(appActions.isBound(
+						smokeActionKey.withDomain(ResourceDomain::AppAction))))
+					throw std::runtime_error("Resource-key action dispatch failed");
+				if (!::FlowUi::test::requireValue(appActions.unbind(smokeActionKey)))
+					throw std::runtime_error("Resource-key action cleanup failed");
+			}
+#if FLOW_UI_DEV_MODE
+			devSystems::tooling::register_element_catalogue(
+				::FlowUi::test::requireValue(devSystems::devTooling(app)).get().schemas(), "FSEL",
+				ElementSet<FSEL::Box, FSEL::Button, FSEL::Checkbox, FSEL::ComboBox,
+						   FSEL::DragValue<int>, FSEL::DragValue<unsigned int>, FSEL::DragValue<float>,
+						   FSEL::Label, FSEL::NumberInput<int>, FSEL::NumberInput<unsigned int>,
+						   FSEL::NumberInput<float>, FSEL::ProgressBar, FSEL::RadioChoice,
+						   FSEL::SelectableSurface, FSEL::Slider, FSEL::Spacer, FSEL::SplitterHandle,
+						   FSEL::Switch, FSEL::TextArea, FSEL::TextInput>{},
+				true);
 #endif
 #if FLOW_UI_AGENTIC_WORKFLOW
-			requireStatus(publish_demo_agentic_targets(app, agentic_harness, interaction_harness,
-													   config.ui.uiScale));
+			if (!agentic_changes_path.empty()) {
+				auto& tooling = ::FlowUi::test::requireValue(devSystems::devTooling(app)).get();
+				tooling.bakePipeline().setManifestPath(std::move(agentic_changes_path));
+			}
+			const auto agentic_capabilities =
+				::FlowUi::test::requireValue(devSystems::agentic_workflow(app)).get().capabilities();
+			if (agentic_capabilities && agentic_capabilities->enabled) {
+				requireStatus(register_demo_agentic_scenarios(app, parameters, agentic_harness));
+				requireStatus(
+					register_demo_agentic_interactions(app, agentic_harness, interaction_harness,
+													   config.agentic_workflow.input_control_enabled,
+													   config.agentic_workflow.action_control_enabled));
+				if (agentic_dev_interface && config.agentic_workflow.input_control_enabled)
+					requireStatus(
+						register_demo_agentic_verification_scenario(app, verification_harness));
+			}
 #endif
-		}
+#if !FLOW_UI_AGENTIC_WORKFLOW
+			if (!smoke)
+				return {};
+#endif
+			return FlowUi::detail::RuntimeTestAccess::setFrameObservers(
+				app,
+#if FLOW_UI_AGENTIC_WORKFLOW && !FLOW_UI_DEV_CAPTURE_CLAY
+				[&](AppService&, WindowId) -> Status {
+					completedClayContext = Clay_GetCurrentContext();
+					return {};
+				},
+#else
+				{},
+#endif
+				[&](AppService& service, WindowId window) -> Status {
+					if (window == service.mainWindowId()) {
+						if (smoke && ++renderedFrames == smokeFrameLimit)
+							return service.requestStop();
+#if FLOW_UI_AGENTIC_WORKFLOW
+#if !FLOW_UI_DEV_CAPTURE_CLAY
+						interaction_harness.mainClayContext = completedClayContext;
+#endif
+						return publish_demo_agentic_targets(
+							service, agentic_harness, interaction_harness, config.ui.uiScale);
+#endif
+					}
+#if FLOW_UI_AGENTIC_WORKFLOW && FLOW_UI_DEV_MODE && !FLOW_UI_DEV_CAPTURE_CLAY
+					return observe_demo_agentic_verification_window(
+						service, verification_harness, window, completedClayContext);
+#else
+					return {};
+#endif
+				});
+		};
+		requireStatus(run(config, build, setup));
 		if (smoke) {
-			if (renderedFrames != 3)
+			if (renderedFrames != smokeFrameLimit)
 				throw std::runtime_error("FSEL smoke run ended before three rendered frames");
 			std::cout << "FSEL smoke passed: resource-key action dispatch and three rendered frames\n";
 		}

@@ -11,7 +11,7 @@ struct DemoAgenticInteractionAlias {
 	std::optional<agentic::AgenticResolvedInteractionTarget> previous;
 	std::uint64_t revision = 0;
 };
-/* Borrowed callbacks are destroyed with App before these application-owned resources. */
+/* Borrowed callbacks are destroyed before these application-owned resources. */
 struct DemoAgenticInteractionHarness {
 	std::array<DemoAgenticInteractionAlias, 5> aliases{
 		{{"demo.navigate", "/gallery/navigate", "/writing/navigate",
@@ -41,17 +41,18 @@ struct DemoAgenticInteractionHarness {
 
 inline constexpr ResourceKey kAgenticResetDemo{"flowui.demo.agentic.reset"};
 
-[[nodiscard]] agentic::Json demo_agentic_state_result(App& application, const DemoState& state) {
+[[nodiscard]] agentic::Json demo_agentic_state_result(AppService& application, const DemoState& state) {
+	const auto& ui = ::FlowUi::test::requireValue(
+		devSystems::devUi(application, application.mainWindowId())).get();
 	return agentic::Json::make_object(
 		{{"page", state.page == DemoPage::Gallery ? "gallery" : "writing"},
 		 {"theme", active_demo_theme(application)},
 		 {"editor_soft_wrap", state.editorSoftWrap},
 		 {"window_id", agentic::decimal(application.mainWindowId())},
-		 {"completed_window_frame",
-		  agentic::decimal(::FlowUi::test::requireValue(application.ui()).get().dev_completed_window_frame())}});
+		 {"completed_window_frame", agentic::decimal(ui.dev_completed_window_frame())}});
 }
 
-void reset_demo_agentic_state(App* application, DemoAgenticHarness* harness) {
+void reset_demo_agentic_state(AppService* application, DemoAgenticHarness* harness) {
 	auto* state = scenario_demo_state(*application, *harness);
 	if (!state)
 		throw FlowUiException(agentic::agentic_error(agentic::AgenticError::unavailable));
@@ -60,7 +61,7 @@ void reset_demo_agentic_state(App* application, DemoAgenticHarness* harness) {
 
 /* Explicit application exports, independent from development catalogue discovery. */
 [[nodiscard]] Status
-register_demo_agentic_interactions(App& application, DemoAgenticHarness& scenario_harness,
+register_demo_agentic_interactions(AppService& application, DemoAgenticHarness& scenario_harness,
 								   DemoAgenticInteractionHarness& interaction_harness,
 								   bool input_enabled, bool actions_enabled) noexcept {
 	try {
@@ -68,7 +69,8 @@ register_demo_agentic_interactions(App& application, DemoAgenticHarness& scenari
 		interaction_harness.actions_enabled = actions_enabled;
 		if (!input_enabled && !actions_enabled)
 			return {};
-		auto runtime = ::FlowUi::test::requireValue(application.agentic_workflow()).get().interaction_runtime();
+		auto runtime = ::FlowUi::test::requireValue(devSystems::agentic_workflow(application))
+			.get().interaction_runtime();
 		if (!runtime)
 			return unexpectedError(runtime.error());
 		if (!actions_enabled)
@@ -143,14 +145,14 @@ register_demo_agentic_interactions(App& application, DemoAgenticHarness& scenari
 			}
 			return arguments;
 		};
-		adapter.available = [&scenario_harness](const App& app) -> Result<bool> {
+		adapter.available = [&scenario_harness](const AppService& app) -> Result<bool> {
 			return scenario_harness.state_id &&
 				   ::FlowUi::test::requireValue(::FlowUi::test::requireValue(app.elements()).get().getStatePointerConst(kDemo, app.mainWindowId(),
 													   scenario_harness.state_id)) != nullptr;
 		};
 		adapter.invoke =
 			[&scenario_harness](
-				App& app, const agentic::AgenticActionInvocation&,
+				AppService& app, const agentic::AgenticActionInvocation&,
 				const agentic::Json& arguments) -> Result<agentic::AgenticActionReceipt> {
 			auto* state = scenario_demo_state(app, scenario_harness);
 			if (!state)
@@ -172,7 +174,7 @@ register_demo_agentic_interactions(App& application, DemoAgenticHarness& scenari
 			receipt.completion_token = demo_agentic_state_result(app, *state);
 			return receipt;
 		};
-		adapter.poll_completion = [&scenario_harness](App& app,
+		adapter.poll_completion = [&scenario_harness](AppService& app,
 													  const agentic::AgenticActionReceipt& previous)
 			-> Result<agentic::AgenticActionReceipt> {
 			const auto* state = scenario_demo_state(app, scenario_harness);
@@ -181,7 +183,10 @@ register_demo_agentic_interactions(App& application, DemoAgenticHarness& scenari
 			auto receipt = previous;
 			const auto& expected = previous.completion_token;
 			const auto* prior_frame = expected.find("completed_window_frame");
-			if (!prior_frame || ::FlowUi::test::requireValue(app.ui()).get().dev_completed_window_frame() <= prior_frame->uint64_or())
+			if (!prior_frame)
+				return receipt;
+			const auto& ui = ::FlowUi::test::requireValue(devSystems::devUi(app, app.mainWindowId())).get();
+			if (ui.dev_completed_window_frame() <= prior_frame->uint64_or())
 				return receipt;
 			receipt.result = demo_agentic_state_result(app, *state);
 			receipt.completed = true;
@@ -217,9 +222,9 @@ same_demo_agentic_geometry(const agentic::AgenticResolvedInteractionTarget& prev
 		   previous.floating == current.floating;
 }
 
-/* Publish after drawFrame releases the sealed storage lease; read genuine completed Clay facts. */
+/* Publish after the managed frame releases the sealed storage lease; read genuine completed Clay facts. */
 [[nodiscard]] Status
-publish_demo_agentic_targets(App& application, DemoAgenticHarness& scenario_harness,
+publish_demo_agentic_targets(AppService& application, DemoAgenticHarness& scenario_harness,
 							 DemoAgenticInteractionHarness& interaction_harness,
 							 float ui_scale) noexcept {
 	try {
@@ -235,7 +240,8 @@ publish_demo_agentic_targets(App& application, DemoAgenticHarness& scenario_harn
 		}
 		if (!interaction_harness.input_enabled)
 			return {};
-		auto runtime = ::FlowUi::test::requireValue(application.agentic_workflow()).get().interaction_runtime();
+		auto runtime = ::FlowUi::test::requireValue(devSystems::agentic_workflow(application))
+			.get().interaction_runtime();
 		if (!runtime)
 			return unexpectedError(runtime.error());
 		auto& targets = (*runtime)->targets();
@@ -243,7 +249,8 @@ publish_demo_agentic_targets(App& application, DemoAgenticHarness& scenario_harn
 			agentic::AgenticInteractionTarget selector;
 			selector.kind = agentic::AgenticTargetKind::flow_instance;
 			selector.window_id = application.mainWindowId();
-			const auto& ui = ::FlowUi::test::requireValue(application.ui()).get();
+			const auto& ui = ::FlowUi::test::requireValue(
+				devSystems::devUi(application, selector.window_id)).get();
 			const auto& tree = ui.devTreeSnapshot();
 #if !FLOW_UI_DEV_CAPTURE_CLAY
 			std::uint32_t expectedClayId = 0;
@@ -346,7 +353,9 @@ publish_demo_agentic_targets(App& application, DemoAgenticHarness& scenario_harn
 			owned.observe = [&application, &scenario_harness,
 							 clay_id](const agentic::AgenticResolvedInteractionTarget&)
 				-> Result<agentic::AgenticCustomInteractionObservation> {
-				const auto& actual = ::FlowUi::test::requireValue(application.ui()).get().dev_completed_interaction();
+				const auto& ui = ::FlowUi::test::requireValue(
+					devSystems::devUi(application, application.mainWindowId())).get();
+				const auto& actual = ui.dev_completed_interaction();
 				const auto member = [clay_id](const auto& values) {
 					return std::find(values.begin(), values.end(), clay_id) != values.end();
 				};

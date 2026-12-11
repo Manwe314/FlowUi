@@ -6,7 +6,7 @@
 
 #if FLOW_UI_DEV_MODE
 
-#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/application/AppService.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceState.hpp"
 #include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
 
@@ -14,7 +14,7 @@ namespace FlowUi::devSystems::interface_elements {
 
 /* App-owned dependencies and identities made available to the interface root. */
 struct DevInterfaceParameters {
-	App* app = nullptr;
+	AppService* app = nullptr;
 	DevInterfaceState* interface_state = nullptr;
 	WindowId interfaceWindowId = InvalidWindowId;
 	WindowId mainWindowId = MainWindowId;

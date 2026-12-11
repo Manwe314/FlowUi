@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Inspector/DevClayInspector.hpp"
 
 #if FLOW_UI_DEV_MODE && FLOW_UI_DEV_CAPTURE_CLAY
@@ -47,7 +48,7 @@ void DevClayInspector::buildElement(BuildContext& context) {
 
 	if (interface_state && context.params.app &&
 		context.params.app->hasWindow(interface_state->selectedWindowId)) {
-		snapshot = &FlowUi::ValueOrThrow(context.params.app->ui(interface_state->selectedWindowId)).get().devTreeSnapshot();
+		snapshot = &FlowUi::ValueOrThrow(devUi(*context.params.app, interface_state->selectedWindowId)).get().devTreeSnapshot();
 		if (snapshot && context.params.selectionKey != 0u) {
 			selected_clay_node = findClayNodeBySelectionKey(*snapshot, context.params.selectionKey);
 		}

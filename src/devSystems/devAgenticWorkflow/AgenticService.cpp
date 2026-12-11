@@ -4,7 +4,8 @@
 #include "devSystems/devAgenticWorkflow/AgenticVerification.hpp"
 #include "devSystems/devAgenticWorkflow/frameCapture/AgenticFrameCaptureTypes.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
-#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/application/AppService.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticAdapters.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticLocalTransport.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticManifest.hpp"
@@ -435,7 +436,7 @@ struct AgenticWorkflowService::Impl {
 			dependencies.tooling->overrides().set_value_collection(job.previous_value_collection);
 			for (const auto& [window_id, collected] : job.previous_tree_collection)
 				if (dependencies.application->hasWindow(static_cast<WindowId>(window_id)))
-					FlowUi::detail::requireApiValue(dependencies.application->ui(static_cast<WindowId>(window_id))).get()
+					FlowUi::detail::requireApiValue(devUi(*dependencies.application, static_cast<WindowId>(window_id))).get()
 						.set_dev_tree_collection(collected);
 			optional_collection = true;
 		} else {
@@ -445,9 +446,9 @@ struct AgenticWorkflowService::Impl {
 			dependencies.monitoring->timing().setConfig(verification_timing);
 			job.previous_value_collection = dependencies.tooling->overrides().value_collection();
 			job.previous_tree_collection.reserve(
-				FlowUi::detail::requireApiValue(dependencies.application->devWindowSnapshot()).size());
-			for (const auto& window : FlowUi::detail::requireApiValue(dependencies.application->devWindowSnapshot())) {
-				auto& ui = FlowUi::detail::requireApiValue(dependencies.application->ui(window.id)).get();
+				FlowUi::detail::requireApiValue(devWindowSnapshot(*dependencies.application)).size());
+			for (const auto& window : FlowUi::detail::requireApiValue(devWindowSnapshot(*dependencies.application))) {
+				auto& ui = FlowUi::detail::requireApiValue(devUi(*dependencies.application, window.id)).get();
 				job.previous_tree_collection.emplace_back(window.id, ui.dev_tree_collection());
 				ui.set_dev_tree_collection(false);
 			}
@@ -742,7 +743,7 @@ struct AgenticWorkflowService::Impl {
 				fail_job(*job, "manual_capture_busy");
 				return;
 			}
-			const auto windows = FlowUi::detail::requireApiValue(dependencies.application->devWindowSnapshot());
+			const auto windows = FlowUi::detail::requireApiValue(devWindowSnapshot(*dependencies.application));
 			if (job->snapshot.request.window_ids.empty())
 				for (const auto& window : windows)
 					if (!dependencies.interface || window.id != dependencies.interface->windowId())
@@ -1783,7 +1784,7 @@ void AgenticWorkflowService::observe_tree(std::uint64_t window_id) noexcept {
 					  window_id) == job->snapshot.request.window_ids.end())
 			return;
 		const auto& tree =
-			FlowUi::detail::requireApiValue(impl_->dependencies.application->ui(static_cast<WindowId>(window_id))).get().devTreeSnapshot();
+			FlowUi::detail::requireApiValue(devUi(*impl_->dependencies.application, static_cast<WindowId>(window_id))).get().devTreeSnapshot();
 		const auto tree_id =
 			"tree_" + std::to_string(window_id) + "_" + std::to_string(tree.generation);
 		if (std::any_of(job->snapshot.artifacts.begin(), job->snapshot.artifacts.end(),
@@ -1828,7 +1829,7 @@ void AgenticWorkflowService::prepare_window_collection(std::uint64_t window_id) 
 		if (!job || impl_->optional_collection)
 			return;
 		auto& policies = job->previous_tree_collection;
-		auto& ui = FlowUi::detail::requireApiValue(impl_->dependencies.application->ui(static_cast<WindowId>(window_id))).get();
+		auto& ui = FlowUi::detail::requireApiValue(devUi(*impl_->dependencies.application, static_cast<WindowId>(window_id))).get();
 		if (std::none_of(policies.begin(), policies.end(),
 						 [&](const auto& policy) { return policy.first == window_id; })) {
 			policies.emplace_back(window_id, ui.dev_tree_collection());
@@ -1905,12 +1906,6 @@ std::uint64_t AgenticWorkflowService::owned_memory_bytes() const noexcept {
 		impl_->observationFailures.fetch_add(1, std::memory_order_relaxed);
 		return 0;
 	}
-}
-void AgenticWorkflowService::rebind_application(App& application) noexcept {
-	// App ownership moves only while platform-thread callbacks and frames are quiescent.
-	impl_->dependencies.application = &application;
-	if (impl_->interaction)
-		impl_->interaction->rebind_application(application);
 }
 
 Result<Json> AgenticWorkflowService::submit_command(const AgenticCommandRequest& request) noexcept {
@@ -1999,7 +1994,7 @@ Result<Json> AgenticWorkflowService::submit_command(const AgenticCommandRequest&
 				return impl_->failure(request, result.error());
 			auto metadata = to_json(*result);
 			auto windows = Json::make_array();
-			for (const auto& window : FlowUi::detail::requireApiValue(impl_->dependencies.application->devWindowSnapshot())) {
+			for (const auto& window : FlowUi::detail::requireApiValue(devWindowSnapshot(*impl_->dependencies.application))) {
 				const auto logical = FlowUi::detail::requireApiValue(impl_->dependencies.application->windowSize(window.id));
 				const auto physical = FlowUi::detail::requireApiValue(impl_->dependencies.application->framebufferSize(window.id));
 				windows.array.emplace_back(Json::make_object(

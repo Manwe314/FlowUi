@@ -8,7 +8,7 @@
 #include "devSystems/devAgenticWorkflow/AgenticSnapshot.hpp"
 
 namespace FlowUi {
-class App;
+class AppService;
 struct ResourceConfig;
 namespace devSystems {
 class DevMonitoringAndReporting;
@@ -23,7 +23,7 @@ namespace FlowUi::devSystems::agentic {
  * readiness and retains one successful identity for its run;
  * resource hashes and per-capture settings are freshly collected. The byte budget
  * still applies to the full executable size. */
-[[nodiscard]] Status complete_provenance(AgenticCaptureSnapshot& snapshot, App& application,
+[[nodiscard]] Status complete_provenance(AgenticCaptureSnapshot& snapshot, AppService& application,
 										 DevMonitoringAndReporting& monitoring, DevTooling& tooling,
 										 const ResourceConfig& resources) noexcept;
 } // namespace FlowUi::devSystems::agentic

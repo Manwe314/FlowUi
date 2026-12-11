@@ -33,7 +33,9 @@ struct ViewportResourceResolver;
 namespace devSystems { class MemorySampleSink; class DevMemoryRecorder; }
 
 #if FLOWUI_INCLUDE_ICON_MANAGER
-class App;
+namespace detail {
+class AppRuntime;
+}
 struct IconManagerConfig;
 
 namespace detail::icon {
@@ -58,7 +60,7 @@ struct IconVariantEntry; struct IconAtlasPage; struct IconRetiredRegion; class I
  *
  * Recoverable operations return checked Result/Status values. A successful bool
  * payload may be false; inspect the payload only after checking the Result.
- * Obtain App-owned managers through the checked App getter and unwrap its
+ * Obtain App-owned managers through the checked AppService accessor and unwrap its
  * reference_wrapper with result->get().
  * Returned text, metadata, resource views, and pointers remain borrowed under
  * each operation's documented invalidation rules.
@@ -350,7 +352,7 @@ struct IconManager {
 #endif
 
 private:
-	friend class App;
+	friend class detail::AppRuntime;
 	friend struct detail::renderer::ViewportResourceResolver;
 	friend struct detail::icon::IconManagerAccess;
 
@@ -424,7 +426,9 @@ private:
 
 /** @} */
 #else
-class App;
+namespace detail {
+class AppRuntime;
+}
 struct IconManagerConfig;
 
 namespace detail::storage {
@@ -440,7 +444,7 @@ class StorageBinding;
  *
  * Recoverable operations return checked Result/Status values. A successful bool
  * payload may be false; inspect the payload only after checking the Result.
- * Obtain App-owned managers through the checked App getter and unwrap its
+ * Obtain App-owned managers through the checked AppService accessor and unwrap its
  * reference_wrapper with result->get().
  * Returned text, metadata, resource views, and pointers remain borrowed under
  * each operation's documented invalidation rules.
@@ -734,7 +738,7 @@ struct IconManager {
 #endif
 
 private:
-	friend class App;
+	friend class detail::AppRuntime;
 
 	void init(detail::storage::StorageBinding&, const IconManagerConfig&) {
 		throw FlowUiException(makeError(ErrorCode::UnsupportedBuildFeature, ErrorSite::IconManagerInitialize));

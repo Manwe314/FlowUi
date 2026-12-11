@@ -196,7 +196,7 @@ void drawFooterContents(
 
 } // namespace
 
-DevInterfaceFooterResources::DevInterfaceFooterResources(App& app) {
+DevInterfaceFooterResources::DevInterfaceFooterResources(AppService& app) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	IconManager& icons = FlowUi::ValueOrThrow(app.icons()).get();
 	interface_icons::registerDevInterfaceIcons(icons);

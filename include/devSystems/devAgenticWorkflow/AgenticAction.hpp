@@ -10,7 +10,7 @@
 #include <functional>
 #include <vector>
 namespace FlowUi {
-class App;
+class AppService;
 class ActionManager;
 } // namespace FlowUi
 namespace FlowUi::devSystems::agentic {
@@ -118,22 +118,22 @@ struct AgenticActionAdapter {
 	/** @brief Required typed decoder invoked before any application dispatch side effect. */
 	std::function<Result<Json>(const Json&)> decode_arguments;
 	/** @brief Required application dispatch callback receiving validated typed arguments. */
-	std::function<Result<AgenticActionReceipt>(App&, const AgenticActionInvocation&, const Json&)>
+	std::function<Result<AgenticActionReceipt>(AppService&, const AgenticActionInvocation&, const Json&)>
 		invoke;
 	/**
 	 * @brief Optional completion callback for a previously dispatched asynchronous action.
 	 */
-	std::function<Result<AgenticActionReceipt>(App&, const AgenticActionReceipt&)> poll_completion;
+	std::function<Result<AgenticActionReceipt>(AppService&, const AgenticActionReceipt&)> poll_completion;
 	/**
 	 * @brief Optional platform-thread predicate returning current action availability or an
 	 * explicit error.
 	 */
-	std::function<Result<bool>(const App&)> available;
+	std::function<Result<bool>(const AppService&)> available;
 	/**
 	 * @brief Optional callback requesting application cancellation; prior dispatch is not rolled
 	 * back.
 	 */
-	std::function<Status(App&, const AgenticActionReceipt&)> cancel;
+	std::function<Status(AppService&, const AgenticActionReceipt&)> cancel;
 };
 /** Explicit exports and typed adapters. The runtime owns sequencing, deadlines and exclusivity. */
 class AgenticActionRegistry {
@@ -150,17 +150,17 @@ public:
 	[[nodiscard]] Status unregister_action(std::string_view action_id,
 										   std::uint64_t revision) noexcept;
 	/** Discover exports with current binding/availability and declared completion contract. */
-	[[nodiscard]] Result<Json> list(App& application, std::size_t limit = 100,
+	[[nodiscard]] Result<Json> list(AppService& application, std::size_t limit = 100,
 									std::size_t cursor = 0) const noexcept;
 	/** Validate expected revision and decode all arguments before any dispatch side effect. */
 	[[nodiscard]] Result<AgenticActionReceipt>
-	invoke(App& application, const AgenticActionInvocation& invocation) noexcept;
+	invoke(AppService& application, const AgenticActionInvocation& invocation) noexcept;
 	/** Poll application acknowledgement without redispatching a pending action. Observation
 	 * failure retains dispatch/completion facts and terminates further polling of this receipt. */
-	[[nodiscard]] Result<AgenticActionReceipt> poll(App& application,
+	[[nodiscard]] Result<AgenticActionReceipt> poll(AppService& application,
 													const AgenticActionReceipt& receipt) noexcept;
 	/** Invoke a declared cancellation adapter; dispatched work cannot be rolled back implicitly. */
-	[[nodiscard]] Status cancel(App& application, const AgenticActionReceipt& receipt) noexcept;
+	[[nodiscard]] Status cancel(AppService& application, const AgenticActionReceipt& receipt) noexcept;
 	/** Owned result representation suitable for copied action evidence. */
 	[[nodiscard]] static Json describe(const AgenticActionReceipt& receipt);
 

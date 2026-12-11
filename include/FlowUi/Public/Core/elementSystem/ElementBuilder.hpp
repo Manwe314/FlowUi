@@ -10,7 +10,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/application/AppService.hpp"
 #include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #include "FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp"
 #include "FlowUi/Public/Core/managers/ActionManager.hpp"

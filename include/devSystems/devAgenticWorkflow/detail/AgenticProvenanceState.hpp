@@ -13,7 +13,7 @@ struct AgenticBinaryIdentity {
 [[nodiscard]] Result<std::string> processBinaryIdentity(AgenticBinaryIdentity& identity,
 	std::uint64_t maximumBytes) noexcept;
 
-[[nodiscard]] Status complete_provenance(AgenticCaptureSnapshot& snapshot, App& application,
+[[nodiscard]] Status complete_provenance(AgenticCaptureSnapshot& snapshot, AppService& application,
 	DevMonitoringAndReporting& monitoring, DevTooling& tooling, const ResourceConfig& resources,
 	AgenticBinaryIdentity& binaryIdentity) noexcept;
 } // namespace FlowUi::devSystems::agentic::detail

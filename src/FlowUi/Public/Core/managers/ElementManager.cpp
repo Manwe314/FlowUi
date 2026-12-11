@@ -8,7 +8,7 @@
 #include <limits>
 #include <stdexcept>
 
-#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/application/AppService.hpp"
 #include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
 #include "FlowUi/Private/Core/elementSystem/ElementStorageController.hpp"
 #include "FlowUi/Private/Core/managers/storage/ManagerStateAccess.hpp"
@@ -31,7 +31,7 @@ ElementManager::~ElementManager() {
 	destroy();
 }
 
-void ElementManager::init(App& app, storage::StorageBinding& storageBinding) {
+void ElementManager::init(AppService& app, storage::StorageBinding& storageBinding) {
 	auto& storageSystem = storageBinding.system();
 	destroy();
 
@@ -56,7 +56,7 @@ void ElementManager::init(App& app, storage::StorageBinding& storageBinding) {
 		throw FlowUiException(makeError(ErrorCode::ResourcePublicationFailed, ErrorSite::ElementManagerInitialize));
 	}
 
-	app_ = &app;
+	service_ = &app;
 	storage_ = &storageBinding;
 	controller_ = controller;
 	controllerHandle_ = handle.packed();
@@ -82,12 +82,9 @@ void ElementManager::destroy() noexcept {
 	controllerHandle_ = 0;
 	controllerName_ = 0;
 	storage_ = nullptr;
-	app_ = nullptr;
+	service_ = nullptr;
 }
 
-void ElementManager::rebindOwner(App& app) noexcept {
-	if (storage_) app_ = &app;
-}
 
 void ElementManager::registerWindow(WindowId window) {
 	if (!controller_) {
@@ -161,7 +158,7 @@ bool ElementManager::eraseStateErased(
 const void* ElementManager::resolveResourcesErased(
 	const detail::element::ElementRegistrationDescriptor& descriptor,
 	bool retryFailed) {
-	if (!controller_ || !app_) {
+	if (!controller_ || !service_) {
 		throw FlowUiException(makeError(ErrorCode::ObjectNotInitialized, ErrorSite::ElementResolveResource));
 	}
 	if (!descriptor.hasResources) return nullptr;
@@ -170,7 +167,7 @@ const void* ElementManager::resolveResourcesErased(
 		devTimingRecorder_, devSystems::TimingCategory::Element,
 		devSystems::TimingZoneRole::Work, "flowui.element.resource_resolution");
 #endif
-	return controller_->resolveOrCreateResources(descriptor, *app_, retryFailed);
+	return controller_->resolveOrCreateResources(descriptor, *service_, retryFailed);
 }
 
 detail::element::ResolvedElementStateInvocation ElementManager::beginStateInvocation(

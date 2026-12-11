@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Catalogue/DevCatalogueModel.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceState.hpp"
@@ -132,9 +133,9 @@ std::string shortcut_chord(const ShortcutChord& chord) {
 		result += "Key " + std::to_string(chord.key);
 	return result;
 }
-void collect(App& app, DevInterfaceState& interface_state) {
+void collect(AppService& app, DevInterfaceState& interface_state) {
 	auto& state = interface_state.catalogue;
-	auto& catalogues = FlowUi::ValueOrThrow(app.devTooling()).get().catalogues();
+	auto& catalogues = FlowUi::ValueOrThrow(devTooling(app)).get().catalogues();
 	state.domain_status.fill({});
 	const auto theme_status = state.theme_model.refresh(app);
 	if (!theme_status)
@@ -156,7 +157,7 @@ void collect(App& app, DevInterfaceState& interface_state) {
 		state.frozen_viewport_identity = 0;
 	}
 	state.observed_window = window;
-	const auto* tree = app.hasWindow(window) ? &FlowUi::ValueOrThrow(app.ui(window)).get().devTreeSnapshot() : nullptr;
+	const auto* tree = app.hasWindow(window) ? &FlowUi::ValueOrThrow(devUi(app, window)).get().devTreeSnapshot() : nullptr;
 	for (const auto& entry : catalogues.queryElements(tree)) {
 		auto& asset = append(assets, Domain::Elements, std::string(entry.definitionName),
 							 "Registered definitions", std::to_string(entry.definition.value));
@@ -165,7 +166,7 @@ void collect(App& app, DevInterfaceState& interface_state) {
 		asset.element.headerSourceFile = {};
 		asset.source = entry.headerSourceFile;
 		asset.status = "Registered definition";
-		const auto adapters = FlowUi::ValueOrThrow(app.devTooling()).get().schemas().elementPreviews();
+		const auto adapters = FlowUi::ValueOrThrow(devTooling(app)).get().schemas().elementPreviews();
 		const auto adapter = std::ranges::find(
 			adapters, entry.definition, &tooling::DevSchemaRegistry::ElementPreview::definition);
 		if (adapter != adapters.end()) {
@@ -302,7 +303,7 @@ void collect(App& app, DevInterfaceState& interface_state) {
 			std::vector<DevCatalogueAsset>* assets;
 			WindowId window;
 		} shortcut_context{&assets, window};
-		const auto observed = FlowUi::ValueOrThrow(app.ui(window)).get().shortcuts().visitDevShortcuts(
+		const auto observed = FlowUi::ValueOrThrow(devUi(app, window)).get().shortcuts().visitDevShortcuts(
 			&shortcut_context, [](void* target, const ShortcutManager::DevShortcutView& entry) {
 				const auto& context = *static_cast<ShortcutContext*>(target);
 				const auto scope = entry.scope == ShortcutScope::FocusedInput ? "Focused input"
@@ -342,7 +343,7 @@ void collect(App& app, DevInterfaceState& interface_state) {
 			state.domain_status[domain_index(Domain::Shortcuts)] =
 				"Shortcut manager observation unavailable";
 	}
-	for (const auto& entry : FlowUi::ValueOrThrow(app.devViewportSnapshot(window))) {
+	for (const auto& entry : FlowUi::ValueOrThrow(devViewportSnapshot(app, window))) {
 		const auto stable = std::to_string(window) + "/" + std::to_string(entry.selector.value);
 		auto& asset =
 			append(assets, Domain::Viewports, entry.key, "Selected application window", stable);
@@ -462,7 +463,7 @@ void collect(App& app, DevInterfaceState& interface_state) {
 	rebuild_catalogue_filter(state);
 }
 
-void service_icon_command(App& app, DevCatalogueState& state) {
+void service_icon_command(AppService& app, DevCatalogueState& state) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	if (state.pending == DevCatalogueCommand::RasterizeIcon) {
 		const auto found =
@@ -527,24 +528,24 @@ void service_icon_command(App& app, DevCatalogueState& state) {
 	state.message_is_error = true;
 #endif
 }
-[[nodiscard]] bool release_viewport_request(App& app,
+[[nodiscard]] bool release_viewport_request(AppService& app,
 											DevCatalogueViewportRequest& request) noexcept {
 	if (request.retiring_texture) {
-		const auto released = app.release_dev_viewport_capture_texture(request.retiring_texture);
+		const auto released = release_dev_viewport_capture_texture(app, request.retiring_texture);
 		if (!released)
 			return false;
 		request.retiring_texture = {};
 	}
 	if (request.observation.texture) {
-		const auto released = app.release_dev_viewport_capture_texture(request.observation.texture);
+		const auto released = release_dev_viewport_capture_texture(app, request.observation.texture);
 		if (!released)
 			return false;
 		request.observation.texture = {};
 	}
-	app.release_dev_viewport_capture(request.window, request.key);
+	release_dev_viewport_capture(app, request.window, request.key);
 	return true;
 }
-void release_viewport_requests(App& app, DevCatalogueState& state) noexcept {
+void release_viewport_requests(AppService& app, DevCatalogueState& state) noexcept {
 	std::erase_if(state.viewport_requests,
 				  [&](auto& request) { return release_viewport_request(app, request); });
 	state.visible_viewports.clear();
@@ -552,7 +553,7 @@ void release_viewport_requests(App& app, DevCatalogueState& state) noexcept {
 	state.frozen_viewport_identity = 0;
 }
 
-void service_viewport_requests(App& app, DevCatalogueState& state, bool refresh) {
+void service_viewport_requests(AppService& app, DevCatalogueState& state, bool refresh) {
 	if (state.domain != static_cast<uint64_t>(Domain::Viewports)) {
 		release_viewport_requests(app, state);
 		return;
@@ -591,7 +592,7 @@ void service_viewport_requests(App& app, DevCatalogueState& state, bool refresh)
 		}
 		bool can_replace = true;
 		if (owned->retiring_texture) {
-			const auto released = app.release_dev_viewport_capture_texture(owned->retiring_texture);
+			const auto released = release_dev_viewport_capture_texture(app, owned->retiring_texture);
 			if (released)
 				owned->retiring_texture = {};
 			else
@@ -608,7 +609,7 @@ void service_viewport_requests(App& app, DevCatalogueState& state, bool refresh)
 			explicit_request || (follow && refresh) || !backend.source_texture;
 		if (request_output && !backend.pending && (explicit_request || !backend.failed)) {
 			const auto requested =
-				app.request_dev_viewport_capture(found->window, found->viewportSelector);
+				request_dev_viewport_capture(app, found->window, found->viewportSelector);
 			if (!requested) {
 				state.message = "Could not request a completed viewport capture";
 				state.message_is_error = true;
@@ -621,16 +622,16 @@ void service_viewport_requests(App& app, DevCatalogueState& state, bool refresh)
 		if (can_replace && backend.source_texture &&
 			(!owned->observation.texture || (new_output && (follow || refreshed_output)))) {
 			const auto retained =
-				app.retain_dev_viewport_capture(
+				retain_dev_viewport_capture(app,
 				found->window, found->viewportSelector, backend.source_texture);
 			if (retained) {
 				bool accepted = true;
 				if (owned->observation.texture) {
 					const auto released =
-						app.release_dev_viewport_capture_texture(owned->observation.texture);
+						release_dev_viewport_capture_texture(app, owned->observation.texture);
 					if (!released) {
 						accepted = false;
-						const auto rollback = app.release_dev_viewport_capture_texture(*retained);
+						const auto rollback = release_dev_viewport_capture_texture(app, *retained);
 						if (!rollback)
 							owned->retiring_texture = *retained;
 						state.message = "Could not retire the previous viewport preview";
@@ -734,7 +735,7 @@ void rebuild_catalogue_filter(DevCatalogueState& state) {
 		});
 	state.dirty = false;
 }
-void service_catalogue(App& app, DevInterfaceState& interface_state, bool visible) {
+void service_catalogue(AppService& app, DevInterfaceState& interface_state, bool visible) {
 	auto& state = interface_state.catalogue;
 	if (!visible && state.pending == DevCatalogueCommand::None) {
 		release_viewport_requests(app, state);
@@ -794,7 +795,7 @@ void service_catalogue(App& app, DevInterfaceState& interface_state, bool visibl
 	else if (state.visible_textures.empty())
 		for (size_t index = 0; index < std::min<size_t>(state.visible_assets.size(), 24); ++index)
 			retain_asset(state.assets[state.visible_assets[index]]);
-	state.lease = FlowUi::ValueOrThrow(app.devTooling()).get().catalogues().acquireInspectionLease(textures);
+	state.lease = FlowUi::ValueOrThrow(devTooling(app)).get().catalogues().acquireInspectionLease(textures);
 }
 } // namespace FlowUi::devSystems
 #endif

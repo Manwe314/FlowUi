@@ -1,10 +1,11 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Workbench/DevClayCodeGenerator.hpp"
 
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceIcons.hpp"
 namespace FlowUi::devSystems::interface_elements {
-DevClayCodeGeneratorResources::DevClayCodeGeneratorResources([[maybe_unused]] App& app) {
+DevClayCodeGeneratorResources::DevClayCodeGeneratorResources([[maybe_unused]] AppService& app) {
 #if FLOWUI_INCLUDE_ICON_MANAGER
 	auto& icons = FlowUi::ValueOrThrow(app.icons()).get();
 	interface_icons::registerDevInterfaceIcons(icons);
@@ -228,7 +229,7 @@ void DevClayCodeGenerator::onPressed(InteractionContext& context) {
 	}
 
 	const tooling::DevTreeSnapshot& snapshot =
-		FlowUi::ValueOrThrow(context.params.inspect.app->ui(interfaceState->selectedWindowId)).get().devTreeSnapshot();
+		FlowUi::ValueOrThrow(devUi(*context.params.inspect.app, interfaceState->selectedWindowId)).get().devTreeSnapshot();
 	const tooling::DevClayNode* const node = findClayNodeForCode(snapshot, context.params.selectionKey);
 	if (!node) return;
 
@@ -244,7 +245,7 @@ void DevClayCodeGenerator::buildElement(BuildContext& context) {
 
 	if (interfaceState && context.params.inspect.app &&
 		context.params.inspect.app->hasWindow(interfaceState->selectedWindowId)) {
-		snapshot = &FlowUi::ValueOrThrow(context.params.inspect.app->ui(interfaceState->selectedWindowId)).get().devTreeSnapshot();
+		snapshot = &FlowUi::ValueOrThrow(devUi(*context.params.inspect.app, interfaceState->selectedWindowId)).get().devTreeSnapshot();
 		if (snapshot && context.params.selectionKey != 0u) {
 			selectedClayNode = findClayNodeForCode(*snapshot, context.params.selectionKey);
 		}

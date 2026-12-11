@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Performance/Inspector/DevPerformanceInspector.hpp"
 #if FLOW_UI_DEV_MODE
 #include "FSEL/Button.hpp"
@@ -386,7 +387,7 @@ void build_capture(Context& context, bool narrow, const TimingReportingStatus& r
 			 interface_theme::kTextSecondary, 11);
 		if (context.params.app) {
 			const auto& capture =
-				FlowUi::ValueOrThrow(context.params.app->devMonitoring()).get().performance_capture().status();
+				FlowUi::ValueOrThrow(devMonitoring(*context.params.app)).get().performance_capture().status();
 			static constexpr std::array reasons{"Manual reopen", "Duration elapsed",
 												"Budget event",	 "Shutdown",
 												"Failure",		 "Ring capacity reached"};
@@ -985,7 +986,7 @@ void DevPerformanceInspectorAction::onReleased(InteractionContext& context) {
 		context.params.command.revision == context.params.timeline->snapshot_revision)
 		context.params.timeline->pending = context.params.command;
 	if (context.params.app && !context.params.clipboard_text.empty())
-		FlowUi::ValueOrThrow(context.params.app->setClipboardText(context.params.clipboard_text));
+		FlowUi::ValueOrThrow(context.params.app->setClipboardText(context.params.app->mainWindowId(), context.params.clipboard_text));
 }
 void DevPerformanceInspectorAction::buildElement(BuildContext& context) {
 	const auto icon_key =
@@ -1035,7 +1036,7 @@ void DevPerformanceInspector::buildElement(BuildContext& context) {
 	auto& state = context.state();
 	auto& timeline = context.params.interfaceState->performance_timeline;
 	const auto status = context.params.app
-							? FlowUi::ValueOrThrow(context.params.app->devMonitoring()).get().timingReporting().status()
+							? FlowUi::ValueOrThrow(devMonitoring(*context.params.app)).get().timingReporting().status()
 							: TimingReportingStatus{};
 	const auto generation = status.capture_generation;
 	const bool context_changed = generation != state.analysis.generation ||
@@ -1047,7 +1048,7 @@ void DevPerformanceInspector::buildElement(BuildContext& context) {
 			had_expanded_zone ? state.analysis.zones[state.expanded_zone].largest.population()
 							  : PerformanceAnalysisSample{}.population();
 		if (context.params.app) {
-			auto capture = FlowUi::ValueOrThrow(context.params.app->devMonitoring()).get().timingReporting().read_capture();
+			auto capture = FlowUi::ValueOrThrow(devMonitoring(*context.params.app)).get().timingReporting().read_capture();
 			state.analysis =
 				analyze_performance(capture, state.analysis_range, state.analysis_source);
 		}
@@ -1066,7 +1067,7 @@ void DevPerformanceInspector::buildElement(BuildContext& context) {
 	state.window_labels.clear();
 	state.window_options.clear();
 	const auto live_windows =
-		context.params.app ? FlowUi::ValueOrThrow(context.params.app->devWindowSnapshot()) : std::vector<DevWindowInfo>{};
+		context.params.app ? FlowUi::ValueOrThrow(devWindowSnapshot(*context.params.app)) : std::vector<DevWindowInfo>{};
 	state.window_labels.reserve(live_windows.size() +
 								context.params.interfaceState->capture_windows.size());
 	state.window_options.reserve(state.window_labels.capacity() + 1);
@@ -1144,7 +1145,7 @@ void DevPerformanceInspector::buildElement(BuildContext& context) {
 					// leased.
 					auto capture =
 						context.params.app
-							? FlowUi::ValueOrThrow(context.params.app->devMonitoring()).get().timingReporting().read_capture()
+							? FlowUi::ValueOrThrow(devMonitoring(*context.params.app)).get().timingReporting().read_capture()
 							: TimingCaptureReadView{};
 					CLAY(FlowUi::ValueOrThrow(context.clayID("selected-content")), content) {
 						if (timeline.capture_generation &&

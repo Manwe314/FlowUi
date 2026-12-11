@@ -2,7 +2,8 @@
 #include "devSystems/devAgenticWorkflow/AgenticInteractionRuntime.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
-#include "FlowUi/Public/Core/application/App.hpp"
+#include "FlowUi/Public/Core/application/AppService.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticAction.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticInteraction.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticInteractionTargets.hpp"
@@ -31,6 +32,13 @@ constexpr std::size_t maximum_idempotency_receipts = 1024;
 									std::uint64_t fallback = 0) noexcept {
 	const auto* member = value.find(key);
 	return member ? member->uint64_or(fallback) : fallback;
+}
+[[nodiscard]] Result<WindowId> requestedWindow(const AppService& app, const Json& arguments) noexcept {
+	const auto mainWindow = app.mainWindowId();
+	const auto window = integer(arguments, "window_id", mainWindow);
+	if (window == InvalidWindowId && !arguments.find("window_id"))
+		return unexpectedError(agentic_error(AgenticError::unavailable));
+	return window;
 }
 [[nodiscard]] std::string_view string(const Json& value, std::string_view key) noexcept {
 	const auto* member = value.find(key);
@@ -127,7 +135,7 @@ struct AgenticInteractionRuntime::Impl {
 		bool owns_capture = true;
 	};
 	AgenticWorkflowService* service;
-	App* application;
+	AppService* application;
 	AgenticWorkflowConfig configuration;
 	AgenticInteractionCapabilities capabilities;
 	AgenticInteractionTargetRegistry target_registry;
@@ -140,7 +148,7 @@ struct AgenticInteractionRuntime::Impl {
 	std::size_t active_index = SIZE_MAX;
 	std::uint64_t last_safe_tick = 0, action_sequence = 0;
 	bool capture_admission = false, stopping = false;
-	Impl(AgenticWorkflowService& supplied, App& app, const AgenticWorkflowConfig& config)
+	Impl(AgenticWorkflowService& supplied, AppService& app, const AgenticWorkflowConfig& config)
 		: service(&supplied), application(&app), configuration(config) {
 		executions.reserve(64);
 		idempotency_receipts.reserve(maximum_idempotency_receipts);
@@ -277,7 +285,7 @@ struct AgenticInteractionRuntime::Impl {
 			return unexpectedError(agentic_error(AgenticError::invalid_scope));
 		if (execution->compiled.plan.clock == AgenticInteractionClock::exact_window_frames &&
 			execution->compiled.plan.first_window_frame <=
-				FlowUi::detail::requireApiValue(application->ui(static_cast<WindowId>(window_id))).get().dev_completed_window_frame())
+				FlowUi::detail::requireApiValue(devUi(*application, static_cast<WindowId>(window_id))).get().dev_completed_window_frame())
 			return unexpectedError(agentic_error(AgenticError::stale_generation));
 		const auto available = service->capabilities();
 		if (!available)
@@ -552,7 +560,7 @@ struct AgenticInteractionRuntime::Impl {
 				"physical_held_inputs_quarantined_until_release");
 	}
 };
-AgenticInteractionRuntime::AgenticInteractionRuntime(AgenticWorkflowService& service, App& app,
+AgenticInteractionRuntime::AgenticInteractionRuntime(AgenticWorkflowService& service, AppService& app,
 													 const AgenticWorkflowConfig& config)
 	: impl_(std::make_unique<Impl>(service, app, config)) {}
 AgenticInteractionRuntime::~AgenticInteractionRuntime() = default;
@@ -607,9 +615,6 @@ AgenticInteractionRuntime::query_result(std::string_view identity) const noexcep
 	} catch (...) {
 		return unexpectedError(agentic_error(AgenticError::budget_exhausted));
 	}
-}
-void AgenticInteractionRuntime::rebind_application(App& application) noexcept {
-	impl_->application = &application;
 }
 Result<AgenticJobId> AgenticInteractionRuntime::start_plan(const Json& source, std::string_view key,
 														   std::string_view owner) noexcept {
@@ -693,7 +698,10 @@ Result<Json> AgenticInteractionRuntime::command(const AgenticCommandRequest& req
 						  : impl_->fail(request, listed.error());
 		}
 		if (operation == "interaction.targets") {
-			const auto window = integer(arguments, "window_id", impl_->application->mainWindowId());
+			const auto requested = requestedWindow(*impl_->application, arguments);
+			if (!requested)
+				return impl_->fail(request, requested.error());
+			const auto window = *requested;
 			if (window > UINT32_MAX)
 				return impl_->fail(request, agentic_error(AgenticError::invalid_scope));
 			if (arguments.find("cursor") && !string(arguments, "cursor").empty() &&
@@ -788,8 +796,10 @@ Result<Json> AgenticInteractionRuntime::command(const AgenticCommandRequest& req
 				if (!impl_->configuration.input_control_enabled)
 					return impl_->fail(request, agentic_error(AgenticError::unavailable));
 				execution->recording = true;
-				execution->compiled.plan.window_id =
-					integer(arguments, "window_id", impl_->application->mainWindowId());
+				const auto requested = requestedWindow(*impl_->application, arguments);
+				if (!requested)
+					return impl_->fail(request, requested.error());
+				execution->compiled.plan.window_id = *requested;
 				execution->record_limit = integer(arguments, "max_frames", 256);
 				execution->compiled.plan.deadline_ns =
 					integer(arguments, "deadline_ns", 30'000'000'000ull);
@@ -817,8 +827,10 @@ Result<Json> AgenticInteractionRuntime::command(const AgenticCommandRequest& req
 				invocation.revision = integer(arguments, "revision");
 				invocation.invocation_sequence = ++impl_->action_sequence;
 				invocation.request_id = request.request_id;
-				invocation.window_id =
-					integer(arguments, "window_id", impl_->application->mainWindowId());
+				const auto requested = requestedWindow(*impl_->application, arguments);
+				if (!requested)
+					return impl_->fail(request, requested.error());
+				invocation.window_id = *requested;
 				if (const auto* values = arguments.find("arguments"))
 					invocation.arguments = *values;
 				execution->compiled.plan.deadline_ns =
@@ -1016,7 +1028,7 @@ Status AgenticInteractionRuntime::select_input(const EvidenceFrameKey& supplied,
 					: AgenticInteractionPhase::synchronizing;
 			if (!execution->recording &&
 				execution->compiled.plan.baseline == AgenticInteractionBaseline::require_neutral &&
-				!neutral(FlowUi::detail::requireApiValue(impl_->application->ui(static_cast<WindowId>(key.window_id))).get()
+				!neutral(FlowUi::detail::requireApiValue(devUi(*impl_->application, static_cast<WindowId>(key.window_id))).get()
 							 .getCurrentFrameInput()))
 				impl_->request_release(*execution, "required_neutral_baseline_mismatch",
 									   AgenticInteractionPhase::failed);
@@ -1344,7 +1356,7 @@ void AgenticInteractionRuntime::observe_ui(const EvidenceFrameKey& supplied) noe
 		const auto& receipt = execution->inputs.back();
 		if (!receipt.frame || !same_frame(*receipt.frame, supplied))
 			return;
-		auto& ui = FlowUi::detail::requireApiValue(impl_->application->ui(static_cast<WindowId>(supplied.window_id))).get();
+		auto& ui = FlowUi::detail::requireApiValue(devUi(*impl_->application, static_cast<WindowId>(supplied.window_id))).get();
 		const auto& interaction = ui.dev_completed_interaction();
 		const auto maximum_ids = execution->compiled.plan.limits.maximum_target_candidates;
 		if (interaction.hoveredElementIds.size() > maximum_ids ||

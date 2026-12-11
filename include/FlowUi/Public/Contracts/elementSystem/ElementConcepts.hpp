@@ -51,7 +51,7 @@ using ResourcesOf = typename decltype(
  *
  * Optional Parameters must be default constructible. State must be default
  * constructible and nothrow destructible; Resources must be default constructible or constructible from
- * App&, and nothrow destructible. Parts must be a complete class type. Named
+ * AppService&, and nothrow destructible. Parts must be a complete class type. Named
  * hooks must accept their corresponding context and return void, except
  * constructElement(), which returns Clay_ElementDeclaration. Optional
  * statePolicy, debugName and isDevInternal metadata must be constexpr.

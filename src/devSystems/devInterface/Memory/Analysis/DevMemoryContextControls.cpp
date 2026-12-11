@@ -1,4 +1,5 @@
 #include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Memory/Analysis/DevMemoryContextControls.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
 #if FLOW_UI_DEV_MODE
@@ -13,7 +14,7 @@ void DevMemoryContextControls::buildElement(BuildContext& context) {
 	using namespace memory_ui;
 	auto& workbench = context.params.interfaceState->memory_workbench;
 	auto& state = workbench.analysis;
-	auto& reporting = FlowUi::ValueOrThrow(context.params.app->devMonitoring()).get().memoryReporting();
+	auto& reporting = FlowUi::ValueOrThrow(devMonitoring(*context.params.app)).get().memoryReporting();
 	const auto action =
 		state.ui_action >= 100 && state.ui_action < 110 ? std::exchange(state.ui_action, 0) : 0;
 	if (action >= 100 && action <= 104)

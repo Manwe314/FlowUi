@@ -6,9 +6,17 @@
       "selector_id": "runtime.frame_lifecycle.primary",
       "topic_id": "runtime.frame_lifecycle",
       "repository_id": "flowui",
-      "file": "include/FlowUi/Public/Core/application/App.hpp",
-      "symbol": "FlowUi::App",
-      "sha256": "833dd0b6aebd57afc7279a3c82196b0046e03764e464ad191410ff68935209af"
+      "file": "include/FlowUi/Public/Core/application/Run.hpp",
+      "symbol": "FlowUi::run",
+      "sha256": "39430a19c692f40d05fd1a06c5f0c07c25a7cc9694e62f881dbe43ecb98a19df"
+    },
+    {
+      "selector_id": "runtime.frame_lifecycle.turn",
+      "topic_id": "runtime.frame_lifecycle",
+      "repository_id": "flowui",
+      "file": "src/FlowUi/Private/Core/application/AppRuntimeTurn.cpp",
+      "symbol": "FlowUi::detail::AppRuntime::advance",
+      "sha256": "000fcaefb93e80df0ba7a10c1e0813b289a75be8ff554858d67648eb7ecfc2b4"
     },
     {
       "selector_id": "elements.identity_and_state.primary",
@@ -56,7 +64,7 @@
       "repository_id": "flowui",
       "file": "include/FlowUi/Public/Core/managers/ThemeManager.hpp",
       "symbol": "FlowUi::ThemeManager",
-      "sha256": "1c565aa4a797f49f031964eaf7eb4b357565afef2de49166a954d4b7d04d6e0a"
+      "sha256": "0d8beca45a833920f83f98caf256fe9a3e5f85037fe17b0ccef24b39fb9c9f60"
     },
     {
       "selector_id": "resources.textures_fonts_icons.primary",
@@ -72,7 +80,7 @@
       "repository_id": "flowui",
       "file": "include/FlowUi/Public/Core/managers/ActionManager.hpp",
       "symbol": "FlowUi::ActionManager",
-      "sha256": "ecdb951f9d2967f65e62ff506e389cb0e569551a455d889d4456372bc5e5bb36"
+      "sha256": "6cb8da398c01b1888bb12856644f23ac5c1846048584ff6791e50e356c9c4ea2"
     },
     {
       "selector_id": "viewports.rendering_and_capture.primary",
@@ -80,7 +88,7 @@
       "repository_id": "flowui",
       "file": "include/FlowUi/Public/Core/managers/ViewPortManager.hpp",
       "symbol": "FlowUi::ViewPortManager",
-      "sha256": "e9800f81cdc1dff95e0adafc184d82b54937308a69bf5edce051d176ffd6829e"
+      "sha256": "f5b483bd197dd6319e92ec16d5a03d98d8a5bfcf14e532ab46895fcf6224fd44"
     },
     {
       "selector_id": "changes.review_and_baking.primary",
@@ -96,7 +104,7 @@
       "repository_id": "flowui",
       "file": "include/devSystems/devAgenticWorkflow/AgenticService.hpp",
       "symbol": "FlowUi::devSystems::agentic::AgenticWorkflowService",
-      "sha256": "7511104e1c15363d1ed5529691a87f93a3cda82e9e3427a1ffd6e2b32d698412"
+      "sha256": "a84c5341c86c040ef24cc1843f3c6b8b3e200e694d4cfdf1eb8a7949efa80e9e"
     },
     {
       "selector_id": "interaction.execution.primary",

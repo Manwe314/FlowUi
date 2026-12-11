@@ -60,7 +60,9 @@ class DevMemoryHistoryController;
 
 struct AppWindow;
 
-class App;
+namespace detail {
+class AppRuntime;
+}
 class ElementManager;
 class ActionManager;
 class ImageManager;
@@ -85,15 +87,15 @@ namespace detail::manager_storage { struct UiManagerState; struct FontFrameView;
 /**
  * @brief Frame-scoped UI construction context and service bridge.
  *
- * UiManager owns the Clay layout context used by App during each frame. User
- * code normally reaches it through App::ui(), then uses it to create typed
+ * UiManager owns the Clay layout context used by the application runtime. Each window builder receives its
+ * own UiManager and uses it to create typed
  * FlowUi elements, convert Flow element ids and dynamic strings into Clay data,
  * query frame input and previous-frame interaction state, and access scoped UI
  * services such as input fields, shortcuts, clipboard helpers, cursor requests,
  * and font resolution.
  *
- * App owns the UiManager lifecycle. beginFrame(), endFrame(), renderer bridge
- * data, clipboard backend wiring, and font-manager wiring are internal to App,
+ * The application runtime owns the UiManager lifecycle. beginFrame(), endFrame(), renderer bridge
+ * data, clipboard backend wiring, and font-manager wiring are internal to that runtime,
  * so custom elements should treat UiManager as the frame-local authoring
  * surface rather than as a standalone runtime object.
  *
@@ -998,7 +1000,7 @@ private:
 	devSystems::interface_elements::DevMemoryHistoryController* memory_history_controller_ =
 		nullptr;
 #endif
-	friend class App;
+	friend class detail::AppRuntime;
 	friend class ElementManager;
 	friend class ActionManager;
 	friend struct AppWindow;
