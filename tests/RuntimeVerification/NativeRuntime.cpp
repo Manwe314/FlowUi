@@ -19,7 +19,7 @@ using RuntimeAccess = detail::RuntimeTestAccess;
 	config.window.height = 120;
 	config.renderer.enableValidation = false;
 	const auto status =
-		run(config, buildFixture, [](AppService& app) { return app.requestStop(); });
+		completed(run(config, buildFixture, [](AppService& app) { return app.requestStop(); }));
 	if (status)
 		return EXIT_SUCCESS;
 	const auto message = status.error().message();
@@ -100,16 +100,28 @@ void verifyManagedWindows() {
 	unsigned rejectedSetupCalls = 0;
 	const auto rejectedOptions = vulkan::run(config, invalidOptions, buildFixture,
 											 [&](AppService&) { ++rejectedSetupCalls; });
-	FLOWUI_RUNTIME_CHECK(!rejectedOptions && rejectedSetupCalls == 0 &&
-						 rejectedOptions.error().code == ErrorCode::RendererConfigurationInvalid);
+	FLOWUI_RUNTIME_CHECK(rejectedSetupCalls == 0 &&
+						 rejected(rejectedOptions).code == ErrorCode::RendererConfigurationInvalid);
 
+#if FLOW_UI_DEV_MODE
+	std::string startupName("A\0B", 3);
+	config.ui.defaultFontFamilyKey = ResourceKey::fromName(startupName);
+#endif
 	NativeEvidence evidence;
 	WindowId mainWindow = InvalidWindowId;
 	WindowId secondaryWindow = InvalidWindowId;
 	unsigned setupCalls = 0, mainPresented = 0, secondaryPresented = 0;
 	bool secondaryResized = false;
-	const auto outcome = vulkan::run(config, options, buildFixture, [&](AppService& app) -> Status {
+	const auto result = vulkan::run(config, options, buildFixture, [&](AppService& app) -> Status {
 		FLOWUI_RUNTIME_CHECK(++setupCalls == 1 && evidence.thread == std::this_thread::get_id());
+#if FLOW_UI_DEV_MODE
+		const auto& retained =
+			RuntimeAccess::launch(RuntimeAccess::runtime(app)).config.ui.defaultFontFamilyKey;
+		FLOWUI_RUNTIME_CHECK(retained.debugName.data() != startupName.data());
+		startupName.front() = 'X';
+		FLOWUI_RUNTIME_CHECK(retained.value == config.ui.defaultFontFamilyKey.value &&
+							 retained.debugName == std::string_view("A\0B", 3));
+#endif
 		mainWindow = app.mainWindowId();
 		FLOWUI_RUNTIME_CHECK(app.hasWindow(mainWindow));
 		evidence.renderer = &RuntimeAccess::renderer(RuntimeAccess::runtime(app));
@@ -148,6 +160,7 @@ void verifyManagedWindows() {
 				return {};
 			});
 	});
+	const auto outcome = completed(result);
 	if (!outcome) {
 		const auto message = outcome.error().message();
 		std::fprintf(stderr, "Managed native runtime: %.*s\n", static_cast<int>(message.size()),
@@ -168,8 +181,10 @@ void verifyNativeFaults() {
 
 	faults.failCreate = true;
 	unsigned prematureSetup = 0;
-	const auto rejectedHost = run(config, buildFixture, [&](AppService&) { ++prematureSetup; });
-	FLOWUI_RUNTIME_CHECK(!rejectedHost && faults.createFailures == 1 && prematureSetup == 0);
+	const auto failedHost = run(config, buildFixture, [&](AppService&) { ++prematureSetup; });
+	FLOWUI_RUNTIME_CHECK(!completed(failedHost) &&
+						 completed(failedHost).error().code == ErrorCode::WindowCreationFailed &&
+						 faults.createFailures == 1 && prematureSetup == 0);
 
 	for (const bool rejectSubmission : {true, false}) {
 		faults = {};
@@ -192,7 +207,7 @@ void verifyNativeFaults() {
 					return ready.requestStop();
 				});
 		});
-		FLOWUI_RUNTIME_CHECK(!status && evidence.cleanupCalls == expectedCleanupCalls &&
+		FLOWUI_RUNTIME_CHECK(!completed(status) && evidence.cleanupCalls == expectedCleanupCalls &&
 							 presented == 0);
 		if (rejectSubmission) {
 			FLOWUI_RUNTIME_CHECK(faults.submitFailures == 1 && faults.submitAccepted == 0);

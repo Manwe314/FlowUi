@@ -2,6 +2,8 @@
 
 #include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #include "FlowUi/Public/Core/configuration/DevToolsConfig.hpp"
+#include "FlowUi/Public/Core/configuration/ExecutionOptions.hpp"
+#include "FlowUi/Public/Core/configuration/PlatformOptions.hpp"
 #include "FlowUi/Public/Core/configuration/IconManagerConfig.hpp"
 #include "FlowUi/Public/Core/configuration/MemoryCapacityProfile.hpp"
 #include "FlowUi/Public/Core/configuration/RendererConfig.hpp"
@@ -21,6 +23,10 @@ namespace FlowUi {
  * the app's renderer and UI defaults and supply their own native-window settings.
  */
 struct AppConfig {
+	/** Scheduling options owned by this launch, validated before admission to the driver. */
+	[[no_unique_address]] ExecutionOptions execution{};
+	/** Host target or resolver policy retained through platform shutdown. */
+	[[no_unique_address]] PlatformOptions platform{};
 	/** Packaged shader/font and application resource lookup policy. */
 	ResourceConfig resources{};
 	/**

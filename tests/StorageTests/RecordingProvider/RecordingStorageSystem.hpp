@@ -68,6 +68,7 @@ public:
 	[[nodiscard]] bool hasPendingUploads() const noexcept { return storage_.hasPendingUploads(); }
 
 	static constexpr uint32_t contractRevision = storageContractRevision;
+	static constexpr bool mayDeferTerminalQuiescence = false;
 	static constexpr uint32_t interfaceVersionValue = currentStorageInterfaceVersion;
 	static constexpr uint64_t supportedCapabilities = flowStorageSupportedCapabilities;
 	struct Calls {

@@ -73,6 +73,13 @@ Status validateManagedWindowConfig(const WindowConfig& config) noexcept {
 Result<std::unique_ptr<AppRuntime>> prepare(OwnedLaunch&& launch) noexcept try {
 	if (!launch.admission || !launch.initialBuild)
 		return unexpectedError(makeError(ErrorCode::AppUnavailable, ErrorSite::AppConstruct));
+	const auto execution = ActiveExecutionManifest::validate(launch.config.execution);
+	if (!execution)
+		return unexpectedError(execution.error());
+	const auto host =
+		platform::ActivePlatformProviderService::validateOptions(launch.config.platform);
+	if (!host)
+		return unexpectedError(host.error());
 	constexpr auto supported = renderer::ActiveRendererManifest::initializationModel;
 	auto& model = launch.config.renderer.initializationModel;
 	if (model == RendererInitializationModel::ProviderDefault)
@@ -96,6 +103,15 @@ Result<std::unique_ptr<AppRuntime>> prepare(OwnedLaunch&& launch) noexcept try {
 		return unexpectedError(options.error());
 #endif
 
+#if FLOW_UI_DEV_MODE
+	auto& name = launch.config.ui.defaultFontFamilyKey.debugName;
+	if (name.empty()) {
+		name = {};
+	} else {
+		launch.startupFontName.assign(name.begin(), name.end());
+		name = {launch.startupFontName.data(), launch.startupFontName.size()};
+	}
+#endif
 	auto& faces = launch.config.ui.defaultFontFamily.faces;
 	launch.startupFontBytes.reserve(faces.size());
 	for (auto& face : faces) {
@@ -110,53 +126,62 @@ Result<std::unique_ptr<AppRuntime>> prepare(OwnedLaunch&& launch) noexcept try {
 	return unexpectedError(currentExceptionError(ErrorSite::AppConstruct));
 }
 
-Status attach(std::unique_ptr<AppRuntime> runtime) noexcept {
+RunResult attach(std::unique_ptr<AppRuntime> runtime) noexcept {
 	if (!runtime)
-		return unexpectedError(makeError(ErrorCode::AppUnavailable, ErrorSite::AppInitialize));
+		return RunRejected{makeError(ErrorCode::AppUnavailable, ErrorSite::AppInitialize)};
 	const auto bound = runtime->bindOwnerThread();
 	if (!bound)
-		return bound;
+		return RunRejected{bound.error()};
 	return ActiveOrchestrator::drive(std::move(runtime));
 }
 
-Status startOwnedLaunch(OwnedLaunch&& launch) noexcept {
-	auto admission = reserveManagedLaunch();
-	if (!admission)
-		return unexpectedError(admission.error());
-	launch.admission.emplace(std::move(*admission));
+RunResult startOwnedLaunch(OwnedLaunch&& launch) noexcept {
+	const auto observer = launch.config.errors.observer;
 	auto runtime = prepare(std::move(launch));
 	if (!runtime) {
-		reportLaunchError(launch.config.errors.observer, runtime.error());
-		return unexpectedError(runtime.error());
+		reportLaunchError(observer, runtime.error());
+		return RunRejected{runtime.error()};
 	}
-	return attach(std::move(*runtime));
+	auto result = attach(std::move(*runtime));
+	if (const auto* rejected = std::get_if<RunRejected>(&result))
+		reportLaunchError(observer, rejected->error);
+	return result;
 }
 
-Status submitRun(const AppConfig& config, WindowBuild build, AppSetup setup) noexcept try {
+RunResult submitRun(SelectedRunAbi, RunAdmission&& admission, const AppConfig& config,
+					WindowBuild&& build, AppSetup&& setup) noexcept try {
 	OwnedLaunch launch{.admission = {}, .config = config,
 					   .initialBuild = std::move(build), .setup = std::move(setup),
 					   .rendererOverride = {}, .startupFontBytes = {}};
+	launch.admission.emplace(std::move(admission));
 	return startOwnedLaunch(std::move(launch));
 } catch (...) {
 	const auto error = currentExceptionError(ErrorSite::AppConstruct);
 	reportLaunchError(config.errors.observer, error);
-	return unexpectedError(error);
+	return RunRejected{error};
 }
 
 #if FLOWUI_RENDERER_VULKAN
-Status submitRunWithRendererOptions(const AppConfig& config, WindowBuild build, AppSetup setup,
-									const renderer::RendererInitializationConfig& initialization) noexcept try {
-	OwnedLaunch launch{.admission = {}, .config = config,
-					   .initialBuild = std::move(build), .setup = std::move(setup),
-					   .rendererOverride = std::make_unique<renderer::RendererInitializationConfig>(initialization),
+RunResult
+submitRunWithRendererOptions(RunAdmission&& admission, const AppConfig& config, WindowBuild&& build,
+							 AppSetup&& setup,
+							 renderer::RendererInitializationConfig&& initialization) noexcept try {
+	OwnedLaunch launch{.admission = {},
+					   .config = config,
+					   .initialBuild = std::move(build),
+					   .setup = std::move(setup),
+					   .rendererOverride = std::make_unique<renderer::RendererInitializationConfig>(
+						   std::move(initialization)),
 					   .startupFontBytes = {}};
+	launch.admission.emplace(std::move(admission));
+	launch.config.renderer.enableValidation = launch.rendererOverride->options.enableValidation;
+	launch.config.renderer.enableDebugUtils = launch.rendererOverride->options.enableDebugUtils;
 	return startOwnedLaunch(std::move(launch));
 } catch (...) {
 	const auto error = currentExceptionError(ErrorSite::AppConstruct);
 	reportLaunchError(config.errors.observer, error);
-	return unexpectedError(error);
+	return RunRejected{error};
 }
-
 #endif
 
 } // namespace FlowUi::detail

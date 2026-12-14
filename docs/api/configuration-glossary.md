@@ -2,7 +2,7 @@
 
 This reference lists startup and operation configuration, their defaults, units, and build conditions. Core types live in `FlowUi`; development types retain their `FlowUi::devSystems` namespaces and headers under `include/devSystems`.
 
-Include [AppConfig.hpp](include/FlowUi/Public/Core/configuration/AppConfig.hpp) to configure startup, and [App.hpp](include/FlowUi/Public/Core/application/App.hpp) for `makeApplication()`. Startup copies the configuration; editing the caller's original struct does not reconfigure the running application. Use explicit runtime APIs, such as `App::setWindowInputConfig()`, for supported live changes.
+Include [AppConfig.hpp](include/FlowUi/Public/Core/configuration/AppConfig.hpp) to configure startup, and [Run.hpp](include/FlowUi/Public/Core/application/Run.hpp) for `run()`. Startup copies the configuration; editing the caller's original struct does not reconfigure the running application. Use explicit runtime APIs, such as `AppService::setWindowInputConfig()`, for supported live changes.
 
 - [Startup configuration](#flowui_config_startup)
 - [Capacity settings and precedence](#flowui_config_capacity)
@@ -53,7 +53,10 @@ Defaults below are declaration defaults unless an effective app default is expli
 
 | Member | Default | Meaning |
 |---|---|---|
+| `execution` | `{}` | Selected scheduling options, empty for the built-in blocking driver. |
+| `platform` | `{}` | Host target binding options, empty for GLFW. |
 | `resources` | `{}` | Resource search roots and discovery switches. |
+| `stopOnMainWindowClose` | `true` | Stop the whole run when the main window closes. |
 | `window` | `{}` | Main native window and input defaults. |
 | `renderer` | `{}` | Selected renderer readiness, scheduling, device and presentation preferences. |
 | `ui` | `{}` | Layout, text, font and editing defaults shared by windows. |
@@ -113,7 +116,7 @@ Defaults below are declaration defaults unless an effective app default is expli
 
 | Member | Default | Meaning |
 |---|---|---|
-| `initializationModel` | `Immediate` | The synchronous App factory rejects Deferred before native acquisition; direct service owners may progress deferred initialization. |
+| `initializationModel` | `ProviderDefault` | Use the selected renderer's model. Conflicting explicit values reject before acquisition. |
 | `presentMode` | `Fifo` | Semantic FIFO, Mailbox or Immediate presentation preference. |
 | `framesInFlight` | `2` | Frame resource slots; zero and values above `maximumRendererFramesInFlight` (8) reject. |
 | `enableValidation` | `true` | Request available provider validation. |
@@ -450,6 +453,10 @@ These change the compiled library or package and cannot be replaced with runtime
 | `FLOWUI_RENDERER_SERVICE_HEADER`, `FLOWUI_RENDERER_RESOURCE_OPS_HEADER`, `FLOWUI_RENDERER_FORWARD_HEADER`, `FLOWUI_RENDERER_PLATFORM_BRIDGE_HEADER` | empty | Required complete role/header selection for a custom manifest. |
 | `FLOWUI_ENABLE_RUNTIME_FONT_BAKING` | `OFF` | Include runtime TTF-to-MSDF generation. |
 | `FLOWUI_BUILD_FONT_BAKER` | `ON` | Build offline font baker tool. |
+| `FLOWUI_EXECUTION_MANIFEST_HEADER` / `FLOWUI_EXECUTION_MANIFEST_TYPE` | empty | Select the [execution package](docs/api/config.md#execution-and-platform-packages). Unset selects native blocking execution. |
+| `FLOWUI_EXECUTION_OPTIONS_HEADER` / `FLOWUI_EXECUTION_OPTIONS_TYPE` | empty | Installed scheduling options for a selected custom driver. |
+| `FLOWUI_EXECUTION_MODE` / `FLOWUI_EXECUTION_OPTIONS_REVISION` | empty | Registered execution mode and option ABI revision. |
+| `FLOWUI_PLATFORM_OPTIONS_HEADER` / `FLOWUI_PLATFORM_OPTIONS_TYPE` / `FLOWUI_PLATFORM_OPTIONS_REVISION` | empty | Custom platform's installed binding options and revision. |
 | `FLOWUI_PLATFORM_PROVIDER_HEADER` / `FLOWUI_PLATFORM_PROVIDER_TYPE` | empty / empty | Source-build custom complete provider selection; both must be set together, otherwise GLFW is selected. |
 | `FLOWUI_ADDITIONAL_TRANSLATORS_HEADER` / `FLOWUI_ADDITIONAL_TRANSLATORS_TYPE` | empty / empty | Source-build additional input pack selection; both must be set together. Native input remains active. |
 | `COMPILE_FSELI` | `ON` | Include standard elements through the public Flow header; development builds force effective FSEL support on. |
@@ -469,9 +476,9 @@ These belong to their operation or element rather than `AppConfig`. Supply them 
 
 ### Managed windows and operation capabilities
 
-[`ManagedWindowFlags`](include/FlowUi/Public/Core/managers/types/WindowTypes.hpp) has `autoDestroyOnClose = true`. A managed secondary window with this flag is destroyed after a close request during dispatch; disabling it leaves teardown to the caller. It is supplied to callback registration/window creation, not `AppConfig`.
+`AppService::requestWindow` reserves an identity. A close request can cancel construction or initiate retirement of a live window.
 
-[`WindowOperationCapabilities`](include/FlowUi/Public/Core/managers/types/WindowOperationTypes.hpp) is returned by `App::windowOperationCapabilities()`. It reports backend support rather than requesting operations. Its `close_window`, `minimize`, `maximize_restore` and `toggle_fullscreen` fields all default to false; check the returned `Result` before reading them. [App](docs/api/app.md) includes the checked call and operation examples.
+[`WindowOperationCapabilities`](include/FlowUi/Public/Core/managers/types/WindowOperationTypes.hpp) is returned by `AppService::windowOperationCapabilities()`. It reports backend support rather than requesting operations. Its `close_window`, `minimize`, `maximize_restore` and `toggle_fullscreen` fields all default to false; check the returned `Result` before reading them. [App](docs/api/app.md) includes the checked call and operation examples.
 
 ### FieldConfig and element state policy
 

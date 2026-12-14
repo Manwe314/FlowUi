@@ -208,7 +208,7 @@ public:
 #endif
 
 private:
-	[[nodiscard]] static std::unexpected<FlowUiError> invalidUse() noexcept {
+	[[nodiscard]] static decltype(unexpectedError(FlowUiError{})) invalidUse() noexcept {
 		return unexpectedError(makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ViewportPrepare));
 	}
 

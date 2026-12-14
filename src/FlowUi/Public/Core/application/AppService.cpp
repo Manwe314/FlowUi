@@ -201,7 +201,8 @@ bool AppService::hasWindow(WindowId id) const noexcept {
 }
 
 bool AppService::supportsMultipleWindows() const noexcept {
-	return runtime_.checkOwnerThread().has_value() && runtime_.servicesReady_;
+	return detail::platform::ActivePlatformProviderService::supportsMultipleWindows &&
+		   runtime_.checkOwnerThread().has_value() && runtime_.servicesReady_;
 }
 
 Result<WindowOperationCapabilities> AppService::windowOperationCapabilities(WindowId id) const noexcept try {

@@ -2,13 +2,17 @@
 
 #include "FlowUi/Public/Contracts/renderer/GraphicsTypes.hpp"
 #include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/configuration/PlatformOptions.hpp"
 #include <cstdint>
 
 namespace FlowUi::detail::platform {
 /** Revision of the graphics-neutral host and presentation-target contract. */
-inline constexpr std::uint32_t platformContractRevision = 2u;
+inline constexpr std::uint32_t platformContractRevision = 3u;
 /** Runtime initialization settings; native window settings are supplied per window. */
-struct PlatformConfig {};
+struct PlatformConfig {
+	/** References launch-owned options, stable through shutdown and every initialization poll. */
+	const PlatformOptions& options;
+};
 
 /** Identity of a live host target; replacement invalidates previous borrowed targets. */
 struct PresentationTargetIdentity {

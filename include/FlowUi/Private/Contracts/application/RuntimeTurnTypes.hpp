@@ -4,13 +4,12 @@
 #include <optional>
 #include <variant>
 
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
+#include "FlowUi/Private/Contracts/application/StepResult.hpp"
 
 namespace FlowUi::detail {
 
 /** Permission to perform maintenance alone, or also sweep eligible windows once. */
 enum class FrameOpportunity { None, Available };
-enum class RuntimeStep { Pending, Ready };
 enum class WindowFrameOutcome { Skipped, Deferred, Submitted };
 
 /** Earliest maintenance deadline and whether a visible pass can usefully proceed. */

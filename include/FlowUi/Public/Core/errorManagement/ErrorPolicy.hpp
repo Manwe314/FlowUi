@@ -174,8 +174,9 @@ enum class ErrorReportingMode : std::uint8_t {
 };
 
 /**
- * Synchronous reporting destinations retained for the App lifetime. The sink context and output stream
- * are borrowed and must remain valid while used.
+ * Synchronous reporting destinations retained through retirement. The sink context and output
+ * stream are borrowed. A callback host keeps them alive through its final release notification
+ * or for the lifetime of the host when no notification exists.
  */
 struct ErrorObserverConfig {
 	/** Borrowed structured event destination. */

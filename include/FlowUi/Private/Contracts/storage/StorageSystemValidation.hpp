@@ -12,6 +12,11 @@ template <typename Storage>
 	static_assert(std::is_nothrow_destructible_v<Storage>, "Storage destruction must not throw.");
 	static_assert(!std::is_polymorphic_v<Storage>,
 				  "Selected storage must use concrete nonvirtual dispatch.");
+	static_assert(
+		requires {
+			requires std::same_as<decltype(Storage::mayDeferTerminalQuiescence), const bool>;
+			typename std::bool_constant<Storage::mayDeferTerminalQuiescence>;
+		}, "Storage must declare a constant bool mayDeferTerminalQuiescence.");
 	if constexpr (requires {
 					  typename std::integral_constant<uint32_t, Storage::contractRevision>;
 					  typename std::integral_constant<uint32_t, Storage::interfaceVersionValue>;

@@ -62,7 +62,7 @@ Describes the native window created for the app. It owns initial size, title, re
 
 #### `struct RendererConfig`
 
-Configures selected-renderer readiness, presentation, validation and frame scheduling through `AppConfig::renderer`. The synchronous App factory accepts Immediate initialization; zero or unsupported frame-slot counts reject. `VulkanConfig` remains a source type alias. These values are consumed during renderer initialization. Rendering uses a fixed sample count of one (x1); MSAA is not configurable.
+Configures selected-renderer readiness, presentation, validation and frame scheduling through `AppConfig::renderer`. `ProviderDefault` selects the package's readiness model. A conflicting explicit model or an unsupported frame-slot count causes `RunRejected`. `VulkanConfig` remains a source type alias. These values are consumed during renderer initialization. Rendering uses a fixed sample count of one (x1); MSAA is not configurable.
 
 ### **InputManagerConfig**
 
@@ -80,7 +80,7 @@ Configures layout, text scaling, Clay memory, default font resources, and primit
 
 `primitive_antialiasing` controls the existing linear analytic coverage of solid primitives, borders, and image silhouettes. Defaults preserve the existing appearance. Set a finite positive `coverage_width_scale` to soften or sharpen coverage; setting `enabled = false` produces hard shape edges. The renderer derives the raster fringe from that width in framebuffer pixels. Glyph reconstruction, texture filtering, layout, hit testing, and strict scissor clipping retain their existing behavior.
 
-Set these startup values before `makeApplication()`; existing windows keep their copied settings:
+Set these startup values before `run()`. Existing windows keep their copied settings.
 
 ```cpp
 FlowUi::AppConfig config{};
@@ -116,7 +116,19 @@ Configures modern developer monitoring, schema/override/tree capacities, runtime
 
 #### `struct AppConfig`
 
-Top-level app configuration. It groups all subsystem-specific configuration blocks passed through startup.
+Top-level configuration for [managed launch](docs/api/app.md). The launch owns a snapshot of startup values, including `execution` and `platform`. The built-in blocking and GLFW options are empty. A custom host can use these fields for scheduling options and stable binding identities. Live targets are resolved when the window binds.
+
+### Execution and platform packages
+
+Application targets consume the generated build configuration. To integrate another driver, include [FlowUiExecution.cmake](cmake/FlowUiExecution.cmake) before adding the library and register exactly one implementation with `flowui_register_execution_provider`. Supply `SOURCES`, `PUBLIC_HEADERS` and their `PUBLIC_HEADER_BASE_DIR`. The selected options header belongs in that public set. Use `PRIVATE_INCLUDE_DIRECTORIES` for the manifest and host implementation. Supply existing dependency `TARGETS` and relocatable `PACKAGES` names when needed, including static link dependencies. Keep host SDK and runtime types out of public options.
+
+Set both `FLOWUI_EXECUTION_MANIFEST_HEADER` and `FLOWUI_EXECUTION_MANIFEST_TYPE`, the analogous `FLOWUI_EXECUTION_OPTIONS_HEADER` and `FLOWUI_EXECUTION_OPTIONS_TYPE`, `FLOWUI_EXECUTION_MODE` (`Blocking` or `CallbackDriven`) and a positive `FLOWUI_EXECUTION_OPTIONS_REVISION`. Leaving all unset selects the included native driver. The [manifest contract](include/FlowUi/Private/Contracts/application/ExecutionManifestConcept.hpp) requires the selected options, exact validation, mode, revision and an owning driver. The host must continue maintenance through retirement, validate dispatch affinity and prevent inline startup during registration. Never pair an owner-loop-dependent blocking operation with a driver occupying that same loop.
+
+For a custom platform, supply its provider and options header/type pairs, plus `FLOWUI_PLATFORM_OPTIONS_REVISION`. Register the public options header with [flowui_register_platform_dependencies](cmake/FlowUiPlatformProvider.cmake), or with the combined renderer's file set. The platform validates options during cold preparation and owner affinity before any acquisition. A multiple-target platform must resolve each accepted window ID independently.
+
+Each custom renderer, platform and storage system declares `FLOWUI_<DOMAIN>_REVISION` for provider-specific ABI changes and `FLOWUI_<DOMAIN>_POLICY` as a decimal policy word. The selectors define the bit assignments for [renderer](include/FlowUi/Private/Core/providerSelection/renderer/RendererServiceSelection.hpp), [platform](include/FlowUi/Private/Core/providerSelection/platform/PlatformProviderSelection.hpp) and [storage](include/FlowUi/Private/Core/providerSelection/storage/StorageSystemSelection.hpp). C++ checks the local declarations against each word independently. A true operation fact selects explicit pending or ready success. In a step result, default construction means pending. The renderer's terminal release path also requires a validated, move-only permit.
+
+Configure the entire library and rebuild consumers after changing these settings. The ABI guard covers the execution selection, option identities and revisions, service contracts and policy, development profile and Result backend. Consumer overrides and mismatched launch symbols are rejected.
 
 ### **TextureRef**
 

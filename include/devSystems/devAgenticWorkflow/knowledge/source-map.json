@@ -8,7 +8,7 @@
       "repository_id": "flowui",
       "file": "include/FlowUi/Public/Core/application/Run.hpp",
       "symbol": "FlowUi::run",
-      "sha256": "39430a19c692f40d05fd1a06c5f0c07c25a7cc9694e62f881dbe43ecb98a19df"
+      "sha256": "3537322949e0c7efb78829a3b2b575eb9de7ee81d825fdd3561e88933712e334"
     },
     {
       "selector_id": "runtime.frame_lifecycle.turn",
@@ -16,7 +16,7 @@
       "repository_id": "flowui",
       "file": "src/FlowUi/Private/Core/application/AppRuntimeTurn.cpp",
       "symbol": "FlowUi::detail::AppRuntime::advance",
-      "sha256": "000fcaefb93e80df0ba7a10c1e0813b289a75be8ff554858d67648eb7ecfc2b4"
+      "sha256": "571f1b0ae0ad7b09ea517edadccdd44668970d9c04d69c6006314225e3d80d5a"
     },
     {
       "selector_id": "elements.identity_and_state.primary",

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FlowUi/Private/Contracts/application/StepResult.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererReadbackConcept.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererRuntimeTypes.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererTeardownTypes.hpp"
@@ -43,7 +44,7 @@ concept RendererDomainOwnerConcept =
 		{ renderer.beginShutdown() } noexcept -> std::same_as<void>;
 		{
 			renderer.prepareTerminalRelease()
-		} noexcept -> std::same_as<Result<TerminalReleasePermit>>;
+		} noexcept -> std::same_as<ReleaseResult<Renderer::Manifest::mayDeferTerminalRelease>>;
 		{
 			renderer.beginTerminalDisposal(std::declval<TerminalReleasePermit&&>())
 		} noexcept -> std::same_as<Status>;
@@ -55,7 +56,20 @@ concept RendererDomainOwnerConcept =
 		{
 			renderer.progressTransfers(std::declval<ProgressBudget>())
 		} noexcept -> std::same_as<Result<ProgressReport>>;
-		{ renderer.drainTransfers() } noexcept -> std::same_as<Status>;
+		requires(Renderer::Manifest::usesStartupUploadTickets || requires {
+			{ renderer.drainTransfers() } noexcept -> std::same_as<Status>;
+		});
+		requires(
+			Renderer::Manifest::initializationModel == RendererInitializationModel::Immediate ||
+			requires {
+				{
+					renderer.pollInitialization()
+				} noexcept -> std::same_as<Result<DomainInitializationState>>;
+				{
+					renderer.cancelInitialization()
+				} noexcept
+					-> std::same_as<StepResult<Renderer::Manifest::mayDeferInitializationCancel>>;
+			});
 		{ renderer.destroyDrained() } noexcept -> std::same_as<Status>;
 	};
 
@@ -79,8 +93,19 @@ concept RendererWindowRuntimeConcept =
 		{
 			renderer.createWindow(window, windowId, nativeConfig, rendererConfig, uiConfig,
 								  resources, extent, instanceBytes, descriptorCapacity, allowGrowth)
-		} noexcept -> std::same_as<Status>;
-		{ renderer.drainWindow(window, windowId) } noexcept -> std::same_as<Status>;
+		} noexcept -> std::same_as<StepResult<Renderer::Manifest::mayDeferWindowCreation>>;
+		requires(!(Renderer::Manifest::mayDeferWindowAttach ||
+				   Renderer::Manifest::mayDeferWindowCreation ||
+				   Renderer::Manifest::mayDeferViewportInitialization) ||
+				 requires {
+					 {
+						 renderer.cancelWindowInitialization(window, windowId)
+					 } noexcept
+						 -> std::same_as<StepResult<Renderer::Manifest::mayDeferWindowCancel>>;
+				 });
+		{
+			renderer.drainWindow(window, windowId)
+		} noexcept -> std::same_as<StepResult<Renderer::Manifest::mayDeferWindowDrain>>;
 		{ renderer.collectRetiredTargets(window, windowId) } noexcept -> std::same_as<Status>;
 		{ renderer.releaseWindow(window, windowId, lastUse) } noexcept -> std::same_as<Status>;
 		{
@@ -96,7 +121,9 @@ concept RendererWindowRuntimeConcept =
 		} noexcept -> std::same_as<RendererTargetSnapshot>;
 		{ observed.drawable(observedWindow) } noexcept -> std::same_as<bool>;
 		{ observed.frameSlot(observedWindow) } noexcept -> std::same_as<std::uint32_t>;
-		{ renderer.beginFrame(window) } noexcept -> std::same_as<Status>;
+		{
+			renderer.beginFrame(window)
+		} noexcept -> std::same_as<StepResult<Renderer::Manifest::mayDeferFrameStart>>;
 		{ renderer.advanceFrame(window) } noexcept -> std::same_as<Status>;
 		{
 			renderer.acquireFrame(window, windowId)
@@ -105,7 +132,7 @@ concept RendererWindowRuntimeConcept =
 #if FLOW_UI_DEV_MODE
 		{
 			renderer.drainWindow(window, windowId, std::declval<devSystems::DevGpuTiming*>())
-		} noexcept -> std::same_as<Status>;
+		} noexcept -> std::same_as<StepResult<Renderer::Manifest::mayDeferWindowDrain>>;
 		{
 			renderer.requestTargetConfiguration(window, windowId, nativeConfig, rendererConfig,
 												extent, lastUse,

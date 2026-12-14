@@ -9,7 +9,7 @@ class NativeOrchestrator final {
 public:
 	using Runtime = AppRuntime;
 
-	[[nodiscard]] static Status drive(std::unique_ptr<Runtime> runtime) noexcept;
+	[[nodiscard]] static RunResult drive(std::unique_ptr<Runtime> runtime) noexcept;
 };
 
 static_assert(OrchestratorConcept<NativeOrchestrator>);

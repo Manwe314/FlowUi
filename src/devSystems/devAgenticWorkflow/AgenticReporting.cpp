@@ -633,9 +633,10 @@ void copy_renderer_events(AgenticCaptureSnapshot& snapshot, const AppService& ap
 			});
 			if (event.kind == RuntimeEventKind::DomainState)
 				record.set("domain_state", Json::number(static_cast<uint8_t>(event.domainState)));
-			if (event.kind == RuntimeEventKind::WindowState)
+			if (event.kind == RuntimeEventKind::WindowState ||
+				event.kind == RuntimeEventKind::Presented)
 				record.set("target_state", Json::number(static_cast<uint8_t>(event.targetState)));
-			if (event.kind == RuntimeEventKind::Work) {
+			if (event.kind == RuntimeEventKind::Work || event.kind == RuntimeEventKind::Presented) {
 				const auto& work = event.work;
 				record.set("operation", Json::number(static_cast<uint8_t>(work.operation)));
 				record.set("stage", Json::number(static_cast<uint8_t>(work.stage)));

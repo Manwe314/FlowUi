@@ -48,37 +48,31 @@ FlowUi uses:
 - [VMA](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) for Vulkan memory allocation.
 - And, of course, [Clay](https://github.com/nicbarker/clay) for UI layout.
 
-## Minimal App Loop Example
+## Minimal managed application
+
+The native package owns the loop. Supply the builder once and inspect the [launch outcome](docs/api/app.md) after retirement.
 
 ```cpp
 #include <FlowUi/Public/Core/application/Flow.hpp>
-#include "backgroundElement.hpp"
 
 int main() {
     FlowUi::AppConfig config{};
-    FlowUi::App app = FlowUi::makeApplication(config);
-
-    while (!app.shouldClose()) {
-        if (const auto status = app.beginFrame(); !status) {
-            app.reportError(status.error());
-            return 1;
-        }
-
-        app.ui().createElement(kBackground, "background")
-            .setParameters({.color = FlowUi::Flow_Color("#09f1deff")})
-            .draw();
-
-        if (const auto status = app.endFrame(); !status) {
-            app.reportError(status.error());
-            return 1;
-        }
-        if (const auto status = app.drawFrame(); !status) {
-            app.reportError(status.error());
-            return 1;
-        }
-    }
+    const auto result = FlowUi::run(config, [](FlowUi::AppService&, FlowUi::UiManager& ui) {
+        Clay_ElementDeclaration panel{};
+        panel.layout.sizing = {.width = CLAY_SIZING_GROW(0),
+                               .height = CLAY_SIZING_GROW(0)};
+        panel.backgroundColor = {9, 241, 222, 255};
+        CLAY(ui.toClaySID("background"), panel) {}
+    });
+    if (std::holds_alternative<FlowUi::RunRejected>(result))
+        return 1;
+    if (const auto* completed = std::get_if<FlowUi::RunCompleted>(&result))
+        return completed->terminalStatus ? 0 : 1;
+    return 0; // A callback host continues dispatch after this entry point returns.
 }
 ```
+
+See the [multi-window example](example/main.cpp) for retained state and window requests. The shipped driver blocks until cleanup completes. Integrations that supply a callback driver must keep the host and borrowed application state alive through retirement.
 
 ### Start Using FlowUi
 

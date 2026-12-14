@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FlowUi/Private/Contracts/application/StepResult.hpp"
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -62,6 +63,8 @@ concept StorageSystemConcept =
 		requires std::same_as<decltype(Storage::contractRevision), const uint32_t>;
 		requires std::same_as<decltype(Storage::interfaceVersionValue), const uint32_t>;
 		requires std::same_as<decltype(Storage::supportedCapabilities), const uint64_t>;
+		requires std::same_as<decltype(Storage::mayDeferTerminalQuiescence), const bool>;
+		typename std::bool_constant<Storage::mayDeferTerminalQuiescence>;
 		requires(Storage::contractRevision == storageContractRevision);
 		requires(Storage::interfaceVersionValue == currentStorageInterfaceVersion);
 		requires((Storage::supportedCapabilities & requiredStorageCapabilities) ==
@@ -84,7 +87,9 @@ concept StorageSystemConcept =
 		{ storage.releaseNativeGroupRegistration(nativeGroup, serial) } -> std::same_as<void>;
 		{ storage.initialize(config) } -> std::same_as<void>;
 		{ storage.shutdown() } noexcept -> std::same_as<void>;
-		{ storage.quiesceForTerminalRelease() } noexcept -> std::same_as<Status>;
+		{
+			storage.quiesceForTerminalRelease()
+		} noexcept -> std::same_as<StepResult<Storage::mayDeferTerminalQuiescence>>;
 		{ observed.terminalReleaseQuiescent() } noexcept -> std::same_as<bool>;
 		{ observed.terminalDisposalComplete() } noexcept -> std::same_as<bool>;
 		{ observed.terminalCpuBorrowerCount() } noexcept -> std::same_as<uint32_t>;

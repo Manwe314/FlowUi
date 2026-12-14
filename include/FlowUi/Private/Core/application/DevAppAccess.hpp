@@ -5,7 +5,8 @@
 #if FLOW_UI_DEV_MODE
 #include <cstdint>
 
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
+#include "FlowUi/Private/Contracts/application/StepResult.hpp"
+#include "FlowUi/Private/Core/providerSelection/renderer/RendererTypesSelection.hpp"
 #include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
 
 namespace FlowUi {
@@ -25,8 +26,10 @@ struct DevAppAccess {
 	[[nodiscard]] static const auto& requireState(const AppService& app);
 
 	[[nodiscard]] static Status advance_dev_capture(AppService& app) noexcept;
-	[[nodiscard]] static Status set_dev_window_suspended(AppService& app, WindowId window,
-														 bool suspended) noexcept;
+	using SuspensionResult = StepResult<renderer::ActiveRendererManifest::mayDeferWindowDrain>;
+	/** Preserve the visible developer window and its input until the drain has completed. */
+	[[nodiscard]] static SuspensionResult set_dev_window_suspended(AppService& app, WindowId window,
+																   bool suspended) noexcept;
 	[[nodiscard]] static Result<bool> dev_shortcut_pressed(const AppService& app,
 														   const DevShortcutChord& chord) noexcept;
 	[[nodiscard]] static Result<bool> dev_shortcut_down(const AppService& app,

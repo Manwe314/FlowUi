@@ -7,6 +7,7 @@ set(FLOWUI_PUBLIC_HEADERS
     FlowUi/Public/Contracts/application/AppCallbacks.hpp
     FlowUi/Public/Core/application/AppService.hpp
     FlowUi/Public/Core/application/Run.hpp
+    FlowUi/Public/Core/application/RunResult.hpp
     FlowUi/Public/Core/application/ManagedElementWindows.hpp
     FlowUi/Public/Core/graphics/Color.hpp
     FlowUi/Public/Core/application/Flow.hpp
@@ -21,6 +22,8 @@ set(FLOWUI_PUBLIC_HEADERS
     FlowUi/Public/Core/defaults/ShortcutDefaults.hpp
     FlowUi/Public/Core/defaults/TextureDefaults.hpp
     FlowUi/Public/Core/configuration/AppConfig.hpp
+    FlowUi/Public/Core/configuration/ExecutionOptions.hpp
+    FlowUi/Public/Core/configuration/PlatformOptions.hpp
     FlowUi/Public/Core/configuration/DevToolsConfig.hpp
     FlowUi/Public/Core/configuration/IconManagerConfig.hpp
     FlowUi/Public/Core/configuration/InputConfig.hpp
@@ -96,7 +99,17 @@ if(NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
         FlowUi/Public/Contracts/renderer/NativeViewportResources.hpp)
 endif()
 
+if(NOT FLOWUI_CONFIG_CUSTOM_PLATFORM_PROVIDER)
+    list(APPEND FLOWUI_PUBLIC_HEADERS FlowUi/Public/Providers/platform/glfw/GlfwPlatformOptions.hpp)
+endif()
+if(NOT FLOWUI_SELECTED_EXECUTION_PUBLIC_HEADERS)
+    list(APPEND FLOWUI_PUBLIC_HEADERS FlowUi/Public/Providers/application/native/NativeExecutionOptions.hpp)
+endif()
+
 set(FLOWUI_PRIVATE_SUPPORT_HEADERS
+    FlowUi/Private/Contracts/application/RunAdmission.hpp
+    FlowUi/Private/Contracts/application/RuntimeNotifier.hpp
+    FlowUi/Private/Contracts/application/StepResult.hpp
     FlowUi/Private/Core/managers/storage/ResourceKeyNormalization.hpp
     FlowUi/Private/Core/managers/storage/ResourceKeyDiagnostics.hpp
     FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererReadback.hpp
@@ -242,16 +255,24 @@ set(FLOWUI_PRIVATE_SUPPORT_HEADERS
 if(NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
     list(APPEND FLOWUI_PRIVATE_SUPPORT_HEADERS
         FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanNativeViewportUses.hpp)
+else()
+    list(FILTER FLOWUI_PRIVATE_SUPPORT_HEADERS EXCLUDE REGEX "/Providers/renderer/vulkan/")
+endif()
+if(FLOWUI_CONFIG_CUSTOM_PLATFORM_PROVIDER)
+    list(FILTER FLOWUI_PRIVATE_SUPPORT_HEADERS EXCLUDE REGEX "/Providers/platform/glfw/")
 endif()
 
 set(FLOWUI_RUNTIME_ONLY_HEADERS
     FlowUi/Private/Contracts/application/BootstrapContract.hpp
     FlowUi/Private/Contracts/application/OrchestratorConcept.hpp
+    FlowUi/Private/Contracts/application/ExecutionManifestConcept.hpp
+    FlowUi/Private/Providers/application/native/NativeExecutionManifest.hpp
     FlowUi/Private/Contracts/application/RuntimeTurnTypes.hpp
     FlowUi/Private/Core/application/AppRuntime.hpp
     FlowUi/Private/Core/application/DevAppAccess.hpp
     FlowUi/Private/Core/application/NativeAppAccess.hpp
     FlowUi/Private/Core/application/OwnedLaunch.hpp
+    FlowUi/Private/Core/application/RunSessionAccess.hpp
     FlowUi/Private/Core/providerSelection/application/OrchestratorSelection.hpp
     FlowUi/Private/Providers/application/native/NativeOrchestrator.hpp
     FlowUi/Private/Core/managers/actions/ActionManagerAccess.hpp

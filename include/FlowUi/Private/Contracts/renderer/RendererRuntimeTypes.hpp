@@ -10,7 +10,7 @@
 
 namespace FlowUi::detail::renderer {
 
-inline constexpr std::uint32_t rendererServiceContractRevision = 4;
+inline constexpr std::uint32_t rendererServiceContractRevision = 5;
 
 /** Observable lifetime of the selected graphics domain. */
 enum class RendererDomainState : std::uint8_t {

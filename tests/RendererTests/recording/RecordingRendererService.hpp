@@ -20,6 +20,7 @@
 #include "CpuNativeViewport.hpp"
 #endif
 #include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -150,6 +151,7 @@ public:
 		uint32_t preparedOwners = 0;
 		bool registered = false;
 		bool referencesReleased = false;
+		std::optional<PresentMode> pendingConfiguration{};
 		bool acquisitionRetirementProven = false;
 		bool presentationRetirementProven = false;
 		renderer::RetirementAssurance retirementAssurance = renderer::RetirementAssurance::Exact;
@@ -416,7 +418,8 @@ public:
 		return window.currentFrame;
 	}
 	[[nodiscard]] bool drawable(const WindowState& window) const noexcept {
-		return window.registered && window.requestedExtent.drawable() && window.extent.drawable();
+		return window.registered && !window.pendingConfiguration &&
+			   window.requestedExtent.drawable() && window.extent.drawable();
 	}
 	[[nodiscard]] PresentMode presentationMode(const WindowState& window) const noexcept {
 		return window.presentMode;
@@ -539,6 +542,8 @@ private:
 	[[nodiscard]] Status applyBindings(WindowState&,
 									   const storage::PreparedTextureBindings&) noexcept;
 	void completePresentation(WindowState& window, FrameState& frame) noexcept;
+	[[nodiscard]] Status applyConfiguration(WindowState& window, PresentMode mode,
+										   renderer::WorkReportReservation& reporting) noexcept;
 	[[nodiscard]] Result<renderer::FrameRecordingResult>
 	recordingFailure(const PreparedFrame& prepared, FlowUiError error) noexcept;
 	void publishDomainEvent() noexcept;

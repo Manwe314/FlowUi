@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <exception>
 #include <new>
 #include <stdexcept>
@@ -21,11 +20,12 @@
 #endif
 
 namespace {
-std::atomic_bool rejectAllocation = false;
+// Only the launching thread participates. A zero countdown disables injection.
+thread_local std::size_t rejectAllocationCountdown = 0;
 }
 
 void* operator new(std::size_t count) {
-	if (!rejectAllocation.exchange(false)) {
+	if (rejectAllocationCountdown == 0 || --rejectAllocationCountdown != 0) {
 		if (auto* memory = std::malloc(std::max(count, std::size_t{1})))
 			return memory;
 	}
@@ -37,6 +37,19 @@ void operator delete(void* memory) noexcept {
 }
 void operator delete(void* memory, std::size_t) noexcept {
 	std::free(memory);
+}
+
+// Standard temporary buffers can use nonthrowing allocation and sized deletion.
+void* operator new(std::size_t count, const std::nothrow_t&) noexcept {
+	try {
+		return ::operator new(count);
+	} catch (...) {
+		return nullptr;
+	}
+}
+
+void operator delete(void* memory, const std::nothrow_t&) noexcept {
+	::operator delete(memory);
 }
 
 namespace {
@@ -149,12 +162,29 @@ struct ThrowOnCopy {
 	void operator()(AppService&, UiManager&) const {}
 };
 
+struct CopyAdmissionProbe {
+	const AppConfig& config;
+	unsigned& attempts;
+
+	CopyAdmissionProbe(const AppConfig& source, unsigned& count)
+		: config(source), attempts(count) {}
+	CopyAdmissionProbe(const CopyAdmissionProbe& source)
+		: config(source.config), attempts(source.attempts) {
+		++attempts;
+		FLOWUI_RUNTIME_CHECK(rejected(run(config, buildFixture, stopFromSetup)).code ==
+							 ErrorCode::ObjectAlreadyInitialized);
+	}
+	CopyAdmissionProbe(CopyAdmissionProbe&&) noexcept = default;
+	void operator()(AppService& app, UiManager& ui) const { buildFixture(app, ui); }
+};
+
 struct AdmissionProbe {
 	const AppConfig& config;
 	bool& destroyedUnderAdmission;
 	~AdmissionProbe() {
 		const auto nested = run(config, buildFixture, stopFromSetup);
-		destroyedUnderAdmission = !nested && Renderer::activeService() == nullptr;
+		destroyedUnderAdmission = rejected(nested).code == ErrorCode::ObjectAlreadyInitialized &&
+								  Renderer::activeService() == nullptr;
 	}
 };
 
@@ -162,34 +192,64 @@ void verifyLaunch() {
 	const auto config = configuration();
 	{
 		LifecycleTrace lifecycle;
+		FLOWUI_RUNTIME_CHECK(rejected(detail::attach(nullptr)).code == ErrorCode::AppUnavailable);
 		auto invalid = config;
 		invalid.renderer.framesInFlight = 0;
 		const auto invalidConfiguration = run(invalid, buildFixture, stopFromSetup);
-		FLOWUI_RUNTIME_CHECK(!invalidConfiguration && invalidConfiguration.error().code ==
-														  ErrorCode::RendererConfigurationInvalid);
+		FLOWUI_RUNTIME_CHECK(rejected(invalidConfiguration).code ==
+							 ErrorCode::RendererConfigurationInvalid);
 		auto unsupported = config;
 		unsupported.renderer.initializationModel = RendererInitializationModel::Deferred;
 		const auto invalidModel = run(unsupported, buildFixture, stopFromSetup);
-		FLOWUI_RUNTIME_CHECK(!invalidModel &&
-							 invalidModel.error().code == ErrorCode::RendererConfigurationInvalid);
+		FLOWUI_RUNTIME_CHECK(rejected(invalidModel).code ==
+							 ErrorCode::RendererConfigurationInvalid);
 		void (*nullBuilder)(AppService&, UiManager&) = nullptr;
 		std::function<void(AppService&, UiManager&)> emptyBuilder;
 		std::move_only_function<Status(AppService&)> emptySetup;
-		FLOWUI_RUNTIME_CHECK(!run(config, nullBuilder));
-		FLOWUI_RUNTIME_CHECK(!run(config, emptyBuilder));
-		FLOWUI_RUNTIME_CHECK(!run(config, buildFixture, std::move(emptySetup)));
+		FLOWUI_RUNTIME_CHECK(rejected(run(config, nullBuilder)));
+		FLOWUI_RUNTIME_CHECK(rejected(run(config, emptyBuilder)));
+		FLOWUI_RUNTIME_CHECK(rejected(run(config, buildFixture, std::move(emptySetup))));
+		unsigned reports = 0;
+		auto observed = config;
+		observed.errors.observer.sink = {&reports,
+										 [](void* context, const ErrorEventView&) noexcept {
+											 ++*static_cast<unsigned*>(context);
+										 }};
 		ThrowOnCopy throws;
-		const auto rejectedCapture = run(config, throws, stopFromSetup);
-		FLOWUI_RUNTIME_CHECK(!rejectedCapture &&
-							 rejectedCapture.error().code == ErrorCode::ForeignExceptionObserved);
-		{
-			auto launch = makeLaunch(config, draw, stopFromSetup);
-			rejectAllocation = true;
-			const auto failed = detail::prepare(std::move(launch));
-			FLOWUI_RUNTIME_CHECK(!failed && failed.error().code == ErrorCode::AllocationFailed);
+		const auto rejectedCapture = run(observed, throws, stopFromSetup);
+		FLOWUI_RUNTIME_CHECK(rejected(rejectedCapture).code == ErrorCode::ForeignExceptionObserved);
+		FLOWUI_RUNTIME_CHECK(reports == 1);
+
+		// Copying a long title forces an allocation before ownership transfer.
+		observed.window.title.assign(256, 'x');
+		rejectAllocationCountdown = 1;
+		const auto rejectedCopy = run(observed, buildFixture, stopFromSetup);
+		FLOWUI_RUNTIME_CHECK(rejected(rejectedCopy).code == ErrorCode::AllocationFailed);
+		FLOWUI_RUNTIME_CHECK(reports == 2);
+
+		// Fail each allocation through the final cold-owner allocation, including both faces.
+		const std::array<std::byte, 3> bytes{};
+		observed.ui.defaultFontFamily.faces.resize(2);
+		for (auto& face : observed.ui.defaultFontFamily.faces)
+			face.baked_data = bytes;
+		std::size_t failures = 0;
+		for (std::size_t ordinal = 1; ordinal <= 128; ++ordinal) {
+			auto launch = makeLaunch(observed, draw, stopFromSetup);
+			rejectAllocationCountdown = ordinal;
+			auto prepared = detail::prepare(std::move(launch));
+			rejectAllocationCountdown = 0;
+			if (prepared)
+				break;
+			++failures;
+			FLOWUI_RUNTIME_CHECK(prepared.error().code == ErrorCode::AllocationFailed);
 		}
+		FLOWUI_RUNTIME_CHECK(failures >= 5 && failures < 128);
 		FLOWUI_RUNTIME_CHECK(!Renderer::activeService() && lifecycle.count == 0);
 	}
+
+	unsigned copies = 0;
+	CopyAdmissionProbe copying{config, copies};
+	FLOWUI_RUNTIME_CHECK(completed(run(config, copying, stopFromSetup)) && copies == 1);
 
 	const auto current = std::this_thread::get_id();
 	unsigned setupCalls = 0;
@@ -206,19 +266,18 @@ void verifyLaunch() {
 			FLOWUI_RUNTIME_CHECK(rendererOwner && rendererOwner->runtimeSnapshot().state ==
 													  renderer::RendererDomainState::Ready);
 			const auto nested = run(config, buildFixture, stopFromSetup);
-			FLOWUI_RUNTIME_CHECK(!nested &&
-								 nested.error().code == ErrorCode::ObjectAlreadyInitialized);
+			FLOWUI_RUNTIME_CHECK(rejected(nested).code == ErrorCode::ObjectAlreadyInitialized);
 			FLOWUI_RUNTIME_CHECK(Renderer::activeService() == rendererOwner);
 			std::thread conflicting([&] {
 				const auto launchedElsewhere = run(config, buildFixture, stopFromSetup);
-				FLOWUI_RUNTIME_CHECK(!launchedElsewhere && launchedElsewhere.error().code ==
-															   ErrorCode::ObjectAlreadyInitialized);
+				FLOWUI_RUNTIME_CHECK(rejected(launchedElsewhere).code ==
+									 ErrorCode::ObjectAlreadyInitialized);
 			});
 			conflicting.join();
 			return app.requestStop();
 		});
-	FLOWUI_RUNTIME_CHECK(duplicate && setupCalls == 1 && destroyedUnderAdmission);
-	FLOWUI_RUNTIME_CHECK(run(config, buildFixture, stopFromSetup));
+	FLOWUI_RUNTIME_CHECK(completed(duplicate) && setupCalls == 1 && destroyedUnderAdmission);
+	FLOWUI_RUNTIME_CHECK(completed(run(config, buildFixture, stopFromSetup)));
 
 	{
 		auto fontsConfig = config;
@@ -238,7 +297,7 @@ void verifyLaunch() {
 		FLOWUI_RUNTIME_CHECK(owned.data() != original.data() &&
 							 std::ranges::equal(owned, original));
 		std::ranges::fill(fontBytes, 0);
-		FLOWUI_RUNTIME_CHECK(detail::attach(std::move(runtime)));
+		FLOWUI_RUNTIME_CHECK(completed(detail::attach(std::move(runtime))));
 	}
 
 	for (const bool afterAcquisition : {false, true}) {
@@ -261,7 +320,7 @@ void verifyLaunch() {
 														FLOWUI_RUNTIME_CHECK(owner.requestStop());
 												});
 		}
-		FLOWUI_RUNTIME_CHECK(detail::attach(std::move(runtime)));
+		FLOWUI_RUNTIME_CHECK(completed(detail::attach(std::move(runtime))));
 		FLOWUI_RUNTIME_CHECK(setupCalls == 0 && !Renderer::activeService());
 		const auto released =
 			lifecycle.index(recording::LifecycleEventKind::HostReleased, MainWindowId);
@@ -369,7 +428,7 @@ void verifyWindows() {
 		buildFixture(ready, ui);
 		return ready.requestWindowClose(ready.mainWindowId());
 	});
-	FLOWUI_RUNTIME_CHECK(result && builders == 1);
+	FLOWUI_RUNTIME_CHECK(completed(result) && builders == 1);
 }
 
 void verifyFrames() {
@@ -427,10 +486,13 @@ void verifyFrames() {
 						 provider.acquisitionCleanupCount() == cleanupAfterPending);
 
 	RuntimeAccess::expireFrameRetry(*runtime, main);
+	provider.setNextAcquisitionState(renderer::FrameAcquisitionState::Suboptimal);
 	provider.deferNextPresentation();
 	FLOWUI_RUNTIME_CHECK(
 		std::holds_alternative<RuntimeWake>(runtime->advance(FrameOpportunity::Available)));
 	FLOWUI_RUNTIME_CHECK(provider.pendingPresentationCount() == 1 && provider.traces().size() == 1);
+	const auto& record = *RuntimeAccess::record(*runtime, main);
+	FLOWUI_RUNTIME_CHECK(record.acceptedVisibleFrames == 1 && record.presentedVisibleFrames == 0);
 	FLOWUI_RUNTIME_CHECK(provider.traces().back()->receipt && !provider.traces().back()->presented);
 	FLOWUI_RUNTIME_CHECK(std::ranges::count(order, 'P') == 0);
 	const auto builderCalls = std::ranges::count(order, 'B');
@@ -443,19 +505,28 @@ void verifyFrames() {
 		std::holds_alternative<RuntimeWake>(runtime->advance(FrameOpportunity::None)));
 	FLOWUI_RUNTIME_CHECK(provider.traces().back()->completed &&
 						 !provider.traces().back()->presented);
+	const auto generation = provider.traces().back()->targetGeneration;
+	auto& platform = RuntimeAccess::record(*runtime, main)->platformState;
+	for (const auto width : {360u, 400u}) {
+		FLOWUI_RUNTIME_CHECK(platform.resizeForTest(
+			{static_cast<float>(width), 250.f}, {width, 250}, {1, 1}));
+		FLOWUI_RUNTIME_CHECK(
+			std::holds_alternative<RuntimeWake>(runtime->advance(FrameOpportunity::Available)));
+		FLOWUI_RUNTIME_CHECK(provider.traces().size() == 1 &&
+							 std::ranges::count(order, 'B') == builderCalls);
+	}
 	provider.advancePresentations();
 	FLOWUI_RUNTIME_CHECK(
 		std::holds_alternative<RuntimeWake>(runtime->advance(FrameOpportunity::None)));
 	FLOWUI_RUNTIME_CHECK(provider.traces().back()->presented);
+	FLOWUI_RUNTIME_CHECK(record.acceptedVisibleFrames == 1 && record.presentedVisibleFrames == 1);
 	RuntimeAccess::expireFrameRetry(*runtime, main);
-	const auto generation = provider.traces().back()->targetGeneration;
-	FLOWUI_RUNTIME_CHECK(RuntimeAccess::record(*runtime, main)
-							 ->platformState.resizeForTest({400.f, 250.f}, {400, 250}, {1, 1}));
 	FLOWUI_RUNTIME_CHECK(
 		std::holds_alternative<RuntimeWake>(runtime->advance(FrameOpportunity::Available)));
 	FLOWUI_RUNTIME_CHECK(provider.traces().size() == 2 &&
-						 provider.traces().back()->targetGeneration != generation);
+						 provider.traces().back()->targetGeneration == generation + 1);
 	FLOWUI_RUNTIME_CHECK((provider.traces().back()->extent == PixelExtent{400, 250}));
+	FLOWUI_RUNTIME_CHECK(record.acceptedVisibleFrames == 2 && record.presentedVisibleFrames == 2);
 	FLOWUI_RUNTIME_CHECK(std::ranges::count(order, 'P') == 1 && order.back() == 'P' &&
 						 actions == 4);
 	FLOWUI_RUNTIME_CHECK(app.requestStop() && finish(*runtime));
@@ -516,7 +587,7 @@ void verifyFrames() {
 			return unexpectedError(
 				makeError(ErrorCode::InvalidWindowConfiguration, ErrorSite::WindowCreate));
 		});
-		FLOWUI_RUNTIME_CHECK(status && calls == 2);
+		FLOWUI_RUNTIME_CHECK(completed(status) && calls == 2);
 		FLOWUI_RUNTIME_CHECK(reported.code == (throws ? ErrorCode::ForeignExceptionObserved
 													  : ErrorCode::InvalidWindowConfiguration));
 	}
@@ -526,8 +597,17 @@ void verifyFrames() {
 		return unexpectedError(
 			makeError(ErrorCode::InvalidWindowConfiguration, ErrorSite::WindowCreate));
 	});
-	FLOWUI_RUNTIME_CHECK(!rejectedMain &&
-						 rejectedMain.error().code == ErrorCode::InvalidWindowConfiguration);
+	FLOWUI_RUNTIME_CHECK(!completed(rejectedMain) && completed(rejectedMain).error().code ==
+														 ErrorCode::InvalidWindowConfiguration);
+	unsigned userAttempts = 0;
+	const auto userFailure = run(config, [&](AppService& service, UiManager&) -> Status {
+		if (++userAttempts > 1)
+			return service.requestStop();
+		return unexpectedError(makeError(ErrorCode::FrameNotReady, ErrorSite::AppAcquireFrame));
+	});
+	FLOWUI_RUNTIME_CHECK(userAttempts == 1 && !completed(userFailure) &&
+						 completed(userFailure).error().code == ErrorCode::FrameNotReady &&
+						 completed(userFailure).error().site == ErrorSite::AppAcquireFrame);
 	unsigned layouts = 0, presentations = 0;
 	const auto stopping = run(
 		config, [](AppService& service, UiManager&) { return service.requestStop(); },
@@ -543,7 +623,7 @@ void verifyFrames() {
 					return {};
 				});
 		});
-	FLOWUI_RUNTIME_CHECK(stopping && layouts == 0 && presentations == 0);
+	FLOWUI_RUNTIME_CHECK(completed(stopping) && layouts == 0 && presentations == 0);
 }
 
 void verifyWake() {
@@ -639,7 +719,7 @@ void verifyTeardown() {
 		LifecycleTrace startup;
 		Renderer::failNextStorageAttachmentForTesting();
 		const auto failed = run(config, buildFixture, stopFromSetup);
-		FLOWUI_RUNTIME_CHECK(!failed && !Renderer::activeService());
+		FLOWUI_RUNTIME_CHECK(!completed(failed) && !Renderer::activeService());
 		FLOWUI_RUNTIME_CHECK(startup.index(Event::HostReleased, MainWindowId) < startup.count);
 	}
 	for (const bool afterAcquisition : {false, true}) {
@@ -730,7 +810,7 @@ void verifyTeardown() {
 		transferred.reset();
 		FLOWUI_RUNTIME_CHECK(!Renderer::activeService());
 	}
-	FLOWUI_RUNTIME_CHECK(run(config, buildFixture, stopFromSetup));
+	FLOWUI_RUNTIME_CHECK(completed(run(config, buildFixture, stopFromSetup)));
 
 #if defined(__unix__) || defined(__APPLE__)
 	const pid_t child = fork();

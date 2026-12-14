@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FlowUi/Private/Contracts/application/StepResult.hpp"
 #include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
 #include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #include "FlowUi/Public/Contracts/renderer/ViewportTypes.hpp"
@@ -27,7 +28,7 @@ class MemorySampleSink;
 }
 namespace FlowUi::detail::renderer {
 
-inline constexpr uint32_t rendererViewportContractRevision = 4;
+inline constexpr uint32_t rendererViewportContractRevision = 5;
 inline constexpr uint32_t nativeViewportContractRevision = 2;
 
 /** Neutral target properties negotiated before native allocation. */
@@ -85,7 +86,7 @@ concept RendererViewportConcept =
 		{
 			renderer.initializeViewportManager(viewports, binding, windowId, frameCount,
 											   missingPolicy)
-		} noexcept -> std::same_as<Status>;
+		} noexcept -> std::same_as<StepResult<Renderer::Manifest::mayDeferViewportInitialization>>;
 		{ renderer.beginViewportFrame(viewports, frameSlot) } noexcept -> std::same_as<Status>;
 		{ renderer.destroyViewportManager(viewports) } noexcept -> std::same_as<Status>;
 	} &&

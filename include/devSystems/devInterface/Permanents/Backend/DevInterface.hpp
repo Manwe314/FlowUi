@@ -42,7 +42,8 @@ public:
 	[[nodiscard]] Status initialize(UiManager& mainUi, const DevToolsConfig& config);
 	/* Reserve the panel chord in each window shortcut dispatcher. */
 	[[nodiscard]] Status attachWindow(UiManager& ui);
-	[[nodiscard]] Status synchronize(AppService& app);
+	/** Advance the retained developer window, sampling shortcut edges once per owner turn. */
+	[[nodiscard]] Status synchronize(AppService& app, bool sampleShortcuts);
 	/* Release borrowed backend inspection leases before App destroys its storage system. */
 	void release_inspection_resources(::FlowUi::detail::storage::StorageBinding* storage) noexcept;
 	/* Queue a manual toggle for the next platform safe point. */
@@ -63,6 +64,7 @@ public:
 private:
 	std::unique_ptr<DevInterfaceState> session_{};
 	bool start_requested_ = false;
+	bool suspendRequested_ = false;
 	bool suspended_ = false, toggle_down_ = false;
 	bool enabled_ = false;
 	bool shortcutEnabled_ = false;

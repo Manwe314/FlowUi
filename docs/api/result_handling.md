@@ -2,6 +2,10 @@
 
 `FlowUi::Result<T>` contains a successful `T` or a `FlowUiError`. `FlowUi::Status` is `Result<void>`. Include [Result.hpp](include/FlowUi/Public/Core/errorManagement/Result.hpp), or a public header that uses these types. Each function reference documents its specific failure contract. `noexcept` applies to the call, not arbitrary work that the caller subsequently performs on its value.
 
+## Inspect the launch outcome
+
+[Managed launch](docs/api/app.md) returns `RunResult`. Inspect its variant alternative. A `RunRejected` contains the rejection error. A `RunCompleted` contains the terminal `Status` after destruction. A `RunAccepted` contains a copyable stop handle. Acceptance is permanent and cannot certify later success. Keep borrowed data alive until the host observes release or for the host lifetime when it offers no terminal notification.
+
 ## Propagate a checked result with ValueOrThrow
 
 Include [Color.hpp](include/FlowUi/Public/Core/graphics/Color.hpp), where the public helper is declared beside `Flow_Color`. Use `FlowUi::ValueOrThrow` when this operation deliberately has no local recovery choice:
@@ -29,7 +33,7 @@ Direct operations such as `ui.toClayString(text)`, root `context.clayID()` and `
 
 ## Extract a manager into a normal reference
 
-App manager accessors return `Result<std::reference_wrapper<T>>`. They can fail for an empty app, an unavailable service, or an invalid/closing window. Check first, then use `result->get()`:
+AppService manager accessors return `Result<std::reference_wrapper<T>>`. They can fail for an unavailable service, or an invalid/closing window. Check first, then use `result->get()`:
 
 ```cpp
 auto result = application.fonts();
@@ -43,14 +47,14 @@ The `&` matters: `auto& fonts = result->get()` also works, while `auto fonts = r
 Constness comes from the accessor overload and its target type, not the local result variable:
 
 ```cpp
-const FlowUi::App& readOnlyApplication = application;
+const FlowUi::AppService& readOnlyApplication = application;
 auto result = readOnlyApplication.actions();
 if (!result)
     throw FlowUi::FlowUiException(result.error());
 const FlowUi::ActionManager& actions = result->get();
 ```
 
-A `const Result<std::reference_wrapper<T>>` still refers to mutable `T`. Use a const App or bind `const T&` when read-only access is intended. [App](docs/api/app.md) gives an example for every accessor, including build-gated services.
+A `const Result<std::reference_wrapper<T>>` still refers to mutable `T`. Use a const `AppService` or bind `const T&` for read-only access. See the [manager accessors](docs/api/app.md#borrowing-managers).
 
 ## Status has no payload
 
@@ -68,7 +72,7 @@ Reporting records the error; it does not make a failed operation succeed. Choose
 
 ## Move out an owned value
 
-Returned strings, vectors, paths and App handles are owned by the result until moved or copied out. After checking, use `*result`, `result.value()` or `result->member`:
+Returned strings, vectors and paths are owned by the result until moved or copied out. After checking, use `*result`, `result.value()` or `result->member`:
 
 ```cpp
 std::filesystem::path path{"assets/logo.png"};
@@ -85,17 +89,17 @@ A returned `std::span`, `std::string_view`, pointer or reference remains borrowe
 `if (result)` tests whether the operation succeeded. For `Result<bool>`, use `*result` to test the answer:
 
 ```cpp
-auto result = application.shouldClose(window);
+auto result = application.supportsRawMouseMotion(window);
 if (!result)
     throw FlowUi::FlowUiException(result.error());
-const bool requestedClose = *result;
+const bool rawMouseMotionAvailable = *result;
 ```
 
 A successful `Result<const T*>` may contain `nullptr` when absence is documented. Check the result and then the pointer. Image or viewport lookup can succeed with an unavailable `TextureRef` under its missing-visual policy; success does not imply a live texture handle. The individual manager references explain their absence semantics.
 
 ## Explicit results and exceptions
 
-Caller-recoverable requests and outer supervision use `Result<T>`/`Status`. Frame bridge and input authoring operations return direct values, booleans or `EditResult`, and propagate operational exceptions. Direct element authoring, action invocation and caller payload work can also propagate exceptions. Some theme and viewport operations combine a validation status with exceptions from arbitrary caller code or copying. Follow each signature and avoid adding `noexcept` to a caller that performs throwing work. `App::runFrame()` contains UI build failures and cancels the failed frame. A latched frame error takes precedence over a later unlatched callback exception instead of being replaced with a new allocation/foreign-error attribution. Each manager retains its first error; `UiManager::frameStatus()` selects UI, then input-field, then popup failure state. Managed-window callback containment follows the same precedence.
+Caller-recoverable requests and outer supervision use `Result<T>`/`Status`. Frame bridge and input authoring operations return direct values, booleans or `EditResult`, and propagate operational exceptions. Direct element authoring, action invocation and caller payload work can also propagate exceptions. Some theme and viewport operations combine a validation status with exceptions from arbitrary caller code or copying. Follow each signature and avoid adding `noexcept` to a caller that performs throwing work. Managed dispatch contains UI build failures and cancels the failed frame. A latched frame error takes precedence over a later unlatched callback exception instead of being replaced with a new allocation/foreign-error attribution. Each manager retains its first error; `UiManager::frameStatus()` selects UI, then input-field, then popup failure state. Managed-window callback containment follows the same precedence.
 
 `ActionResult<T>` is a separate dispatch type. It uses `hasValue()` and dispatch errors such as `Unbound` or `ResultTypeMismatch`; invoked action exceptions propagate separately. See [actions](docs/api/action_manager.md).
 

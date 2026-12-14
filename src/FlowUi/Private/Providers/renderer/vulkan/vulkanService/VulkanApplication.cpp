@@ -5,16 +5,17 @@
 
 namespace FlowUi::vulkan {
 
-Status detail::submitVulkanRun(const AppConfig& configuration, const Options& options,
-							   ::FlowUi::detail::WindowBuild build,
-							   ::FlowUi::detail::AppSetup setup) noexcept try {
-	AppConfig effective = configuration;
-	effective.renderer.enableValidation = options.enableValidation;
-	effective.renderer.enableDebugUtils = options.enableDebugUtils;
-	return ::FlowUi::detail::submitRunWithRendererOptions(effective, std::move(build),
-														  std::move(setup), {options});
+RunResult detail::submitVulkanRun(const Options& options, ::FlowUi::detail::SelectedRunAbi,
+								  ::FlowUi::detail::RunAdmission&& admission,
+								  const AppConfig& configuration,
+								  ::FlowUi::detail::WindowBuild&& build,
+								  ::FlowUi::detail::AppSetup&& setup) noexcept try {
+	return ::FlowUi::detail::submitRunWithRendererOptions(
+		std::move(admission), configuration, std::move(build), std::move(setup), {options});
 } catch (...) {
-	return unexpectedError(::FlowUi::detail::currentExceptionError(ErrorSite::AppInitialize));
+	const auto error = ::FlowUi::detail::currentExceptionError(ErrorSite::AppInitialize);
+	::FlowUi::detail::reportLaunchError(configuration.errors.observer, error);
+	return RunRejected{error};
 }
 
 } // namespace FlowUi::vulkan

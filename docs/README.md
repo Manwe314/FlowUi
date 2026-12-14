@@ -71,42 +71,7 @@ cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Debug
 cmake --build build --parallel
 ```
 
-Your first source file can include the combined FlowUi header and create the application:
-
-```cpp
-#include <FlowUi/Public/Core/application/Flow.hpp>
-
-int main() {
-    FlowUi::AppConfig config{};
-    config.window.title = "My FlowUi App";
-    config.window.width = 1280;
-    config.window.height = 720;
-
-    FlowUi::App app = FlowUi::makeApplication(config);
-
-    while (!app.shouldClose()) {
-        if (const auto status = app.beginFrame(); !status) {
-            app.reportError(status.error());
-            return 1;
-        }
-
-        // Build UI here.
-
-        if (const auto status = app.endFrame(); !status) {
-            app.reportError(status.error());
-            return 1;
-        }
-        if (const auto status = app.drawFrame(); !status) {
-            app.reportError(status.error());
-            return 1;
-        }
-    }
-
-    return 0;
-}
-```
-
-If this is your first FlowUi project, the [Quick Start tutorial](tutorials/quick_start.md) continues from this loop into a custom element example.
+The [managed application example](docs/README.md#minimal-managed-application) below shows the entry point. The [quick start tutorial](docs/tutorials/quick_start.md) adds a stateful custom element.
 
 ## Build Options
 
@@ -128,45 +93,39 @@ When the selected platform uses GLFW, `FLOWUI_GLFW_PROVIDER=auto` uses the vendo
 
 The default Vulkan renderer discovers Vulkan and looks for `glslc`, with `glslangValidator` as its shader-compiler fallback. Dependency discovery follows the selected renderer/platform pair; the recording package builds without either native SDK or shader tools.
 
-## Minimal App Loop Example
+## Minimal managed application
+
+The native package owns the loop. Supply the builder once and inspect the [launch outcome](docs/api/app.md) after retirement.
 
 ```cpp
 #include <FlowUi/Public/Core/application/Flow.hpp>
-#include "backgroundElement.hpp"
 
 int main() {
     FlowUi::AppConfig config{};
-    FlowUi::App app = FlowUi::makeApplication(config);
-
-    while (!app.shouldClose()) {
-        if (const auto status = app.beginFrame(); !status) {
-            app.reportError(status.error());
-            return 1;
-        }
-
-        app.ui().createElement(kBackground, "background")
-            .setParameters({.color = FlowUi::Flow_Color("#09f1deff")})
-            .draw();
-
-        if (const auto status = app.endFrame(); !status) {
-            app.reportError(status.error());
-            return 1;
-        }
-        if (const auto status = app.drawFrame(); !status) {
-            app.reportError(status.error());
-            return 1;
-        }
-    }
+    const auto result = FlowUi::run(config, [](FlowUi::AppService&, FlowUi::UiManager& ui) {
+        Clay_ElementDeclaration panel{};
+        panel.layout.sizing = {.width = CLAY_SIZING_GROW(0),
+                               .height = CLAY_SIZING_GROW(0)};
+        panel.backgroundColor = {9, 241, 222, 255};
+        CLAY(ui.toClaySID("background"), panel) {}
+    });
+    if (std::holds_alternative<FlowUi::RunRejected>(result))
+        return 1;
+    if (const auto* completed = std::get_if<FlowUi::RunCompleted>(&result))
+        return completed->terminalStatus ? 0 : 1;
+    return 0; // A callback host continues dispatch after this entry point returns.
 }
 ```
 
+See the [multi-window example](example/main.cpp) for retained state and window requests. The shipped driver blocks until cleanup completes. Integrations that supply a callback driver must keep the host and borrowed application state alive through retirement.
+
 ## Core FlowUi Concepts
 
-FlowUi is intended to keep the core application loop explicit while making UI code reusable and inspectable.
+FlowUi manages event polling, frame admission, presentation and shutdown.
 
 - **Clay owns layout.** FlowUi builds on Clay's immediate-mode layout model and compiles its output into semantic render packets for the selected renderer.
-- **`App` owns the runtime.** A `FlowUi::App` is created from `FlowUi::AppConfig` and gives access to the window, UI manager, asset managers, input systems, and render lifecycle.
-- **Frames are explicit.** Application code builds UI between `beginFrame()` and `endFrame()`, then presents with `drawFrame()`.
+- **Launch once.** `FlowUi::run` retains configuration and callbacks for the selected driver. Setup and builders borrow `AppService` on the owner thread.
+- **Each builder runs inside a frame.** Use its `UiManager&` to describe the UI. Core finishes or cancels the frame before another window can build.
 - **Elements are typed.** Reusable UI uses empty tag structs satisfying `FlowElement`, with optional `Parameters`, `State`, and `Resources` aliases, a strong `definitionId`, and static callbacks.
 - **Managers own specialized systems.** Fonts, images, icons, input fields, shortcuts, popups, viewports, and UI rendering have dedicated managers instead of one large global API.
 - **Actions wire behavior once.** App actions select semantic app operations, while inline UI actions connect local element state without polling or callback modes.

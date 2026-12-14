@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FlowUi/Private/Contracts/application/StepResult.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererDiagnosticConcept.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererManifestConcept.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererPlatformBridgeConcept.hpp"
@@ -58,7 +59,7 @@ concept RendererConcept =
 		} noexcept -> std::same_as<Result<DomainInitializationState>>;
 		{
 			renderer.attachWindow(bridge, platform, target, window)
-		} noexcept -> std::same_as<Status>;
+		} noexcept -> std::same_as<StepResult<Renderer::Manifest::mayDeferWindowAttach>>;
 	};
 
 } // namespace FlowUi::detail::renderer

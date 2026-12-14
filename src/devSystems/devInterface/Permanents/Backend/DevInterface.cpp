@@ -96,13 +96,14 @@ Status DevInterface::attachWindow(UiManager& ui) {
 	return {};
 }
 
-Status DevInterface::synchronize(AppService& app) {
+Status DevInterface::synchronize(AppService& app, bool sampleShortcuts) {
 	if (!enabled_)
 		return {};
 	if (windowId_ != InvalidWindowId && !app.hasWindow(windowId_)) {
 		if (DevAppAccess::hasPendingWindow(app, windowId_))
 			return {};
 		windowId_ = InvalidWindowId;
+		suspendRequested_ = suspended_ = false;
 	}
 	synchronize_inspect_window(app, *session_, windowId_);
 	service_diagnostics(app, *session_,
@@ -124,46 +125,58 @@ Status DevInterface::synchronize(AppService& app) {
 	}
 	const auto tick = FlowUi::ValueOrThrow(devMonitoring(app)).get().timingReporting().current_app_tick();
 	const auto now = FlowUi::ValueOrThrow(devMonitoring(app)).get().timingReporting().current_boundary_ns();
-	const bool toggle_down = shortcutEnabled_ && FlowUi::ValueOrThrow(DevAppAccess::dev_shortcut_down(app, toggleChord_));
-	const bool requested_toggle = std::exchange(toggleRequested_, false);
-	const bool native_toggle_pressed =
-		toggleChord_.trigger == DevShortcutTrigger::Release ? !toggle_down && toggle_down_
-		: toggleChord_.trigger == DevShortcutTrigger::Down ? toggle_down
-														   : FlowUi::ValueOrThrow(DevAppAccess::dev_shortcut_pressed(app, toggleChord_));
-	const bool toggle_pressed = requested_toggle || native_toggle_pressed;
-	const bool start_pressed = FlowUi::ValueOrThrow(DevAppAccess::dev_shortcut_pressed(app, progress.settings.start_chord));
-	toggle_down_ = toggle_down;
-	if (windowId_ != InvalidWindowId && !suspended_ && FlowUi::ValueOrThrow(DevAppAccess::shouldClose(app, windowId_))) {
-		auto closed = DevAppAccess::set_dev_window_suspended(app, windowId_, true);
-		if (!closed)
-			return closed;
-		suspended_ = true;
+	bool togglePressed = std::exchange(toggleRequested_, false);
+	bool startPressed = false;
+	if (sampleShortcuts) {
+		const bool toggleDown =
+			shortcutEnabled_ &&
+			FlowUi::ValueOrThrow(DevAppAccess::dev_shortcut_down(app, toggleChord_));
+		const bool nativeToggle =
+			toggleChord_.trigger == DevShortcutTrigger::Release ? !toggleDown && toggle_down_
+			: toggleChord_.trigger == DevShortcutTrigger::Down
+				? toggleDown
+				: FlowUi::ValueOrThrow(DevAppAccess::dev_shortcut_pressed(app, toggleChord_));
+		toggle_down_ = toggleDown;
+		togglePressed |= nativeToggle;
+		startPressed = !togglePressed && FlowUi::ValueOrThrow(DevAppAccess::dev_shortcut_pressed(
+											 app, progress.settings.start_chord));
 	}
-	const bool capture_close = progress.phase == PerformanceCapturePhase::ClosingInterface;
+	const bool captureClose = progress.phase == PerformanceCapturePhase::ClosingInterface;
+	if (windowId_ != InvalidWindowId && !suspended_) {
+		const bool closing = suspendRequested_ || captureClose ||
+							 FlowUi::ValueOrThrow(DevAppAccess::shouldClose(app, windowId_));
+		suspendRequested_ = closing || togglePressed;
+		// A later toggle while the drain is in progress requests reopening after it finishes.
+		togglePressed &= closing;
+	}
+	if (suspendRequested_) {
+		const auto closed = DevAppAccess::set_dev_window_suspended(app, windowId_, true);
+		if (!closed || ::FlowUi::detail::isPending(closed)) {
+			toggleRequested_ |= togglePressed;
+			if (!closed) {
+				if (captureClose) {
+					capture.request_interface_open(tick, now);
+					session_->capture_error = "Could not suspend developer interface.";
+				}
+				return unexpectedError(closed.error());
+			}
+			return {};
+		}
+		suspendRequested_ = false;
+		suspended_ = true;
+		if (captureClose)
+			capture.interface_closed(tick);
+	}
+	if (suspended_ && FlowUi::ValueOrThrow(DevAppAccess::shouldClose(app, windowId_))) {
+		// An explicit close wins for this target. Preserve requests for its replacement.
+		toggleRequested_ |= togglePressed;
+		return {};
+	}
 	const bool reopen = capture.take_reopen_request();
-	if (capture_close && windowId_ != InvalidWindowId) {
-		auto closed = DevAppAccess::set_dev_window_suspended(app, windowId_, true);
-		if (!closed) {
-			capture.request_interface_open(tick, now);
-			session_->capture_error = "Could not suspend developer interface.";
-			return closed;
-		}
-		suspended_ = true;
-		capture.interface_closed(tick);
-		// Native presses from this closure tick cannot start the next clean tick.
-		// Repeats are excluded by InputQueue, so a held key must be released/repressed.
-	}
 	bool open = reopen;
-	if (toggle_pressed) {
-		if (windowId_ != InvalidWindowId && !suspended_) {
-			auto closed = DevAppAccess::set_dev_window_suspended(app, windowId_, true);
-			if (!closed)
-				return closed;
-			suspended_ = true;
-		} else {
-			capture.request_interface_open(tick, now);
-			open = capture.status().phase != PerformanceCapturePhase::Finalizing;
-		}
+	if (togglePressed) {
+		capture.request_interface_open(tick, now);
+		open = capture.status().phase != PerformanceCapturePhase::Finalizing;
 	}
 	if (open) {
 		if (reopen || (capture.startup_capture() && windowId_ == InvalidWindowId))
@@ -172,7 +185,11 @@ Status DevInterface::synchronize(AppService& app) {
 			auto resumed = DevAppAccess::set_dev_window_suspended(app, windowId_, false);
 			if (!resumed) {
 				capture.retry_reopen();
-				return resumed;
+				return unexpectedError(resumed.error());
+			}
+			if (::FlowUi::detail::isPending(resumed)) {
+				toggleRequested_ = true;
+				return {};
 			}
 			suspended_ = false;
 		} else {
@@ -199,7 +216,8 @@ Status DevInterface::synchronize(AppService& app) {
 		}
 	}
 	// Input edges are passed once to the controller by the shared polling path.
-	start_requested_ = start_pressed && !toggle_pressed;
+	if (sampleShortcuts)
+		start_requested_ = startPressed && !captureClose;
 	return {};
 }
 

@@ -6,6 +6,12 @@ get_filename_component(flowui_source "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLU
 set(recording_header_base "${flowui_source}/tests/RendererTests")
 set(recording_source "${recording_header_base}/recording")
 include("${flowui_source}/cmake/FlowUiRenderer.cmake")
+include("${flowui_source}/cmake/FlowUiPlatformProvider.cmake")
+flowui_register_platform_dependencies(
+    PUBLIC_HEADER_BASE_DIR "${recording_header_base}"
+    PUBLIC_HEADERS
+        "${recording_source}/RecordingPlatformProvider.hpp"
+        "${recording_source}/RecordingPlatformOptions.hpp")
 
 flowui_register_renderer_provider(
     SOURCES "${recording_source}/RecordingRendererService.cpp"
@@ -15,7 +21,6 @@ flowui_register_renderer_provider(
         "${recording_source}/RecordingGraphicsTypes.hpp"
         "${recording_source}/RecordingLifecycleTrace.hpp"
         "${recording_source}/RecordingPlatformBridge.hpp"
-        "${recording_source}/RecordingPlatformProvider.hpp"
         "${recording_source}/RecordingRendererFwd.hpp"
         "${recording_source}/RecordingRendererService.hpp"
         "${recording_source}/RecordingRendererTypes.hpp"
@@ -30,6 +35,13 @@ set(FLOWUI_RENDERER_FORWARD_HEADER "recording/RecordingRendererFwd.hpp" CACHE ST
 set(FLOWUI_RENDERER_PLATFORM_BRIDGE_HEADER "recording/RecordingPlatformBridge.hpp" CACHE STRING "" FORCE)
 set(FLOWUI_PLATFORM_PROVIDER_HEADER "recording/RecordingPlatformProvider.hpp" CACHE STRING "" FORCE)
 set(FLOWUI_PLATFORM_PROVIDER_TYPE "::FlowUi::test::recording_resources::RecordingPlatformProviderService" CACHE STRING "" FORCE)
+set(FLOWUI_PLATFORM_OPTIONS_HEADER "recording/RecordingPlatformOptions.hpp" CACHE STRING "" FORCE)
+set(FLOWUI_PLATFORM_OPTIONS_TYPE "::FlowUi::test::recording_resources::RecordingPlatformOptions" CACHE STRING "" FORCE)
+set(FLOWUI_PLATFORM_OPTIONS_REVISION 1 CACHE STRING "" FORCE)
+set(FLOWUI_PLATFORM_REVISION 1 CACHE STRING "" FORCE)
+set(FLOWUI_PLATFORM_POLICY 4 CACHE STRING "" FORCE)
+set(FLOWUI_RENDERER_REVISION 1 CACHE STRING "" FORCE)
+set(FLOWUI_RENDERER_POLICY 0 CACHE STRING "" FORCE)
 set(FLOWUI_VIEWPORT_INTEROP OFF CACHE BOOL "" FORCE)
 set(FLOW_UI_DEV_MODE OFF CACHE BOOL "" FORCE)
 set(AGENTIC_WORKFLOW OFF CACHE BOOL "" FORCE)

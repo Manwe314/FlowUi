@@ -123,6 +123,7 @@ else()
     set(FLOWUI_RENDERER_VULKAN_VALUE 1)
 endif()
 include(cmake/FlowUiRenderer.cmake)
+include(cmake/FlowUiSelection.cmake)
 include(cmake/FlowUiPlatformProvider.cmake)
 include(cmake/FlowUiStorageSystem.cmake)
 include(cmake/FlowUiContentProviders.cmake)
@@ -229,9 +230,42 @@ else()
     set(COMPILE_FSELI_VALUE 0)
 endif()
 
+# Compile with the target toolchain and dialect. Cross builds never run the probe.
+include(CheckCXXSourceCompiles)
+function(flowui_probe_result_backend)
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+    check_cxx_source_compiles([=[
+        #include <expected>
+        #if !defined(__cpp_lib_expected) || __cpp_lib_expected < 202202L
+        #error "Use the FlowUi fallback"
+        #endif
+        std::expected<void, int> value;
+    ]=] FLOWUI_HAS_STD_EXPECTED)
+    if(FLOWUI_HAS_STD_EXPECTED)
+        set(FLOWUI_STD_EXPECTED 1 PARENT_SCOPE)
+    else()
+        set(FLOWUI_STD_EXPECTED 0 PARENT_SCOPE)
+    endif()
+endfunction()
+flowui_probe_result_backend()
+
 # Link-time identity for construction across installed generated-header/library boundaries.
-string(SHA256 FLOWUI_RENDERER_ABI_HASH
-    "managed-run1;move-only-callback1;element-service1;native-orchestrator1;renderer4;viewport4;native-viewport2;storage-bridge2;storage-contract5;storage11;resource-key1;packet4;common3;dev-observation1;${FLOWUI_RENDERER_MANIFEST_HEADER};${FLOWUI_RENDERER_MANIFEST_TYPE};${FLOWUI_RENDERER_SERVICE_HEADER};${FLOWUI_RENDERER_RESOURCE_OPS_HEADER};${FLOWUI_RENDERER_FORWARD_HEADER};${FLOWUI_RENDERER_PLATFORM_BRIDGE_HEADER};${FLOWUI_PLATFORM_PROVIDER_HEADER};${FLOWUI_PLATFORM_PROVIDER_TYPE};${FLOWUI_STORAGE_SYSTEM_HEADER};${FLOWUI_STORAGE_SYSTEM_TYPE};${FLOWUI_RENDERER_VULKAN_VALUE};${FLOWUI_VIEWPORT_INTEROP_VALUE};${FLOW_UI_DEV_MODE_VALUE};${FLOW_UI_HAS_BAKED_CHANGES_VALUE};${FLOW_UI_AGENTIC_WORKFLOW_VALUE};${FLOW_UI_DEV_CAPTURE_CLAY_VALUE};${FLOWUI_INCLUDE_ICON_MANAGER_VALUE};${COMPILE_FSELI_VALUE};${FLOWUI_DEV_MEMORY_LEVEL};${FLOWUI_DEV_TIMING_LEVEL};${FLOWUI_DEV_ERROR_LEVEL}")
+string(CONCAT FLOWUI_ABI_INPUT
+    "managed-run2;move-only-callback1;element-service1;execution1;renderer5;viewport5;platform3;"
+    "native-viewport2;storage-bridge3;storage-contract6;storage12;resource-key1;packet4;common3;dev-observation1;policy1;"
+    "${FLOWUI_EXECUTION_MANIFEST_HEADER};${FLOWUI_EXECUTION_MANIFEST_TYPE};${FLOWUI_EXECUTION_MODE};"
+    "${FLOWUI_EXECUTION_OPTIONS_HEADER};${FLOWUI_EXECUTION_OPTIONS_TYPE};${FLOWUI_EXECUTION_OPTIONS_REVISION};"
+    "${FLOWUI_PLATFORM_OPTIONS_HEADER};${FLOWUI_PLATFORM_OPTIONS_TYPE};${FLOWUI_PLATFORM_OPTIONS_REVISION};"
+    "${FLOWUI_RENDERER_MANIFEST_HEADER};${FLOWUI_RENDERER_MANIFEST_TYPE};${FLOWUI_RENDERER_SERVICE_HEADER};"
+    "${FLOWUI_RENDERER_RESOURCE_OPS_HEADER};${FLOWUI_RENDERER_FORWARD_HEADER};${FLOWUI_RENDERER_PLATFORM_BRIDGE_HEADER};"
+    "${FLOWUI_PLATFORM_PROVIDER_HEADER};${FLOWUI_PLATFORM_PROVIDER_TYPE};${FLOWUI_STORAGE_SYSTEM_HEADER};${FLOWUI_STORAGE_SYSTEM_TYPE};"
+    "${FLOWUI_RENDERER_REVISION};${FLOWUI_PLATFORM_REVISION};${FLOWUI_STORAGE_REVISION};"
+    "${FLOWUI_RENDERER_POLICY};${FLOWUI_PLATFORM_POLICY};${FLOWUI_STORAGE_POLICY};${FLOWUI_STD_EXPECTED};"
+    "${FLOWUI_RENDERER_VULKAN_VALUE};${FLOWUI_VIEWPORT_INTEROP_VALUE};${FLOW_UI_DEV_MODE_VALUE};"
+    "${FLOW_UI_HAS_BAKED_CHANGES_VALUE};${FLOW_UI_AGENTIC_WORKFLOW_VALUE};${FLOW_UI_DEV_CAPTURE_CLAY_VALUE};"
+    "${FLOWUI_INCLUDE_ICON_MANAGER_VALUE};${COMPILE_FSELI_VALUE};${FLOWUI_DEV_MEMORY_LEVEL};"
+    "${FLOWUI_DEV_TIMING_LEVEL};${FLOWUI_DEV_ERROR_LEVEL}")
+string(SHA256 FLOWUI_RENDERER_ABI_HASH "${FLOWUI_ABI_INPUT}")
 string(SUBSTRING "${FLOWUI_RENDERER_ABI_HASH}" 0 16 FLOWUI_RENDERER_ABI_ID)
 set(FLOWUI_RENDERER_ABI_SYMBOL "flowui_renderer_abi_${FLOWUI_RENDERER_ABI_ID}")
 
@@ -563,6 +597,11 @@ add_dependencies(flowui flowui_resources)
 set_target_properties(flowui PROPERTIES EXPORT_NAME FlowUi)
 add_dependencies(flowui flowui_shaders)
 
+# Keep the hot Clay_EndLayout bucket scan aligned when the linked launcher changes size.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    set_property(SOURCE src/FlowUi/Private/Core/layout/clay/Clay.cpp APPEND PROPERTY
+        COMPILE_OPTIONS "$<$<CONFIG:Release>:-falign-loops=32>")
+endif()
 
 target_sources(flowui
     PRIVATE
@@ -570,7 +609,7 @@ target_sources(flowui
         src/FlowUi/Public/Core/application/AppService.cpp
         src/FlowUi/Public/Core/application/Run.cpp
         src/FlowUi/Private/Core/application/AppRuntimeTurn.cpp
-        src/FlowUi/Private/Providers/application/native/NativeOrchestrator.cpp
+        ${FLOWUI_SELECTED_EXECUTION_SOURCES}
         src/FlowUi/Private/Core/application/AppRuntime.cpp
         src/FlowUi/Public/Core/graphics/Color.cpp
         src/FlowUi/Public/Core/resources/Resources.cpp
@@ -642,6 +681,23 @@ else()
         src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Frames.cpp
         src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Swapchain.cpp
     )
+endif()
+target_include_directories(flowui PRIVATE ${FLOWUI_SELECTED_EXECUTION_PRIVATE_INCLUDE_DIRECTORIES})
+target_link_libraries(flowui PRIVATE ${FLOWUI_SELECTED_EXECUTION_TARGETS})
+set(FLOWUI_PLATFORM_HEADER_INSTALL_ARGUMENTS)
+if(FLOWUI_SELECTED_PLATFORM_PUBLIC_HEADERS)
+    target_sources(flowui PUBLIC FILE_SET platform_provider_headers TYPE HEADERS
+        BASE_DIRS "${FLOWUI_SELECTED_PLATFORM_HEADER_BASE}" FILES ${FLOWUI_SELECTED_PLATFORM_PUBLIC_HEADERS})
+    list(APPEND FLOWUI_PLATFORM_HEADER_INSTALL_ARGUMENTS FILE_SET platform_provider_headers
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+endif()
+set(FLOWUI_EXECUTION_HEADER_INSTALL_ARGUMENTS)
+if(FLOWUI_SELECTED_EXECUTION_PUBLIC_HEADERS)
+    target_sources(flowui PUBLIC FILE_SET execution_provider_headers TYPE HEADERS
+        BASE_DIRS "${FLOWUI_SELECTED_EXECUTION_PUBLIC_HEADER_BASE_DIR}"
+        FILES ${FLOWUI_SELECTED_EXECUTION_PUBLIC_HEADERS})
+    list(APPEND FLOWUI_EXECUTION_HEADER_INSTALL_ARGUMENTS FILE_SET execution_provider_headers
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 endif()
 set(FLOWUI_RENDERER_HEADER_INSTALL_ARGUMENTS)
 get_property(FLOWUI_SELECTED_RENDERER_HEADERS GLOBAL PROPERTY FLOWUI_RENDERER_PUBLIC_HEADERS)
@@ -1025,6 +1081,8 @@ if(FLOWUI_INSTALL)
     get_property(FLOWUI_CONTENT_PROVIDER_MODULES GLOBAL PROPERTY FLOWUI_CONTENT_PROVIDER_MODULES)
     install(TARGETS flowui flowui_artery ${FLOWUI_CONTENT_PROVIDER_MODULES} ${FLOWUI_RENDERER_COMPANION_TARGETS}
         EXPORT FlowUiTargets
+        ${FLOWUI_EXECUTION_HEADER_INSTALL_ARGUMENTS}
+        ${FLOWUI_PLATFORM_HEADER_INSTALL_ARGUMENTS}
         ${FLOWUI_RENDERER_HEADER_INSTALL_ARGUMENTS}
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -1060,7 +1118,7 @@ if(FLOWUI_INSTALL)
     endforeach()
     install(DIRECTORY include/FSEL include/devSystems DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
     install(DIRECTORY "${FLOWUI_RESOURCE_DIRECTORY}/" DESTINATION "${FLOWUI_INSTALL_RESOURCE_DIRECTORY}")
-    install(FILES cmake/FlowUiResources.cmake cmake/FlowUiCopyResources.cmake cmake/FlowUiCopyRuntime.cmake cmake/FlowUiPlatformProvider.cmake cmake/FlowUiStorageSystem.cmake cmake/FlowUiContentProviders.cmake cmake/FlowUiRenderer.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/FlowUi)
+    install(FILES cmake/FlowUiResources.cmake cmake/FlowUiCopyResources.cmake cmake/FlowUiCopyRuntime.cmake cmake/FlowUiPlatformProvider.cmake cmake/FlowUiStorageSystem.cmake cmake/FlowUiContentProviders.cmake cmake/FlowUiRenderer.cmake cmake/FlowUiExecution.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/FlowUi)
     install(FILES external/clay.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/external)
     install(FILES
         "${FLOWUI_GENERATED_INCLUDE_DIR}/FlowUi/Public/Core/configuration/BuildConfig.hpp"

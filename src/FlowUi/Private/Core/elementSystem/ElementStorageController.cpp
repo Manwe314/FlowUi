@@ -410,7 +410,10 @@ ElementStorageController::ElementStorageController(storage::ActiveStorageSystem&
 }
 
 ElementStorageController::~ElementStorageController() {
-	shutdown();
+	// Destruction is exclusive. Normal shutdown already detached storage before the
+	// registry acquired its own lock to destroy the manager records.
+	if (storage_)
+		shutdown();
 }
 
 void ElementStorageController::registerWindow(WindowId window) {

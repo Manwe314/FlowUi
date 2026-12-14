@@ -4,7 +4,9 @@
 #include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
 
 #include <cstdint>
+#include <type_traits>
 #include <utility>
+#include <variant>
 
 namespace FlowUi::detail::renderer {
 
@@ -118,6 +120,15 @@ private:
 	TerminalReleaseBinding binding_{};
 	TerminalReleaseState* state_ = nullptr;
 };
+
+/** Waiting conveys no authority. The selected owner must retain the complete binding. */
+struct TerminalReleasePending final {};
+using TerminalReleaseProgress = std::variant<TerminalReleasePending, TerminalReleasePermit>;
+
+/** Only an issued permit can authorize disposal, including after deferred preparation. */
+template <bool mayDefer>
+using ReleaseResult =
+	Result<std::conditional_t<mayDefer, TerminalReleaseProgress, TerminalReleasePermit>>;
 
 /** Scoped non-owning access to one durable Disposing certification. */
 class TerminalDisposalAccess final {

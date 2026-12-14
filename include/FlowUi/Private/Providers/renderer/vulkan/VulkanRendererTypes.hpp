@@ -27,7 +27,7 @@ struct VulkanRendererManifest final {
 	using DeviceContext = ::VulkanContext;
 	using CommandBuffer = ::VkCommandBuffer_T*;
 	using ResourceOps = VulkanResourceOps;
-	static constexpr std::uint32_t contractRevision = 4;
+	static constexpr std::uint32_t contractRevision = 5;
 	static constexpr uint32_t packetRevision = render::renderPacketRevision;
 	static constexpr uint32_t commonViewportRevision = commonViewportContractRevision;
 	static constexpr uint32_t resourceOpsRevision = 1u;
@@ -39,6 +39,16 @@ struct VulkanRendererManifest final {
 	static constexpr std::string_view providerIdentity = "FlowUi.Vulkan";
 	static constexpr bool visualRenderingAvailable = true;
 	static constexpr bool nativeViewportAvailable = true;
+	static constexpr bool mayDeferInitializationCancel = false;
+	static constexpr bool mayDeferWindowAttach = false;
+	static constexpr bool mayDeferSharedResources = false;
+	static constexpr bool mayDeferWindowCreation = false;
+	static constexpr bool mayDeferViewportInitialization = false;
+	static constexpr bool mayDeferWindowCancel = false;
+	static constexpr bool usesStartupUploadTickets = false;
+	static constexpr bool mayDeferFrameStart = false;
+	static constexpr bool mayDeferWindowDrain = false;
+	static constexpr bool mayDeferTerminalRelease = false;
 	static constexpr RendererInitializationModel initializationModel =
 		RendererInitializationModel::Immediate;
 };

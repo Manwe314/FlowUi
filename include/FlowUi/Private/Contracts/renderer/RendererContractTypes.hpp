@@ -5,7 +5,7 @@
 namespace FlowUi::detail::renderer {
 inline constexpr uint32_t commonViewportContractRevision = 2u;
 /** Source contract for the complete renderer/storage integration, including shared owners. */
-inline constexpr uint32_t rendererStorageBridgeContractRevision = 2u;
+inline constexpr uint32_t rendererStorageBridgeContractRevision = 3u;
 /** Semantic implementation upper bounds. Actual device/target availability is queried at runtime.
  */
 enum class RendererFeature : uint64_t {

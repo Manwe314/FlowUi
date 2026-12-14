@@ -150,15 +150,16 @@ int main(int argumentCount, char** arguments) {
 	config.window.height = 360;
 	config.ui.fontAtlasSize = 1024;
 
-	DemoState state{};
+	// The example host runs one application. Keep shared window state for its lifetime.
+	static DemoState state{};
 	state.createWindowRequested = smoke;
-	FlowUi::WindowId smokeWindow = FlowUi::InvalidWindowId;
-	std::uint32_t smokeMainFrames = 0;
-	bool secondaryBuilt = false;
-	bool smokeCompleted = false;
+	static FlowUi::WindowId smokeWindow = FlowUi::InvalidWindowId;
+	static std::uint32_t smokeMainFrames = 0;
+	static bool secondaryBuilt = false;
+	static bool smokeCompleted = false;
 
-	const auto status = FlowUi::run(config,
-		[&](FlowUi::AppService& app, FlowUi::UiManager& ui) -> FlowUi::Status {
+	const auto result = FlowUi::run(
+		config, [smoke](FlowUi::AppService& app, FlowUi::UiManager& ui) -> FlowUi::Status {
 			if (smoke && ++smokeMainFrames > 1 && secondaryBuilt && app.hasWindow(smokeWindow)) {
 				smokeCompleted = true;
 				return app.requestStop();
@@ -180,7 +181,13 @@ int main(int argumentCount, char** arguments) {
 			}
 			return {};
 		});
-	if (!checkStatus(status))
+	if (const auto* rejected = std::get_if<FlowUi::RunRejected>(&result)) {
+		std::cerr << "FlowUi example rejected: " << FlowUi::errorName(rejected->error.code) << '\n';
+		return 1;
+	}
+	if (std::holds_alternative<FlowUi::RunAccepted>(result))
+		return 0; // A callback host keeps its event loop alive and checks smoke after retirement.
+	if (!checkStatus(std::get<FlowUi::RunCompleted>(result).terminalStatus))
 		return 1;
 	if (smoke) {
 		if (!smokeCompleted) {

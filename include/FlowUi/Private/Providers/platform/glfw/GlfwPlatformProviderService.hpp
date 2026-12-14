@@ -4,6 +4,10 @@
 #include "devSystems/devMonitoringAndReporting/memory/DevMemoryProbe.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
 #endif
+#if defined(__APPLE__)
+#include <pthread.h>
+#endif
+
 namespace FlowUi::detail::platform {
 class GlfwWindowState;
 /** Borrowed GLFW target: its window state must remain alive until attachment release. */
@@ -42,6 +46,19 @@ public:
 	using WindowState = GlfwWindowState;
 	using PresentationTarget = GlfwPresentationTarget;
 	static constexpr std::uint32_t contractRevision = platformContractRevision;
+	static constexpr bool mayDeferInitialization = false;
+	static constexpr bool mayDeferWindowBinding = false;
+	static constexpr bool supportsMultipleWindows = true;
+	/** GLFW owns the target and needs no external binding. */
+	[[nodiscard]] static Status validateOptions(const PlatformOptions&) noexcept { return {}; }
+	/** Cocoa event processing and window creation require the process main thread. */
+	[[nodiscard]] static Status validateOwnerThread() noexcept {
+#if defined(__APPLE__)
+		if (pthread_main_np() == 0)
+			return unexpectedError(makeError(ErrorCode::WrongThread, ErrorSite::AppRequirePlatformThread));
+#endif
+		return {};
+	}
 	GlfwPlatformProviderService() noexcept = default;
 	GlfwPlatformProviderService(const GlfwPlatformProviderService&) = delete;
 	GlfwPlatformProviderService& operator=(const GlfwPlatformProviderService&) = delete;

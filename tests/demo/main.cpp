@@ -1610,7 +1610,8 @@ FLOWUI_DEV_SCHEMA(
 
 int main(int argument_count, char** arguments) {
 	try {
-		AppConfig config{};
+		// This standalone host keeps all callback state through retirement.
+		static AppConfig config{};
 		config.window.title = "FlowUi — FSEL Immediate Gallery";
 		config.window.width = 1280;
 		config.window.height = 840;
@@ -1619,18 +1620,18 @@ int main(int argument_count, char** arguments) {
 		config.dev.enabled = true;
 		config.dev.monitoring.timing.cpuLevel = devSystems::CpuTimingLevel::Deep;
 		std::optional<PresentMode> observabilityPresentMode;
-		bool openObservabilityInterface = false;
+		static bool openObservabilityInterface = false;
 #endif
 
-		DemoParameters parameters{};
-		bool smoke = false;
-		std::uint64_t smokeActionInvocations = 0;
+		static DemoParameters parameters{};
+		static bool smoke = false;
+		static std::uint64_t smokeActionInvocations = 0;
 #if FLOW_UI_AGENTIC_WORKFLOW
-		DemoAgenticHarness agentic_harness;
-		DemoAgenticInteractionHarness interaction_harness;
-		DemoAgenticVerificationHarness verification_harness;
-		bool agentic_dev_interface = false;
-		std::filesystem::path agentic_changes_path;
+		static DemoAgenticHarness agentic_harness;
+		static DemoAgenticInteractionHarness interaction_harness;
+		static DemoAgenticVerificationHarness verification_harness;
+		static bool agentic_dev_interface = false;
+		static std::filesystem::path agentic_changes_path;
 		config.agentic_workflow.application_id = "flowui.fsel.demo";
 		config.agentic_workflow.application_revision = FLOWUI_AGENTIC_APP_REVISION;
 		config.agentic_workflow.provenance.set(
@@ -1726,15 +1727,15 @@ int main(int argument_count, char** arguments) {
 		if (observabilityPresentMode)
 			config.renderer.presentMode = *observabilityPresentMode;
 #endif
-		std::uint32_t renderedFrames = 0;
-		constexpr std::uint32_t smokeFrameLimit = 3;
+		static std::uint32_t renderedFrames = 0;
+		static constexpr std::uint32_t smokeFrameLimit = 3;
 #if FLOW_UI_AGENTIC_WORKFLOW && !FLOW_UI_DEV_CAPTURE_CLAY
-		Clay_Context* completedClayContext = nullptr;
+		static Clay_Context* completedClayContext = nullptr;
 #endif
-		const auto build = [&](AppService&, UiManager& ui) {
+		const auto build = [](AppService&, UiManager& ui) {
 			ui.createElement(kDemo, "demo").setParameters(parameters).draw();
 		};
-		const auto setup = [&](AppService& app) -> Status {
+		const auto setup = [](AppService& app) -> Status {
 #if FLOW_UI_DEV_MODE
 			if (openObservabilityInterface)
 				devSystems::request_dev_interface_toggle(app);
@@ -1791,14 +1792,14 @@ int main(int argument_count, char** arguments) {
 			return FlowUi::detail::RuntimeTestAccess::setFrameObservers(
 				app,
 #if FLOW_UI_AGENTIC_WORKFLOW && !FLOW_UI_DEV_CAPTURE_CLAY
-				[&](AppService&, WindowId) -> Status {
+				[](AppService&, WindowId) -> Status {
 					completedClayContext = Clay_GetCurrentContext();
 					return {};
 				},
 #else
 				{},
 #endif
-				[&](AppService& service, WindowId window) -> Status {
+				[](AppService& service, WindowId window) -> Status {
 					if (window == service.mainWindowId()) {
 						if (smoke && ++renderedFrames == smokeFrameLimit)
 							return service.requestStop();
@@ -1818,7 +1819,12 @@ int main(int argument_count, char** arguments) {
 #endif
 				});
 		};
-		requireStatus(run(config, build, setup));
+		const auto outcome = run(config, build, setup);
+		if (const auto* rejection = std::get_if<RunRejected>(&outcome))
+			throw FlowUiException(rejection->error);
+		if (std::holds_alternative<RunAccepted>(outcome))
+			return 0;
+		requireStatus(std::get<RunCompleted>(outcome).terminalStatus);
 		if (smoke) {
 			if (renderedFrames != smokeFrameLimit)
 				throw std::runtime_error("FSEL smoke run ended before three rendered frames");

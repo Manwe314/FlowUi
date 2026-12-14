@@ -1,11 +1,20 @@
 #pragma once
 
 #include "FlowUi/Private/Core/errorManagement/ResultSupport.hpp"
+#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #include "FlowUi/Public/Core/errorManagement/ErrorValue.hpp"
 #include <expected>
 #include <type_traits>
 #include <utility>
 #include <variant>
+
+#if defined(__cpp_lib_expected) && __cpp_lib_expected >= 202202L
+static_assert(FLOWUI_CONFIG_STD_EXPECTED == 1,
+			  "FlowUi Result backend differs from the selected package.");
+#else
+static_assert(FLOWUI_CONFIG_STD_EXPECTED == 0,
+			  "FlowUi Result backend differs from the selected package.");
+#endif
 
 namespace FlowUi {
 

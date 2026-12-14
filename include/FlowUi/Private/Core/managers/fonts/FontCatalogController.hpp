@@ -9,9 +9,13 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
+#include "FlowUi/Private/Contracts/application/StepResult.hpp"
+#include "FlowUi/Private/Core/providerSelection/renderer/RendererTypesSelection.hpp"
 #include "FlowUi/Private/Core/providerSelection/resources/fontMSDF/FontMSDFProviderSelection.hpp"
 #include "FlowUi/Private/Core/providerSelection/storage/StorageSystemSelection.hpp"
 #include "FlowUi/Private/Core/managers/storage/ResourceKeyDiagnostics.hpp"
@@ -163,13 +167,124 @@ struct FontFrameView {
 	}
 };
 
+/** Tracks only published default-font atlas uploads. Storage independently retains submitted
+ * sources, destination images and ticket evidence through completion or terminal disposal.
+ */
+template <bool enabled>
+class StartupAtlasUploads final {
+	struct Entry {
+		storage::UploadTicket ticket;
+		// Coverage ends at the next entry or the current CPU layer count.
+		uint32_t firstLayer;
+	};
+	struct Ledger {
+		std::vector<Entry> entries;
+		storage::ImageHandle image{};
+		bool capturing = false;
+	};
+	struct Disabled {};
+	[[no_unique_address]] std::conditional_t<enabled, Ledger, Disabled> ledger_{};
+
+public:
+	/** Scope collection to default font registration, including the fallback attempt. */
+	template <class Build>
+	void capture(Build&& build) {
+		if constexpr (enabled) {
+			struct CaptureGuard {
+				bool& capturing;
+				~CaptureGuard() noexcept { capturing = false; }
+			};
+			ledger_.capturing = true;
+			const CaptureGuard guard{ledger_.capturing};
+			std::forward<Build>(build)();
+		} else {
+			std::forward<Build>(build)();
+		}
+	}
+
+	/** Secure all entry storage before transferring an upload to its provider. */
+	void reserve(uint32_t capacity) {
+		if constexpr (enabled) {
+			if (ledger_.capturing)
+				ledger_.entries.reserve(capacity);
+		}
+	}
+
+	/** Replace prior coverage only when the combined image is published successfully. */
+	void publish(storage::UploadTicket ticket, storage::ImageHandle image,
+				 uint32_t firstLayer) noexcept {
+		if constexpr (enabled) {
+			if (!ledger_.capturing)
+				return;
+			if (image != ledger_.image) {
+				ledger_.entries.clear();
+				ledger_.image = image;
+			}
+			ledger_.entries.emplace_back(Entry{ticket, firstLayer});
+		}
+	}
+
+	/** A family rollback can leave a newly combined image covering earlier faces. */
+	void truncate(size_t layerCount) noexcept {
+		if constexpr (enabled) {
+			while (!ledger_.entries.empty() && ledger_.entries.back().firstLayer >= layerCount)
+				ledger_.entries.pop_back();
+		}
+	}
+
+	/** Inspect every required ticket so a wait cannot mask a later failure. */
+	template <class Storage>
+	[[nodiscard]] Result<RuntimeStep> check(const Storage& storageSystem,
+											storage::ImageHandle image) noexcept {
+		if constexpr (enabled) {
+			if (!ledger_.entries.empty() && image != ledger_.image)
+				return unexpectedError(makeError(ErrorCode::InternalInvariantBroken,
+												 ErrorSite::FontPublishAtlas, image.packed()));
+			bool pending = false;
+			for (const auto& entry : ledger_.entries) {
+				const auto state = storageSystem.uploadState(entry.ticket);
+				switch (state) {
+				case storage::ResourceState::Queued:
+				case storage::ResourceState::Decoding:
+				case storage::ResourceState::Uploading:
+					pending = true;
+					break;
+				case storage::ResourceState::Ready:
+					break;
+				default:
+					return unexpectedError(
+						makeError(ErrorCode::ResourcePublicationFailed, ErrorSite::FontPublishAtlas,
+								  entry.ticket.value, static_cast<uint64_t>(state)));
+				}
+			}
+			if (pending)
+				return RuntimeStep::Pending;
+			ledger_ = {};
+		}
+		return RuntimeStep::Ready;
+	}
+};
+
 class FontCatalogController {
+	[[no_unique_address]] StartupAtlasUploads<
+		renderer::ActiveRendererManifest::usesStartupUploadTickets> startupUploads_{};
+
 public:
 	FontCatalogController(storage::ActiveStorageSystem& storageSystem, uint32_t atlasSize);
 	~FontCatalogController() noexcept;
 
 	FontCatalogController(const FontCatalogController&) = delete;
 	FontCatalogController& operator=(const FontCatalogController&) = delete;
+
+	/** Capture startup prerequisites only while the default font is being built. */
+	template <class Build>
+	void captureStartupUploads(Build&& build) {
+		startupUploads_.capture(std::forward<Build>(build));
+	}
+	/** Observe required uploads after the selected renderer pumps bounded transfer work. */
+	[[nodiscard]] Result<RuntimeStep> checkStartupUploads() noexcept {
+		return startupUploads_.check(*storage, atlasImage);
+	}
 
 	void uploadLayerTransactional(uint32_t layer, const std::vector<uint8_t>& rgbaPixels);
 	/** Acquire the current ordinary publication without per-capture heap work. */

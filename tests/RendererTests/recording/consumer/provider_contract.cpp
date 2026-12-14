@@ -8,7 +8,7 @@ static_assert(
 		renderer::ActiveRendererService, FlowUi::detail::platform::ActivePlatformProviderService,
 		FlowUi::detail::storage::ActiveStorageSystem, renderer::ActiveRendererPlatformBridge>);
 static_assert(renderer::RendererManifestConcept<renderer::ActiveRendererManifest>);
-static_assert(renderer::rendererServiceContractRevision == 4u);
+static_assert(renderer::rendererServiceContractRevision == 5u);
 static_assert(renderer::rendererStorageBridgeContractRevision == 2u);
 static_assert(renderer::RendererStorageBridgeConcept<renderer::ActiveResourceOps,
 													 renderer::ActiveGraphicsTypes,

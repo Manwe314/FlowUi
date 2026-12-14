@@ -1136,13 +1136,19 @@ Result<bool> RendererService::requestTargetConfiguration(WindowState& window, Wi
 		return unexpectedError(configured.error());
 	if (nativeConfig.width <= 0 || nativeConfig.height <= 0 ||
 		rendererConfig.framesInFlight != window.frames.size() ||
-		lastUse < window.lastSubmissionSerial)
+		lastUse < window.lastSubmissionSerial || window.generation == UINT64_MAX)
 		return unexpectedError(
 			errorAt(ErrorCode::RendererConfigurationInvalid, ErrorSite::AppRecreateWindow, id));
 	auto reporting = workReports_.reserve(1);
 	if (!reporting)
 		return unexpectedError(reporting.error());
-	if (!extent.drawable()) {
+	if (window.acquisitionCapability || window.pendingOutputs != 0 ||
+		window.preparedOwners != 0)
+		return unexpectedError(errorAt(ErrorCode::ResourceInUse, ErrorSite::AppRecreateWindow, id));
+	if (!extent.drawable() || window.pendingPresentations) {
+		// Retain the latest request while the previous generation still owns presentation.
+		window.pendingConfiguration = extent.drawable() ? std::optional{rendererConfig.presentMode}
+													 : std::nullopt;
 		window.requestedExtent = extent;
 		reporting->publish(
 			renderer::RuntimeEvent{.graphicsDomainIdentity = operations_.domainIdentity(),
@@ -1154,15 +1160,6 @@ Result<bool> RendererService::requestTargetConfiguration(WindowState& window, Wi
 								   .kind = renderer::RuntimeEventKind::WindowState});
 		return false;
 	}
-	if (window.acquisitionCapability || window.pendingOutputs != 0 ||
-		window.pendingPresentations != 0 || window.preparedOwners != 0)
-		return unexpectedError(errorAt(ErrorCode::ResourceInUse, ErrorSite::AppRecreateWindow, id));
-	if (nativeConfig.width <= 0 || nativeConfig.height <= 0 || rendererConfig.framesInFlight == 0 ||
-		rendererConfig.framesInFlight > maximumRendererFramesInFlight ||
-		rendererConfig.framesInFlight != window.frames.size() ||
-		lastUse < window.lastSubmissionSerial || window.generation == UINT64_MAX)
-		return unexpectedError(
-			errorAt(ErrorCode::RendererConfigurationInvalid, ErrorSite::AppRecreateWindow, id));
 	if (const auto drained = drainWindow(window, id
 #if FLOW_UI_DEV_MODE
 										 ,
@@ -1171,23 +1168,31 @@ Result<bool> RendererService::requestTargetConfiguration(WindowState& window, Wi
 		);
 		!drained)
 		return unexpectedError(drained.error());
-	window.retiredGeneration = window.generation++;
-	window.extent = extent;
 	window.requestedExtent = extent;
-	window.presentMode = rendererConfig.presentMode;
+	if (const auto applied = applyConfiguration(window, rendererConfig.presentMode, *reporting); !applied)
+		return unexpectedError(applied.error());
+	return true;
+}
+
+Status RendererService::applyConfiguration(WindowState& window, PresentMode mode,
+										   renderer::WorkReportReservation& reporting) noexcept {
+	window.retiredGeneration = window.generation++;
+	window.extent = window.requestedExtent;
+	window.pendingConfiguration.reset();
+	window.presentMode = mode;
 	window.recorded.reset();
 	window.attemptEpoch = 0;
-	if (const auto collected = collectRetiredTargets(window, id); !collected)
+	if (const auto collected = collectRetiredTargets(window, window.windowId); !collected)
 		return unexpectedError(collected.error());
-	reporting->publish(
+	reporting.publish(
 		renderer::RuntimeEvent{.graphicsDomainIdentity = operations_.domainIdentity(),
 							   .deviceEpoch = window.deviceEpoch,
 							   .targetGeneration = window.generation,
-							   .window = id,
+							   .window = window.windowId,
 							   .domainState = snapshot_.state,
 							   .targetState = renderer::TargetAvailability::Ready,
 							   .kind = renderer::RuntimeEventKind::WindowState});
-	return true;
+	return {};
 }
 RendererService::WindowState* RendererService::windowForTesting(WindowId id) noexcept {
 	const auto found = std::find_if(windows_.begin(), windows_.end(),
@@ -1204,18 +1209,28 @@ void RendererService::advancePresentations() noexcept {
 				frame.presentationReady = true;
 }
 void RendererService::completePresentation(WindowState& window, FrameState& frame) noexcept {
-	if (snapshot_.state != renderer::RendererDomainState::Lost && drawable(window))
+	renderer::RuntimeEvent event{.graphicsDomainIdentity = operations_.domainIdentity(),
+								 .deviceEpoch = window.deviceEpoch,
+								 .targetGeneration = window.generation,
+								 .window = window.windowId,
+								 .domainState = snapshot_.state,
+								 .targetState = targetSnapshot(window).availability,
+								 .kind = renderer::RuntimeEventKind::WindowState};
+	// Retirement can consume a pending presentation without its host ever showing the frame.
+	if (frame.presentationReady && !nativeLossObserved_ &&
+		snapshot_.state != renderer::RendererDomainState::Lost && window.registered &&
+		window.extent.drawable() && frame.presentationReceipt &&
+		frame.report.receipt == frame.presentationReceipt) {
+		event.work = frame.report;
+		event.work.attemptIdentity = frame.reports.attemptIdentity();
+		event.work.stage = renderer::WorkReportStage::Presentation;
+		event.work.outcome = renderer::WorkReportOutcome::Completed;
+		event.kind = renderer::RuntimeEventKind::Presented;
 		for (auto& trace : traces_)
 			if (trace->receipt == frame.presentationReceipt)
 				trace->presented = true;
-	frame.presentationReport.publish(
-		renderer::RuntimeEvent{.graphicsDomainIdentity = operations_.domainIdentity(),
-							   .deviceEpoch = window.deviceEpoch,
-							   .targetGeneration = window.generation,
-							   .window = window.windowId,
-							   .domainState = snapshot_.state,
-							   .targetState = targetSnapshot(window).availability,
-							   .kind = renderer::RuntimeEventKind::WindowState});
+	}
+	frame.presentationReport.publish(event);
 	frame.presentationReport.reset();
 	frame.presentationReceipt = {};
 	frame.presentationPending = false;
@@ -1957,6 +1972,19 @@ Result<renderer::ProgressReport> RendererService::progress(WindowState& window,
 		--pendingFrameCount_;
 		frame.receipt = {};
 		++report.deliveredCompletions;
+	}
+	if (window.pendingConfiguration && !report.remaining) {
+		if (report.deliveredCompletions == budget.maximumCompletions) {
+			report.remaining = true;
+		} else {
+			auto reporting = workReports_.reserve(1);
+			if (!reporting)
+				return unexpectedError(reporting.error());
+			const auto applied = applyConfiguration(window, *window.pendingConfiguration, *reporting);
+			if (!applied)
+				return unexpectedError(applied.error());
+			++report.deliveredCompletions;
+		}
 	}
 	return report;
 } catch (...) {

@@ -20,6 +20,7 @@ namespace FlowUi::detail::storage {
 class FlowStorageSystem final {
 public:
 	static constexpr uint32_t contractRevision = storageContractRevision;
+	static constexpr bool mayDeferTerminalQuiescence = false;
 	static constexpr uint32_t interfaceVersionValue = currentStorageInterfaceVersion;
 	static constexpr uint64_t supportedCapabilities = flowStorageSupportedCapabilities;
 	static constexpr uint32_t CurrentInterfaceVersion = interfaceVersionValue;

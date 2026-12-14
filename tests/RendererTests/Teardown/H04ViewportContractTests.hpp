@@ -377,6 +377,7 @@ struct ControllerFixture : managers::ViewportRegistry, ControllerOperationsFixtu
 template <typename Controller = ControllerFixture, typename Types = TypesFixture<>>
 struct RendererFixture {
 	struct Manifest {
+		static constexpr bool mayDeferViewportInitialization = false;
 		using ViewportController = Controller;
 		using DeviceContext = DeviceFixture;
 		using ViewportTypes = Types;
@@ -659,6 +660,16 @@ struct ManifestFixture {
 		SelectedService::Manifest::visualRenderingAvailable;
 	static constexpr bool nativeViewportAvailable =
 		SelectedService::Manifest::nativeViewportAvailable;
+	static constexpr bool mayDeferInitializationCancel = false;
+	static constexpr bool mayDeferWindowAttach = false;
+	static constexpr bool mayDeferSharedResources = false;
+	static constexpr bool mayDeferWindowCreation = false;
+	static constexpr bool mayDeferViewportInitialization = false;
+	static constexpr bool mayDeferWindowCancel = false;
+	static constexpr bool usesStartupUploadTickets = false;
+	static constexpr bool mayDeferFrameStart = false;
+	static constexpr bool mayDeferWindowDrain = false;
+	static constexpr bool mayDeferTerminalRelease = false;
 	static constexpr auto initializationModel = SelectedService::Manifest::initializationModel;
 };
 static_assert(renderer::RendererManifestConcept<ManifestFixture>);

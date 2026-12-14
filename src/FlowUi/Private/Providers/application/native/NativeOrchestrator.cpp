@@ -4,12 +4,15 @@
 
 namespace FlowUi::detail {
 
-Status NativeOrchestrator::drive(std::unique_ptr<Runtime> runtime) noexcept {
+RunResult NativeOrchestrator::drive(std::unique_ptr<Runtime> runtime) noexcept {
 	auto opportunity = FrameOpportunity::None;
 	while (true) {
 		const auto progress = runtime->advance(opportunity);
-		if (const auto* terminal = std::get_if<Status>(&progress))
-			return *terminal;
+		if (const auto* terminal = std::get_if<Status>(&progress)) {
+			const auto result = RunCompleted{*terminal};
+			runtime.reset();
+			return result;
+		}
 		const auto& wake = std::get<RuntimeWake>(progress);
 		if (wake.wantsVisualTurn) {
 			opportunity = FrameOpportunity::Available;

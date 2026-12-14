@@ -4,7 +4,7 @@ These references describe the current application-facing API, including overload
 
 | Surface | Reference | Owning public header |
 | --- | --- | --- |
-| App ownership, windows, frames, manager access and optional developer facades | [App](docs/api/app.md) | [App.hpp](include/FlowUi/Public/Core/application/App.hpp), [element windows](include/FlowUi/Public/Core/application/AppElementWindows.hpp) |
+| App ownership, windows, frames, manager access and optional developer facades | [App](docs/api/app.md) | [Run.hpp](include/FlowUi/Public/Core/application/Run.hpp), [AppService.hpp](include/FlowUi/Public/Core/application/AppService.hpp), [element windows](include/FlowUi/Public/Core/application/ManagedElementWindows.hpp) |
 | Startup and operation configuration, capacities and build settings | [Configuration](docs/api/config.md), [field glossary](docs/api/configuration-glossary.md) | [configuration](include/FlowUi/Public/Core/configuration/) |
 | Results, errors, identities, hashing and texture references | [Values and errors](docs/api/values.md), [handling results](docs/api/result_handling.md) | [errorManagement](include/FlowUi/Public/Core/errorManagement/), [identificationTypes](include/FlowUi/Public/Core/identificationTypes/), [TextureRef.hpp](include/FlowUi/Public/Core/graphics/TextureRef.hpp) |
 | Filesystem resources and default helpers | [Resources](docs/api/resources.md) | [Resources.hpp](include/FlowUi/Public/Core/resources/Resources.hpp), [defaults](include/FlowUi/Public/Core/defaults/) |
@@ -25,22 +25,12 @@ These references describe the current application-facing API, including overload
 
 ## Borrowing and frame boundaries
 
-App manager getters return checked results and borrowed references. `UiManager::actions()` and `elements()` are direct borrowed references; `ActionManager::uiActions()` also returns a direct borrowed reference. Builders and fluent methods are direct authoring operations and can throw; `draw()` returns `void`. Use a frame boundary to contain UI build failures:
-
-```cpp
-const auto status = application.runFrame([](FlowUi::UiManager& ui, FlowUi::WindowId) {
-    ui.createElement(FlowUi::kButton, "toolbar/save")
-        .setParameters({.label = "Save"})
-        .draw();
-});
-if (!status)
-    application.reportError(status.error());
-```
+`AppService` manager getters return checked results and borrowed references. `UiManager::actions()` and `elements()` are direct borrowed references. Builders and fluent methods are direct authoring operations and can throw. Build elements inside the callback retained by [managed launch](docs/api/app.md). The runtime cancels failed frames and preserves the first latched error.
 
 `UiManager::toClayString()` and `imageData()` return direct frame-owned values and throw on operational failure. Root context `clayID()` is direct; named identity helpers remain checked. Use public `FlowUi::ValueOrThrow` for retained Results when the enclosing operation deliberately propagates failure. `FieldTextView` borrows field storage and is invalidated by mutation: `copy()` creates owned text, `contiguous()` can return no contiguous view, and `forEachChunk()` propagates visitor exceptions. Copying a texture reference or UI action never acquires its GPU resource or borrowed application data.
 
 ## Optional developer access
 
-Developer App accessors are documented with their checked types in [App](docs/api/app.md). They require `FLOW_UI_DEV_MODE`; runtime activation is controlled by `AppConfig::dev.enabled`. Agentic support also requires `AGENTIC_WORKFLOW`/`FLOW_UI_AGENTIC_WORKFLOW` and its explicit configuration. The extracted facade remains App-owned. Internal storage, platform providers and backend helpers are implementation APIs.
+Developer accessors borrow the ready `AppService` and require `FLOW_UI_DEV_MODE`; runtime activation is controlled by `AppConfig::dev.enabled`. Agentic support also requires `AGENTIC_WORKFLOW`/`FLOW_UI_AGENTIC_WORKFLOW` and its explicit configuration. The extracted facade remains App-owned. Internal storage, platform providers and backend helpers are implementation APIs.
 
 See [developer workflow](docs/tutorials/developer_mode.md), [agentic workflow](docs/agentic-workflow.md), [frame lifecycle](docs/concepts/frame_lifecycle.md) and [manager ownership](docs/concepts/managers.md) for broader workflows.

@@ -35,6 +35,15 @@ public:
 	using WindowState = DefaultProvider::WindowState;
 	using PresentationTarget = DefaultProvider::PresentationTarget;
 	static constexpr auto contractRevision = DefaultProvider::contractRevision;
+	static constexpr bool mayDeferInitialization = false;
+	static constexpr bool mayDeferWindowBinding = false;
+	static constexpr bool supportsMultipleWindows = true;
+	[[nodiscard]] static Status validateOwnerThread() noexcept {
+		return DefaultProvider::validateOwnerThread();
+	}
+	[[nodiscard]] static Status validateOptions(const PlatformOptions& options) noexcept {
+		return DefaultProvider::validateOptions(options);
+	}
 	inline static PlatformCallCounts calls{};
 	inline static bool failAfterNativeInitialization = false;
 	inline static bool failSurfaceCreation = false;

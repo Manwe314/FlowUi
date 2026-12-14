@@ -28,6 +28,14 @@ struct StableWindow {
 
 template <typename State = StableWindow>
 struct WindowFixture {
+	struct Manifest {
+		static constexpr bool mayDeferWindowAttach = false;
+		static constexpr bool mayDeferWindowCreation = false;
+		static constexpr bool mayDeferViewportInitialization = false;
+		static constexpr bool mayDeferWindowCancel = false;
+		static constexpr bool mayDeferFrameStart = false;
+		static constexpr bool mayDeferWindowDrain = false;
+	};
 	using WindowState = State;
 	[[nodiscard]] Status createWindow(WindowState&, WindowId, const WindowConfig&,
 									  const RendererConfig&, const UiConfig&, const ResourceConfig&,
@@ -68,6 +76,9 @@ struct WindowFixture {
 static_assert(renderer::RendererWindowRuntimeConcept<WindowFixture<>>);
 
 struct DomainManifest {
+	static constexpr bool usesStartupUploadTickets = false;
+	static constexpr bool mayDeferTerminalRelease = false;
+	static constexpr auto initializationModel = RendererInitializationModel::Immediate;
 	struct Options {};
 };
 struct DomainFixture {

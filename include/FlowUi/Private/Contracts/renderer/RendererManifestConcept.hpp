@@ -20,6 +20,7 @@ concept RendererManifestConcept = requires {
 	typename Manifest::Options;
 	requires std::default_initializable<typename Manifest::Options>;
 	requires std::copy_constructible<typename Manifest::Options>;
+	requires std::is_nothrow_move_constructible_v<typename Manifest::Options>;
 	requires std::same_as<decltype(Manifest::contractRevision), const uint32_t>;
 	requires std::same_as<decltype(Manifest::packetRevision), const uint32_t>;
 	requires std::same_as<decltype(Manifest::commonViewportRevision), const uint32_t>;
@@ -31,6 +32,26 @@ concept RendererManifestConcept = requires {
 	requires std::same_as<decltype(Manifest::providerIdentity), const std::string_view>;
 	requires std::same_as<decltype(Manifest::visualRenderingAvailable), const bool>;
 	requires std::same_as<decltype(Manifest::nativeViewportAvailable), const bool>;
+	requires std::same_as<decltype(Manifest::mayDeferInitializationCancel), const bool>;
+	typename std::bool_constant<Manifest::mayDeferInitializationCancel>;
+	requires std::same_as<decltype(Manifest::mayDeferWindowAttach), const bool>;
+	typename std::bool_constant<Manifest::mayDeferWindowAttach>;
+	requires std::same_as<decltype(Manifest::mayDeferSharedResources), const bool>;
+	typename std::bool_constant<Manifest::mayDeferSharedResources>;
+	requires std::same_as<decltype(Manifest::mayDeferWindowCreation), const bool>;
+	typename std::bool_constant<Manifest::mayDeferWindowCreation>;
+	requires std::same_as<decltype(Manifest::mayDeferViewportInitialization), const bool>;
+	typename std::bool_constant<Manifest::mayDeferViewportInitialization>;
+	requires std::same_as<decltype(Manifest::mayDeferWindowCancel), const bool>;
+	typename std::bool_constant<Manifest::mayDeferWindowCancel>;
+	requires std::same_as<decltype(Manifest::usesStartupUploadTickets), const bool>;
+	typename std::bool_constant<Manifest::usesStartupUploadTickets>;
+	requires std::same_as<decltype(Manifest::mayDeferFrameStart), const bool>;
+	typename std::bool_constant<Manifest::mayDeferFrameStart>;
+	requires std::same_as<decltype(Manifest::mayDeferWindowDrain), const bool>;
+	typename std::bool_constant<Manifest::mayDeferWindowDrain>;
+	requires std::same_as<decltype(Manifest::mayDeferTerminalRelease), const bool>;
+	typename std::bool_constant<Manifest::mayDeferTerminalRelease>;
 	requires std::same_as<decltype(Manifest::initializationModel),
 						  const RendererInitializationModel>;
 	typename std::enable_if_t<Manifest::contractRevision == rendererServiceContractRevision>;
@@ -55,5 +76,9 @@ concept RendererManifestConcept = requires {
 	typename std::enable_if_t<
 		Manifest::initializationModel == RendererInitializationModel::Immediate ||
 		Manifest::initializationModel == RendererInitializationModel::Deferred>;
+	requires(!Manifest::mayDeferInitializationCancel ||
+			 Manifest::initializationModel == RendererInitializationModel::Deferred);
+	requires(!Manifest::mayDeferWindowCancel || Manifest::mayDeferWindowAttach ||
+			 Manifest::mayDeferWindowCreation || Manifest::mayDeferViewportInitialization);
 };
 } // namespace FlowUi::detail::renderer

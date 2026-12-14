@@ -28,26 +28,59 @@ Result<bool> DevAppAccess::shouldClose(const AppService& app, WindowId id) noexc
 		 found->second->phase == AppWindow::Phase::Closing))
 		return true;
 	const auto& window = runtime.requireWindow(id);
+	// A hidden panel has already acknowledged its host close. An explicit application
+	// close still retires it, so a later toggle must open a new panel.
+	if (window.dev_suspended)
+		return window.closeRequested;
 	return runtime.platformService.shouldClose(window.platformState);
 } catch (...) {
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppAccessWindow));
 }
 
-Status DevAppAccess::set_dev_window_suspended(AppService& app, WindowId windowId,
-											  bool suspended) noexcept try {
-	auto& runtime = requireState(app);
-	runtime.requireQuiescent();
-	auto& window = runtime.requireWindow(windowId);
-	if (suspended)
-		runtime.drainWindowGraphics(window);
+namespace {
+template <bool mayDefer, class Runtime>
+[[nodiscard]] StepResult<mayDefer> progressSuspension(Runtime& runtime, AppWindow& window,
+													  bool suspended) {
+	if (suspended && !window.dev_suspended) {
+		// Owner ticks start at one. Zero during suspension means that the drain already
+		// finished and only a failed visibility change may need to be retried.
+		if (!window.dev_suspending || window.dev_drain_tick != 0) {
+			if constexpr (mayDefer) {
+				if (window.dev_suspending && window.dev_drain_tick == runtime.appTick)
+					return RuntimeStep::Pending;
+			}
+			window.dev_suspending = true;
+			window.dev_drain_tick = runtime.appTick;
+			const bool pending =
+				app_runtime::pendingOperation([&] { return runtime.drainWindowGraphics(window); });
+			if constexpr (mayDefer) {
+				if (pending) {
+					runtime.pendingMaintenance = true;
+					return RuntimeStep::Pending;
+				}
+			}
+			window.dev_drain_tick = 0;
+		}
+	}
 	runtime.platformService.setShouldClose(window.platformState, false);
 	app_runtime::requireSuccess(
 		runtime.platformService.setVisible(window.platformState, !suspended));
-	window.dev_suspended = suspended;
-	runtime.inputService.setTargetEnabled(window.id, !suspended);
 	if (!suspended)
 		app_runtime::requireSuccess(runtime.platformService.requestFocus(window.platformState));
-	return {};
+	runtime.inputService.setTargetEnabled(window.id, !suspended);
+	window.dev_suspended = suspended;
+	window.dev_suspending = false;
+	return app_runtime::completedStep<mayDefer>();
+}
+} // namespace
+
+DevAppAccess::SuspensionResult DevAppAccess::set_dev_window_suspended(AppService& app,
+																	  WindowId windowId,
+																	  bool suspended) noexcept try {
+	auto& runtime = requireState(app);
+	runtime.requireQuiescent();
+	return progressSuspension<renderer::ActiveRendererManifest::mayDeferWindowDrain>(
+		runtime, runtime.requireWindow(windowId), suspended);
 } catch (...) {
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppAccessWindow));
 }
@@ -107,7 +140,7 @@ Result<bool> DevAppAccess::dev_shortcut_down(const AppService& app,
 
 Status DevAppAccess::advance_dev_capture(AppService& app) noexcept try {
 	auto& runtime = requireState(app);
-	auto synchronized = runtime.devInterface.synchronize(app);
+	auto synchronized = runtime.devInterface.synchronize(app, true);
 	if (!synchronized)
 		return synchronized;
 	auto& capture = runtime.devMonitoring.performance_capture();
@@ -166,7 +199,7 @@ Status DevAppAccess::advance_dev_capture(AppService& app) noexcept try {
 	}
 #endif
 	if (capture.status().phase == devSystems::PerformanceCapturePhase::Sealed) {
-		const auto synchronizedAgain = runtime.devInterface.synchronize(app);
+		const auto synchronizedAgain = runtime.devInterface.synchronize(app, false);
 		if (!synchronizedAgain && !observationFailure)
 			return synchronizedAgain;
 	}

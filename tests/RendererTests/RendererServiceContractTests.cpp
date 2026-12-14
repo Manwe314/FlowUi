@@ -14,8 +14,8 @@ static_assert(
 							  FlowUi::detail::storage::ActiveStorageSystem,
 							  renderer::ActiveRendererPlatformBridge>);
 static_assert(FlowUi::detail::render::renderPacketRevision == 4u);
-static_assert(renderer::rendererServiceContractRevision == 4u);
-static_assert(renderer::rendererViewportContractRevision == 4u);
+static_assert(renderer::rendererServiceContractRevision == 5u);
+static_assert(renderer::rendererViewportContractRevision == 5u);
 static_assert(!std::is_default_constructible_v<FlowUi::detail::render::FinalizedRenderPacket>);
 static_assert(!std::is_constructible_v<FlowUi::detail::render::FinalizedRenderPacket,
 									   FlowUi::detail::render::RenderPacket>);
@@ -48,6 +48,16 @@ struct ManifestFacts {
 	static constexpr std::string_view providerIdentity = Base::providerIdentity;
 	static constexpr bool nativeViewportAvailable = Base::nativeViewportAvailable;
 	static constexpr bool visualRenderingAvailable = Base::visualRenderingAvailable;
+	static constexpr bool mayDeferInitializationCancel = false;
+	static constexpr bool mayDeferWindowAttach = false;
+	static constexpr bool mayDeferSharedResources = false;
+	static constexpr bool mayDeferWindowCreation = false;
+	static constexpr bool mayDeferViewportInitialization = false;
+	static constexpr bool mayDeferWindowCancel = false;
+	static constexpr bool usesStartupUploadTickets = false;
+	static constexpr bool mayDeferFrameStart = false;
+	static constexpr bool mayDeferWindowDrain = false;
+	static constexpr bool mayDeferTerminalRelease = false;
 	static constexpr auto initializationModel = Base::initializationModel;
 };
 struct MutableRevision : ManifestFacts<Service::Manifest> {

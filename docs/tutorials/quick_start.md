@@ -39,6 +39,7 @@ add_subdirectory(external/FlowUi)
 add_executable(rainbow_app src/main.cpp)
 target_include_directories(rainbow_app PRIVATE include)
 target_link_libraries(rainbow_app PRIVATE FlowUi::FlowUi)
+flowui_package_resources(rainbow_app)
 ```
 
 ## Define a reusable element
@@ -148,60 +149,46 @@ int main() {
 #if FLOW_UI_DEV_MODE
     configuration.dev.enabled = true;
 #endif
-    auto application = FlowUi::makeApplication(configuration);
-    if (!application)
-        return 1;
-
-    while (true) {
-        const auto closed = application->shouldClose();
-        if (!closed) {
-            application->reportError(closed.error());
-            return 1;
-        }
-        if (*closed)
-            break;
-        const auto frame = application->runFrame([](FlowUi::UiManager& ui, FlowUi::WindowId) {
+    const auto outcome = FlowUi::run(configuration,
+        [](FlowUi::AppService&, FlowUi::UiManager& ui) {
             ui.createElement(rainbow::kRainbowButton, "main/rainbow")
                 .setParameters({.corner_radius = 18.0f})
                 .draw();
         });
-        if (!frame) {
-            application->reportError(frame.error());
-            return 1;
-        }
-    }
+    if (std::holds_alternative<FlowUi::RunRejected>(outcome))
+        return 1;
+    if (const auto* completed = std::get_if<FlowUi::RunCompleted>(&outcome))
+        return completed->terminalStatus ? 0 : 1;
     return 0;
 }
 ```
 
-`makeApplication()` returns `Result<App>`. Check it before using the owned application. `runFrame()` polls events, begins the main-window frame, executes the callback, ends the frame, and presents it. Check its `Status` before proceeding. UI helper failures are retained on the frame, so returning early from the callback lets `runFrame()` cancel the frame and return the original `FlowUiError`. Exceptions from user element or build callbacks are also contained at this library-owned boundary. For manual window sequencing, check the separate `pollEvents()`, `beginFrame()`, `endFrame()`, and `drawFrame()` results.
+The included native driver blocks until all windows and resources have retired. A rejection happens before startup. Check `RunCompleted::terminalStatus` for failures during startup, setup, building or cleanup. A custom callback host can receive `RunAccepted` before the first turn and must keep dispatch and borrowed state alive through retirement. See [managed application API](docs/api/app.md) for shutdown and lifetime details.
 
 ## Handle public API results
 
 Operations with a local recovery decision return `Result<T>` or `Status`. Check those results before dereferencing them. Builder operations, invocation-local state/resources, and ordinary action invocation propagate exceptions to the enclosing build/frame or caller boundary; they do not manufacture successful-looking empty values. Hybrid operations retain documented returned errors while allowing application or preparation exceptions to propagate. Existing `FlowUiError` values retain their code, detecting site, subject, auxiliary value, and native status. Allocation failures become `AllocationFailed`; otherwise unclassified callback or third-party exceptions become `ForeignExceptionObserved`.
 
-The application-facing contracts are:
-
 | Operation | Checked result |
 | --- | --- |
-| `makeApplication(config)` | `Result<App>`; move or access the app after checking success. |
-| `app.ui()`, `app.fonts()`, and other manager accessors | `Result<std::reference_wrapper<T>>`; use `result->get()` after checking success. |
-| Window queries such as `shouldClose()` and `windowSize()` | `Result<T>`; test success before inspecting the returned value. |
-| Window commands such as `setWindowTitle()` | `Status`; handle its error before proceeding. |
-| `ui.createElement(...)` | `ElementBuilder<...>`; construction/identity failures propagate to the enclosing frame. |
-| Builder setters such as `setParameters(...)` | `ElementBuilder&`; chain directly and abandon the builder/frame if an assignment or merge throws. |
-| `builder.draw()`, `builder.construct()`, `ui.drawConstructed()` | `void`; failures propagate and mark the frame failed. |
+| `run(config, build[, setup])` | `RunResult` with a rejection, a completed status or an accepted session. |
+| `app.fonts()` and other manager accessors | `Result<std::reference_wrapper<T>>`. Use `result->get()` after checking success. |
+| `app.requestWindow(overrides, build)` | `Result<WindowId>` with the reserved identity. Wait for `app.hasWindow(id)` before querying live state. |
+| `app.windowSize(id)` | Check success before inspecting the returned dimensions. |
+| `app.setWindowTitle(id, title)` | `Status` for command acceptance. |
+| `ui.createElement(...)` | `ElementBuilder<...>`. Construction and identity failures propagate to the enclosing frame. |
+| `builder.draw()` | `void`. Failures propagate and mark the frame failed. |
 
-For example, manager access keeps ownership in the app:
+Setup and builders receive a borrowed `AppService&` and can return `void` or `Status`. In a callback returning `Status`, access managers through their checked references.
 
 ```cpp
-auto manager = application->fonts();
+auto manager = app.fonts();
 if (!manager)
-    return 1;
+    return FlowUi::unexpectedError(manager.error());
 FlowUi::FontManager& fonts = manager->get();
 ```
 
-`runFrame()` accepts a callback returning either `void` or `Status`. A failing callback `Status` becomes the frame result with the same error. UI helpers also retain the first failure on their frame, so an ignored helper failure still cancels that frame at its completion boundary. Manual UI builds must inspect helper results and the results of `endFrame()` and `drawFrame()`; `beginFrame()` has already returned before manually submitted build code runs.
+A frame failure cancels the attempt. The runtime preserves the first UI helper error, including when a callback throws later.
 
 Configure and build:
 

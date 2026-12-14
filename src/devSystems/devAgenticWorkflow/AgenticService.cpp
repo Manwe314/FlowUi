@@ -962,6 +962,9 @@ AgenticWorkflowService::AgenticWorkflowService(const AgenticDependencies& depend
 	impl_->owner_service = this;
 }
 AgenticWorkflowService::~AgenticWorkflowService() {
+	// Explicit shutdown has already joined the writer and attempted final publication.
+	if (shutdownQuiescent())
+		return;
 	const auto result = shutdown();
 	if (!result)
 		std::fputs("FlowUi agentic shutdown incomplete\n", stderr);

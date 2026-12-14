@@ -14,9 +14,9 @@ namespace renderer = FlowUi::detail::renderer;
 namespace storage = FlowUi::detail::storage;
 using Service = renderer::ActiveRendererService;
 
-static_assert(renderer::rendererServiceContractRevision == 4u);
-static_assert(storage::storageContractRevision == 5u);
-static_assert(storage::currentStorageInterfaceVersion == 11u);
+static_assert(renderer::rendererServiceContractRevision == 5u);
+static_assert(storage::storageContractRevision == 6u);
+static_assert(storage::currentStorageInterfaceVersion == 12u);
 static_assert(!std::is_copy_constructible_v<renderer::TerminalReleasePermit>);
 static_assert(!std::is_copy_assignable_v<renderer::TerminalReleasePermit>);
 static_assert(std::is_nothrow_move_constructible_v<renderer::TerminalReleasePermit>);
@@ -135,6 +135,7 @@ FLOWUI_DOMAIN_NEGATIVE(ThrowingChildRelease,
 
 /** Declaration-only mock keeps negatives independent of whether the selected owner is final. */
 struct WindowContractFixture {
+	using Manifest = Service::Manifest;
 	using WindowState = Service::WindowState;
 	[[nodiscard]] FlowUi::Status createWindow(WindowState&, FlowUi::WindowId,
 											  const FlowUi::WindowConfig&,

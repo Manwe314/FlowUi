@@ -8,8 +8,8 @@
 
 namespace FlowUi::detail::storage {
 
-inline constexpr uint32_t storageContractRevision = 5u;
-inline constexpr uint32_t currentStorageInterfaceVersion = 11u;
+inline constexpr uint32_t storageContractRevision = 6u;
+inline constexpr uint32_t currentStorageInterfaceVersion = 12u;
 
 [[nodiscard]] constexpr uint64_t storageCapabilityMask(StorageCapability capability) noexcept {
 	return static_cast<uint64_t>(capability);

@@ -514,6 +514,11 @@ public:
 	using WindowState = RecordingWindowState;
 	using PresentationTarget = RecordingPresentationTarget;
 	static constexpr uint32_t contractRevision = platform::platformContractRevision;
+	static constexpr bool mayDeferInitialization = false;
+	static constexpr bool mayDeferWindowBinding = false;
+	static constexpr bool supportsMultipleWindows = true;
+	[[nodiscard]] static Status validateOptions(const PlatformOptions&) noexcept { return {}; }
+	[[nodiscard]] static Status validateOwnerThread() noexcept { return {}; }
 	RecordingPlatformProviderService() noexcept = default;
 	[[nodiscard]] Status initialize(const platform::PlatformConfig& config) noexcept {
 		return runtime_.initialize(config);

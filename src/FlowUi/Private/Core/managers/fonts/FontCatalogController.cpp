@@ -218,6 +218,7 @@ void FontCatalogController::discard_atlas_layers(size_t layer_count) noexcept {
 		dev_atlas_layers.resize(layer_count);
 	}
 #endif
+	startupUploads_.truncate(layer_count);
 	atlasLayerPixels.resize(layer_count);
 	borrowedAtlas.layersUsed = static_cast<uint32_t>(layer_count);
 	++catalogRevision;
@@ -240,11 +241,14 @@ void FontCatalogController::uploadLayerTransactional(uint32_t layer,
 	const uint32_t candidateCapacity = nextLayerCapacity(currentCapacity, requiredLayers);
 	std::vector<uint8_t> pending_pixels(rgbaPixels);
 	atlasLayerPixels.reserve(candidateCapacity);
+	startupUploads_.reserve(candidateCapacity);
+	storage::UploadTicket candidateTicket{};
 	if (atlasImage && requiredLayers <= currentCapacity &&
 		!storage->imageSnapshotPinned(atlasImage)) {
 		const storage::StringId name = storage->intern("flowui.font.atlas.layer");
 		storage::BlobHandle blob{};
 #if FLOW_UI_DEV_MODE
+		dev_atlas_layers.reserve(candidateCapacity);
 		FontManager::DevAtlasLayerView preview{};
 #endif
 		try {
@@ -256,7 +260,7 @@ void FontCatalogController::uploadLayerTransactional(uint32_t layer,
 			preview = *created;
 #endif
 			blob = storage->createBlob(std::as_bytes(std::span(rgbaPixels)), name);
-			(void)storage->enqueueUpload(storage::UploadRequest{
+			candidateTicket = storage->enqueueUpload(storage::UploadRequest{
 				.byteCount = rgbaPixels.size(),
 				.imageRegion =
 					storage::ImageRegion{
@@ -285,6 +289,7 @@ void FontCatalogController::uploadLayerTransactional(uint32_t layer,
 		dev_atlas_layers.emplace_back(preview);
 #endif
 		borrowedAtlas.layersUsed = requiredLayers;
+		startupUploads_.publish(candidateTicket, atlasImage, layer);
 		return;
 	}
 
@@ -344,7 +349,7 @@ void FontCatalogController::uploadLayerTransactional(uint32_t layer,
 														 .debugName = name,
 													 });
 		candidateBlob = storage->createBlob(combined, name);
-		(void)storage->enqueueUpload(storage::UploadRequest{
+		candidateTicket = storage->enqueueUpload(storage::UploadRequest{
 			.byteCount = combined.size(),
 			.imageRegion =
 				storage::ImageRegion{
@@ -418,6 +423,7 @@ void FontCatalogController::uploadLayerTransactional(uint32_t layer,
 	atlasTexture = candidateTexture;
 	atlasLayerPixels.emplace_back(std::move(pending_pixels));
 	borrowedAtlas = candidate_atlas;
+	startupUploads_.publish(candidateTicket, atlasImage, 0);
 #if FLOW_UI_DEV_MODE
 	release_dev_atlas_layers(*storage, old_preview_layers);
 #endif

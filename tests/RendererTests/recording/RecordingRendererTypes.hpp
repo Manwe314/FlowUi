@@ -22,7 +22,7 @@ struct RecordingRendererManifest {
 	using ResourceOps = recording_resources::ResourceOps;
 	using Service = recording_resources::RendererService;
 	using Options = RecordingRendererOptions;
-	static constexpr std::uint32_t contractRevision = 4;
+	static constexpr std::uint32_t contractRevision = 5;
 	static constexpr std::uint32_t storageBridgeRevision =
 		::FlowUi::detail::renderer::rendererStorageBridgeContractRevision;
 	static constexpr std::uint32_t platformBridgeRevision = 1;
@@ -35,6 +35,16 @@ struct RecordingRendererManifest {
 	static constexpr std::string_view providerIdentity = "FlowUi.Recording";
 	static constexpr bool nativeViewportAvailable = false;
 	static constexpr bool visualRenderingAvailable = false;
+	static constexpr bool mayDeferInitializationCancel = false;
+	static constexpr bool mayDeferWindowAttach = false;
+	static constexpr bool mayDeferSharedResources = false;
+	static constexpr bool mayDeferWindowCreation = false;
+	static constexpr bool mayDeferViewportInitialization = false;
+	static constexpr bool mayDeferWindowCancel = false;
+	static constexpr bool usesStartupUploadTickets = false;
+	static constexpr bool mayDeferFrameStart = false;
+	static constexpr bool mayDeferWindowDrain = false;
+	static constexpr bool mayDeferTerminalRelease = false;
 	static constexpr RendererInitializationModel initializationModel =
 		RendererInitializationModel::Immediate;
 };

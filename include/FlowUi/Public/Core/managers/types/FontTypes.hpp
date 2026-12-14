@@ -50,7 +50,7 @@ struct FontFaceCreateInfo {
 	/**
 	 * Optional borrowed .arfont bytes, consumed synchronously during family/face registration.
 	 * Nonempty data takes precedence over path; its storage need only outlive the registration call.
-	 * If retained in UiConfig, keep the bytes alive until application initialization completes.
+	 * For UiConfig startup faces run() snapshots these bytes before returning.
 	 */
 	std::span<const std::byte> baked_data{};
 };

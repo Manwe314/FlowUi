@@ -41,7 +41,16 @@ struct WorkReport {
 	WorkReportOutcome outcome = WorkReportOutcome::Accepted;
 	WorkReportStage stage = WorkReportStage::Submission;
 };
-enum class RuntimeEventKind : uint8_t { Work, DomainState, WindowState };
+enum class RuntimeEventKind : uint8_t {
+	Work,
+	DomainState,
+	WindowState,
+	/** A pending presentation reached the host. The original receipt identifies its frame.
+	 * Immediate presentations return their result directly. Neither path proves submission
+	 * completion.
+	 */
+	Presented
+};
 /** Cold runtime event; sequence identifies exactly-once accepted sink delivery. */
 struct RuntimeEvent {
 	WorkReport work{};

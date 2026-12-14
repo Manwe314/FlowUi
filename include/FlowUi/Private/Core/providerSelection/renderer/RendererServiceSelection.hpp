@@ -51,4 +51,23 @@ static_assert(
 	RendererServiceRuntimeConcept<ActiveRendererService, storage::ActiveStorageSystem>,
 	"Selected renderer must implement the complete neutral window lifecycle and runtime surface.");
 
+/** Operation bits in the renderer ABI policy word for this contract revision. */
+template <class Manifest>
+[[nodiscard]] consteval std::uint32_t rendererOperationPolicy() noexcept {
+	return (std::uint32_t{Manifest::mayDeferInitializationCancel} << 0u) |
+		   (std::uint32_t{Manifest::mayDeferWindowAttach} << 1u) |
+		   (std::uint32_t{Manifest::mayDeferSharedResources} << 2u) |
+		   (std::uint32_t{Manifest::mayDeferWindowCreation} << 3u) |
+		   (std::uint32_t{Manifest::mayDeferViewportInitialization} << 4u) |
+		   (std::uint32_t{Manifest::mayDeferWindowCancel} << 5u) |
+		   (std::uint32_t{Manifest::usesStartupUploadTickets} << 6u) |
+		   (std::uint32_t{Manifest::mayDeferFrameStart} << 7u) |
+		   (std::uint32_t{Manifest::mayDeferWindowDrain} << 8u) |
+		   (std::uint32_t{Manifest::mayDeferTerminalRelease} << 9u) |
+		   (std::uint32_t{Manifest::initializationModel == RendererInitializationModel::Deferred}
+			<< 10u);
+}
+static_assert(rendererOperationPolicy<ActiveRendererManifest>() == FLOWUI_CONFIG_RENDERER_POLICY,
+			  "Selected renderer operation policy disagrees with its CMake registration.");
+
 } // namespace FlowUi::detail::renderer

@@ -86,8 +86,8 @@ static_assert(supportsStorageCapabilities(flowStorageSupportedCapabilities,
 static_assert(!supportsStorageCapabilities(storageCapabilityMask(StorageCapability::RuntimeGrowth),
 										   StorageCapability::RuntimeGrowth |
 											   StorageCapability::NativeGraphicsInterop));
-static_assert(storageContractRevision == 5u);
-static_assert(currentStorageInterfaceVersion == 11u);
+static_assert(storageContractRevision == 6u);
+static_assert(currentStorageInterfaceVersion == 12u);
 static_assert((flowStorageSupportedCapabilities & requiredStorageCapabilities) ==
 			  requiredStorageCapabilities);
 static_assert(!supportsStorageCapabilities(flowStorageSupportedCapabilities,

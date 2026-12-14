@@ -11,55 +11,40 @@
 
 namespace FlowUi::vulkan {
 namespace detail {
-[[nodiscard]] Status submitVulkanRun(const AppConfig& configuration, const Options& options,
-									 ::FlowUi::detail::WindowBuild build,
-									 ::FlowUi::detail::AppSetup setup) noexcept;
+[[nodiscard]] RunResult submitVulkanRun(const Options& options, ::FlowUi::detail::SelectedRunAbi,
+										::FlowUi::detail::RunAdmission&& admission,
+										const AppConfig& configuration,
+										::FlowUi::detail::WindowBuild&& build,
+										::FlowUi::detail::AppSetup&& setup) noexcept;
 }
 
 /**
- * @brief Run a managed application using typed Vulkan startup requirements.
- *
- * The options are used during graphics initialization even when viewport interop is disabled.
- * @return The terminal application status after native cleanup, or a launch error.
+ * @brief Launch with typed Vulkan startup requirements, even when viewport interop is disabled.
+ * @return See RunResult for the three launch outcomes and host lifetime requirements.
  */
-template <class Build>
+template <class Build, std::uint64_t identity = FLOWUI_RENDERER_ABI_ID>
 	requires ::FlowUi::detail::AppCallback<Build, AppService&, UiManager&>
-[[nodiscard]] Status run(const AppConfig& configuration, const Options& options,
-						 Build&& build) noexcept {
-	const auto compatible = ::FlowUi::detail::verifyRunConfiguration();
-	if (!compatible)
-		return compatible;
-	auto retained = ::FlowUi::detail::retainAppCallback<::FlowUi::detail::WindowBuild>(
-		std::forward<Build>(build), ErrorSite::AppConstruct);
-	if (!retained)
-		return unexpectedError(retained.error());
-	return detail::submitVulkanRun(configuration, options, std::move(*retained), {});
+[[nodiscard]] RunResult run(const AppConfig& configuration, const Options& options,
+							Build&& build) noexcept {
+	return ::FlowUi::detail::retainAndSubmit<identity>(
+		configuration, std::bind_front(detail::submitVulkanRun, std::cref(options)),
+		std::forward<Build>(build));
 }
 
 /**
- * @brief Run a managed application with typed startup requirements and one ready setup callback.
+ * @brief Launch with typed startup requirements and one ready setup callback.
  *
  * The setup callback runs after startup and before the first window build.
- * @return The terminal application status after native cleanup, or a launch error.
+ * @return See RunResult for the three launch outcomes and host lifetime requirements.
  */
-template <class Build, class Setup>
+template <class Build, class Setup, std::uint64_t identity = FLOWUI_RENDERER_ABI_ID>
 	requires ::FlowUi::detail::AppCallback<Build, AppService&, UiManager&> &&
 			 ::FlowUi::detail::AppCallback<Setup, AppService&>
-[[nodiscard]] Status run(const AppConfig& configuration, const Options& options, Build&& build,
-						 Setup&& setup) noexcept {
-	const auto compatible = ::FlowUi::detail::verifyRunConfiguration();
-	if (!compatible)
-		return compatible;
-	auto retained = ::FlowUi::detail::retainAppCallback<::FlowUi::detail::WindowBuild>(
-		std::forward<Build>(build), ErrorSite::AppConstruct);
-	if (!retained)
-		return unexpectedError(retained.error());
-	auto retainedSetup = ::FlowUi::detail::retainAppCallback<::FlowUi::detail::AppSetup>(
-		std::forward<Setup>(setup), ErrorSite::AppConstruct);
-	if (!retainedSetup)
-		return unexpectedError(retainedSetup.error());
-	return detail::submitVulkanRun(configuration, options, std::move(*retained),
-								   std::move(*retainedSetup));
+[[nodiscard]] RunResult run(const AppConfig& configuration, const Options& options, Build&& build,
+							Setup&& setup) noexcept {
+	return ::FlowUi::detail::retainAndSubmit<identity>(
+		configuration, std::bind_front(detail::submitVulkanRun, std::cref(options)),
+		std::forward<Build>(build), std::forward<Setup>(setup));
 }
 
 } // namespace FlowUi::vulkan

@@ -1,4 +1,5 @@
 #pragma once
+#include "FlowUi/Private/Contracts/application/StepResult.hpp"
 #include "FlowUi/Private/Contracts/platform/EventBindingConcept.hpp"
 #include "FlowUi/Private/Contracts/platform/PlatformInputConcept.hpp"
 #include "FlowUi/Private/Contracts/platform/PlatformRuntimeConcept.hpp"
@@ -30,13 +31,26 @@ concept PlatformProviderServiceConcept =
 			 CursorType cursor, bool flag) {
 		requires std::same_as<decltype(Service::contractRevision), const std::uint32_t>;
 		requires Service::contractRevision == platformContractRevision;
-		{ service.initialize(platformConfig) } -> std::same_as<Status>;
+		requires std::same_as<decltype(Service::mayDeferInitialization), const bool>;
+		typename std::bool_constant<Service::mayDeferInitialization>;
+		requires std::same_as<decltype(Service::mayDeferWindowBinding), const bool>;
+		typename std::bool_constant<Service::mayDeferWindowBinding>;
+		requires std::same_as<decltype(Service::supportsMultipleWindows), const bool>;
+		typename std::bool_constant<Service::supportsMultipleWindows>;
+		requires std::same_as<decltype(&Service::validateOwnerThread), Status (*)() noexcept>;
+		requires std::same_as<decltype(&Service::validateOptions),
+							  Status (*)(const PlatformOptions&) noexcept>;
+		{
+			service.initialize(platformConfig)
+		} -> std::same_as<StepResult<Service::mayDeferInitialization>>;
 		{ service.pollEvents() } -> std::same_as<Status>;
 		{ service.shutdown() } noexcept -> std::same_as<void>;
 		{ observed.ready() } noexcept -> std::same_as<bool>;
 		{ observed.windowReady(observedState) } noexcept -> std::same_as<bool>;
 		{ observed.validateWindowOwner(observedState) } noexcept -> std::same_as<Status>;
-		{ service.initializeWindow(state, target, windowConfig, sink) } -> std::same_as<Status>;
+		{
+			service.initializeWindow(state, target, windowConfig, sink)
+		} -> std::same_as<StepResult<Service::mayDeferWindowBinding>>;
 		{ service.refreshInput(state) } -> std::same_as<Status>;
 		{ service.quiesceWindow(state) } noexcept -> std::same_as<void>;
 		{ service.shutdownWindow(state) } noexcept -> std::same_as<void>;

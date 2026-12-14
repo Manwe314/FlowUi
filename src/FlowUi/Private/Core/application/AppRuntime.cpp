@@ -1335,27 +1335,54 @@ void detail::AppRuntime::RuntimeState::initializeDefaultFont() {
 	}
 }
 
-void detail::AppRuntime::RuntimeState::initializePlatform() {
+auto detail::AppRuntime::RuntimeState::initializePlatform(AppRuntime& runtime)
+	-> app_runtime::Step<app_runtime::platformMayDefer> {
+	constexpr bool deferred = app_runtime::platformMayDefer;
+	auto& stage = runtime.startupStage_;
+	if (!deferred || stage == StartupStage::Cold) {
 #if FLOW_UI_DEV_MODE
-	FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::Lifecycle,
-						   devSystems::TimingZoneRole::Work, "flowui.app.init");
+		FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::Lifecycle,
+							   devSystems::TimingZoneRole::Work, "flowui.app.init");
 #if FLOWUI_DEV_TIMING_LEVEL >= 1
-	timingRecorder().prepareDescriptor(kShutdownPrepareTiming);
-	timingRecorder().prepareDescriptor(kShutdownDisposeTiming);
+		timingRecorder().prepareDescriptor(kShutdownPrepareTiming);
+		timingRecorder().prepareDescriptor(kShutdownDisposeTiming);
 #if FLOWUI_DEV_TIMING_LEVEL >= 2
-	timingRecorder().prepareDescriptor(kDeliverRendererReportsTiming);
+		timingRecorder().prepareDescriptor(kDeliverRendererReportsTiming);
 #endif
 #endif
 #endif
-	auto main = std::make_unique<AppWindow>(MainWindowId, makeMainWindowConfig(config), config);
-	AppWindow* const mainPointer = main.get();
-	windows.emplace(MainWindowId, std::move(main));
+		windows.emplace(MainWindowId, std::make_unique<AppWindow>(
+										  MainWindowId, makeMainWindowConfig(config), config));
+		if constexpr (deferred)
+			stage = StartupStage::Platform;
+	}
+	if (!deferred || stage == StartupStage::Platform) {
+		const auto initialized =
+			platformService.initialize(platform::PlatformConfig{config.platform});
+		if (!initialized)
+			throw FlowUiException(initialized.error());
+		if (isPending(initialized) || runtime.stopRequested_)
+			return app_runtime::step<deferred>(RuntimeStep::Pending);
+		requireSuccess(inputService.initialize());
+		if (runtime.stopRequested_)
+			return app_runtime::step<deferred>(RuntimeStep::Pending);
+		previousInputTickTimestamp = std::chrono::steady_clock::now();
+		if constexpr (deferred)
+			stage = StartupStage::MainTarget;
+	}
+	if (app_runtime::pendingOperation(
+			[&] { return initializeWindowPlatform(*windows.at(MainWindowId)); }))
+		return app_runtime::step<deferred>(RuntimeStep::Pending);
+	return app_runtime::step<deferred>(RuntimeStep::Ready);
+}
 
-	requireSuccess(platformService.initialize({}));
-	requireSuccess(inputService.initialize());
-	previousInputTickTimestamp = std::chrono::steady_clock::now();
-	initializeWindowPlatform(*mainPointer);
-	mainPointer->observedTarget = platformService.hostTargetSnapshot(mainPointer->platformState).identity;
+void detail::AppRuntime::RuntimeState::validateTarget(const AppWindow& window) const {
+	requireSuccess(platformService.validatePresentationTarget(
+		platformService.presentationTarget(window.platformState)));
+	const auto host = platformService.hostTargetSnapshot(window.platformState);
+	if (host.identity.window != window.id || host.identity != window.observedTarget)
+		throw FlowUiException(makeError(ErrorCode::RendererGenerationStale,
+										ErrorSite::WindowSurfaceCreate, window.id));
 }
 
 detail::renderer::DomainInitializationState detail::AppRuntime::RuntimeState::initializeRenderer(
@@ -1378,13 +1405,14 @@ detail::renderer::DomainInitializationState detail::AppRuntime::RuntimeState::in
 #endif
 	);
 #endif
+	window.flags.set_flag(AppWindow::Flag::graphics_started);
 	return requireRendererValue(
 		*this, rendererService.initializeDomain(platformBridge, platformService,
 					platformService.presentationTarget(window.platformState), window.graphics, config));
 }
 
-void detail::AppRuntime::RuntimeState::initializeManagers(AppService& owner) {
-	auto* mainPointer = windows.at(MainWindowId).get();
+void detail::AppRuntime::RuntimeState::initializeStorageAndManagers(AppService& owner,
+																	AppWindow& main) {
 #if FLOW_UI_AGENTIC_WORKFLOW
 	auto agentic_configuration = config.agentic_workflow;
 	const auto agentic_device_properties = rendererService.hardwareSnapshot();
@@ -1438,6 +1466,7 @@ void detail::AppRuntime::RuntimeState::initializeManagers(AppService& owner) {
 #endif
 
 	storageSystem = std::make_unique<storage::ActiveStorageSystem>(rendererService.resourceOps());
+	owner.runtime_.bindNotifier(*storageSystem);
 	const auto attachedStorage = rendererService.attachStorage(*storageSystem);
 	if (!attachedStorage) {
 		// Construction has not initialized storage or admitted native interests. A rejected
@@ -1446,6 +1475,8 @@ void detail::AppRuntime::RuntimeState::initializeManagers(AppService& owner) {
 			storageSystem.reset();
 		requireRendererSuccess(*this, attachedStorage);
 	}
+	if (owner.runtime_.stopRequested_)
+		return;
 	storageConfig = makeStorageConfig(config);
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
 	storageConfig.memory_demand_control = devMonitoring.memory().demand_control();
@@ -1468,6 +1499,8 @@ void detail::AppRuntime::RuntimeState::initializeManagers(AppService& owner) {
 	if (!storageConfigurationStatus)
 		throw FlowUiException(storageConfigurationStatus.error());
 	storageSystem->initialize(storageConfig);
+	if (owner.runtime_.stopRequested_)
+		return;
 #if FLOW_UI_DEV_MODE
 	replayStorageContext = std::make_shared<DevReplayStorageContext>();
 	replayStorageContext->storage = storageSystem.get();
@@ -1513,57 +1546,34 @@ void detail::AppRuntime::RuntimeState::initializeManagers(AppService& owner) {
 	elementManager.setDevTimingRecorder(&timingRecorder());
 	elementManager.setDevSchemaRegistry(&devTooling.schemas());
 #endif
-	mainPointer->storageSystem = storageSystem.get();
-	mainPointer->rendererService = &rendererService;
+	main.storageSystem = storageSystem.get();
+	main.rendererService = &rendererService;
 	storageSystem->registerWindow(
-		mainPointer->id, makeWindowStorageDesc(*storageSystem, storageConfig, mainPointer->config));
-	mainPointer->flags.set_flag(AppWindow::Flag::storage_registered, true);
-	elementManager.registerWindow(mainPointer->id);
-	mainPointer->ui.initStorage(storageBinding, mainPointer->id,
-								makeUiManagerConfig(config, mainPointer->config));
+		main.id, makeWindowStorageDesc(*storageSystem, storageConfig, main.config));
+	main.flags.set_flag(AppWindow::Flag::storage_registered, true);
+	if (owner.runtime_.stopRequested_)
+		return;
+	elementManager.registerWindow(main.id);
+	main.ui.initStorage(storageBinding, main.id, makeUiManagerConfig(config, main.config));
 #if FLOW_UI_DEV_MODE
-	mainPointer->ui.setDevTimingRecorder(&timingRecorder());
-	mainPointer->ui.setDevSchemaRegistry(&devTooling.schemas());
-	mainPointer->ui.setDevOverrideEngine(&devTooling.overrides());
+	main.ui.setDevTimingRecorder(&timingRecorder());
+	main.ui.setDevSchemaRegistry(&devTooling.schemas());
+	main.ui.setDevOverrideEngine(&devTooling.overrides());
 #endif
-	mainPointer->ui.setThemeManager(&themeManager);
-	mainPointer->ui.setImageManager(&imageManager);
-	mainPointer->ui.setViewportManager(&mainPointer->viewPorts);
+	main.ui.setThemeManager(&themeManager);
+	main.ui.setImageManager(&imageManager);
+	main.ui.setViewportManager(&main.viewPorts);
 #if FLOWUI_INCLUDE_ICON_MANAGER
-	mainPointer->ui.setIconManager(&icons);
+	main.ui.setIconManager(&icons);
 #endif
-	actionManager.attachTo(mainPointer->ui);
-	elementManager.attachTo(mainPointer->ui);
-	const auto window_shortcut_status = install_default_window_shortcuts(*mainPointer);
+	actionManager.attachTo(main.ui);
+	elementManager.attachTo(main.ui);
+	const auto window_shortcut_status = install_default_window_shortcuts(main);
 	if (!window_shortcut_status)
 		throw FlowUiException(window_shortcut_status.error());
-	requireRendererSuccess(*this, rendererService.initializeSharedResources());
-	requireRendererSuccess(
-		*this,
-		rendererService.createWindow(
-			mainPointer->graphics, mainPointer->id, mainPointer->config.native,
-			mainPointer->config.renderer, mainPointer->config.ui, config.resources,
-			platformService.framebufferExtent(mainPointer->platformState),
-			storageConfig.initialInstanceBytesPerFrame,
-			mainPointer->config.uiTextureDescriptorCapacity,
-			config.errors.policy.transientCapacity == StorageCapacityPolicy::GrowWithinBudget));
-#if FLOW_UI_DEV_MODE
-	devMonitoring.timingReporting().noteFramesInFlight(mainPointer->config.renderer.framesInFlight);
-#endif
-	mainPointer->observedFramebufferExtent =
-		platformService.framebufferExtent(mainPointer->platformState);
+}
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
-	mainPointer->uiTextLayoutService.bind_memory_demand(storageSystem->memory_demand_control());
-#endif
-	mainPointer->uiTextLayoutService.reserve_initial_entries(storageSystem->initial_memory_capacity(
-		FlowUi::detail::InitialCapacityTarget::ui_text_cache));
-	lifecycle_flags.set_flag(LifecycleFlag::images_initialized, true);
-	imageManager.init(storageBinding, config.errors.policy.missingImage);
-	requireRendererSuccess(*this, rendererService.initializeViewportManager(
-									  mainPointer->viewPorts, storageBinding, mainPointer->id,
-									  mainPointer->config.renderer.framesInFlight,
-									  config.errors.policy.missingViewport));
+void detail::AppRuntime::RuntimeState::initializeUiResources(AppWindow& main) {
 	lifecycle_flags.set_flag(LifecycleFlag::fonts_initialized, true);
 	fonts.init(storageBinding, config.ui.fontAtlasSize);
 #if FLOWUI_INCLUDE_ICON_MANAGER
@@ -1586,11 +1596,125 @@ void detail::AppRuntime::RuntimeState::initializeManagers(AppService& owner) {
 #endif
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
 	registerAppMemoryProbes();
-	registerWindowMemoryProbe(*mainPointer);
+	registerWindowMemoryProbe(main);
 #endif
-	initializeDefaultFont();
-	requireRendererSuccess(*this, rendererService.drainTransfers());
-	collectRendererReports();
+	fonts.controller_->captureStartupUploads([this] { initializeDefaultFont(); });
+}
+
+namespace {
+
+/** Observe failure before testing the successful pending alternative. */
+template <class State, class Value>
+[[nodiscard]] bool rendererPending(State& state, Result<Value> result) {
+	if (!result) {
+		observeRendererFailure(state, result.error());
+		throw FlowUiException(result.error());
+	}
+	return detail::isPending(result);
+}
+
+template <class State, class Controller>
+[[nodiscard]] bool startupUploadsPending(State& state, Controller& controller) {
+	using Renderer = std::remove_cvref_t<decltype(state.rendererService)>;
+	if constexpr (Renderer::Manifest::usesStartupUploadTickets) {
+		// Transfer progress submits queued uploads and observes a bounded batch of completions.
+		const auto transfers =
+			requireRendererValue(state, state.rendererService.progressTransfers({}));
+		state.pendingMaintenance |= transfers.remaining;
+		state.collectRendererReports();
+		return requireValue(controller.checkStartupUploads()) == detail::RuntimeStep::Pending;
+	} else {
+		requireRendererSuccess(state, state.rendererService.drainTransfers());
+		state.collectRendererReports();
+		return false;
+	}
+}
+
+} // namespace
+
+auto detail::AppRuntime::RuntimeState::initializeManagers(AppRuntime& runtime)
+	-> app_runtime::Step<app_runtime::managersMayDefer> {
+	constexpr bool deferred = app_runtime::managersMayDefer;
+	auto& stage = runtime.startupStage_;
+	auto* mainPointer = windows.at(MainWindowId).get();
+	if constexpr (deferred)
+		validateTarget(*mainPointer);
+	if (!deferred || stage == StartupStage::Managers) {
+		initializeStorageAndManagers(runtime.service_, *mainPointer);
+		if constexpr (deferred)
+			stage = StartupStage::SharedResources;
+	}
+	if (!deferred || stage == StartupStage::SharedResources) {
+		if (runtime.stopRequested_ ||
+			rendererPending(*this, rendererService.initializeSharedResources()) ||
+			runtime.stopRequested_)
+			return app_runtime::step<deferred>(RuntimeStep::Pending);
+		mainPointer->observedFramebufferExtent =
+			platformService.framebufferExtent(mainPointer->platformState);
+		if constexpr (deferred)
+			stage = StartupStage::Graphics;
+	}
+	if (!deferred || stage == StartupStage::Graphics) {
+		if (runtime.stopRequested_)
+			return app_runtime::step<deferred>(RuntimeStep::Pending);
+		if constexpr (app_runtime::Manifest::mayDeferWindowCreation)
+			mainPointer->flags.set_flag(AppWindow::Flag::partial_graphics);
+		if (rendererPending(*this,
+							rendererService.createWindow(
+								mainPointer->graphics, mainPointer->id, mainPointer->config.native,
+								mainPointer->config.renderer, mainPointer->config.ui,
+								config.resources, mainPointer->observedFramebufferExtent,
+								storageConfig.initialInstanceBytesPerFrame,
+								mainPointer->config.uiTextureDescriptorCapacity,
+								config.errors.policy.transientCapacity ==
+									StorageCapacityPolicy::GrowWithinBudget)))
+			return app_runtime::step<deferred>(RuntimeStep::Pending);
+		mainPointer->flags.clear_flag(AppWindow::Flag::partial_graphics);
+		if (runtime.stopRequested_)
+			return app_runtime::step<deferred>(RuntimeStep::Pending);
+#if FLOW_UI_DEV_MODE
+		devMonitoring.timingReporting().noteFramesInFlight(
+			mainPointer->config.renderer.framesInFlight);
+#endif
+
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+		mainPointer->uiTextLayoutService.bind_memory_demand(storageSystem->memory_demand_control());
+#endif
+		mainPointer->uiTextLayoutService.reserve_initial_entries(
+			storageSystem->initial_memory_capacity(
+				FlowUi::detail::InitialCapacityTarget::ui_text_cache));
+		lifecycle_flags.set_flag(LifecycleFlag::images_initialized, true);
+		imageManager.init(storageBinding, config.errors.policy.missingImage);
+		if constexpr (deferred)
+			stage = StartupStage::Viewports;
+	}
+	if (!deferred || stage == StartupStage::Viewports) {
+		if (runtime.stopRequested_)
+			return app_runtime::step<deferred>(RuntimeStep::Pending);
+		mainPointer->flags.set_flag(AppWindow::Flag::viewport_started);
+		if constexpr (app_runtime::Manifest::mayDeferViewportInitialization)
+			mainPointer->flags.set_flag(AppWindow::Flag::partial_graphics);
+		if (rendererPending(*this, rendererService.initializeViewportManager(
+									   mainPointer->viewPorts, storageBinding, mainPointer->id,
+									   mainPointer->config.renderer.framesInFlight,
+									   config.errors.policy.missingViewport)))
+			return app_runtime::step<deferred>(RuntimeStep::Pending);
+		mainPointer->flags.clear_flag(AppWindow::Flag::partial_graphics);
+		if (runtime.stopRequested_)
+			return app_runtime::step<deferred>(RuntimeStep::Pending);
+		initializeUiResources(*mainPointer);
+		if constexpr (deferred)
+			stage = StartupStage::Uploads;
+	}
+	if (runtime.stopRequested_ || startupUploadsPending(*this, *fonts.controller_) ||
+		runtime.stopRequested_)
+		return app_runtime::step<deferred>(RuntimeStep::Pending);
+	if constexpr (deferred) {
+		validateTarget(*mainPointer);
+		if (platformService.framebufferExtent(mainPointer->platformState) !=
+			mainPointer->observedFramebufferExtent)
+			mainPointer->flags.set_flag(AppWindow::Flag::framebuffer_resized);
+	}
 	mainPointer->phase = AppWindow::Phase::Idle;
 	dispatch_order.emplace_back(MainWindowId);
 #if FLOW_UI_DEV_MODE
@@ -1600,6 +1724,7 @@ void detail::AppRuntime::RuntimeState::initializeManagers(AppService& owner) {
 	if (config.dev.enabled && config.dev.capture_timing_on_startup)
 		devMonitoring.performance_capture().request_startup_capture();
 #endif
+	return app_runtime::step<deferred>(RuntimeStep::Ready);
 }
 
 void detail::AppRuntime::RuntimeState::requireQuiescent() const {
@@ -1633,15 +1758,24 @@ void detail::AppRuntime::RuntimeState::requirePlatformThread() const {
 	}
 }
 
-void detail::AppRuntime::RuntimeState::initializeWindowPlatform(AppWindow& window) {
-	requireSuccess(inputService.registerTarget(window.id, window.inputState));
+auto detail::AppRuntime::RuntimeState::initializeWindowPlatform(AppWindow& window)
+	-> app_runtime::Step<app_runtime::Platform::mayDeferWindowBinding> {
+	constexpr bool deferred = app_runtime::Platform::mayDeferWindowBinding;
+	if (!deferred || !window.flags.has_flag(AppWindow::Flag::input_registered)) {
+		requireSuccess(inputService.registerTarget(window.id, window.inputState));
+		window.flags.set_flag(AppWindow::Flag::input_registered);
+		window.flags.set_flag(AppWindow::Flag::platform_started);
+	}
 	const auto initialized = platformService.initializeWindow(
 		window.platformState, window.id, window.config.native, window.inputState.sink());
-	if (!initialized) {
-		inputService.unregisterTarget(window.id);
+	if (!initialized)
 		throw FlowUiException(initialized.error());
-	}
+	if (isPending(initialized))
+		return app_runtime::step<deferred>(RuntimeStep::Pending);
+	window.observedTarget = platformService.hostTargetSnapshot(window.platformState).identity;
+	validateTarget(window);
 	attachPlatformServices(window);
+	return app_runtime::step<deferred>(RuntimeStep::Ready);
 }
 
 void detail::AppRuntime::RuntimeState::attachPlatformServices(AppWindow& window) {
@@ -1650,10 +1784,13 @@ void detail::AppRuntime::RuntimeState::attachPlatformServices(AppWindow& window)
 }
 
 void detail::AppRuntime::RuntimeState::quiesceWindowPlatform(AppWindow& window) noexcept {
+	if (!window.flags.has_flag(AppWindow::Flag::input_registered))
+		return;
 	window.ui.setPlatformServices(nullptr);
 	window.platformServices.detach();
-	inputService.unregisterTarget(window.id);
 	platformService.quiesceWindow(window.platformState);
+	inputService.unregisterTarget(window.id);
+	window.flags.clear_flag(AppWindow::Flag::input_registered);
 }
 
 Result<WindowOperationCapabilities>
@@ -1863,26 +2000,50 @@ Status detail::AppRuntime::RuntimeState::install_default_window_shortcuts(AppWin
 	return {};
 }
 
-Status detail::AppRuntime::RuntimeState::destroyUnsubmittedWindow(AppWindow& window) noexcept try {
-	quiesceWindowPlatform(window);
-	if (const auto returned = tryCancelStorageFrame(window); !returned)
-		return returned;
-	if (const auto released = rendererService.destroyViewportManager(window.viewPorts); !released)
-		return released;
+auto detail::AppRuntime::RuntimeState::destroyUnsubmittedWindow(AppWindow& window) noexcept
+	-> StepResult<app_runtime::rollbackMayDefer> try {
+	constexpr bool deferred = app_runtime::rollbackMayDefer;
+	if (window.closeStage == AppWindow::CloseStage::Begin) {
+		quiesceWindowPlatform(window);
+		const auto canceled = cancelWindowConstruction(window);
+		if (!canceled)
+			return unexpectedError(canceled.error());
+		if (isPending(canceled))
+			return app_runtime::pendingStep<deferred>();
+		window.closeStage = AppWindow::CloseStage::Draining;
+	}
+	if (window.flags.has_flag(AppWindow::Flag::graphics_started) &&
+		app_runtime::pendingOperation([&] { return drainWindowGraphics(window); }))
+		return app_runtime::pendingStep<deferred>();
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	if (window.phase == AppWindow::Phase::Publishing)
+		unregisterWindowMemoryProbe(window);
+#endif
+	if (window.flags.has_flag(AppWindow::Flag::viewport_started)) {
+		const auto released = rendererService.destroyViewportManager(window.viewPorts);
+		if (!released)
+			return unexpectedError(released.error());
+		window.flags.clear_flag(AppWindow::Flag::viewport_started);
+	}
 	window.uiTextLayoutService.clear();
-	if (const auto released =
+	if (window.flags.has_flag(AppWindow::Flag::graphics_started)) {
+		const auto released =
 			rendererService.releaseWindow(window.graphics, window.id, window.lastSubmissionSerial);
-		!released)
-		return released;
-	elementManager.destroyWindow(window.id);
-	window.ui.destroyStorage();
-	if (storageSystem && window.flags.has_flag(AppWindow::Flag::storage_registered)) {
+		if (!released)
+			return unexpectedError(released.error());
+		window.flags.clear_flag(AppWindow::Flag::graphics_started);
+	}
+	if (window.flags.has_flag(AppWindow::Flag::storage_registered)) {
+		elementManager.destroyWindow(window.id);
+		window.ui.destroyStorage();
+		window.releaseStage = AppWindow::ReleaseStage::Released;
 		storageSystem->unregisterWindow(window.id, window.lastSubmissionSerial);
-		window.flags.set_flag(AppWindow::Flag::storage_registered, false);
+		window.flags.clear_flag(AppWindow::Flag::storage_registered);
 		storageSystem->collect();
 	}
-	platformService.shutdownWindow(window.platformState);
-	return {};
+	if (window.flags.has_flag(AppWindow::Flag::platform_started))
+		platformService.shutdownWindow(window.platformState);
+	return app_runtime::completedStep<deferred>();
 } catch (...) {
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppDestroyWindow));
 }
@@ -1905,7 +2066,7 @@ WindowId detail::AppRuntime::RuntimeState::reserveWindowId() {
 	return id;
 }
 
-void detail::AppRuntime::RuntimeState::createWindow(PendingWindowRequest request) {
+void detail::AppRuntime::RuntimeState::startWindow(PendingWindowRequest request) {
 	requirePlatformThread();
 	RuntimeOperationScope operation(runtimeOperationDepth);
 	requireGraphicsRunning();
@@ -1919,21 +2080,43 @@ void detail::AppRuntime::RuntimeState::createWindow(PendingWindowRequest request
 #endif
 	pendingWindow = std::make_unique<AppWindow>(id, makeWindowConfig(config, request.config), config);
 	pendingWindow->build = std::move(request.build);
-	auto& pending = pendingWindow;
-	try {
-		initializeWindowPlatform(*pending);
-		pending->observedTarget = platformService.hostTargetSnapshot(pending->platformState).identity;
-		requireRendererSuccess(
-			*this,
-			rendererService.attachWindow(platformBridge, platformService,
-										 platformService.presentationTarget(pending->platformState),
-										 pending->graphics));
+}
 
+auto detail::AppRuntime::RuntimeState::createWindow(AppRuntime& runtime)
+	-> app_runtime::Step<app_runtime::creationMayDefer> {
+	constexpr bool deferred = app_runtime::creationMayDefer;
+	RuntimeOperationScope operation(runtimeOperationDepth);
+	auto& pending = pendingWindow;
+	const auto id = pending->id;
+	const auto interrupted = [&] { return pending->closeRequested || runtime.stopRequested_; };
+	if (!deferred || pending->phase == AppWindow::Phase::Initializing) {
+		if (app_runtime::pendingOperation([&] { return initializeWindowPlatform(*pending); }) ||
+			interrupted())
+			return app_runtime::step<deferred>(RuntimeStep::Pending);
+		if constexpr (deferred)
+			pending->phase = AppWindow::Phase::Attaching;
+	}
+	if constexpr (deferred)
+		validateTarget(*pending);
+	if (!deferred || pending->phase == AppWindow::Phase::Attaching) {
+		pending->flags.set_flag(AppWindow::Flag::graphics_started);
+		if constexpr (app_runtime::Manifest::mayDeferWindowAttach)
+			pending->flags.set_flag(AppWindow::Flag::partial_graphics);
+		if (rendererPending(*this, rendererService.attachWindow(
+									   platformBridge, platformService,
+									   platformService.presentationTarget(pending->platformState),
+									   pending->graphics)))
+			return app_runtime::step<deferred>(RuntimeStep::Pending);
+		pending->flags.clear_flag(AppWindow::Flag::partial_graphics);
+		if (interrupted())
+			return app_runtime::step<deferred>(RuntimeStep::Pending);
 		pending->storageSystem = storageSystem.get();
 		pending->rendererService = &rendererService;
 		storageSystem->registerWindow(
 			id, makeWindowStorageDesc(*storageSystem, storageConfig, pending->config));
 		pending->flags.set_flag(AppWindow::Flag::storage_registered, true);
+		if (interrupted())
+			return app_runtime::step<deferred>(RuntimeStep::Pending);
 		elementManager.registerWindow(id);
 		pending->ui.initStorage(storageBinding, id, makeUiManagerConfig(config, pending->config));
 #if FLOW_UI_DEV_MODE
@@ -1952,23 +2135,31 @@ void detail::AppRuntime::RuntimeState::createWindow(PendingWindowRequest request
 		const auto window_shortcut_status = install_default_window_shortcuts(*pending);
 		if (!window_shortcut_status)
 			throw FlowUiException(window_shortcut_status.error());
-#if FLOW_UI_DEV_MODE
-
-#endif
-		requireRendererSuccess(
-			*this,
-			rendererService.createWindow(
-				pending->graphics, id, pending->config.native, pending->config.renderer,
-				pending->config.ui, config.resources,
-				platformService.framebufferExtent(pending->platformState),
-				storageConfig.initialInstanceBytesPerFrame,
-				pending->config.uiTextureDescriptorCapacity,
-				config.errors.policy.transientCapacity == StorageCapacityPolicy::GrowWithinBudget));
+		pending->observedFramebufferExtent =
+			platformService.framebufferExtent(pending->platformState);
+		if constexpr (deferred)
+			pending->phase = AppWindow::Phase::Creating;
+	}
+	if (!deferred || pending->phase == AppWindow::Phase::Creating) {
+		if (interrupted())
+			return app_runtime::step<deferred>(RuntimeStep::Pending);
+		if constexpr (app_runtime::Manifest::mayDeferWindowCreation)
+			pending->flags.set_flag(AppWindow::Flag::partial_graphics);
+		if (rendererPending(*this, rendererService.createWindow(
+									   pending->graphics, id, pending->config.native,
+									   pending->config.renderer, pending->config.ui,
+									   config.resources, pending->observedFramebufferExtent,
+									   storageConfig.initialInstanceBytesPerFrame,
+									   pending->config.uiTextureDescriptorCapacity,
+									   config.errors.policy.transientCapacity ==
+										   StorageCapacityPolicy::GrowWithinBudget)))
+			return app_runtime::step<deferred>(RuntimeStep::Pending);
+		pending->flags.clear_flag(AppWindow::Flag::partial_graphics);
+		if (interrupted())
+			return app_runtime::step<deferred>(RuntimeStep::Pending);
 #if FLOW_UI_DEV_MODE
 		devMonitoring.timingReporting().noteFramesInFlight(pending->config.renderer.framesInFlight);
 #endif
-		pending->observedFramebufferExtent =
-			platformService.framebufferExtent(pending->platformState);
 #if FLOW_UI_DEV_MODE
 		Status dev_interface_status = devInterface.attachWindow(pending->ui);
 		if (!dev_interface_status)
@@ -1979,48 +2170,49 @@ void detail::AppRuntime::RuntimeState::createWindow(PendingWindowRequest request
 #endif
 		pending->uiTextLayoutService.reserve_initial_entries(storageSystem->initial_memory_capacity(
 			FlowUi::detail::InitialCapacityTarget::ui_text_cache));
-		requireRendererSuccess(*this, rendererService.initializeViewportManager(
-										  pending->viewPorts, storageBinding, id,
-										  pending->config.renderer.framesInFlight,
-										  config.errors.policy.missingViewport));
-
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
-		registerWindowMemoryProbe(*pending);
-#endif
-		pending->phase = AppWindow::Phase::Idle;
-		if (windowRegistrationFailureCountdown != 0 && --windowRegistrationFailureCountdown == 0)
-			throw std::bad_alloc{};
-		auto [entry, inserted] = windows.try_emplace(id);
-		if (!inserted) {
-			detail::terminateForFatalError(
-				makeError(ErrorCode::WindowRegistryCollision, ErrorSite::AppCreateWindow, id));
-		}
-		entry->second = std::move(pending);
-		dispatch_order.emplace_back(id);
-	} catch (...) {
-		if (pending) {
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
-			unregisterWindowMemoryProbe(*pending);
-#endif
-			const auto rolledBack = destroyUnsubmittedWindow(*pending);
-			if (rolledBack) {
-				pending.reset();
-			} else {
-				sharedGraphicsFailure = rolledBack.error();
-				rendererService.beginShutdown();
-				for (auto& [windowId, affected] : windows) {
-					affected->phase = AppWindow::Phase::Stopped;
-					quiesceWindowPlatform(*affected);
-				}
-				detail::reportErrorEvent(
-					{.error = rolledBack.error(), .kind = ErrorEventKind::Reported});
-			}
-		}
-		throw;
+		if constexpr (deferred)
+			pending->phase = AppWindow::Phase::Viewports;
 	}
+	if (interrupted())
+		return app_runtime::step<deferred>(RuntimeStep::Pending);
+	pending->flags.set_flag(AppWindow::Flag::viewport_started);
+	if constexpr (app_runtime::Manifest::mayDeferViewportInitialization)
+		pending->flags.set_flag(AppWindow::Flag::partial_graphics);
+	if (rendererPending(*this, rendererService.initializeViewportManager(
+								   pending->viewPorts, storageBinding, id,
+								   pending->config.renderer.framesInFlight,
+								   config.errors.policy.missingViewport)))
+		return app_runtime::step<deferred>(RuntimeStep::Pending);
+	pending->flags.clear_flag(AppWindow::Flag::partial_graphics);
+	if (interrupted())
+		return app_runtime::step<deferred>(RuntimeStep::Pending);
+	if constexpr (deferred) {
+		validateTarget(*pending);
+		if (platformService.framebufferExtent(pending->platformState) !=
+			pending->observedFramebufferExtent)
+			pending->flags.set_flag(AppWindow::Flag::framebuffer_resized);
+	}
+#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+	pending->phase = AppWindow::Phase::Publishing;
+	registerWindowMemoryProbe(*pending);
+#endif
+	if (interrupted())
+		return app_runtime::step<deferred>(RuntimeStep::Pending);
+	if (windowRegistrationFailureCountdown != 0 && --windowRegistrationFailureCountdown == 0)
+		throw std::bad_alloc{};
+	auto [entry, inserted] = windows.try_emplace(id);
+	if (!inserted) {
+		detail::terminateForFatalError(
+			makeError(ErrorCode::WindowRegistryCollision, ErrorSite::AppCreateWindow, id));
+	}
+	pending->phase = AppWindow::Phase::Idle;
+	entry->second = std::move(pending);
+	dispatch_order.emplace_back(id);
+	return app_runtime::step<deferred>(RuntimeStep::Ready);
 }
 
-void detail::AppRuntime::RuntimeState::pollEventsAndAdvanceSharedManagers() {
+void detail::AppRuntime::RuntimeState::pollEventsAndAdvanceSharedManagers(
+	AppRuntime& runtime, FrameOpportunity opportunity) {
 	requirePlatformThread();
 	RuntimeOperationScope operation(runtimeOperationDepth);
 	requireGraphicsRunning();
@@ -2094,7 +2286,7 @@ void detail::AppRuntime::RuntimeState::pollEventsAndAdvanceSharedManagers() {
 			if (window->phase == AppWindow::Phase::Stopped || window->phase == AppWindow::Phase::Closing)
 				continue;
 #if FLOW_UI_DEV_MODE
-			if (window->dev_suspended)
+			if (window->dev_suspended || window->dev_suspending)
 				continue;
 #endif
 			requireSuccess(platformService.refreshInput(window->platformState));
@@ -2129,7 +2321,7 @@ void detail::AppRuntime::RuntimeState::pollEventsAndAdvanceSharedManagers() {
 				window->viewPorts.collect_dev_captures();
 	}
 #endif
-	progressRendererWork();
+	progressRendererWork(runtime, opportunity);
 	if (storageSystem) {
 #if FLOW_UI_DEV_MODE
 		FLOWUI_DEV_TIMING_ZONE_BALANCED(timingRecorder(), devSystems::TimingCategory::Prepare,
@@ -2180,6 +2372,17 @@ bool detail::AppRuntime::RuntimeState::acceptRendererEvent(void* state,
 	snapshot.deviceEpoch = event.deviceEpoch;
 	snapshot.lastWindow = event.window;
 	snapshot.lost = snapshot.lost || event.domainState == RendererDomainState::Lost;
+	if (event.kind == RuntimeEventKind::Presented) {
+		// Deferred presentation has its own sequence. It never completes a submission.
+		const auto& receipt = event.work.receipt;
+		const auto found = application.windows.find(event.window);
+		if (found != application.windows.end() && receipt && receipt.window == event.window &&
+			receipt.scope == storage::FrameScope::WindowFrame &&
+			receipt.serial <= found->second->lastSubmissionSerial &&
+			found->second->presentedVisibleFrames < found->second->acceptedVisibleFrames)
+			++found->second->presentedVisibleFrames;
+		return true;
+	}
 	if (event.kind != RuntimeEventKind::Work)
 		return true;
 	const auto increment = [](uint64_t& count) noexcept {
@@ -2248,14 +2451,41 @@ void detail::AppRuntime::RuntimeState::collectRendererReports(bool draining) {
 		observeRendererFailure(*this, collected.error());
 		throw FlowUiException(collected.error());
 	}
-	runnableMaintenance |= collected->remaining;
+	if (collected->remaining) {
+		if (collected->deliveredReports || collected->deliveredCompletions)
+			runnableMaintenance = true;
+		else
+			pendingMaintenance = true;
+	}
 	if (draining && collected->remaining) {
 		detail::reportErrorEvent({.error = makeError(ErrorCode::FrameNotReady, ErrorSite::RendererProgress),
 								  .kind = ErrorEventKind::Reported});
 	}
 }
 
-void detail::AppRuntime::RuntimeState::progressRendererWork() {
+namespace {
+
+/** A ready admission can be abandoned until frame-local ownership begins. */
+template <class State>
+[[nodiscard]] bool admissionPending(State& state, AppWindow& window) {
+	using Renderer = std::remove_cvref_t<decltype(state.rendererService)>;
+	if constexpr (Renderer::Manifest::mayDeferFrameStart)
+		return rendererPending(state, state.rendererService.beginFrame(window.graphics));
+	else {
+		const auto admitted = state.rendererService.beginFrame(window.graphics);
+		if (!admitted && admitted.error().code == ErrorCode::FrameNotReady &&
+			state.rendererService.runtimeSnapshot().state ==
+				detail::renderer::RendererDomainState::Ready)
+			return true;
+		requireRendererSuccess(state, admitted);
+		return false;
+	}
+}
+
+} // namespace
+
+void detail::AppRuntime::RuntimeState::progressRendererWork(AppRuntime& runtime,
+															FrameOpportunity opportunity) {
 	using Access = detail::renderer::ViewportManagerAccess;
 	if (!storageSystem)
 		return;
@@ -2281,6 +2511,9 @@ void detail::AppRuntime::RuntimeState::progressRendererWork() {
 	for (auto& [windowId, ownedWindow] : windows) {
 		auto& window = *ownedWindow;
 		if (window.phase == AppWindow::Phase::Initializing ||
+#if FLOW_UI_DEV_MODE
+			window.dev_suspending ||
+#endif
 			window.phase == AppWindow::Phase::Closing)
 			continue;
 		const auto progress = rendererService.progress(window.graphics, {});
@@ -2314,13 +2547,28 @@ void detail::AppRuntime::RuntimeState::progressRendererWork() {
 				continue;
 			}
 		}
-		if (window.phase != AppWindow::Phase::Idle ||
+		if (window.phase != AppWindow::Phase::Idle || window.closeRequested ||
+			runtime.stopRequested_ ||
+#if FLOW_UI_DEV_MODE
+			window.dev_suspended || window.dev_suspending ||
+#endif
 			!Access::selectOffscreenProduction(window.viewPorts))
 			continue;
 		struct OffscreenSelection {
 			ViewPortManager& viewports;
 			~OffscreenSelection() noexcept { Access::finishOffscreenProduction(viewports); }
 		} selection{window.viewPorts};
+		if (platformService.shouldClose(window.platformState))
+			continue;
+		if constexpr (app_runtime::Manifest::mayDeferFrameStart) {
+			// Give the first eligible retry after slot contention to visible work.
+			if (opportunity == FrameOpportunity::Available &&
+				window.frameRetryAt != std::chrono::steady_clock::time_point{} &&
+				runtime.canBuild(window, std::chrono::steady_clock::now())) {
+				pendingMaintenance = true;
+				continue;
+			}
+		}
 		storage::FrameToken job{};
 		detail::renderer::ActiveRendererService::PreparedFrame prepared{};
 		storage::SubmissionToken accepted{};
@@ -2333,7 +2581,13 @@ void detail::AppRuntime::RuntimeState::progressRendererWork() {
 			if (window.offscreenJobNumber == std::numeric_limits<uint64_t>::max())
 				throw FlowUiException(makeError(ErrorCode::IdentitySpaceExhausted,
 												ErrorSite::ViewportPrepare, windowId));
-			requireRendererSuccess(*this, rendererService.beginFrame(window.graphics));
+			if (admissionPending(*this, window)) {
+				pendingMaintenance = true;
+				continue;
+			}
+			if constexpr (app_runtime::Manifest::mayDeferFrameStart)
+				if (runtime.stopRequested_ || window.closeRequested)
+					continue;
 			const uint32_t resourceSlot = rendererService.frameSlot(window.graphics);
 			requireRendererSuccess(
 				*this, rendererService.beginViewportFrame(window.viewPorts, resourceSlot));
@@ -2364,11 +2618,18 @@ void detail::AppRuntime::RuntimeState::progressRendererWork() {
 								   rendererService.encodeCommonViewport(window.viewPorts, job));
 			prepared = requireRendererValue(
 				*this, rendererService.prepareJobs(window.graphics, window.viewPorts, job));
-			const auto recorded = requireValue(
-				rendererService.recordJobs(window.graphics, prepared, window.viewPorts));
+			const auto recorded = requireRendererValue(
+				*this, rendererService.recordJobs(window.graphics, prepared, window.viewPorts));
 			if (recorded.observationInterrupted)
 				throw FlowUiException(makeError(ErrorCode::ViewportRecordingFailed,
 												ErrorSite::ViewportRecord, windowId));
+			// Viewport callbacks can revoke the job while preparing or recording it.
+			if (runtime.stopRequested_ || window.closeRequested ||
+				platformService.shouldClose(window.platformState) ||
+				platformService.hostTargetSnapshot(window.platformState).identity != host.identity) {
+				requireRendererSuccess(*this, rendererService.cancelPrepared(std::move(prepared)));
+				continue;
+			}
 			accepted = requireRendererValue(
 				*this, rendererService.submitJobs(window.graphics, std::move(prepared)));
 			const auto& receipt = accepted;
@@ -2384,28 +2645,20 @@ void detail::AppRuntime::RuntimeState::progressRendererWork() {
 			requireRendererSuccess(*this, rendererService.advanceFrame(window.graphics));
 		} catch (...) {
 			const auto error = detail::currentExceptionError(ErrorSite::ViewportPrepare);
-			if (error.code != ErrorCode::FrameNotReady)
-				Access::failProduction(window.viewPorts, job.epoch, error);
-			if (!accepted && prepared.readLease()) {
-				const auto canceled = rendererService.cancelPrepared(std::move(prepared));
-				if (!canceled)
-					detail::reportErrorEvent(
-						{.error = canceled.error(), .kind = ErrorEventKind::Reported});
-			} else if (!accepted && job) {
-				const auto canceled =
-					rendererService.cancelFrame(window.graphics, job, window.viewPorts);
+			Access::failProduction(window.viewPorts, job.epoch, error);
+			if (!accepted && job && !rendererService.frameWorkEscaped(window.graphics, job)) {
+				const auto canceled = prepared.readLease()
+					? rendererService.cancelPrepared(std::move(prepared))
+					: rendererService.cancelFrame(window.graphics, job, window.viewPorts);
 				if (!canceled)
 					detail::reportErrorEvent(
 						{.error = canceled.error(), .kind = ErrorEventKind::Reported});
 			}
-			detail::reportErrorEvent({.error = error, .kind = ErrorEventKind::Reported});
-			if (rendererService.runtimeSnapshot().state ==
-				detail::renderer::RendererDomainState::Lost) {
-				sharedGraphicsFailure = error;
-				for (auto& [affectedId, affectedWindow] : windows)
-					stopWindowRendering(*affectedWindow);
+			// The outer turn reports a terminal loss. Only local job failures end here.
+			observeRendererFailure(*this, error);
+			if (sharedGraphicsFailure)
 				throw FlowUiException(error);
-			}
+			detail::reportErrorEvent({.error = error, .kind = ErrorEventKind::Reported});
 		}
 	}
 	collectRendererReports();
@@ -2499,29 +2752,19 @@ void detail::AppRuntime::RuntimeState::cancelStorageFrame(AppWindow& window
 	}
 }
 
-void detail::AppRuntime::RuntimeState::completeAllSubmissionsAfterIdle() {
-	if (!storageSystem)
-		return;
-	for (auto& [windowId, window] : windows) {
-		requireRendererSuccess(*this, rendererService.drainWindow(window->graphics, windowId
+auto detail::AppRuntime::RuntimeState::drainWindowGraphics(AppWindow& window)
+	-> app_runtime::Step<app_runtime::Manifest::mayDeferWindowDrain> {
+	constexpr bool deferred = app_runtime::Manifest::mayDeferWindowDrain;
+	if (rendererPending(*this, rendererService.drainWindow(window.graphics, window.id
 #if FLOW_UI_DEV_MODE
-																  ,
-																  &devMonitoring.gpuTiming()
+														   ,
+														   &devMonitoring.gpuTiming()
 #endif
-																	  ));
-	}
-	storageSystem->collect();
-}
-
-void detail::AppRuntime::RuntimeState::drainWindowGraphics(AppWindow& window) {
-	requireRendererSuccess(*this, rendererService.drainWindow(window.graphics, window.id
-#if FLOW_UI_DEV_MODE
-															  ,
-															  &devMonitoring.gpuTiming()
-#endif
-																  ));
+															   )))
+		return app_runtime::step<deferred>(RuntimeStep::Pending);
 	if (storageSystem && !window.storageFrame)
 		storageSystem->collect();
+	return app_runtime::step<deferred>(RuntimeStep::Ready);
 }
 
 void detail::AppRuntime::RuntimeState::collectRetiredSwapchains(AppWindow& window) {
@@ -2529,7 +2772,9 @@ void detail::AppRuntime::RuntimeState::collectRetiredSwapchains(AppWindow& windo
 						   rendererService.collectRetiredTargets(window.graphics, window.id));
 }
 
-void detail::AppRuntime::RuntimeState::beginFrame(WindowId id) {
+auto detail::AppRuntime::RuntimeState::beginFrame(WindowId id)
+	-> app_runtime::Step<app_runtime::Manifest::mayDeferFrameStart> {
+	constexpr bool deferred = app_runtime::Manifest::mayDeferFrameStart;
 	requirePlatformThread();
 	RuntimeOperationScope operation(runtimeOperationDepth);
 	requireGraphicsRunning();
@@ -2546,18 +2791,22 @@ void detail::AppRuntime::RuntimeState::beginFrame(WindowId id) {
 		throw FlowUiException(
 			makeError(ErrorCode::FrameAlreadyActive, ErrorSite::AppBeginFrame, activeWindowFrame));
 	}
-#if FLOW_UI_DEV_MODE
-	// Release the previous replay after acceptance, in the next mutation phase.
-	window.devReplayCandidate.clearCommands();
-	window.devReplayCandidatePending = false;
-#endif
-	if (!rendererService.drawable(window.graphics)) {
-		throw FlowUiException(makeError(ErrorCode::FrameNotReady, ErrorSite::AppBeginFrame, id));
-	}
+	if (!rendererService.drawable(window.graphics))
+		throw app_runtime::FrameAdmissionUnavailable{};
 	if (window.frameNumber == std::numeric_limits<uint64_t>::max()) {
 		detail::terminateForFatalError(
 			makeError(ErrorCode::FrameNumberSpaceExhausted, ErrorSite::AppBeginFrame, id));
 	}
+	if constexpr (deferred) {
+		validateTarget(window);
+		if (admissionPending(*this, window))
+			return app_runtime::step<deferred>(RuntimeStep::Pending);
+	}
+#if FLOW_UI_DEV_MODE
+	// Release the previous replay only after successful deferred admission.
+	window.devReplayCandidate.clearCommands();
+	window.devReplayCandidatePending = false;
+#endif
 	const uint64_t nextFrameNumber = window.frameNumber + 1u;
 #if FLOW_UI_AGENTIC_WORKFLOW
 	window.frameNumber = nextFrameNumber;
@@ -2612,12 +2861,13 @@ void detail::AppRuntime::RuntimeState::beginFrame(WindowId id) {
 		window.previousBeginFrameTimestamp = now;
 		window.flags.set_flag(AppWindow::Flag::has_previous_begin_frame_timestamp, true);
 
-		{
+		if constexpr (!deferred) {
 #if FLOW_UI_DEV_MODE
 			FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::RendererCpu,
 								   devSystems::TimingZoneRole::Work, "flowui.renderer.begin_frame");
 #endif
-			requireRendererSuccess(*this, rendererService.beginFrame(window.graphics));
+			if (admissionPending(*this, window))
+				throw app_runtime::FrameAdmissionUnavailable{};
 		}
 		{
 #if FLOW_UI_DEV_MODE
@@ -2801,6 +3051,7 @@ void detail::AppRuntime::RuntimeState::beginFrame(WindowId id) {
 		);
 		throw;
 	}
+	return app_runtime::step<deferred>(RuntimeStep::Ready);
 }
 
 void detail::AppRuntime::RuntimeState::endFrame(WindowId id) {
@@ -3239,6 +3490,7 @@ detail::WindowFrameOutcome detail::AppRuntime::RuntimeState::drawFrame(WindowId 
 	const bool acquiredSuboptimalSwapchain =
 		acquired.state == detail::renderer::FrameAcquisitionState::Suboptimal;
 
+	const auto recordingTarget = rendererService.targetSnapshot(window.graphics);
 	auto recording = rendererService.recordFrame(
 		window.graphics, id, swapchainImageIndex, window.preparedUi, window.viewPorts
 #if FLOW_UI_DEV_MODE
@@ -3264,6 +3516,19 @@ detail::WindowFrameOutcome detail::AppRuntime::RuntimeState::drawFrame(WindowId 
 	window.agentic_frame.interrupted =
 		window.agentic_frame.interrupted || recorded.observationInterrupted;
 #endif
+	// Recording may invoke application code. Discharge a now-stale acquisition in this turn.
+	const auto host = platformService.hostTargetSnapshot(window.platformState);
+	const auto target = rendererService.targetSnapshot(window.graphics);
+	if (runtime.stopRequested_ || window.closeRequested || !host.available ||
+		host.identity != window.observedTarget ||
+		host.drawableExtent != window.observedFramebufferExtent ||
+		target.deviceEpoch != recordingTarget.deviceEpoch ||
+		target.targetGeneration != recordingTarget.targetGeneration) {
+		requireSuccess(tryCancelStorageFrame(window));
+		frameExit.canceledUnsubmittedAcquisition();
+		window.flags.set_flag(AppWindow::Flag::framebuffer_resized);
+		return WindowFrameOutcome::Skipped;
+	}
 	auto accepted = [&]() {
 #if FLOW_UI_DEV_MODE
 		FLOWUI_DEV_TIMING_ZONE(timingRecorder(), devSystems::TimingCategory::RendererCpu,
@@ -3401,6 +3666,21 @@ detail::WindowFrameOutcome detail::AppRuntime::RuntimeState::drawFrame(WindowId 
 
 bool detail::AppRuntime::RuntimeState::recreateSwapchainIfNeeded(AppWindow& window) {
 	const auto extent = platformService.framebufferExtent(window.platformState);
+	if (window.targetPending && window.observedFramebufferExtent == extent) {
+		const auto target = rendererService.targetSnapshot(window.graphics);
+		if (target.deviceEpoch != rendererService.runtimeSnapshot().deviceEpoch)
+			throw FlowUiException(makeError(ErrorCode::RendererGenerationStale,
+											ErrorSite::AppRecreateWindow, window.id));
+		if (target.requestedExtent == extent) {
+			const bool ready = target.availability == renderer::TargetAvailability::Ready &&
+							   target.targetGeneration && target.activeExtent.drawable() &&
+							   extent.drawable();
+			window.targetPending = !ready;
+			window.flags.set_flag(AppWindow::Flag::framebuffer_resized, !ready);
+			pendingMaintenance |= !ready && extent.drawable();
+			return ready;
+		}
+	}
 	window.observedFramebufferExtent = extent;
 
 #if FLOW_UI_DEV_MODE
@@ -3423,11 +3703,15 @@ bool detail::AppRuntime::RuntimeState::recreateSwapchainIfNeeded(AppWindow& wind
 	}
 	if (!window.storageFrame)
 		storageSystem->collect();
+	window.targetPending = !*configured;
+	pendingMaintenance |= window.targetPending && extent.drawable();
 	window.flags.set_flag(AppWindow::Flag::framebuffer_resized, !*configured);
 	return *configured;
 }
 
-void detail::AppRuntime::RuntimeState::destroyWindow(WindowId id) {
+auto detail::AppRuntime::RuntimeState::destroyWindow(WindowId id)
+	-> app_runtime::Step<app_runtime::Manifest::mayDeferWindowDrain> {
+	constexpr bool deferred = app_runtime::Manifest::mayDeferWindowDrain;
 	requirePlatformThread();
 	RuntimeOperationScope operation(runtimeOperationDepth);
 	const auto found = windows.find(id);
@@ -3453,7 +3737,7 @@ void detail::AppRuntime::RuntimeState::destroyWindow(WindowId id) {
 		unregisterWindowMemoryProbe(window);
 #endif
 		if (activeWindowFrame == id)
-			cancelStorageFrame(window);
+			requireSuccess(tryCancelStorageFrame(window));
 		std::erase_if(pending_window_operations,
 			[id](const PendingWindowOperation& pending) { return pending.window_id == id; });
 #if FLOW_UI_DEV_MODE
@@ -3462,7 +3746,19 @@ void detail::AppRuntime::RuntimeState::destroyWindow(WindowId id) {
 		devTooling.overrides().release_window(id);
 #endif
 		quiesceWindowPlatform(window);
-		drainWindowGraphics(window);
+		window.closeStage = AppWindow::CloseStage::Draining;
+#if FLOW_UI_DEV_MODE
+		// Suspension already drained this target and blocked all further frame admissions.
+		if (window.dev_suspended)
+			window.closeStage = AppWindow::CloseStage::Drained;
+#endif
+	}
+	if (window.closeStage == AppWindow::CloseStage::Draining) {
+		if (app_runtime::pendingOperation([&] { return drainWindowGraphics(window); }))
+			return app_runtime::step<deferred>(RuntimeStep::Pending);
+		window.closeStage = AppWindow::CloseStage::Drained;
+	}
+	if (window.closeStage == AppWindow::CloseStage::Drained) {
 		collectRetiredSwapchains(window);
 		window.closeStage = AppWindow::CloseStage::GraphicsDrained;
 	}
@@ -3479,10 +3775,16 @@ void detail::AppRuntime::RuntimeState::destroyWindow(WindowId id) {
 #endif
 		window.uiTextLayoutService.clear();
 		requireRendererSuccess(*this, rendererService.destroyViewportManager(window.viewPorts));
+		window.flags.clear_flag(AppWindow::Flag::viewport_started);
+		window.closeStage = AppWindow::CloseStage::ViewportReleased;
+	}
+	if (window.closeStage == AppWindow::CloseStage::ViewportReleased) {
 		requireSuccess(
 			rendererService.releaseWindow(window.graphics, id, window.lastSubmissionSerial));
+		window.flags.clear_flag(AppWindow::Flag::graphics_started);
 		elementManager.destroyWindow(id);
 		window.ui.destroyStorage();
+		window.releaseStage = AppWindow::ReleaseStage::Released;
 		window.fontFrameView = {};
 		window.closeStage = AppWindow::CloseStage::WindowResourcesReleased;
 	}
@@ -3497,9 +3799,61 @@ void detail::AppRuntime::RuntimeState::destroyWindow(WindowId id) {
 	std::erase(dispatch_order, id);
 	if (mainWindowId == id)
 		mainWindowId = InvalidWindowId;
+	return app_runtime::step<deferred>(RuntimeStep::Ready);
 }
 
-Result<detail::renderer::TerminalReleasePermit> detail::AppRuntime::RuntimeState::prepareCleanup() noexcept try {
+namespace {
+
+template <bool deferred>
+[[nodiscard]] detail::renderer::ReleaseResult<deferred> pendingRelease() noexcept {
+	if constexpr (deferred)
+		return detail::renderer::TerminalReleaseProgress{
+			detail::renderer::TerminalReleasePending{}};
+	else
+		return unexpectedError(
+			makeError(ErrorCode::InternalInvariantBroken, ErrorSite::AppDestroyWindow));
+}
+
+template <bool deferred, class Proof>
+[[nodiscard]] detail::renderer::ReleaseResult<deferred> forwardProof(Proof&& proof) noexcept {
+	if constexpr (deferred && std::same_as<Proof, detail::renderer::TerminalReleasePermit>)
+		return detail::renderer::TerminalReleaseProgress{
+			std::in_place_type<detail::renderer::TerminalReleasePermit>, std::move(proof)};
+	else
+		return std::move(proof);
+}
+
+template <class Proof>
+[[nodiscard]] detail::renderer::TerminalReleasePermit* releasePermit(Proof& proof) noexcept {
+	if constexpr (std::same_as<Proof, detail::renderer::TerminalReleasePermit>)
+		return &proof;
+	else
+		return std::get_if<detail::renderer::TerminalReleasePermit>(&proof);
+}
+
+} // namespace
+
+auto detail::AppRuntime::RuntimeState::cancelWindowConstruction(AppWindow& window) noexcept
+	-> StepResult<app_runtime::Manifest::mayDeferWindowCancel> {
+	return [&window]<class Renderer>(
+			   Renderer& service) -> StepResult<Renderer::Manifest::mayDeferWindowCancel> {
+		if constexpr (Renderer::Manifest::mayDeferWindowAttach ||
+					  Renderer::Manifest::mayDeferWindowCreation ||
+					  Renderer::Manifest::mayDeferViewportInitialization) {
+			if (window.flags.has_flag(AppWindow::Flag::partial_graphics)) {
+				const auto canceled =
+					service.cancelWindowInitialization(window.graphics, window.id);
+				if (!canceled || isPending(canceled))
+					return canceled;
+				window.flags.clear_flag(AppWindow::Flag::partial_graphics);
+			}
+		}
+		return app_runtime::completedStep<Renderer::Manifest::mayDeferWindowCancel>();
+	}(rendererService);
+}
+
+auto detail::AppRuntime::RuntimeState::prepareCleanup() noexcept
+	-> renderer::ReleaseResult<app_runtime::preparationMayDefer> try {
 	if (std::this_thread::get_id() != platformThread)
 		return unexpectedError(
 			makeError(ErrorCode::WrongThread, ErrorSite::AppRequirePlatformThread));
@@ -3520,56 +3874,95 @@ Result<detail::renderer::TerminalReleasePermit> detail::AppRuntime::RuntimeState
 	devSystems::CpuTimingZone shutdownTiming(timingRecorder(), kShutdownPrepareTiming, {},
 		devSystems::TimingDescriptorPolicy::PreparedOnly);
 #endif
-	cleanupPhase = CleanupPhase::AdmissionStopped;
-	rendererService.beginShutdown();
+	if (cleanupPhase == CleanupPhase::Running) {
+		rendererService.beginShutdown();
+		cleanupPhase = CleanupPhase::AdmissionStopped;
+	}
+	if (cleanupPhase == CleanupPhase::AdmissionStopped) {
 #if FLOW_UI_AGENTIC_WORKFLOW
-	if (agentic_service) {
-		const auto stopped = agentic_service->stop_admission();
-		if (!stopped) {
-			detail::reportErrorEvent({.error = stopped.error(), .kind = ErrorEventKind::Reported});
-			if (!agentic_service->admissionQuiescent())
+		Status stopped;
+		if (agentic_service) {
+			stopped = agentic_service->stop_admission();
+			if (!stopped && !agentic_service->admissionQuiescent())
 				return unexpectedError(stopped.error());
 		}
-	}
 #endif
 #if FLOW_UI_DEV_MODE
-	if (replayStorageContext) {
-		const std::lock_guard lock(replayStorageContext->mutex);
-		replayStorageContext->storage = nullptr;
-	}
+		if (replayStorageContext) {
+			const std::lock_guard lock(replayStorageContext->mutex);
+			replayStorageContext->storage = nullptr;
+		}
 #endif
-	const auto stopWindow = [this](AppWindow& window) -> Status {
-		window.phase = AppWindow::Phase::Closing;
-		quiesceWindowPlatform(window);
-		return tryCancelStorageFrame(window);
-	};
-	for (auto& [windowId, window] : windows) {
-		const auto stopped = stopWindow(*window);
+		cleanupPhase = CleanupPhase::Windows;
+#if FLOW_UI_AGENTIC_WORKFLOW
 		if (!stopped)
 			return unexpectedError(stopped.error());
+#endif
 	}
-	if (pendingWindow) {
-		const auto stopped = stopWindow(*pendingWindow);
-		if (!stopped)
-			return unexpectedError(stopped.error());
+	if (cleanupPhase == CleanupPhase::Windows) {
+		const auto stopWindow =
+			[this](AppWindow& window) -> StepResult<app_runtime::Manifest::mayDeferWindowCancel> {
+			if (window.releaseStage == AppWindow::ReleaseStage::Active) {
+				window.phase = AppWindow::Phase::Closing;
+				quiesceWindowPlatform(window);
+				const auto canceled = cancelWindowConstruction(window);
+				if (!canceled || isPending(canceled))
+					return canceled;
+				if (window.flags.has_flag(AppWindow::Flag::storage_registered)) {
+					const auto returned = tryCancelStorageFrame(window);
+					if (!returned)
+						return unexpectedError(returned.error());
+				}
+				window.releaseStage = AppWindow::ReleaseStage::Quiesced;
+				++cleanupProgress;
+			}
+			return app_runtime::completedStep<app_runtime::Manifest::mayDeferWindowCancel>();
+		};
+		for (auto& [windowId, window] : windows) {
+			const auto stopped = stopWindow(*window);
+			if (!stopped)
+				return unexpectedError(stopped.error());
+			if (isPending(stopped))
+				return pendingRelease<app_runtime::preparationMayDefer>();
+		}
+		if (pendingWindow) {
+			const auto stopped = stopWindow(*pendingWindow);
+			if (!stopped)
+				return unexpectedError(stopped.error());
+			if (isPending(stopped))
+				return pendingRelease<app_runtime::preparationMayDefer>();
+		}
+		cleanupPhase = CleanupPhase::Storage;
 	}
-	if (storageSystem) {
-		const auto quiesced = storageSystem->quiesceForTerminalRelease();
-		if (!quiesced)
-			return unexpectedError(quiesced.error());
+	if (cleanupPhase == CleanupPhase::Storage) {
+		if (storageSystem) {
+			const auto quiesced = storageSystem->quiesceForTerminalRelease();
+			if (!quiesced)
+				return unexpectedError(quiesced.error());
+			if (isPending(quiesced))
+				return pendingRelease<app_runtime::preparationMayDefer>();
+		}
+		cleanupPhase = CleanupPhase::Proof;
 	}
 	auto prepared = rendererService.prepareTerminalRelease();
-	collectRendererReports(true);
-	if (prepared)
-		cleanupPhase = CleanupPhase::Prepared;
-	return prepared;
+	if (!prepared)
+		return unexpectedError(prepared.error());
+	const auto* permit = releasePermit(*prepared);
+	if (!permit) {
+		collectRendererReports();
+		return pendingRelease<app_runtime::preparationMayDefer>();
+	}
+	if (!*permit)
+		return unexpectedError(
+			makeError(ErrorCode::InternalInvariantBroken, ErrorSite::AppDestroyWindow));
+	cleanupPhase = CleanupPhase::Prepared;
+	return forwardProof<app_runtime::preparationMayDefer>(std::move(*prepared));
 } catch (...) {
 	cleanupEntered = false;
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppDestroyWindow));
 }
 
-Status detail::AppRuntime::RuntimeState::disposePreparedCleanup(detail::renderer::TerminalReleasePermit&& permit) noexcept
-	try {
+Status detail::AppRuntime::RuntimeState::disposeCleanup() noexcept try {
 	if (std::this_thread::get_id() != platformThread)
 		return unexpectedError(
 			makeError(ErrorCode::WrongThread, ErrorSite::AppRequirePlatformThread));
@@ -3587,66 +3980,88 @@ Status detail::AppRuntime::RuntimeState::disposePreparedCleanup(detail::renderer
 	devSystems::ManualTimingZone shutdownTiming(timingRecorder(), kShutdownDisposeTiming, {},
 		devSystems::TimingDescriptorPolicy::PreparedOnly);
 #endif
-	if (cleanupPhase != CleanupPhase::Disposing) {
-		if (cleanupPhase != CleanupPhase::Prepared)
-			return unexpectedError(
-				makeError(ErrorCode::FramePhaseViolation, ErrorSite::AppDestroyWindow));
-		const auto begun = rendererService.beginTerminalDisposal(std::move(permit));
-		if (!begun)
-			return begun;
-		cleanupPhase = CleanupPhase::Disposing;
+	if (cleanupPhase != CleanupPhase::Disposing)
+		return unexpectedError(
+			makeError(ErrorCode::FramePhaseViolation, ErrorSite::AppDestroyWindow));
+	if (disposalStage == DisposalStage::Reports) {
+		collectRendererReports(true);
+		disposalStage = DisposalStage::StorageEntry;
 	}
-	if (storageSystem && cleanupDisposalStep == 0) {
-		auto access = rendererService.terminalDisposalAccess();
-		if (!access)
-			return unexpectedError(access.error());
-		if (const auto begun = storageSystem->beginTerminalDisposal(*access); !begun)
-			return begun;
+	if (disposalStage == DisposalStage::StorageEntry) {
+		if (storageSystem) {
+			auto access = rendererService.terminalDisposalAccess();
+			if (!access)
+				return unexpectedError(access.error());
+			if (const auto begun = storageSystem->beginTerminalDisposal(*access); !begun)
+				return begun;
+		}
+		disposalStage = DisposalStage::Children;
 	}
 	// Capture callbacks can publish final CPU evidence while the agentic service and managers live.
-	if (cleanupDisposalStep == 0) {
+	if (disposalStage == DisposalStage::Children) {
 		if (const auto released = rendererService.releaseTerminalChildren(); !released)
 			return released;
+		disposalStage = DisposalStage::Tooling;
 	}
+	if (disposalStage == DisposalStage::Tooling) {
 #if FLOW_UI_AGENTIC_WORKFLOW
-	if (agentic_service) {
-		const auto stopped = agentic_service->shutdown(
-			{.publish_partial = true,
-			 .device_lost = rendererService.terminalReleaseSnapshot().authoritativeNativeLoss});
-		if (!stopped) {
-			detail::reportErrorEvent({.error = stopped.error(), .kind = ErrorEventKind::Reported});
-			if (!agentic_service->shutdownQuiescent())
+		if (agentic_service) {
+			const auto stopped = agentic_service->shutdown(
+				{.publish_partial = true,
+				 .device_lost = rendererService.terminalReleaseSnapshot().authoritativeNativeLoss});
+			if (!stopped && !agentic_service->shutdownQuiescent())
 				return stopped;
+			if (!stopped) {
+				disposalStage = DisposalStage::References;
+				return stopped;
+			}
 		}
-		agentic_service.reset();
+#endif
+		disposalStage = DisposalStage::References;
 	}
+	if (disposalStage == DisposalStage::References) {
+#if FLOW_UI_AGENTIC_WORKFLOW
+		// Keep the quiescent service observable until any shutdown failure has been reported.
+		agentic_service.reset();
 #endif
-	const auto releaseWindowReferences = [this](AppWindow& window) -> Status {
+		const auto releaseWindowReferences = [this](AppWindow& window) -> Status {
+			if (window.releaseStage == AppWindow::ReleaseStage::Quiesced) {
+				if (window.flags.has_flag(AppWindow::Flag::viewport_started)) {
+					if (const auto released =
+							rendererService.destroyViewportManager(window.viewPorts);
+						!released)
+						return released;
+					window.flags.clear_flag(AppWindow::Flag::viewport_started);
+				}
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
-		unregisterWindowMemoryProbe(window);
+				unregisterWindowMemoryProbe(window);
 #endif
 #if FLOW_UI_DEV_MODE
-		window.devReplayPacket.clearCommands();
-		window.devReplayCandidate.clearCommands();
+				window.devReplayPacket.clearCommands();
+				window.devReplayCandidate.clearCommands();
+				window.memory_history_controller.reset();
+				window.timeline_controller.reset();
 #endif
-		if (const auto released = rendererService.destroyViewportManager(window.viewPorts);
-			!released)
-			return released;
-#if FLOW_UI_DEV_MODE
-		// Certified manager removal destroys callbacks while their controller owners still live.
-		window.memory_history_controller.reset();
-		window.timeline_controller.reset();
-#endif
-		window.uiTextLayoutService.clear();
-		if (const auto released = rendererService.releaseWindowReferences(
-				window.graphics, window.id, window.lastSubmissionSerial);
-			!released)
-			return released;
-		elementManager.destroyWindow(window.id);
-		window.ui.destroyStorage();
-		return {};
-	};
-	if (cleanupDisposalStep == 0) {
+				window.uiTextLayoutService.clear();
+				window.releaseStage = AppWindow::ReleaseStage::ViewportReleased;
+				++cleanupProgress;
+			}
+			if (window.releaseStage == AppWindow::ReleaseStage::ViewportReleased) {
+				if (window.flags.has_flag(AppWindow::Flag::graphics_started)) {
+					const auto released = rendererService.releaseWindowReferences(
+						window.graphics, window.id, window.lastSubmissionSerial);
+					if (!released)
+						return released;
+				}
+				if (window.flags.has_flag(AppWindow::Flag::storage_registered)) {
+					elementManager.destroyWindow(window.id);
+					window.ui.destroyStorage();
+				}
+				window.releaseStage = AppWindow::ReleaseStage::ReferencesReleased;
+				++cleanupProgress;
+			}
+			return {};
+		};
 		for (auto& [windowId, window] : windows) {
 			if (const auto released = releaseWindowReferences(*window); !released)
 				return released;
@@ -3677,9 +4092,9 @@ Status detail::AppRuntime::RuntimeState::disposePreparedCleanup(detail::renderer
 			fonts.destroy();
 		if (storageSystem)
 			rendererService.releaseSharedResources();
-		cleanupDisposalStep = 1;
+		disposalStage = DisposalStage::Storage;
 	}
-	if (cleanupDisposalStep == 1) {
+	if (disposalStage == DisposalStage::Storage) {
 		if (storageSystem) {
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 1
 			devMonitoring.memoryReporting().requestEnvironmentCheckpoint();
@@ -3693,35 +4108,46 @@ Status detail::AppRuntime::RuntimeState::disposePreparedCleanup(detail::renderer
 				return disposed;
 			storageBinding.detach();
 		}
-		cleanupDisposalStep = 2;
+		disposalStage = DisposalStage::Graphics;
 	}
-	if (cleanupDisposalStep == 2) {
+	if (disposalStage == DisposalStage::Graphics) {
+		const auto releaseGraphics = [this](AppWindow& window) -> Status {
+			if (window.flags.has_flag(AppWindow::Flag::graphics_started)) {
+				if (const auto released = rendererService.releaseWindow(
+						window.graphics, window.id, window.lastSubmissionSerial);
+					!released)
+					return released;
+				window.flags.clear_flag(AppWindow::Flag::graphics_started);
+				++cleanupProgress;
+			}
+			window.releaseStage = AppWindow::ReleaseStage::Released;
+			return {};
+		};
 		for (auto& [windowId, window] : windows) {
-			if (const auto released = rendererService.releaseWindow(window->graphics, windowId,
-																	window->lastSubmissionSerial);
-				!released)
+			if (const auto released = releaseGraphics(*window); !released)
 				return released;
 		}
 		if (pendingWindow) {
-			if (const auto released =
-					rendererService.releaseWindow(pendingWindow->graphics, pendingWindow->id,
-												  pendingWindow->lastSubmissionSerial);
-				!released)
+			if (const auto released = releaseGraphics(*pendingWindow); !released)
 				return released;
 		}
 		rendererService.detachStorage();
 		storageSystem.reset();
-		cleanupDisposalStep = 3;
+		disposalStage = DisposalStage::Roots;
 	}
-	if (cleanupDisposalStep == 3) {
+	if (disposalStage == DisposalStage::Roots) {
 		if (const auto destroyed = rendererService.destroyDrained(); !destroyed)
 			return destroyed;
+		disposalStage = DisposalStage::FinalReports;
+	}
+	if (disposalStage == DisposalStage::FinalReports) {
 		collectRendererReports(true);
-		cleanupDisposalStep = 4;
+		disposalStage = DisposalStage::Platform;
 	}
 	for (auto& [windowId, window] : windows)
-		platformService.shutdownWindow(window->platformState);
-	if (pendingWindow)
+		if (window->flags.has_flag(AppWindow::Flag::platform_started))
+			platformService.shutdownWindow(window->platformState);
+	if (pendingWindow && pendingWindow->flags.has_flag(AppWindow::Flag::platform_started))
 		platformService.shutdownWindow(pendingWindow->platformState);
 	windows.clear();
 	pendingWindow.reset();
@@ -3743,9 +4169,8 @@ Status detail::AppRuntime::RuntimeState::disposePreparedCleanup(detail::renderer
 		devMonitoring.memoryReporting().consume(appTick);
 		devMonitoring.errorReporting().consumeThrough(appTick);
 	} catch (...) {
-		detail::reportErrorEvent(
-			{.error = detail::currentExceptionError(ErrorSite::AppDestroyWindow),
-			 .kind = ErrorEventKind::Reported});
+		cleanupPhase = CleanupPhase::Destroyed;
+		return unexpectedError(detail::currentExceptionError(ErrorSite::AppDestroyWindow));
 	}
 #endif
 	cleanupPhase = CleanupPhase::Destroyed;
@@ -3755,17 +4180,37 @@ Status detail::AppRuntime::RuntimeState::disposePreparedCleanup(detail::renderer
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppDestroyWindow));
 }
 
-Status detail::AppRuntime::RuntimeState::shutdownChecked() noexcept {
+auto detail::AppRuntime::RuntimeState::shutdownChecked() noexcept
+	-> StepResult<app_runtime::preparationMayDefer> {
 	if (std::this_thread::get_id() != platformThread)
 		return unexpectedError(makeError(ErrorCode::WrongThread, ErrorSite::AppRequirePlatformThread));
 	if (cleanupPhase == CleanupPhase::Destroyed)
-		return {};
-	if (cleanupPhase == CleanupPhase::Disposing)
-		return disposePreparedCleanup({});
-	auto prepared = prepareCleanup();
-	if (!prepared)
-		return unexpectedError(prepared.error());
-	return disposePreparedCleanup(std::move(*prepared));
+		return app_runtime::completedStep<app_runtime::preparationMayDefer>();
+	if (cleanupPhase != CleanupPhase::Disposing) {
+		auto prepared = prepareCleanup();
+		if (!prepared)
+			return unexpectedError(prepared.error());
+		auto* permit = releasePermit(*prepared);
+		if (!permit)
+			return app_runtime::pendingStep<app_runtime::preparationMayDefer>();
+		// No fallible work separates certification from the single consuming call.
+		const auto begun = rendererService.beginTerminalDisposal(std::move(*permit));
+		if (!begun) {
+			// A refused permit is unconsumed. A fresh attempt invalidates it.
+			if (*permit)
+				cleanupPhase = CleanupPhase::Proof;
+			else if (rendererService.terminalDisposalAccess())
+				cleanupPhase = CleanupPhase::Disposing;
+			else
+				failUnprovedRelease(begun.error());
+			return unexpectedError(begun.error());
+		}
+		cleanupPhase = CleanupPhase::Disposing;
+	}
+	const auto disposed = disposeCleanup();
+	if (!disposed)
+		return unexpectedError(disposed.error());
+	return app_runtime::completedStep<app_runtime::preparationMayDefer>();
 }
 
 void detail::AppRuntime::RuntimeState::failUnprovedRelease(FlowUiError error) const noexcept {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FlowUi/Private/Contracts/application/StepResult.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererResourceAllocationConcept.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererTransferTypes.hpp"
 
@@ -35,7 +36,9 @@ concept RendererStorageBridgeConcept =
 		typename GraphicsTypes::ImageHandle;
 		requires std::same_as<decltype(GraphicsTypes::supportsDirectMappedWrites), const bool>;
 		typename std::bool_constant<GraphicsTypes::supportsDirectMappedWrites>;
-		{ renderer.initializeSharedResources() } noexcept -> std::same_as<Status>;
+		{
+			renderer.initializeSharedResources()
+		} noexcept -> std::same_as<StepResult<Renderer::Manifest::mayDeferSharedResources>>;
 		{ renderer.releaseSharedResources() } noexcept -> std::same_as<void>;
 		{ observed.flushWrite(pinnedBuffer, offset, byteCount) } noexcept -> std::same_as<Status>;
 		{

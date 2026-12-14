@@ -11,6 +11,8 @@
 #include "FlowUi/Private/Core/memory/capacity/MemoryDemandPeaks.hpp"
 #include "FlowUi/Public/Core/application/AppService.hpp"
 #include "FlowUi/Private/Contracts/application/RuntimeTurnTypes.hpp"
+#include "FlowUi/Private/Contracts/application/RuntimeNotifier.hpp"
+#include "FlowUi/Private/Core/providerSelection/application/OrchestratorSelection.hpp"
 #include "FlowUi/Private/Core/application/OwnedLaunch.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/memory/DevContainerMemory.hpp"
@@ -197,6 +199,8 @@ struct AppWindow {
 	devSystems::agentic::AgenticFrameRecord agentic_frame{};
 #endif
 #if FLOW_UI_DEV_MODE
+	devSystems::AppTickId dev_drain_tick = 0;
+	bool dev_suspending = false;
 	bool dev_suspended = false;
 #endif
 #if FLOW_UI_DEV_MODE
@@ -208,8 +212,26 @@ struct AppWindow {
 #if FLOW_UI_DEV_MODE
 #endif
 
-	enum class Phase : uint8_t { Initializing, Idle, Building, Prepared, Stopped, Closing };
-	enum class CloseStage : uint8_t { Begin, GraphicsDrained, WindowResourcesReleased };
+	enum class Phase : uint8_t {
+		Initializing,
+		Attaching,
+		Creating,
+		Viewports,
+		Publishing,
+		Idle,
+		Building,
+		Prepared,
+		Stopped,
+		Closing
+	};
+	enum class CloseStage : uint8_t {
+		Begin,
+		Draining,
+		Drained,
+		GraphicsDrained,
+		ViewportReleased,
+		WindowResourcesReleased
+	};
 
 	detail::renderer::ActiveRendererService::WindowState graphics;
 	detail::text::TextLayoutService uiTextLayoutService;
@@ -278,6 +300,7 @@ struct AppWindow {
 	uint64_t acceptedVisibleFrames = 0;
 	uint64_t presentedVisibleFrames = 0;
 	bool closeRequested = false;
+	bool targetPending = false;
 	float uiToFramebufferScaleX = 1.0f;
 	float uiToFramebufferScaleY = 1.0f;
 	Phase phase = Phase::Initializing;
@@ -286,11 +309,82 @@ struct AppWindow {
 		storage_registered = 1u << 0u,
 		has_previous_begin_frame_timestamp = 1u << 1u,
 		framebuffer_resized = 1u << 2u,
+		input_registered = 1u << 3u,
+		platform_started = 1u << 4u,
+		graphics_started = 1u << 5u,
+		viewport_started = 1u << 6u,
+		partial_graphics = 1u << 7u,
 	};
 	detail::EnumFlags<Flag> flags{};
+	enum class ReleaseStage : uint8_t {
+		Active,
+		Quiesced,
+		ViewportReleased,
+		ReferencesReleased,
+		Released
+	};
+	ReleaseStage releaseStage = ReleaseStage::Active;
 };
 
 namespace detail::app_runtime {
+
+/** Immediate backends can report transient slot contention only at admission. */
+struct FrameAdmissionUnavailable final {};
+
+using Manifest = renderer::ActiveRendererManifest;
+using Platform = platform::ActivePlatformProviderService;
+inline constexpr bool platformMayDefer =
+	Platform::mayDeferInitialization || Platform::mayDeferWindowBinding;
+inline constexpr bool managersMayDefer =
+	Manifest::mayDeferSharedResources || Manifest::mayDeferWindowCreation ||
+	Manifest::mayDeferViewportInitialization || Manifest::usesStartupUploadTickets;
+inline constexpr bool canCancelWindow = Manifest::mayDeferWindowAttach ||
+										Manifest::mayDeferWindowCreation ||
+										Manifest::mayDeferViewportInitialization;
+inline constexpr bool creationMayDefer = Platform::mayDeferWindowBinding || canCancelWindow;
+inline constexpr bool rollbackMayDefer =
+	Manifest::mayDeferWindowCancel || Manifest::mayDeferWindowDrain;
+inline constexpr bool preparationMayDefer =
+	Manifest::mayDeferWindowCancel || storage::ActiveStorageSystem::mayDeferTerminalQuiescence ||
+	Manifest::mayDeferTerminalRelease;
+
+template <bool mayDefer>
+using Step = std::conditional_t<mayDefer, RuntimeStep, void>;
+
+template <bool mayDefer>
+Step<mayDefer> step(RuntimeStep outcome) noexcept {
+	if constexpr (mayDefer)
+		return outcome;
+}
+
+template <bool mayDefer>
+[[nodiscard]] StepResult<mayDefer> completedStep() noexcept {
+	if constexpr (mayDefer)
+		return RuntimeStep::Ready;
+	else
+		return {};
+}
+
+template <bool mayDefer>
+[[nodiscard]] StepResult<mayDefer> pendingStep() noexcept {
+	if constexpr (mayDefer)
+		return RuntimeStep::Pending;
+	else
+		return unexpectedError(
+			makeError(ErrorCode::InternalInvariantBroken, ErrorSite::AppDestroyWindow));
+}
+
+/** Select the call instruction as well as the success type. */
+template <class Operation>
+[[nodiscard]] bool pendingOperation(Operation&& operation) {
+	if constexpr (std::same_as<std::invoke_result_t<Operation>, void>) {
+		std::forward<Operation>(operation)();
+		return false;
+	} else {
+		static_assert(std::same_as<std::invoke_result_t<Operation>, RuntimeStep>);
+		return std::forward<Operation>(operation)() == RuntimeStep::Pending;
+	}
+}
 
 /** Convert recoverable service errors at the existing throwing App boundary. */
 inline void requireSuccess(Status status) {
@@ -333,8 +427,14 @@ public:
 	AppRuntime(AppRuntime&&) = delete;
 	AppRuntime& operator=(AppRuntime&&) = delete;
 
+	/** Stable package-selected execution settings for the owner driver. */
+	[[nodiscard]] const ExecutionOptions& executionOptions() const noexcept {
+		return launch_.config.execution;
+	}
 	/** Bind the calling thread before transferring the cold owner to the host. */
 	[[nodiscard]] Status bindOwnerThread() noexcept;
+	/** Attach a generation-only wake hint to a bound, still cold callback run. */
+	[[nodiscard]] Status installNotifier(RuntimeNotifier notifier) noexcept;
 	/** Run one serialized owner turn and at most one ordered visible sweep. */
 	[[nodiscard]] RuntimeProgress advance(FrameOpportunity opportunity) noexcept;
 	/** Latch stop and optionally preserve a failure attributed by the host. */
@@ -347,7 +447,20 @@ private:
 	friend struct RuntimeTestAccess;
 
 	enum class Phase { Cold, Starting, Running, Stopping, Stopped };
-	enum class StartupStage { Platform, Renderer, RendererPending, Managers, Setup };
+	enum class StartupStage : uint8_t {
+		Cold,
+		Platform,
+		MainTarget,
+		Renderer,
+		RendererPending,
+		RendererCanceling,
+		Managers,
+		SharedResources,
+		Graphics,
+		Viewports,
+		Uploads,
+		Setup
+	};
 
 	struct PendingWindowRequest {
 		WindowConfig config;
@@ -437,11 +550,33 @@ private:
 		icons_initialized = 1u << 3u,
 	};
 	detail::EnumFlags<LifecycleFlag> lifecycle_flags{};
-	enum class CleanupPhase : uint8_t { Running, AdmissionStopped, Prepared, Disposing, Destroyed };
+	enum class CleanupPhase : uint8_t {
+		Running,
+		AdmissionStopped,
+		Windows,
+		Storage,
+		Proof,
+		Prepared,
+		Disposing,
+		Destroyed
+	};
+	enum class DisposalStage : uint8_t {
+		Reports,
+		StorageEntry,
+		Children,
+		Tooling,
+		References,
+		Storage,
+		Graphics,
+		Roots,
+		FinalReports,
+		Platform
+	};
 	CleanupPhase cleanupPhase = CleanupPhase::Running;
 	bool cleanupEntered = false;
 	uint32_t runtimeOperationDepth = 0;
-	uint8_t cleanupDisposalStep = 0;
+	DisposalStage disposalStage = DisposalStage::Reports;
+	std::uint64_t cleanupProgress = 0;
 	std::thread::id platformThread = std::this_thread::get_id();
 
 	explicit RuntimeState(AppConfig& initialConfig);
@@ -491,10 +626,13 @@ private:
 
 	void initializeDefaultFont();
 
-	void initializePlatform();
+	app_runtime::Step<app_runtime::platformMayDefer> initializePlatform(AppRuntime& runtime);
 	[[nodiscard]] renderer::DomainInitializationState initializeRenderer(
 		const renderer::RendererInitializationConfig& initialization);
-	void initializeManagers(AppService& owner);
+	void initializeStorageAndManagers(AppService& owner, AppWindow& main);
+	void initializeUiResources(AppWindow& main);
+	app_runtime::Step<app_runtime::managersMayDefer> initializeManagers(AppRuntime& runtime);
+	void validateTarget(const AppWindow& window) const;
 
 	void requireQuiescent() const;
 	void requireGraphicsRunning() const;
@@ -502,7 +640,8 @@ private:
 
 	void requirePlatformThread() const;
 
-	void initializeWindowPlatform(AppWindow& window);
+	app_runtime::Step<app_runtime::Platform::mayDeferWindowBinding>
+	initializeWindowPlatform(AppWindow& window);
 	void attachPlatformServices(AppWindow& window);
 	void quiesceWindowPlatform(AppWindow& window) noexcept;
 
@@ -517,14 +656,16 @@ private:
 	[[nodiscard]] Status install_default_window_shortcuts(AppWindow& window);
 	void drain_window_operations() noexcept;
 
-	[[nodiscard]] Status destroyUnsubmittedWindow(AppWindow& window) noexcept;
+	[[nodiscard]] StepResult<app_runtime::rollbackMayDefer>
+	destroyUnsubmittedWindow(AppWindow& window) noexcept;
 
 	WindowId reserveWindowId();
 
-	void createWindow(PendingWindowRequest request);
+	void startWindow(PendingWindowRequest request);
+	app_runtime::Step<app_runtime::creationMayDefer> createWindow(AppRuntime& runtime);
 
-	void pollEventsAndAdvanceSharedManagers();
-	void progressRendererWork();
+	void pollEventsAndAdvanceSharedManagers(AppRuntime& runtime, FrameOpportunity opportunity);
+	void progressRendererWork(AppRuntime& runtime, FrameOpportunity opportunity);
 	void collectRendererReports(bool draining = false);
 	[[nodiscard]] static bool
 	acceptRendererEvent(void* state, const detail::renderer::RuntimeEvent& event) noexcept;
@@ -546,14 +687,12 @@ private:
 #endif
 		) noexcept;
 
-
-	void completeAllSubmissionsAfterIdle();
-
-	void drainWindowGraphics(AppWindow& window);
+	app_runtime::Step<app_runtime::Manifest::mayDeferWindowDrain>
+	drainWindowGraphics(AppWindow& window);
 
 	void collectRetiredSwapchains(AppWindow& window);
 
-	void beginFrame(WindowId id);
+	app_runtime::Step<app_runtime::Manifest::mayDeferFrameStart> beginFrame(WindowId id);
 
 	void endFrame(WindowId id);
 
@@ -561,14 +700,17 @@ private:
 
 	bool recreateSwapchainIfNeeded(AppWindow& window);
 
-	void destroyWindow(WindowId id);
+	app_runtime::Step<app_runtime::Manifest::mayDeferWindowDrain> destroyWindow(WindowId id);
 
+	/** Revoke partial construction before releasing the target or any borrowed state. */
+	[[nodiscard]] StepResult<app_runtime::Manifest::mayDeferWindowCancel>
+	cancelWindowConstruction(AppWindow& window) noexcept;
 	/** Prepare terminal disposal without destroying unresolved dependencies. */
-	[[nodiscard]] Result<detail::renderer::TerminalReleasePermit> prepareCleanup() noexcept;
-	[[nodiscard]] Status shutdownChecked() noexcept;
-	/** Consume prepared eligibility and release children before their prerequisites. */
-	[[nodiscard]] Status
-	disposePreparedCleanup(detail::renderer::TerminalReleasePermit&& permit) noexcept;
+	[[nodiscard]] renderer::ReleaseResult<app_runtime::preparationMayDefer>
+	prepareCleanup() noexcept;
+	[[nodiscard]] StepResult<app_runtime::preparationMayDefer> shutdownChecked() noexcept;
+	/** Resume only after the provider has consumed the release permit. */
+	[[nodiscard]] Status disposeCleanup() noexcept;
 	};
 
 	[[nodiscard]] Status checkOwnerThread() const noexcept;
@@ -587,13 +729,27 @@ private:
 	[[nodiscard]] RuntimeWake collectWakeDemand() const noexcept;
 	void rememberFailure(FlowUiError cause) noexcept;
 
+	struct NoNotifier {};
+	using WakeSource =
+		std::conditional_t<ActiveExecutionManifest::mode == ExecutionMode::CallbackDriven,
+						   RuntimeNotifier, NoNotifier>;
+
+	template <class Provider, class Source = WakeSource>
+	void bindNotifier(Provider& provider) const noexcept {
+		if constexpr (std::same_as<Source, RuntimeNotifier> && requires(const Source& source) {
+						  { provider.installNotifier(source) } noexcept -> std::same_as<void>;
+					  })
+			provider.installNotifier(notifier_);
+	}
+
 	OwnedLaunch launch_;
+	[[no_unique_address]] WakeSource notifier_{};
 	AppService service_;
 	std::optional<RuntimeState> state_;
 	std::thread::id ownerThread_;
 	FlowUiError terminalFailure_{};
 	Phase phase_ = Phase::Cold;
-	StartupStage startupStage_ = StartupStage::Platform;
+	StartupStage startupStage_ = StartupStage::Cold;
 	bool servicesReady_ = false;
 	bool stopRequested_ = false;
 	bool advancing_ = false;

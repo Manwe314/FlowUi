@@ -64,6 +64,9 @@ struct ResourceFixture {
 };
 template <typename Operations = ResourceFixture<>>
 struct StorageRendererFixture {
+	struct Manifest {
+		static constexpr bool mayDeferSharedResources = false;
+	};
 	using ResourceOps = Operations;
 	using GraphicsTypes = typename Operations::GraphicsTypes;
 	[[nodiscard]] Status initializeSharedResources() noexcept;

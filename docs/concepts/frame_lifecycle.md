@@ -1,140 +1,31 @@
 # Frame Lifecycle
 
-## Introduction
+## One managed run
 
-Use `App::runFrame()` as the normal application-facing build boundary. It contains direct authoring exceptions, gives latched frame failures precedence over later unlatched callback exceptions, cancels failed output, and returns `Status` to the runtime-loop owner. The manual phase APIs described below remain checked; use `FlowUi::ValueOrThrow` only when deliberately propagating their results. Cancellation does not promise rollback of all existing state or application effects.
+Call [`FlowUi::run`](docs/api/app.md) once with a window builder and optional setup. FlowUi owns a single cold runtime and binds it to the calling thread. The selected driver supplies maintenance turns and visual opportunities. Native execution blocks through retirement. A custom callback driver can return an accepted session before startup. Both drivers follow the same Core state transitions.
 
-FlowUi's frame lifecycle is the internal path that turns one loop iteration of user code into presented pixels. At the public API level this looks small: `shouldClose()`, `beginFrame()`, UI construction, `endFrame()`, and `drawFrame()`. Internally, each step coordinates the window backend, frame input, Clay layout, frame-local arenas, input fields, shortcuts, popups, icons, viewports, texture registry state, Vulkan frame resources, swapchain images, and the UI renderer. The public configuration structs affect this path before the loop even starts: most importantly, `AppConfig::vk.framesInFlight` chooses how many frame slots FlowUi creates and then manages internally for command buffers, fences, semaphores, UI arenas, texture retirement buckets, viewport resources, renderer instance buffers, and descriptor sets.
+| Phase | Owner-thread work | Decision before proceeding |
+| --- | --- | --- |
+| Startup | Initialize the platform, register input, bind the main target and start the renderer domain. | A pending operation keeps its identity and resumes on a later maintenance turn. |
+| Resources | Attach storage, initialize managers and window graphics, publish the default font. | Wait for required uploads. Native startup drains transfers once. A ticket-based renderer must prove readiness for every required upload. |
+| Setup | Publish service access and invoke setup once. | Failure or a stop request leads to retirement. A successful setup returns to the driver before the first visual turn. |
+| Maintenance | Poll input, process a bounded request epoch, collect completion reports, reconcile targets and progress closing windows. | Urgent work requests another turn. Waiting work requests a finite retry deadline. Maintenance continues even when there are no visual offers. |
+| Visible sweep | Consider each eligible window in order. Admit at most one frame per window. | A pending admission leaves frame state and queued input untouched and lets other windows proceed. |
+| Retirement | Stop admissions, revoke partial operations, seal storage, prove graphics release and dispose of owned state. | Only certified terminal progress lets the driver release the runtime. An observed error alone cannot grant permission. |
 
-The frame can be pictured as a pipeline:
+`AppConfig::renderer.framesInFlight` chooses the number of frame slots. Invalid counts are rejected at launch. Slots cover command buffers, fences, semaphores, UI arenas and per-frame resources. Each window tracks its own frame number and timestamp. Shared maintenance polls input before the window sweep.
 
-```text
-App::shouldClose()
-    asks the window backend if the app should stop
+## Window lifetime
 
-App::beginFrame()
-    polls global platform events and app-shared maintenance
-    selects the active frame slot
-    reclaims frame-safe resources
-    drains input into FrameInput
-    scales input into layout space
-    starts UiManager and Clay layout
+`app.requestWindow(config, builder)` reserves an identity. Core owns the queued configuration and builder. Construction proceeds in request order at a safe point. A pending binding or renderer step retains its own stable state. `app.hasWindow(id)` becomes true only after successful publication. Existing eligible windows can continue while another request waits.
 
-User UI code
-    creates Flow elements
-    emits Clay nodes
-    requests fonts, images, icons, input fields, shortcuts, popups, and viewports
-
-App::endFrame()
-    closes layout
-    captures interaction state
-    produces Clay render commands
-    lets input fields, icons, and viewports prepare frame data
-    compiles checked semantic packets and ordered overlay layers
-    lets the selected renderer resolve resources and encode native runs
-    seals the complete storage read lease
-
-App::drawFrame()
-    handles swapchain resize if needed
-    acquires a swapchain image
-    records viewport passes
-    records and submits Vulkan commands
-    presents the image
-    advances to the next frame resource
-```
-
-That separation affects how user code should be written. `beginFrame()` is the point where input and transient frame memory become valid. UI should be built only between `beginFrame()` and `endFrame()`. `endFrame()` is the point where layout is finalized and render commands become available to the runtime. `endFrame()` also compiles and prepares finalized semantic layers. `drawFrame()` records the prepared native work and submits it.
-
-## TL;DR
-
-FlowUi rebuilds UI every frame, but it does not rebuild the whole runtime every frame. The frame loop resets temporary frame data, collects input, lets user code describe UI, finalizes Clay output, prepares resource-dependent systems, records Vulkan work, presents, and then advances the active frame slot.
-
-`framesInFlight` is the main configuration value that changes the shape of this process. A higher value gives FlowUi more independent frame resources to rotate through, while the public loop remains the same.
-
-Interaction is intentionally snapshot-based. Clay only knows final element bounds after layout finishes, so FlowUi captures current interaction at `endFrame()` and uses the previous completed snapshot while building the next frame. That means root element callbacks such as hover and press are delayed by one frame; in practice this is small, and with `RendererConfig::presentMode = PresentMode::Immediate` it is usually even less noticeable.
-
-## Frame Configuration and Frame Slots
-
-Before the first frame, `makeApplication()` creates `App::Impl`, initializes the window backend, creates Vulkan instance/surface/device state, creates the swapchain, creates `FrameVk`, initializes the UI renderer, and connects managers to shared runtime services such as the texture registry and font manager.
-
-FlowUi uses PIMPL for `App`: public `FlowUi::App` methods are thin handles that forward into `App::Impl`. That keeps public headers small and keeps window/Vulkan/backend details out of the public `App` class. For frame lifecycle docs, the important detail is that `App::beginFrame()`, `App::endFrame()`, and `App::drawFrame()` are public entry points, but almost all real work happens inside the internal implementation.
-
-`AppConfig::vk.framesInFlight` is clamped to at least one frame and then used by several systems:
-
-- `FrameVk::frames` stores one command pool, command buffer, image-available semaphore, and in-flight fence per frame slot.
-- `UiManager` creates one transient string/texture arena per frame slot.
-- `UiTextureRegistry` creates frame-indexed retirement buckets for texture descriptor slots.
-- `ImageManager` and `ViewPortManager` use frame-indexed cleanup or resource tracking.
-- `VulkanUiRenderer` creates per-frame instance buffers and descriptor sets.
-
-The user does not manually rotate these slots. The runtime uses `frames.currentFrame`, passes that slot into the managers that need it, and calls `frames.advance()` after presentation.
-
-## Close Check and Window Backend
-
-The frame loop usually starts with:
-
-```cpp
-while (!FlowUi::ValueOrThrow(app.shouldClose())) {
-    const auto status = app.runFrame([](FlowUi::UiManager& ui, FlowUi::WindowId) {
-        buildUi(ui);
-    });
-    if (!status) {
-        app.reportError(status.error());
-        break; // This application stops after a failed frame.
-    }
-}
-```
-
-This no-argument loop is the primary convenience path for a single-window app
-or an app organized around the semantic main window. `beginFrame()` performs one
-global event poll before beginning the main-window frame, so no separate
-`pollEvents()` call is required.
-
-A multi-window loop uses the explicit overloads instead:
-
-```cpp
-while (running) {
-    const auto pollStatus = app.pollEvents();
-    if (!pollStatus) {
-        app.reportError(pollStatus.error());
-        break;
-    }
-
-    for (FlowUi::WindowId window : windowsToDraw) {
-        const auto status = app.runFrame(window, [](FlowUi::UiManager& ui, FlowUi::WindowId) {
-            buildUi(ui);
-        });
-        if (!status) {
-            app.reportError(status.error());
-            running = false;
-            break;
-        }
-    }
-}
-```
-
-`pollEvents()` is app-global and should normally run once per outer loop.
-`beginFrame(WindowId)` deliberately does not poll, which prevents a multi-window
-app from pumping the same global event queue once per rendered window. Only one
-window frame triplet may be active at a time, so finish or cancel one window's
-`beginFrame(id)` → `endFrame(id)` → `drawFrame(id)` sequence before beginning
-another.
-
-`App::shouldClose()` returns `Result<bool>`. An empty app returns `AppUnavailable`; a registered window already stopped or closing returns a successful `true`. A running window answers from native state, such as the close button or OS events. The first example deliberately propagates a failed close query through `ValueOrThrow`; applications can instead inspect its error and choose their runtime-loop policy.
-
-The no-argument `beginFrame()` polls the global backend before starting the main
-window. Explicit multi-window loops perform that work through `pollEvents()`.
-Window input queues receive mouse, keyboard, scroll, text input, window size,
-framebuffer size, cursor, and clipboard-related events, then the selected window
-drains its queued input when its frame begins.
+`app.requestWindowClose(id)` can cancel construction before publication. A live closing window stops accepting visible frames and offscreen jobs. After input delivery is quiesced, a graphics drain must finish before the window's UI, storage and host target can be released. If global shutdown intervenes, remaining graphics work becomes part of the terminal proof. Closing the main window stops the run by default.
 
 ## Begin Frame
 
-After its optional convenience polling, `beginFrame()` starts the main window in
-the same way as `beginFrame(mainWindowId())`. The explicit overload starts only
-the selected window. Each window measures delta time from its own previous begin
-call; this becomes `FrameInput::dt` for systems such as input field caret
-blinking, key repeat, scroll updates, and custom element code.
+Only a fresh visual opportunity can run a visible sweep. A deferring renderer attempts admission before the selected window advances replay state, consumes input, updates timing or begins storage. A pending result schedules a later retry. The immediate native renderer retains its regular synchronous admission order. A successful attempt must finish or unwind in this turn. No Clay context, frame storage lease or borrowed input view can remain active across a yield.
+
+Each window measures elapsed time from its previous begin call. `FrameInput::dt` drives caret blinking, key repeat, scroll updates and user element timing.
 
 Next, the runtime resolves the current frame slot:
 
@@ -158,9 +49,9 @@ This produces two important scale relationships:
 
 The interaction snapshot advance is important. `UiManager` keeps both a previous interaction snapshot and a current interaction snapshot. At the start of a new frame, the current snapshot from the last completed layout becomes the previous snapshot that element callbacks can read. A fresh empty current snapshot is then prepared for the layout that is about to be built.
 
-From user code's point of view, after `beginFrame()` returns:
+When the builder starts, the following conditions hold.
 
-- `app.ui()` is ready for frame-local UI construction.
+- The supplied `UiManager& ui` is ready for frame-local construction.
 - `UiManager::toClayString()` and `imageData()` have fresh arena space.
 - `UiManager::getCurrentFrameInput()` returns this frame's layout-space input.
 - Shortcuts have already had a chance to dispatch from the current input transition.
@@ -175,7 +66,6 @@ The code between `beginFrame()` and `endFrame()` is where user code describes th
 Typical user code touches several layers at once:
 
 ```cpp
-FlowUi::UiManager& ui = FlowUi::ValueOrThrow(app.ui()).get();
 FlowUi::TextureRef icon = FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app.icons()).get().textureRef("save"));
 FlowUi::FontId labelFont = ui.resolveFont("Body", 600, FlowUi::FontStyle::Normal);
 
@@ -202,7 +92,7 @@ This phase does not present anything. It builds a layout description and registe
 
 `endFrame()` closes UI construction and turns the frame's immediate-mode description into renderable command data.
 
-The public `App::endFrame()` forwards into `App::Impl::endFrame()`, which first calls `UiManager::endFrame()`. The UI manager ensures constructed elements are closed. If user code called `construct()` without a matching `drawConstructed()`, FlowUi auto-closes those roots and warns. In developer mode, the dev panel can be drawn before the root is closed.
+Core calls `UiManager::endFrame()` after the builder returns successfully. The UI manager ensures constructed elements are closed. If user code called `construct()` without a matching `drawConstructed()`, FlowUi auto-closes those roots and warns. In developer mode, the dev panel can be drawn before the root is closed.
 
 Then `Clay_EndLayout()` finalizes layout and produces a `Clay_RenderCommandArray`. At this point Clay has measured text, resolved layout sizes, generated bounding boxes, and produced commands such as rectangles, borders, text, images, and custom commands.
 
@@ -216,7 +106,7 @@ Input fields also finish their frame during `endFrame()`. `InputFieldManager::en
 
 `PopupManager::endFrame()` reads the final Clay bounds of submitted popup roots. Measurement-only submissions retain their size for placement on the next frame; visible submissions also commit bounds and stacking order for the next frame's outside-press dismissal test. Popup identities not submitted in the frame are retired from the manager's active session state.
 
-After `UiManager::endFrame()` returns, `App::Impl::endFrame()` lets resource-dependent systems inspect or prepare the command array:
+Core then lets resource-dependent systems prepare the command array.
 
 - `ViewPortManager::prepareFrameTargets()` looks at rendered image areas that reference viewport textures, calculates desired framebuffer-sized targets, and prepares target metadata for the upcoming draw.
 - `IconManager::prepareFrameTextures()` looks at icon texture requests, rasterizes SVG variants at the requested draw size when needed, stores them in atlas pages, and rewrites the frame's texture references to concrete atlas-backed entries.
@@ -225,7 +115,9 @@ After `endFrame()`, the frame has a stable command array and any per-command tex
 
 ## Draw Frame
 
-`drawFrame()` consumes the prepared frame and submits GPU work. Like the other public lifecycle methods, `App::drawFrame()` is a small PIMPL forwarder; the internal `App::Impl::drawFrame()` owns the actual Vulkan flow.
+Core revalidates the target before submitting GPU work. Acquisition can still be pending after the builder ran. In that case Core cancels the storage attempt before leaving the turn. Once a submission is accepted, a pending presentation has already consumed its output. Retrying that submission could duplicate work. Completion is proven separately from presentation.
+
+The following sequence describes the built-in Vulkan renderer.
 
 The function first checks whether frame resources and swapchain views exist. If the framebuffer size changed, or if a previous acquire/present reported the swapchain as out of date, FlowUi attempts to recreate the swapchain before drawing. If the framebuffer has zero width or height, such as while minimized, swapchain recreation is deferred and drawing returns early.
 
@@ -261,26 +153,15 @@ If the framebuffer extent is zero, FlowUi does not recreate immediately. This co
 
 From user code's perspective, this means normal resize handling is internal. Applications generally keep writing the same frame loop. Layout dimensions, UI-to-framebuffer scale, swapchain images, and renderer targets are refreshed by FlowUi as the window changes.
 
+## Failures and cancellation
+
+A user builder can return `Status` or throw. The runtime cancels its frame and preserves a previously latched UI error. A builder returning `FrameNotReady` reports a genuine user failure. An ordinary pending admission is a separate provider outcome. Cancellation unwinds frame resources and cannot undo arbitrary application side effects.
+
+`app.requestStop()` acts at Core checkpoints. A session stop reaches the next owner turn. Keep pumping maintenance during shutdown and retain the runtime until outstanding work has been accounted for. Pending storage quiescence blocks renderer proof. A successful, binding-specific release permit can be consumed once. Core resumes interrupted disposal at the first unfinished operation. The driver destroys the runtime before returning a blocking terminal status or notifying a callback host of retirement.
+
 ## User Code Rules of Thumb
 
-Call the lifecycle methods in order:
-
-```cpp
-app.beginFrame();
-buildUi(app);
-app.endFrame();
-app.drawFrame();
-```
-
-That no-argument sequence polls automatically and targets the main window. For
-explicit windows, call `pollEvents()` once and pass the same `WindowId` to the
-three lifecycle methods for each complete triplet.
-
-Build UI only between `beginFrame()` and `endFrame()`. That is when Clay layout is open and frame-local string/texture arena storage is valid.
-
-Treat `endFrame()` as the point where UI construction is done. After it returns, FlowUi has a render command array and managers have prepared frame-dependent command data.
-
-Treat `drawFrame()` as a consuming operation. It uses the render commands prepared by `endFrame()`, records Vulkan work, submits, presents, and advances the frame slot.
+Build UI only inside your builder. The runtime owns event polling, layout finalization, target acquisition, submission and presentation.
 
 Do not store pointers returned from `UiManager::toClayString()` or `UiManager::imageData()` beyond the frame. They are backed by frame-local arena storage.
 

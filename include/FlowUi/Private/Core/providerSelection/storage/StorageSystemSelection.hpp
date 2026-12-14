@@ -19,4 +19,12 @@ using ActiveStorageSystem = FlowStorageSystem;
 
 static_assert(validateStorageSystem<ActiveStorageSystem>());
 
+/** Operation bits in the storage ABI policy word for this contract revision. */
+template <class Storage>
+[[nodiscard]] consteval std::uint32_t storageOperationPolicy() noexcept {
+	return (std::uint32_t{Storage::mayDeferTerminalQuiescence} << 0u);
+}
+static_assert(storageOperationPolicy<ActiveStorageSystem>() == FLOWUI_CONFIG_STORAGE_POLICY,
+			  "Selected storage operation policy disagrees with its CMake registration.");
+
 } // namespace FlowUi::detail::storage

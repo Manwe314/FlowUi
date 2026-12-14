@@ -23,12 +23,15 @@ foreach(forbidden_header IN ITEMS
         FlowUi/Private/Core/application/AppConstructionBridge.hpp
         FlowUi/Private/Core/application/AppRuntime.hpp
         FlowUi/Private/Core/application/OwnedLaunch.hpp
+        FlowUi/Private/Core/application/RunSessionAccess.hpp
         FlowUi/Private/Core/application/NativeAppAccess.hpp
         FlowUi/Private/Core/application/DevAppAccess.hpp
         FlowUi/Private/Core/application/RuntimeTestAccess.hpp
         FlowUi/Private/Contracts/application/BootstrapContract.hpp
         FlowUi/Private/Contracts/application/RuntimeTurnTypes.hpp
         FlowUi/Private/Contracts/application/OrchestratorConcept.hpp
+        FlowUi/Private/Contracts/application/ExecutionManifestConcept.hpp
+        FlowUi/Private/Providers/application/native/NativeExecutionManifest.hpp
         FlowUi/Private/Core/providerSelection/application/OrchestratorSelection.hpp
         FlowUi/Private/Providers/application/native/NativeOrchestrator.hpp)
     if(EXISTS "${installed_header_root}/${forbidden_header}")
