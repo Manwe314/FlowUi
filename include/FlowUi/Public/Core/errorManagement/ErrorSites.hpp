@@ -46,6 +46,8 @@ enum class ErrorSite : std::uint16_t {
 		0x0119,				   /**< App Require Platform Thread operation; subject kind App. */
 	AppFrameDispatch = 0x011a, /**< App Frame Dispatch operation; subject kind Window. */
 
+	AppAccessResources = 0x011b, /**< Application asset root access. Subject kind App. */
+
 	WindowBackendInitialize =
 		0x0201,					  /**< Window Backend Initialize operation; subject kind None. */
 	WindowMonitorSelect = 0x0202, /**< Window Monitor Select operation; subject kind None. */
@@ -404,6 +406,7 @@ struct ErrorSiteDescriptor {
 		FLOWUI_ERROR_SITE_CASE(AppShutdown, App);
 		FLOWUI_ERROR_SITE_CASE(AppAccessFonts, App);
 		FLOWUI_ERROR_SITE_CASE(AppAccessImages, App);
+		FLOWUI_ERROR_SITE_CASE(AppAccessResources, App);
 		FLOWUI_ERROR_SITE_CASE(AppAccessThemes, App);
 		FLOWUI_ERROR_SITE_CASE(AppAccessElements, App);
 		FLOWUI_ERROR_SITE_CASE(AppAccessActions, App);

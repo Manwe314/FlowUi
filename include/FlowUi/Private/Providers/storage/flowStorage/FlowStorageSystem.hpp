@@ -3,6 +3,7 @@
 #include <memory>
 #include <optional>
 
+#include "FlowUi/Private/Contracts/application/StepResult.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererNativeGroupTypes.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererResourceAllocationConcept.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererStorageTypes.hpp"
@@ -20,7 +21,7 @@ namespace FlowUi::detail::storage {
 class FlowStorageSystem final {
 public:
 	static constexpr uint32_t contractRevision = storageContractRevision;
-	static constexpr bool mayDeferTerminalQuiescence = false;
+	static constexpr bool mayDeferTerminalQuiescence = (FLOWUI_CONFIG_STORAGE_POLICY & 1u) != 0;
 	static constexpr uint32_t interfaceVersionValue = currentStorageInterfaceVersion;
 	static constexpr uint64_t supportedCapabilities = flowStorageSupportedCapabilities;
 	static constexpr uint32_t CurrentInterfaceVersion = interfaceVersionValue;
@@ -107,8 +108,8 @@ public:
 	[[nodiscard]] uint64_t graphicsDomainIdentity() const noexcept;
 	[[nodiscard]] uint64_t graphicsDeviceEpoch() const noexcept;
 	void initialize(const StorageConfig& config);
-	/** Close new CPU admission and join publishers without releasing native ownership. */
-	[[nodiscard]] Status quiesceForTerminalRelease() noexcept;
+	/** Close CPU admission and join publishers, yielding on callback-driven hosts. */
+	[[nodiscard]] StepResult<mayDeferTerminalQuiescence> quiesceForTerminalRelease() noexcept;
 	/** Observe whether the terminal CPU barrier completed with all borrowers returned. */
 	[[nodiscard]] bool terminalReleaseQuiescent() const noexcept;
 	/** Observe completed payload disposal before the renderer may release its storage borrow. */

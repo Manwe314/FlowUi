@@ -3,6 +3,8 @@
  */
 #pragma once
 
+#include "FlowUi/Public/Core/resources/Resources.hpp"
+
 #include "FlowUi/Public/Core/application/Run.hpp"
 #include "FlowUi/Public/Core/graphics/Color.hpp"
 #include "FlowUi/Public/Core/configuration/BuildConfig.hpp"

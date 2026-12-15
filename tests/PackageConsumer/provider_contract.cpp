@@ -5,8 +5,8 @@ namespace renderer = FlowUi::detail::renderer;
 using Service = renderer::ActiveRendererService;
 using Storage = FlowUi::detail::storage::ActiveStorageSystem;
 
-static_assert(renderer::rendererServiceContractRevision == 5u);
-static_assert(renderer::rendererStorageBridgeContractRevision == 2u);
+static_assert(renderer::rendererServiceContractRevision == 6u);
+static_assert(renderer::rendererStorageBridgeContractRevision == 3u);
 static_assert(renderer::RendererViewportTypesConcept<Service::Manifest::ViewportTypes,
 													 Service::GraphicsTypes>);
 static_assert(

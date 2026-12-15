@@ -3,6 +3,7 @@
 #include "FlowUi/Public/Core/application/Flow.hpp"
 #include "FlowUi/Public/Core/resources/Resources.hpp"
 #include "PublicFixture.hpp"
+#include "Resources/DeferredService.hpp"
 
 #include "recording/RecordingLifecycleTrace.hpp"
 #include "recording/RecordingPlatformProvider.hpp"
@@ -12,7 +13,10 @@
 #include <array>
 #include <exception>
 #include <new>
+#include <optional>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <thread>
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/wait.h>
@@ -205,7 +209,7 @@ void verifyLaunch() {
 							 ErrorCode::RendererConfigurationInvalid);
 		void (*nullBuilder)(AppService&, UiManager&) = nullptr;
 		std::function<void(AppService&, UiManager&)> emptyBuilder;
-		std::move_only_function<Status(AppService&)> emptySetup;
+		::FlowUi::detail::OwnedCallback<Status(AppService&)> emptySetup;
 		FLOWUI_RUNTIME_CHECK(rejected(run(config, nullBuilder)));
 		FLOWUI_RUNTIME_CHECK(rejected(run(config, emptyBuilder)));
 		FLOWUI_RUNTIME_CHECK(rejected(run(config, buildFixture, std::move(emptySetup))));
@@ -431,7 +435,129 @@ void verifyWindows() {
 	FLOWUI_RUNTIME_CHECK(completed(result) && builders == 1);
 }
 
+void verifyFrameMeasurements() {
+	unsigned setups = 0;
+	unsigned layouts = 0;
+	auto runtime = bind(makeLaunch(configuration(), draw, [&](AppService& app) {
+		++setups;
+		return RuntimeAccess::setFrameObservers(
+			app,
+			[&](AppService& service, WindowId id) -> Status {
+				auto& window = *RuntimeAccess::record(RuntimeAccess::runtime(service), id);
+				// Neither change alters the requested pixel dimensions. Both invalidate this frame.
+				if (++layouts == 1)
+					return window.platformState.resizeForTest({160, 100}, {320, 200}, {2, 2});
+				if (layouts == 2)
+					++window.graphics.generation;
+				return {};
+			},
+			{});
+	}));
+	start(*runtime, setups);
+	auto& provider = RuntimeAccess::renderer(*runtime);
+	auto& window = *RuntimeAccess::record(*runtime, MainWindowId);
+	const auto generation = window.graphics.generation;
+	window.platformState.targetAvailable = false;
+	FLOWUI_RUNTIME_CHECK(!live(runtime->advance(FrameOpportunity::Available)).wantsVisualTurn);
+	FLOWUI_RUNTIME_CHECK(!window.observedHost.available && layouts == 0);
+	window.platformState.targetAvailable = true;
+	FLOWUI_RUNTIME_CHECK(live(runtime->advance(FrameOpportunity::None)).wantsVisualTurn);
+	FLOWUI_RUNTIME_CHECK(window.graphics.generation == generation + 1);
+	for (unsigned attempt = 1; attempt <= 2; ++attempt) {
+		FLOWUI_RUNTIME_CHECK(live(runtime->advance(FrameOpportunity::Available)).wantsVisualTurn);
+		FLOWUI_RUNTIME_CHECK(layouts == attempt && provider.traces().empty());
+		FLOWUI_RUNTIME_CHECK(!window.storageFrame && !window.graphics.preparedOwners &&
+							 !window.graphics.acquisitionCapability);
+	}
+	// Model negotiated backing smaller than the drawable. Layout still uses logical units.
+	window.graphics.extent = {240, 150};
+	FLOWUI_RUNTIME_CHECK(live(runtime->advance(FrameOpportunity::Available)).wantsVisualTurn);
+	FLOWUI_RUNTIME_CHECK(window.graphics.generation == generation + 2);
+	FLOWUI_RUNTIME_CHECK(window.uiToFramebufferScaleX == 1.5f &&
+						 window.uiToFramebufferScaleY == 1.5f);
+	FLOWUI_RUNTIME_CHECK(provider.traces().size() == 1 &&
+						 provider.traces().back()->extent == window.graphics.extent);
+	provider.advanceCompletions();
+	FLOWUI_RUNTIME_CHECK(RuntimeAccess::service(*runtime).requestStop() && finish(*runtime));
+}
+
+void verifyPresentationReceipts() {
+	unsigned setups = 0;
+	auto runtime = bind(makeLaunch(configuration(), draw, [&](AppService&) -> Status {
+		++setups;
+		return {};
+	}));
+	start(*runtime, setups);
+	auto& provider = RuntimeAccess::renderer(*runtime);
+	auto& window = *RuntimeAccess::record(*runtime, MainWindowId);
+	const auto defer = [&] {
+		provider.deferNextPresentation();
+		FLOWUI_RUNTIME_CHECK(live(runtime->advance(FrameOpportunity::Available)).wantsVisualTurn);
+		FLOWUI_RUNTIME_CHECK(window.pendingPresentationCount == 1);
+		const auto& entry = window.presentations.front();
+		return renderer::RuntimeEvent{.work = {.receipt = entry.receipt},
+									  .graphicsDomainIdentity = entry.graphicsDomainIdentity,
+									  .deviceEpoch = entry.deviceEpoch,
+									  .targetGeneration = entry.targetGeneration,
+									  .window = window.id,
+									  .kind = renderer::RuntimeEventKind::Presented};
+	};
+	const auto first = defer();
+	provider.advancePresentations();
+	provider.advanceCompletions();
+	FLOWUI_RUNTIME_CHECK(live(runtime->advance(FrameOpportunity::None)).wantsVisualTurn);
+	FLOWUI_RUNTIME_CHECK(window.pendingPresentationCount == 0 &&
+						 window.presentedVisibleFrames == 1);
+	auto second = defer();
+	// A repeated report for A has a new event sequence. It cannot consume B.
+	FLOWUI_RUNTIME_CHECK(provider.publishForTesting(first));
+	auto foreign = second;
+	++foreign.work.receipt.completionLane;
+	FLOWUI_RUNTIME_CHECK(provider.publishForTesting(foreign));
+	foreign = second;
+	++foreign.targetGeneration;
+	FLOWUI_RUNTIME_CHECK(provider.publishForTesting(foreign));
+	foreign = second;
+	++foreign.deviceEpoch;
+	foreign.domainState = renderer::RendererDomainState::Lost;
+	FLOWUI_RUNTIME_CHECK(provider.publishForTesting(foreign));
+	foreign = second;
+	++foreign.graphicsDomainIdentity;
+	FLOWUI_RUNTIME_CHECK(provider.publishForTesting(foreign));
+	FLOWUI_RUNTIME_CHECK(live(runtime->advance(FrameOpportunity::None)).wantsVisualTurn);
+	FLOWUI_RUNTIME_CHECK(window.pendingPresentationCount == 1 &&
+						 window.presentedVisibleFrames == 1);
+	++window.graphics.generation;
+	provider.advancePresentations();
+	FLOWUI_RUNTIME_CHECK(live(runtime->advance(FrameOpportunity::None)).wantsVisualTurn);
+	FLOWUI_RUNTIME_CHECK(window.pendingPresentationCount == 0 &&
+						 window.presentedVisibleFrames == 2);
+	FLOWUI_RUNTIME_CHECK(!provider.traces().back()->completed);
+	provider.advanceCompletions();
+
+	// Fill the bounded list independently of frame slots. A withdrawal releases capacity
+	// without incrementing presentation or completion counts.
+	for (auto& pending : window.presentations) {
+		++second.work.receipt.serial;
+		pending = {second.work.receipt, second.graphicsDomainIdentity, second.deviceEpoch,
+				   second.targetGeneration};
+	}
+	window.pendingPresentationCount = window.presentations.size();
+	FLOWUI_RUNTIME_CHECK(!live(runtime->advance(FrameOpportunity::Available)).wantsVisualTurn);
+	FLOWUI_RUNTIME_CHECK(provider.traces().size() == 2);
+	second.kind = renderer::RuntimeEventKind::Work;
+	second.work.stage = renderer::WorkReportStage::Presentation;
+	second.work.outcome = renderer::WorkReportOutcome::Cancelled;
+	FLOWUI_RUNTIME_CHECK(provider.publishForTesting(second));
+	FLOWUI_RUNTIME_CHECK(live(runtime->advance(FrameOpportunity::None)).wantsVisualTurn);
+	FLOWUI_RUNTIME_CHECK(window.pendingPresentationCount == window.presentations.size() - 1 &&
+						 window.presentedVisibleFrames == 2);
+	FLOWUI_RUNTIME_CHECK(RuntimeAccess::service(*runtime).requestStop() && finish(*runtime));
+}
+
 void verifyFrames() {
+	verifyFrameMeasurements();
+	verifyPresentationReceipts();
 	auto config = configuration();
 	config.renderer.framesInFlight = 1;
 	std::vector<char> order;
@@ -507,11 +633,14 @@ void verifyFrames() {
 						 !provider.traces().back()->presented);
 	const auto generation = provider.traces().back()->targetGeneration;
 	auto& platform = RuntimeAccess::record(*runtime, main)->platformState;
-	for (const auto width : {360u, 400u}) {
+	for (const auto width : {360u, 320u, 400u}) {
+		const auto height = width == 320u ? 200u : 250u;
 		FLOWUI_RUNTIME_CHECK(platform.resizeForTest(
-			{static_cast<float>(width), 250.f}, {width, 250}, {1, 1}));
+			{static_cast<float>(width), static_cast<float>(height)}, {width, height}, {1, 1}));
 		FLOWUI_RUNTIME_CHECK(
 			std::holds_alternative<RuntimeWake>(runtime->advance(FrameOpportunity::Available)));
+		FLOWUI_RUNTIME_CHECK(record.targetPending &&
+							 record.graphics.requestedExtent.width == width);
 		FLOWUI_RUNTIME_CHECK(provider.traces().size() == 1 &&
 							 std::ranges::count(order, 'B') == builderCalls);
 	}
@@ -626,7 +755,85 @@ void verifyFrames() {
 	FLOWUI_RUNTIME_CHECK(completed(stopping) && layouts == 0 && presentations == 0);
 }
 
+void verifyClipboard() {
+	using Mode = recording::RecordingWindowState::ClipboardMode;
+	struct ClipboardCase {
+		std::optional<std::string_view> payload{};
+		std::string_view clipboard = "clipboard";
+		std::string_view expected = "original";
+		Mode mode = Mode::Available;
+		unsigned reads = 0;
+		TextCommand command = TextCommand::Paste;
+		bool readOnly = false;
+	};
+	constexpr ClipboardCase cases[]{
+		{.expected = "clipboard", .reads = 1},
+		{.clipboard = "", .reads = 1},
+		{.payload = ""},
+		{.mode = Mode::Unsupported},
+		{.payload = "supplied", .expected = "supplied", .mode = Mode::Unsupported},
+		{.readOnly = true},
+		{.payload = "supplied", .readOnly = true},
+		{.mode = Mode::Failing, .reads = 1},
+		{.mode = Mode::Failing, .command = TextCommand::Cut},
+	};
+	for (const auto& test : cases) {
+		unsigned builds = 0;
+		const auto result = run(configuration(), [&](AppService& app, UiManager& ui) -> Status {
+			auto& fields = ui.inputFields();
+			const ResourceKey key{"verification/runtime/clipboard"};
+			FieldRequest request{.initialText = "original"};
+			if (++builds == 1) {
+				const auto initial = fields.requestField(key, request);
+				FLOWUI_RUNTIME_CHECK(require(initial.text.copy()) == "original");
+				fields.requestCaret(key, CaretRequestKind::SetPrimary);
+				FLOWUI_RUNTIME_CHECK(ui.setClipboardText(test.clipboard));
+				return draw(app, ui);
+			}
+			auto& owner = RuntimeAccess::runtime(app);
+			auto& host = RuntimeAccess::record(owner, ui.windowId())->platformState;
+			host.clipboardMode = test.mode;
+			request.config.readOnly = test.readOnly;
+			FLOWUI_RUNTIME_CHECK(fields.enqueueCommand(TextCommand::SelectAll));
+			if (test.payload) {
+				std::string source(*test.payload);
+				FLOWUI_RUNTIME_CHECK(fields.enqueueCommand(test.command, source));
+				source.clear();
+			} else {
+				FLOWUI_RUNTIME_CHECK(fields.enqueueCommand(test.command));
+			}
+			try {
+				const auto field = fields.requestField(key, request);
+				FLOWUI_RUNTIME_CHECK(require(field.text.copy()) == test.expected);
+				const bool changed = test.expected != "original";
+				FLOWUI_RUNTIME_CHECK(field.hasSelection == !changed);
+				FLOWUI_RUNTIME_CHECK(field.transactions.size() == (changed ? 1u : 0u));
+				if (changed)
+					FLOWUI_RUNTIME_CHECK(field.transactions.front().origin == EditOrigin::Paste);
+			} catch (const FlowUiException&) {
+				FLOWUI_RUNTIME_CHECK(host.clipboardReads == test.reads);
+				FLOWUI_RUNTIME_CHECK(fields.getSelectedText() == "original");
+				throw;
+			}
+			FLOWUI_RUNTIME_CHECK(host.clipboardReads == test.reads);
+			return app.requestStop();
+		});
+		const auto status = completed(result);
+		FLOWUI_RUNTIME_CHECK(builds == 2);
+		if (test.mode == Mode::Failing) {
+			const auto site = test.command == TextCommand::Cut ? ErrorSite::WindowWriteClipboard
+															   : ErrorSite::WindowReadClipboard;
+			FLOWUI_RUNTIME_CHECK(!status &&
+								 status.error().code == ErrorCode::WindowOperationUnsupported &&
+								 status.error().site == site);
+		} else {
+			FLOWUI_RUNTIME_CHECK(status);
+		}
+	}
+}
+
 void verifyWake() {
+	verifyClipboard();
 	auto config = configuration();
 	config.renderer.framesInFlight = 1;
 	config.stopOnMainWindowClose = false;
@@ -712,7 +919,36 @@ void verifyWake() {
 	FLOWUI_RUNTIME_CHECK(app.requestStop() && finish(*runtime));
 }
 
+void verifyAsynchronousLoss() {
+	for (const bool duringShutdown : {false, true}) {
+		for (const bool attributed : {false, true}) {
+			unsigned setups = 0;
+			auto runtime = bind(makeLaunch(configuration(), draw, [&](AppService&) -> Status {
+				++setups;
+				return {};
+			}));
+			start(*runtime, setups);
+			auto& provider = RuntimeAccess::renderer(*runtime);
+			if (duringShutdown)
+				FLOWUI_RUNTIME_CHECK(RuntimeAccess::service(*runtime).requestStop());
+			const auto cause =
+				makeError(ErrorCode::VulkanDeviceLost, ErrorSite::RendererProgress, 0u, 0u, 123u);
+			provider.observeNativeLossForTesting(attributed ? cause : FlowUiError{});
+			const auto status = finish(*runtime);
+			FLOWUI_RUNTIME_CHECK(!status);
+			if (attributed) {
+				FLOWUI_RUNTIME_CHECK(status.error().code == cause.code &&
+									 status.error().site == cause.site &&
+									 status.error().nativeCode == cause.nativeCode);
+			} else {
+				FLOWUI_RUNTIME_CHECK(status.error().code == ErrorCode::RendererDeviceLost);
+			}
+		}
+	}
+}
+
 void verifyTeardown() {
+	verifyAsynchronousLoss();
 	using Event = recording::LifecycleEventKind;
 	const auto config = configuration();
 	{
@@ -835,6 +1071,209 @@ void verifyTeardown() {
 }
 } // namespace
 
+namespace {
+using namespace FlowUi;
+
+struct WrongRevision : test::DeferredService {
+	static constexpr std::uint32_t contractRevision = 0;
+};
+struct RuntimeFlag : test::DeferredService {
+	static inline bool mayDeferPreparation = false;
+};
+struct ThrowingPreparation : test::DeferredService {
+	detail::StepResult<true> prepare(const ResourceConfig&, detail::ResourceLayout&);
+};
+struct WrongPreparationResult : test::DeferredService {
+	Status prepare(const ResourceConfig&, detail::ResourceLayout&) noexcept;
+};
+
+static_assert(detail::ResourceServiceConcept<detail::NativeResourceService>);
+static_assert(detail::ResourceServiceConcept<test::DeferredService>);
+static_assert(!detail::ResourceServiceConcept<WrongRevision>);
+static_assert(!detail::ResourceServiceConcept<RuntimeFlag>);
+static_assert(!detail::ResourceServiceConcept<ThrowingPreparation>);
+static_assert(!detail::ResourceServiceConcept<WrongPreparationResult>);
+
+void verifyRootFailures() {
+	const auto large = std::string(256, 'x');
+	const auto directory = std::filesystem::current_path() / large;
+	const auto root = require(ResourceRoot::fromAbsolute(directory));
+	const auto exhaust = [](auto&& operation, ErrorSite site) {
+		rejectAllocationCountdown = 1;
+		const auto result = operation();
+		rejectAllocationCountdown = 0;
+		FLOWUI_RUNTIME_CHECK(!result && result.error().code == ErrorCode::AllocationFailed &&
+							 result.error().site == site);
+	};
+	exhaust([&] { return ResourceRoot::fromAbsolute(directory); }, ErrorSite::ResourceLocate);
+	exhaust([&] { return root.resolve(large); }, ErrorSite::ResourceLocate);
+	exhaust([&] { return path_from_utf8(large); }, ErrorSite::ResourceReadFile);
+	exhaust([&] { return path_to_utf8(directory); }, ErrorSite::ResourceReadFile);
+	FLOWUI_RUNTIME_CHECK(require(root.resolve(large)) == directory / large);
+}
+
+void expectUnavailable(AppService& app) {
+	const auto result = app.resources();
+	FLOWUI_RUNTIME_CHECK(!result && result.error().code == ErrorCode::AppUnavailable);
+}
+
+void verifyResourceLifetime(std::string_view scenario) {
+	namespace fs = std::filesystem;
+	auto config = configuration();
+	const auto directory = fs::current_path();
+	if (scenario == "R11" || scenario == "R10") {
+		config.resources.applicationRoot = directory.parent_path();
+		unsigned attempts = 0;
+		const auto failed = completed(run(config, draw, [&](AppService& app) -> Status {
+			++attempts;
+			FLOWUI_RUNTIME_CHECK(require(require(app.resources()).get().resolve(".")) ==
+								 directory.parent_path());
+			throw std::runtime_error("setup after resource publication");
+		}));
+		FLOWUI_RUNTIME_CHECK(
+			!failed && failed.error().code == ErrorCode::ForeignExceptionObserved && attempts == 1);
+	}
+	if (scenario == "R03" || scenario == "R04" || scenario == "R11") {
+		const auto status = completed(run(configuration(), draw, [](AppService& app) {
+			const auto missing = app.resources();
+			FLOWUI_RUNTIME_CHECK(!missing && missing.error().code == ErrorCode::ResourceNotFound &&
+								 missing.error().site == ErrorSite::AppAccessResources);
+			std::thread foreign([&] {
+				const auto result = app.resources();
+				FLOWUI_RUNTIME_CHECK(!result && result.error().code == ErrorCode::WrongThread);
+			});
+			foreign.join();
+			return app.requestStop();
+		}));
+		FLOWUI_RUNTIME_CHECK(status);
+	}
+	unsigned setupCalls = 0;
+	unsigned built = 0;
+	const ResourceRoot* borrowed = nullptr;
+	fs::path retained;
+	config.resources.applicationRoot = directory;
+	const auto builder = [&](AppService& app, UiManager& ui) {
+		FLOWUI_RUNTIME_CHECK(&require(app.resources()).get() == borrowed);
+		++built;
+		return draw(app, ui);
+	};
+	auto runtime = bind(makeLaunch(config, builder, [&](AppService& app) -> Status {
+		++setupCalls;
+		borrowed = &require(app.resources()).get();
+		retained = require(borrowed->resolve("retained.txt"));
+		FLOWUI_RUNTIME_CHECK(rejected(run(config, draw)).code ==
+							 ErrorCode::ObjectAlreadyInitialized);
+		return {};
+	}));
+	config.resources = {};
+	auto& app = RuntimeAccess::service(*runtime);
+	expectUnavailable(app);
+	FLOWUI_RUNTIME_CHECK(!RuntimeAccess::hasState(*runtime));
+	start(*runtime, setupCalls);
+	const auto& frozen = RuntimeAccess::launch(*runtime).config.resources;
+	FLOWUI_RUNTIME_CHECK(!frozen.use_build_directory && !frozen.use_platform_defaults);
+	FLOWUI_RUNTIME_CHECK(std::ranges::all_of(frozen.roots, &fs::path::is_absolute));
+	FLOWUI_RUNTIME_CHECK(locate_resource("fonts/Inter.arfont", frozen));
+	const auto secondary = require(app.requestWindow(WindowConfig{}, builder));
+	FLOWUI_RUNTIME_CHECK(live(runtime->advance(FrameOpportunity::Available)).maintenanceAt);
+	FLOWUI_RUNTIME_CHECK(built == 2 && app.hasWindow(secondary));
+	FLOWUI_RUNTIME_CHECK(app.requestStop() && finish(*runtime));
+	expectUnavailable(app);
+	runtime.reset();
+	FLOWUI_RUNTIME_CHECK(retained == directory / "retained.txt");
+}
+
+#if defined(FLOWUI_RESOURCE_SERVICE_HEADER)
+thread_local std::uint64_t currentGeneration = 0;
+thread_local bool wakePending = false;
+
+void verifyDeferredLayout(std::string_view scenario) {
+	using test::preparation;
+	using Kind = recording::LifecycleEventKind;
+	unsigned setupCalls = 0;
+	const auto launch = [&] {
+		preparation = {.pendingTurns = 2};
+		wakePending = false;
+		auto config = configuration();
+		config.resources.applicationRoot = std::filesystem::current_path();
+		auto owner = bind(makeLaunch(config, draw, [&](AppService& app) -> Status {
+			FLOWUI_RUNTIME_CHECK(app.resources());
+			++setupCalls;
+			return {};
+		}));
+		FLOWUI_RUNTIME_CHECK(
+			owner->installNotifier({++currentGeneration, [](std::uint64_t generation) noexcept {
+										if (generation == currentGeneration)
+											wakePending = true;
+									}}));
+		FLOWUI_RUNTIME_CHECK(!preparation.starts);
+		return owner;
+	};
+	const auto poll = [&](AppRuntime& runtime) {
+		const auto wake = live(runtime.advance(FrameOpportunity::None));
+		FLOWUI_RUNTIME_CHECK(wake.maintenanceAt && !wake.wantsVisualTurn);
+		FLOWUI_RUNTIME_CHECK(preparation.starts == 1 && !preparation.disconnects && !setupCalls);
+		FLOWUI_RUNTIME_CHECK(RuntimeAccess::record(runtime, MainWindowId) &&
+							 RuntimeAccess::renderer(runtime).runtimeSnapshot().state ==
+								 renderer::RendererDomainState::Uninitialized);
+		expectUnavailable(RuntimeAccess::service(runtime));
+	};
+	if (scenario == "R06") {
+		for (unsigned turns : {0u, 2u}) {
+			LifecycleTrace trace;
+			auto runtime = launch();
+			preparation.pendingTurns = turns;
+			preparation.fail = true;
+			for (unsigned turn = 0; turn < turns; ++turn)
+				poll(*runtime);
+			const auto failure = finish(*runtime);
+			FLOWUI_RUNTIME_CHECK(!failure && failure.error().code == ErrorCode::AssetOpenFailed &&
+								 failure.error().site == ErrorSite::ResourceLocate &&
+								 failure.error().subject == 42);
+			FLOWUI_RUNTIME_CHECK(!setupCalls && preparation.polls == turns + 1 &&
+								 preparation.starts == 1 && preparation.disconnects == 1);
+			runtime.reset();
+			FLOWUI_RUNTIME_CHECK(trace.index(Kind::HostReleased) < trace.count &&
+								 !Renderer::activeService());
+		}
+		return;
+	}
+	auto runtime = launch();
+	poll(*runtime);
+	const auto stale = preparation.publisher;
+	stale.requestMaintenance();
+	stale.requestMaintenance();
+	FLOWUI_RUNTIME_CHECK(wakePending && preparation.polls == 1);
+	wakePending = false;
+	poll(*runtime);
+	if (scenario == "R09") {
+		RuntimeAccess::record(*runtime, MainWindowId)->observedTarget = {};
+		const auto failure = finish(*runtime);
+		FLOWUI_RUNTIME_CHECK(!failure &&
+							 failure.error().code == ErrorCode::RendererGenerationStale &&
+							 !setupCalls && preparation.disconnects == 1);
+		return;
+	}
+	if (scenario == "R07" || scenario == "R08") {
+		FLOWUI_RUNTIME_CHECK(runtime->requestStop() && runtime->requestStop() && finish(*runtime));
+		FLOWUI_RUNTIME_CHECK(!setupCalls && preparation.disconnects == 1 &&
+							 !preparation.publisher.dispatch);
+		runtime.reset();
+		runtime = launch();
+		stale.requestMaintenance();
+		FLOWUI_RUNTIME_CHECK(!wakePending);
+		poll(*runtime);
+		poll(*runtime);
+	}
+	start(*runtime, setupCalls);
+	FLOWUI_RUNTIME_CHECK(preparation.starts == 1 && preparation.polls == 3 &&
+						 !preparation.disconnects);
+	FLOWUI_RUNTIME_CHECK(runtime->requestStop() && finish(*runtime));
+	FLOWUI_RUNTIME_CHECK(preparation.disconnects == 1 && !preparation.publisher.dispatch);
+}
+#endif
+} // namespace
+
 int main(int argumentCount, char** arguments) {
 	if (argumentCount != 2)
 		return EXIT_FAILURE;
@@ -847,6 +1286,16 @@ int main(int argumentCount, char** arguments) {
 		verifyFrames();
 	else if (scenario == "wake")
 		verifyWake();
+	else if (scenario == "P10")
+		verifyRootFailures();
+	else if (scenario == "R01" || scenario == "R02" || scenario == "R03" || scenario == "R04" ||
+			 scenario == "R10" || scenario == "R11")
+		verifyResourceLifetime(scenario);
+#if defined(FLOWUI_RESOURCE_SERVICE_HEADER)
+	else if (scenario == "R05" || scenario == "R06" || scenario == "R07" || scenario == "R08" ||
+			 scenario == "R09")
+		verifyDeferredLayout(scenario);
+#endif
 	else if (scenario == "teardown")
 		verifyTeardown();
 	else

@@ -29,6 +29,8 @@ struct Fixture {
 
 	Fixture() {
 		AppConfig configuration{};
+		// Direct offscreen setup bypasses the managed launch's ProviderDefault resolution.
+		configuration.renderer.initializationModel = RendererInitializationModel::Immediate;
 		configuration.renderer.enableValidation = true;
 		requireStatus(service.initializeOffscreenDomain(configuration));
 		const auto& context = service.deviceContext();
@@ -268,6 +270,7 @@ void trustedNativeLossRetainsFirstCauseAfterNotificationConsumption() {
 		FLOWUI_CHECK(fixture.service.progressTransfers({.maximumCompletions = 1}));
 		const auto completed = fixture.resources.completedSerial();
 		const auto identity = fixture.service.runtimeSnapshot();
+		FLOWUI_CHECK(!identity.lossCause);
 		// Inject the shared trusted observation boundary after independent healthy-driver
 		// retirement. This verifies source attribution; it is not physical driver-loss coverage.
 		FLOWUI_CHECK(vkDeviceWaitIdle(fixture.service.deviceContext().device) == VK_SUCCESS);
@@ -275,6 +278,11 @@ void trustedNativeLossRetainsFirstCauseAfterNotificationConsumption() {
 		context.observeNativeResult(VK_ERROR_DEVICE_LOST, source.site);
 		context.observeNativeResult(VK_ERROR_DEVICE_LOST, ErrorSite::VulkanContextShutdown);
 		FLOWUI_CHECK(context.nativeLossError().site == source.site);
+		const auto pending = fixture.service.runtimeSnapshot();
+		FLOWUI_CHECK(pending.state == renderer::RendererDomainState::Lost &&
+					 pending.lossCause.code == ErrorCode::VulkanDeviceLost &&
+					 pending.lossCause.site == source.site &&
+					 pending.lossCause.nativeCode == static_cast<uint32_t>(VK_ERROR_DEVICE_LOST));
 		FLOWUI_CHECK(fixture.service.terminalReleaseSnapshot().error.site == source.site);
 		NativeLossReports reports{.firstSite = source.site};
 		renderer::RuntimeEventSink sink{&reports, &NativeLossReports::observe};
@@ -292,6 +300,10 @@ void trustedNativeLossRetainsFirstCauseAfterNotificationConsumption() {
 		firstDuplicate.join();
 		secondDuplicate.join();
 		FLOWUI_CHECK(fixture.service.collectWorkReports({UINT32_MAX}, sink));
+		const auto delivered = fixture.service.runtimeSnapshot();
+		FLOWUI_CHECK(delivered.state == renderer::RendererDomainState::Lost &&
+					 delivered.lossCause.site == source.site &&
+					 delivered.lossCause.nativeCode == pending.lossCause.nativeCode);
 		FLOWUI_CHECK(reports.lostTransitions == 1u && reports.lostWork == 1u &&
 					 reports.completedWork == 0u && reports.firstCauseRetained);
 		auto permit = test::requireValue(fixture.prepare());

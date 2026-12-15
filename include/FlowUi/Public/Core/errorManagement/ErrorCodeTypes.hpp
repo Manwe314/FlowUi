@@ -77,6 +77,8 @@ enum class ErrorCode : std::uint16_t {
 	RenderCommandInvalid = 0x0705, /**< The UI render command stream is invalid. */
 	RendererGenerationStale = 0x0706, /**< The requested renderer generation is no longer current. */
 	RendererNativeResourceInvalid = 0x0707, /**< The renderer received invalid committed native resources. */
+	RendererTargetOutOfDate = 0x0708, /**< The presentation target needs revalidation. */
+	RendererDeviceLost = 0x0709, /**< The renderer confirmed device loss. */
 
 	StorageConfigurationInvalid = 0x0801, /**< The storage configuration is invalid. */
 	StorageBudgetExceeded = 0x0802, /**< The requested storage allocation exceeds its configured budget. */
@@ -104,6 +106,8 @@ enum class ErrorCode : std::uint16_t {
 	AssetFormatUnsupported = 0x0a05, /**< The asset format is unsupported. */
 	AssetPayloadInvalid = 0x0a06, /**< The asset payload is invalid. */
 	AssetDecodeFailed = 0x0a07, /**< The asset could not be decoded. */
+
+	AssetPathInvalid = 0x0a08, /**< Invalid resource base or relative file name. */
 
 	FontFamilyAlreadyExists = 0x0b01, /**< The font family is already registered. */
 	FontFamilyNotFound = 0x0b02, /**< The font family is not registered. */

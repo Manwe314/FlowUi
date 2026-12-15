@@ -1723,14 +1723,27 @@ bool InputFieldManager::insertTextAtPrimaryCaret(std::string_view utf8Text) try 
 	throw;
 }
 
-bool InputFieldManager::enqueueCommand(TextCommand command, std::string_view payload) try {
-	if (!state_) throw FlowUiException(makeError(ErrorCode::ObjectNotInitialized, ErrorSite::InputBeginFrame));
-	if (!state_->primaryFieldId || !hasPrimaryFieldFocus()) return false;
-	state_->pendingCommands.push_back(manager_storage::InputPendingCommand{
+bool InputFieldManager::enqueueCommand(TextCommand command) {
+	return enqueueCommandImpl(command, {}, false);
+}
+
+bool InputFieldManager::enqueueCommand(TextCommand command, std::string_view payload) {
+	return enqueueCommandImpl(command, payload, true);
+}
+
+bool InputFieldManager::enqueueCommandImpl(TextCommand command, std::string_view payload,
+										   bool hasPayload) try {
+	if (!state_)
+		throw FlowUiException(
+			makeError(ErrorCode::ObjectNotInitialized, ErrorSite::InputBeginFrame));
+	if (!hasPrimaryFieldFocus())
+		return false;
+	state_->pendingCommands.emplace_back(manager_storage::InputPendingCommand{
 		.payload = std::string(payload),
 		.fieldId = state_->primaryFieldId,
 		.command = command,
-		.extendSelection = state_->currentInput.shift,});
+		.extendSelection = state_->currentInput.shift,
+		.hasPayload = hasPayload});
 	return true;
 } catch (...) {
 	const auto error = detail::currentExceptionError(ErrorSite::InputBeginFrame);
@@ -2415,14 +2428,19 @@ void InputFieldManager::applyPendingCommands(field_key::InputFieldKey fieldId, F
 			break;
 		}
 		case TextCommand::Paste: {
-			const std::string pasted =
-				!pending.payload.empty()
-					? pending.payload
-					: (state_->platformServices ? detail::requireApiValue(state_->platformServices->clipboardText())
-												: std::string{});
-			if (!pasted.empty() && !field.config.readOnly) {
-				applyTextInsertion(field, pasted, EditOrigin::Paste);
+			if (field.config.readOnly)
+				break;
+			if (pending.hasPayload) {
+				if (!pending.payload.empty())
+					applyTextInsertion(field, pending.payload, EditOrigin::Paste);
+				break;
 			}
+			const auto* services = state_->platformServices;
+			if (!services || !services->hasClipboardAccess())
+				break;
+			const auto pasted = detail::requireApiValue(services->clipboardText());
+			if (!pasted.empty())
+				applyTextInsertion(field, pasted, EditOrigin::Paste);
 			break;
 		}
 		case TextCommand::RequestUndo:

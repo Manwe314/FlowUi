@@ -92,6 +92,9 @@ struct IconManager {
 	/**
 	 * @brief Read, parse, and register an SVG file from a UTF-8 path.
 	 *
+	 * Both file overloads read relative files from the configured application asset
+	 * directory or, if absent, the working directory. Absolute files are read directly.
+	 *
 	 * The file path and bytes are consumed synchronously. Registration does not rasterize the SVG.
 	 * ResourceKey overloads infer the manager's resource domain when unspecified and require
 	 * app-shared scope; incompatible explicit domains/scopes are errors.
@@ -357,7 +360,8 @@ private:
 	friend struct detail::icon::IconManagerAccess;
 
 	void init(detail::storage::StorageBinding& storage, const IconManagerConfig& config,
-			  IconGenerationFailurePolicy generationPolicy, CacheCapacityPolicy capacityPolicy);
+			  IconGenerationFailurePolicy generationPolicy, CacheCapacityPolicy capacityPolicy,
+			  const ResourceRoot* applicationRoot = nullptr);
 	void beginAppTick();
 	void prepareFrameTextures(
 		Clay_RenderCommandArray& renderCommands,
@@ -415,6 +419,7 @@ private:
 	[[nodiscard]] const uint64_t*
 	findRequestedKeyByTextureHandle(TextureHandle texture) const noexcept;
 	detail::storage::StorageBinding* storage_ = nullptr;
+	const ResourceRoot* applicationRoot_ = nullptr;
 	IconGenerationFailurePolicy generationPolicy_ = IconGenerationFailurePolicy::UseFallbackTexture;
 	CacheCapacityPolicy capacityPolicy_ = CacheCapacityPolicy::RejectOperation;
 	uint64_t controllerHandle_ = 0;

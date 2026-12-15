@@ -1,5 +1,7 @@
 #pragma once
 
+#include "FlowUi/Public/Core/resources/Resources.hpp"
+
 #include <memory>
 #include <string>
 #include <string_view>
@@ -60,6 +62,11 @@ public:
 	/** Checked borrow whose value does not extend the lifetime of the manager. */
 	template <class Manager>
 	using ManagerAccess = Result<std::reference_wrapper<Manager>>;
+
+	/** Borrow the application's asset root on the owner thread during setup or building.
+	 * Returns ResourceNotFound when no root was declared. Copy the value to retain it.
+	 * The renderer and default font use their own private search roots. */
+	[[nodiscard]] ManagerAccess<const ResourceRoot> resources() const noexcept;
 
 	AppService(const AppService&) = delete;
 	AppService& operator=(const AppService&) = delete;

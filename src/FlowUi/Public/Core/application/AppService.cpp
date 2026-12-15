@@ -4,6 +4,15 @@
 
 namespace FlowUi {
 
+AppService::ManagerAccess<const ResourceRoot> AppService::resources() const noexcept try {
+	const auto& state = std::as_const(runtime_).requireReadyState();
+	if (!state.resourceLayout.application)
+		return unexpectedError(makeError(ErrorCode::ResourceNotFound, ErrorSite::AppAccessResources));
+	return std::cref(*state.resourceLayout.application);
+} catch (...) {
+	return unexpectedError(detail::currentExceptionError(ErrorSite::AppAccessResources));
+}
+
 Result<std::reference_wrapper<FontManager>> AppService::fonts() noexcept try {
 	auto& state = runtime_.requireReadyState();
 	return std::ref(state.fonts);

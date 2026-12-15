@@ -80,6 +80,7 @@ public:
 	::FlowUi::detail::MemoryDemandPeaks capacity_demand{};
 	storage::ActiveStorageSystem* storage = nullptr;
 	storage::SamplerHandle atlasSampler{};
+	storage::UploadTicket startupClear{};
 	uint64_t nextDocumentIncarnation = 1;
 	uint32_t atlasSize = 0, atlasPadding = 1, sizeReuseTolerance = 8, maxAtlasPages = 10, frameCounter = 0;
 	[[no_unique_address]] icon::ActiveIconRasterProvider provider{};

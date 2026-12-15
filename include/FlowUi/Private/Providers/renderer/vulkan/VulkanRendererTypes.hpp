@@ -27,7 +27,7 @@ struct VulkanRendererManifest final {
 	using DeviceContext = ::VulkanContext;
 	using CommandBuffer = ::VkCommandBuffer_T*;
 	using ResourceOps = VulkanResourceOps;
-	static constexpr std::uint32_t contractRevision = 5;
+	static constexpr std::uint32_t contractRevision = 6;
 	static constexpr uint32_t packetRevision = render::renderPacketRevision;
 	static constexpr uint32_t commonViewportRevision = commonViewportContractRevision;
 	static constexpr uint32_t resourceOpsRevision = 1u;

@@ -1,6 +1,6 @@
 # FlowUi Quick Start
 
-Create a C++23 application with a custom, stateful Flow element and a Vulkan-backed window. This example draws a rectangle that cycles through a palette when pressed, so no font asset is required.
+Create a C++23 application with a custom, stateful Flow element and a Vulkan-backed window. This example draws a rectangle that cycles through a palette when pressed. FlowUi supplies the startup font and shaders.
 
 ## Requirements and project layout
 
@@ -41,6 +41,14 @@ target_include_directories(rainbow_app PRIVATE include)
 target_link_libraries(rainbow_app PRIVATE FlowUi::FlowUi)
 flowui_package_resources(rainbow_app)
 ```
+
+The last line stages the framework files for the built executable. You can launch it from another working directory. To add your own assets, create `RainbowApp/assets` and replace that line with the following call.
+
+```cmake
+flowui_package_resources(rainbow_app ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/assets")
+```
+
+Now give image, SVG and font registrations names relative to that directory, such as `images/hero.png` for `assets/images/hero.png`. The development build reads those files in place. To ship your application, follow the [installation examples](docs/portability.md) for a minimal application or an application with assets.
 
 ## Define a reusable element
 

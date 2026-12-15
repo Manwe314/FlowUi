@@ -19,6 +19,7 @@
 #endif
 
 namespace FlowUi {
+class ResourceRoot;
 namespace detail {
 class AppRuntime;
 }
@@ -92,6 +93,10 @@ struct FontManager {
 
 	/**
 	 * @brief Create a font family and synchronously load its initial faces.
+	 *
+	 * Family and face registration read relative files from the configured application
+	 * asset directory or, if absent, the working directory. Absolute files are read
+	 * directly. Nonempty baked_data bypasses path resolution.
 	 *
 	 * Faces accept baked .arfont assets or borrowed baked_data; source-font baking depends on
 	 * FLOWUI_RUNTIME_FONT_BAKING. Borrowed bytes are consumed during this call. Family and face IDs
@@ -330,7 +335,8 @@ private:
 	friend struct detail::font::FontManagerAccess;
 	friend struct detail::font::FontAtlasAccess;
 
-	void init(detail::storage::StorageBinding& storage, uint32_t atlasSize);
+	void init(detail::storage::StorageBinding& storage, uint32_t atlasSize,
+			  const ResourceRoot* applicationRoot = nullptr);
 	void destroy() noexcept;
 	[[nodiscard]] detail::manager_storage::FontFrameView frameView(
 		const detail::storage::FrameToken& frame) const;
@@ -346,6 +352,7 @@ private:
 						   ErrorSite operationSite);
 
 	detail::storage::StorageBinding* storage_ = nullptr;
+	const ResourceRoot* applicationRoot_ = nullptr;
 	uint64_t controllerHandle_ = 0;
 	detail::manager_storage::FontCatalogController* controller_ = nullptr;
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2

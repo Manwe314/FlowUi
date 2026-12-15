@@ -1,5 +1,6 @@
 #include "FlowUi/Public/Core/managers/ImageManager.hpp"
 #include "FlowUi/Private/Core/resources/color/ColorTextureConversions.hpp"
+#include "FlowUi/Private/Core/resources/discovery/ResourceDiscovery.hpp"
 #include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
 #include "FlowUi/Public/Core/resources/Resources.hpp"
 
@@ -64,8 +65,9 @@ void ImageManager::appendDevMemorySamples(devSystems::MemorySampleSink& sink) co
 #endif
 
 void ImageManager::init(storage::StorageBinding& storageBinding,
-						MissingVisualPolicy missingPolicy) {
+						MissingVisualPolicy missingPolicy, const ResourceRoot* applicationRoot) {
 	storage_ = &storageBinding;
+	applicationRoot_ = applicationRoot;
 	missingPolicy_ = missingPolicy;
 }
 
@@ -75,6 +77,7 @@ void ImageManager::destroy() noexcept {
 	++devRevision_;
 #endif
 	storage_ = nullptr;
+	applicationRoot_ = nullptr;
 	missingPolicy_ = MissingVisualPolicy::UseFallbackTexture;
 }
 
@@ -84,7 +87,7 @@ Result<bool> ImageManager::registerImage(ResourceKey key, std::string_view fileP
 	return unexpectedError(detail::currentExceptionError(ErrorSite::ImageRegister));
 }
 
-Result<bool> ImageManager::register_image_file(ResourceKey key, const std::filesystem::path& path) noexcept try {
+Result<bool> ImageManager::register_image_file(ResourceKey key, const std::filesystem::path& filePath) noexcept try {
 	if (!storage_) return unexpectedError(makeError(ErrorCode::ObjectNotInitialized, ErrorSite::ImageRegister));
     const auto normalizedResult = managerStorage::normalizeResourceKey(
 		key, ResourceDomain::Image, managerStorage::ResourceScope::AppShared);
@@ -92,7 +95,8 @@ Result<bool> ImageManager::register_image_file(ResourceKey key, const std::files
 		return unexpectedError(normalizedResult.error());
 	const auto normalized = *normalizedResult;
 	key = managerStorage::retainResourceKey(key.withDomain(ResourceDomain::Image));
-	if (path.empty()) return unexpectedError(makeError(ErrorCode::AssetPathEmpty, ErrorSite::ImageLoad));
+	if (filePath.empty()) return unexpectedError(makeError(ErrorCode::AssetPathEmpty, ErrorSite::ImageLoad));
+	const auto path = detail::requireApiValue(detail::resolveApplicationFile(applicationRoot_, filePath));
 	std::error_code pathError;
 	if (!std::filesystem::is_regular_file(path, pathError)) {
 		return unexpectedError(makeError(

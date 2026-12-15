@@ -10,7 +10,7 @@
 
 namespace FlowUi::detail::renderer {
 
-inline constexpr std::uint32_t rendererServiceContractRevision = 5;
+inline constexpr std::uint32_t rendererServiceContractRevision = 6;
 
 /** Observable lifetime of the selected graphics domain. */
 enum class RendererDomainState : std::uint8_t {
@@ -31,6 +31,8 @@ struct RendererRuntimeSnapshot {
 	std::uint64_t deviceEpoch = 0;
 	RendererDomainState state = RendererDomainState::Uninitialized;
 	bool storageAttached = false;
+	/** First cause of Lost for this domain and epoch. Empty if no cause was supplied. */
+	FlowUiError lossCause{};
 };
 
 /** Stable provider-reported hardware identity, copied without native structures. */
@@ -45,7 +47,11 @@ struct RendererHardwareSnapshot {
 enum class TargetAvailability : uint8_t { Unavailable, Ready, Closing, Lost };
 /** Actual target transfer function, independent of native surface format constants. */
 enum class OutputColorProfile : uint8_t { Linear, Srgb };
-/** Request-versus-active target snapshot; old backing can remain retained while unavailable. */
+/** Ready certifies the latest accepted configuration in the current window and device epoch.
+ * Superseded completions cannot publish readiness. The negotiated active extent may differ from
+ * the requested extent. Change targetGeneration whenever prepared work becomes incompatible.
+ * Old backing can remain retained while unavailable.
+ */
 struct RendererTargetSnapshot {
 	uint64_t targetGeneration = 0;
 	uint64_t deviceEpoch = 0;

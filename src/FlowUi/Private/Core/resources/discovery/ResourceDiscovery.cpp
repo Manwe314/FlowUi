@@ -1,160 +1,141 @@
 #include "FlowUi/Private/Core/resources/discovery/ResourceDiscovery.hpp"
-#include "FlowUi/Private/Core/resources/discovery/ExecutableDirectory.hpp"
-#include "FlowUi/Public/Core/resources/Resources.hpp"
-#include <array>
-#include <cstdlib>
-#include <fstream>
-#include <limits>
-
-#if defined(_WIN32)
-#define NOMINMAX
-#include <windows.h>
-#elif defined(__APPLE__)
-#include <dlfcn.h>
-#include <mach-o/dyld.h>
-#else
-#include <dlfcn.h>
-#include <unistd.h>
-#endif
+#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/providerSelection/resources/ResourceServiceSelection.hpp"
 
 namespace FlowUi {
-namespace {
+namespace fs = std::filesystem;
 
-std::filesystem::path executable_directory() {
-#if defined(_WIN32)
-	std::vector<wchar_t> buffer(512u);
-	for (;;) {
-		const DWORD length =
-			GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
-		if (!length)
-			return {};
-		if (length < buffer.size())
-			return std::filesystem::path(std::wstring(buffer.data(), length)).parent_path();
-		buffer.resize(buffer.size() * 2u);
+// Native POSIX paths are byte sequences. Portable names and deployment records require UTF-8.
+bool detail::validResourceText(std::string_view text) noexcept {
+	while (!text.empty()) {
+		const auto lead = static_cast<unsigned char>(text.front());
+		text.remove_prefix(1);
+		if (!lead)
+			return false;
+		if (lead < 0x80)
+			continue;
+		if (lead < 0xc2 || lead > 0xf4)
+			return false;
+		const std::size_t count = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+		if (text.size() < count)
+			return false;
+		const auto second = static_cast<unsigned char>(text.front());
+		if ((lead == 0xe0 && second < 0xa0) || (lead == 0xed && second >= 0xa0) ||
+			(lead == 0xf0 && second < 0x90) || (lead == 0xf4 && second >= 0x90))
+			return false;
+		for (const unsigned char byte : text.substr(0, count))
+			if ((byte & 0xc0) != 0x80)
+				return false;
+		text.remove_prefix(count);
 	}
-#elif defined(__APPLE__)
-	uint32_t size = 0;
-	_NSGetExecutablePath(nullptr, &size);
-	std::vector<char> buffer(size);
-	if (_NSGetExecutablePath(buffer.data(), &size) != 0)
-		return {};
-	return std::filesystem::weakly_canonical(buffer.data()).parent_path();
-#else
-	std::vector<char> buffer(512u);
-	for (;;) {
-		const auto length = readlink("/proc/self/exe", buffer.data(), buffer.size());
-		if (length < 0)
-			return {};
-		if (static_cast<size_t>(length) < buffer.size())
-			return std::filesystem::path(std::string(buffer.data(), length)).parent_path();
-		buffer.resize(buffer.size() * 2u);
-	}
-#endif
+	return true;
 }
 
-std::filesystem::path module_directory() {
-#if defined(_WIN32)
-	HMODULE module{};
-	if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-								GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-							reinterpret_cast<LPCWSTR>(&module_directory), &module))
-		return {};
-	std::vector<wchar_t> buffer(512u);
-	for (;;) {
-		const DWORD length =
-			GetModuleFileNameW(module, buffer.data(), static_cast<DWORD>(buffer.size()));
-		if (!length)
-			return {};
-		if (length < buffer.size())
-			return std::filesystem::path(std::wstring(buffer.data(), length)).parent_path();
-		buffer.resize(buffer.size() * 2u);
-	}
-#else
-	Dl_info info{};
-	if (dladdr(reinterpret_cast<void*>(&module_directory), &info) && info.dli_fname)
-		return std::filesystem::absolute(info.dli_fname).parent_path();
-	return {};
-#endif
+Result<ResourceRoot> ResourceRoot::fromAbsolute(const fs::path& directory) noexcept try {
+	if (directory.empty())
+		return unexpectedError(makeError(ErrorCode::AssetPathEmpty, ErrorSite::ResourceLocate));
+	if (!directory.is_absolute() ||
+		directory.native().find(fs::path::value_type{}) != fs::path::string_type::npos)
+		return unexpectedError(makeError(ErrorCode::AssetPathInvalid, ErrorSite::ResourceLocate));
+	auto normalized = directory.lexically_normal();
+	if (!normalized.has_filename() && normalized.has_relative_path())
+		normalized = normalized.parent_path();
+	return ResourceRoot(std::move(normalized));
+} catch (const fs::filesystem_error&) {
+	return unexpectedError(makeError(ErrorCode::AssetPathInvalid, ErrorSite::ResourceLocate));
+} catch (...) {
+	return unexpectedError(detail::currentExceptionError(ErrorSite::ResourceLocate));
 }
 
-void append_roots(std::vector<std::filesystem::path>& roots, std::filesystem::path directory) {
-	// Ancestors cover bin/, multi-config output, and conventional lib/<triplet>/ layouts.
-	for (unsigned level = 0u; level < 4u && !directory.empty(); ++level) {
-		roots.emplace_back(directory / FLOWUI_RESOURCE_SUBDIRECTORY);
-		roots.emplace_back(directory / "share" / FLOWUI_RESOURCE_SUBDIRECTORY);
-#if defined(__APPLE__)
-		roots.emplace_back(directory / "Resources" / FLOWUI_RESOURCE_SUBDIRECTORY);
-#endif
-		const auto parent = directory.parent_path();
-		if (parent == directory)
-			break;
-		directory = parent;
+Result<fs::path> ResourceRoot::resolve(std::string_view relativeName) const noexcept try {
+	if (relativeName.empty())
+		return unexpectedError(makeError(ErrorCode::AssetPathEmpty, ErrorSite::ResourceLocate));
+	const auto invalid = makeError(ErrorCode::AssetPathInvalid, ErrorSite::ResourceLocate);
+	if (directory_.empty() || relativeName.find_first_of("/\\") == 0 ||
+		!detail::validResourceText(relativeName))
+		return unexpectedError(invalid);
+
+	std::string joined;
+	joined.reserve(relativeName.size());
+	while (!relativeName.empty()) {
+		const auto end = relativeName.find_first_of("/\\");
+		const auto component = relativeName.substr(0, end);
+		relativeName.remove_prefix(end == std::string_view::npos ? component.size() : end + 1);
+		if (component.empty() || component == ".")
+			continue;
+		if (component == "..") {
+			if (joined.empty())
+				return unexpectedError(invalid);
+			const auto slash = joined.rfind('/');
+			joined.resize(slash == std::string::npos ? 0 : slash);
+			continue;
+		}
+		const char first = component.front();
+		if (component.size() >= 2 && component[1] == ':' &&
+			((first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z')))
+			return unexpectedError(invalid);
+		if (!joined.empty())
+			joined.push_back('/');
+		joined.append(component);
 	}
+	if (joined.empty())
+		return directory_;
+	const auto suffix = path_from_utf8(joined);
+	if (!suffix)
+		return unexpectedError(suffix.error());
+	return directory_ / *suffix;
+} catch (const fs::filesystem_error&) {
+	return unexpectedError(makeError(ErrorCode::AssetPathInvalid, ErrorSite::ResourceLocate));
+} catch (...) {
+	return unexpectedError(detail::currentExceptionError(ErrorSite::ResourceLocate));
 }
 
-} // namespace
+Result<fs::path> detail::resolveApplicationFile(const ResourceRoot* root,
+												const fs::path& path) noexcept try {
+	if (path.native().find(fs::path::value_type{}) != fs::path::string_type::npos)
+		return unexpectedError(makeError(ErrorCode::AssetPathInvalid, ErrorSite::ResourceLocate));
+	if (!root || path.is_absolute())
+		return path;
+	auto relative = path_to_utf8(path);
+	if (!relative)
+		return unexpectedError(relative.error());
+	return root->resolve(*relative);
+} catch (...) {
+	return unexpectedError(currentExceptionError(ErrorSite::ResourceLocate));
+}
 
-Result<std::filesystem::path> detail::locate_resource(const std::filesystem::path& name,
-													  const ResourceConfig& config) {
-	try {
-		std::error_code error;
-		if (name.empty())
+Result<fs::path> detail::locate_resource(const fs::path& name, const ResourceConfig& config) {
+	std::error_code error;
+	if (name.empty())
+		return unexpectedError(makeError(ErrorCode::AssetPathEmpty, ErrorSite::ResourceLocate));
+	if (name.native().find(fs::path::value_type{}) != fs::path::string_type::npos)
+		return unexpectedError(makeError(ErrorCode::AssetPathInvalid, ErrorSite::ResourceLocate));
+	if (name.is_absolute()) {
+		if (fs::is_regular_file(name, error))
+			return name;
+		return unexpectedError(makeError(ErrorCode::AssetNotFound, ErrorSite::ResourceLocate));
+	}
+	if (name.has_root_name() || name.has_root_directory())
+		return unexpectedError(makeError(ErrorCode::AssetPathEmpty, ErrorSite::ResourceLocate));
+	const auto relative = name.lexically_normal();
+	for (const auto& part : relative)
+		if (part == "..")
 			return unexpectedError(makeError(ErrorCode::AssetPathEmpty, ErrorSite::ResourceLocate));
-		if (name.is_absolute()) {
-			if (std::filesystem::is_regular_file(name, error))
-				return name;
-			return unexpectedError(makeError(ErrorCode::AssetNotFound, ErrorSite::ResourceLocate));
-		}
-		if (name.has_root_name() || name.has_root_directory())
-			return unexpectedError(makeError(ErrorCode::AssetPathEmpty, ErrorSite::ResourceLocate));
-		const auto relative = name.lexically_normal();
-		for (const auto& part : relative)
-			if (part == "..")
-				return unexpectedError(
-					makeError(ErrorCode::AssetPathEmpty, ErrorSite::ResourceLocate));
-		std::vector<std::filesystem::path> roots = config.roots;
-		if (config.use_platform_defaults) {
-#if defined(_WIN32)
-			if (const wchar_t* root = _wgetenv(L"FLOWUI_RESOURCE_ROOT"); root && *root)
-				roots.emplace_back(root);
-#else
-			if (const char* root = std::getenv("FLOWUI_RESOURCE_ROOT"); root && *root)
-				roots.emplace_back(root);
-#endif
-			append_roots(roots, config.executable_directory.empty()
-									? ::FlowUi::executable_directory()
-									: config.executable_directory);
-			if (config.executable_directory.empty())
-				append_roots(roots, module_directory());
-#if !defined(_WIN32)
-			roots.emplace_back(std::filesystem::path("/usr/local/share") /
-							   FLOWUI_RESOURCE_SUBDIRECTORY);
-			roots.emplace_back(std::filesystem::path("/usr/share") / FLOWUI_RESOURCE_SUBDIRECTORY);
-#endif
-		}
-		if (config.use_build_directory)
-			{
-			const auto buildDirectory = path_from_utf8(FLOWUI_RESOURCE_BUILD_DIRECTORY);
-			if (!buildDirectory) return unexpectedError(buildDirectory.error());
-			roots.emplace_back(*buildDirectory);
-		}
-		for (const auto& root : roots) {
-			const auto candidate = root / relative;
-			if (std::filesystem::is_regular_file(candidate, error))
+
+	const auto search = [&](const ResourceConfig& effective) -> Result<fs::path> {
+		for (const auto& root : effective.roots) {
+			auto candidate = root / relative;
+			if (fs::is_regular_file(candidate, error))
 				return candidate;
 		}
 		return unexpectedError(makeError(ErrorCode::AssetNotFound, ErrorSite::ResourceLocate));
-	} catch (const std::filesystem::filesystem_error&) {
-		return unexpectedError(makeError(ErrorCode::AssetOpenFailed, ErrorSite::ResourceLocate));
-	}
-}
-
-std::filesystem::path detail::executable_directory() noexcept {
-	try {
-		return ::FlowUi::executable_directory();
-	} catch (...) {
-		return {};
-	}
+	};
+	if (!config.use_platform_defaults && !config.use_build_directory)
+		return search(config);
+	auto discovered = ActiveResourceService::frameworkConfig(config);
+	if (!discovered)
+		return unexpectedError(discovered.error());
+	return search(*discovered);
 }
 
 } // namespace FlowUi

@@ -20,6 +20,8 @@
 
 namespace FlowUi {
 
+class ResourceRoot;
+
 namespace detail {
 namespace image {
 struct ImageManagerAccess;
@@ -43,6 +45,9 @@ class AppRuntime;
 
 /**
  * @brief App-shared image loading and generation-checked texture lookup.
+ *
+ * Relative files use the application asset directory when configured and the working
+ * directory otherwise. Absolute paths are always read directly.
  *
  * Recoverable operations return checked Result/Status values. A successful bool
  * payload may be false; inspect the payload only after checking the Result.
@@ -212,10 +217,12 @@ private:
 	friend class detail::AppRuntime;
 	friend struct detail::image::ImageManagerAccess;
 
-	void init(detail::storage::StorageBinding& storageSystem, MissingVisualPolicy missingPolicy);
+	void init(detail::storage::StorageBinding& storageSystem, MissingVisualPolicy missingPolicy,
+			  const ResourceRoot* applicationRoot = nullptr);
 	void destroy() noexcept;
 
 	detail::storage::StorageBinding* storage_ = nullptr;
+	const ResourceRoot* applicationRoot_ = nullptr;
 	MissingVisualPolicy missingPolicy_ = MissingVisualPolicy::UseFallbackTexture;
 #if FLOW_UI_DEV_MODE
 	struct DevImageRecord {

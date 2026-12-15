@@ -26,6 +26,7 @@
 
 #include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
 #include "FlowUi/Private/Core/resources/fonts/FontBakeProfiles.hpp"
+#include "FlowUi/Private/Core/resources/discovery/ResourceDiscovery.hpp"
 #include "FlowUi/Private/Contracts/resources/fontMSDF/FontCpuAssetValidation.hpp"
 #include "FlowUi/Private/Core/managers/storage/ManagerStateAccess.hpp"
 #include "FlowUi/Private/Core/managers/storage/ResourceKeyNormalization.hpp"
@@ -281,7 +282,8 @@ std::string makeUniqueFontName(
 
 } // namespace
 
-void FontManager::init(storage::StorageBinding& storageBinding, uint32_t atlasSize) {
+void FontManager::init(storage::StorageBinding& storageBinding, uint32_t atlasSize,
+					   const ResourceRoot* applicationRoot) {
 	auto& storageSystem = storageBinding.system();
 	destroy();
 	const storage::StringId name = storageSystem.intern("flowui.font.catalog");
@@ -318,6 +320,7 @@ void FontManager::init(storage::StorageBinding& storageBinding, uint32_t atlasSi
 #if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
 	controller_->setDevMemoryRecorder(devMemoryRecorder_);
 #endif
+	applicationRoot_ = applicationRoot;
 }
 
 Result<FontManager::FontFamilyId>
@@ -534,13 +537,16 @@ FontManager::FontId FontManager::loadFontFace(const FontFaceCreateInfo& createIn
 	if (createInfo.path.empty()) {
 		throw FlowUiException(makeError(ErrorCode::AssetPathEmpty, ErrorSite::FontLoad));
 	}
-	if (isArfontPath(createInfo.path)) {
-		return registerBakedFont(createInfo.path, createInfo.name);
+	auto path = detail::requireApiValue(detail::resolveApplicationFile(applicationRoot_, createInfo.path));
+	if (isArfontPath(path)) {
+		return registerBakedFont(path, createInfo.name);
 	}
 #if defined(FLOWUI_RUNTIME_FONT_BAKING)
-	return registerRuntimeFont(createInfo);
+	auto source = createInfo;
+	source.path = std::move(path);
+	return registerRuntimeFont(source);
 #else
-	return loadFont(createInfo.path, createInfo.pixelSize);
+	return loadFont(path, createInfo.pixelSize);
 #endif
 }
 
@@ -882,6 +888,7 @@ void FontManager::destroy() noexcept {
 	controller_ = nullptr;
 	controllerHandle_ = 0;
 	storage_ = nullptr;
+	applicationRoot_ = nullptr;
 }
 
 } // namespace FlowUi

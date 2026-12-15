@@ -376,6 +376,28 @@ namespace FlowUi {
 				"PresentIdSpaceExhausted",
 				"The swapchain presentation identity space was exhausted."};
 
+	case ErrorCode::RendererTargetOutOfDate:
+		return {code,
+				ErrorDomain::Renderer,
+				ErrorCategory::Local,
+				ErrorBoundary::WindowLifecycle,
+				ErrorResolvability::AutomaticallyResolved,
+				ErrorImpact::FrameCanceled,
+				ErrorResolutionPolicy::HardCoded,
+				ErrorResolution::RecreatedWindow,
+				"RendererTargetOutOfDate",
+				"The presentation target needs revalidation."};
+	case ErrorCode::RendererDeviceLost:
+		return {code,
+				ErrorDomain::Renderer,
+				ErrorCategory::Unwind,
+				ErrorBoundary::AppLifecycle,
+				ErrorResolvability::RecreateApp,
+				ErrorImpact::AppUnavailable,
+				ErrorResolutionPolicy::CallerDefined,
+				ErrorResolution::Propagated,
+				"RendererDeviceLost",
+				"The renderer device was lost."};
 	case ErrorCode::ShaderUnavailable:
 	case ErrorCode::ShaderInvalid:
 	case ErrorCode::RendererConfigurationInvalid:
@@ -523,6 +545,8 @@ namespace FlowUi {
 
 	case ErrorCode::AssetPathEmpty:
 		return localDescriptor(code, "AssetPathEmpty", "The asset path is empty.");
+	case ErrorCode::AssetPathInvalid:
+		return localDescriptor(code, "AssetPathInvalid", "The resource directory or relative name is invalid.");
 	case ErrorCode::AssetNotFound:
 		return localDescriptor(code, "AssetNotFound", "The requested asset does not exist.");
 	case ErrorCode::AssetOpenFailed:

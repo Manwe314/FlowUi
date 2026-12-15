@@ -11,7 +11,12 @@
 #include <type_traits>
 
 namespace FlowUi::detail::platform {
-/** Complete graphics-neutral host coordinator with a typed live presentation target. */
+/** Complete graphics-neutral host coordinator with a typed live presentation target.
+ * Callback-driven services return without waiting for a future owner turn. Retry initialization
+ * and binding with the retained inputs, even before ordinary event polling starts. Quiescence
+ * revokes sink access before returning, including after partial binding. Shutdown must accept
+ * partial state and prevent late results from reaching released windows or a later launch.
+ */
 template <class Service>
 concept PlatformProviderServiceConcept =
 	PlatformRuntimeConcept<typename Service::PlatformRuntime> &&

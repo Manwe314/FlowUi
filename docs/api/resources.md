@@ -1,8 +1,49 @@
 # Resource and default helpers
 
-Include [Resources.hpp](include/FlowUi/Public/Core/resources/Resources.hpp). All four filesystem helpers return `Result<T>` and are `[[nodiscard]]` and `noexcept`. Check success before accessing the value; see [result handling](docs/api/result_handling.md). Returned paths, strings and byte vectors own their storage. Examples declare local argument values; `icons` refers to an existing icon manager.
+Include [Resources.hpp](include/FlowUi/Public/Core/resources/Resources.hpp) for path utilities or [Flow.hpp](include/FlowUi/Public/Core/application/Flow.hpp) for application access. The filesystem helpers return `Result<T>` and are `[[nodiscard]]` and `noexcept`. Check success before accessing the value as shown in [result handling](docs/api/result_handling.md). Returned paths, strings and byte vectors own their storage. In the icon examples, `icons` refers to an existing icon manager.
 
 ## Public API
+
+### Application assets
+
+Declare your asset directory with [`flowui_package_resources(app ASSETS …)`](docs/portability.md) or an absolute `AppConfig::resources.applicationRoot`. Image, SVG and explicit font registrations already resolve relative names from this directory. Without a declaration, they use the working directory. Absolute filenames always go directly to the file APIs.
+
+Use [`AppService::resources() const`](include/FlowUi/Public/Core/application/AppService.hpp) for other application files. Its checked `ManagerAccess<const ResourceRoot>` borrows the root on the owner thread during setup or UI building. A ready application without a declared root returns `ResourceNotFound` at `AppAccessResources`. Access outside the allowed lifetime or on another thread can return `AppUnavailable` or `WrongThread`. Copy the root to retain it beyond the borrow.
+
+```cpp
+[[nodiscard]] FlowUi::Result<std::vector<unsigned char>>
+readPalette(const FlowUi::AppService& app) noexcept {
+    auto root = app.resources();
+    if (!root)
+        return FlowUi::unexpectedError(root.error());
+    auto file = root->get().resolve("palettes/night.json");
+    if (!file)
+        return FlowUi::unexpectedError(file.error());
+    return FlowUi::read_file_bytes(*file);
+}
+```
+
+### Independent project roots
+
+`ResourceRoot::fromAbsolute(const std::filesystem::path&)` returns an owned, copyable `Result<ResourceRoot>`. The directory can be a new project location that does not exist yet. Keep as many roots as the application needs, independently of any FlowUi run.
+
+```cpp
+[[nodiscard]] FlowUi::Result<std::filesystem::path>
+projectIndex(const std::filesystem::path& projectDirectory) noexcept {
+    auto project = FlowUi::ResourceRoot::fromAbsolute(projectDirectory);
+    if (!project)
+        return FlowUi::unexpectedError(project.error());
+    return project->resolve("meta/index.json");
+}
+```
+
+`ResourceRoot::resolve(std::string_view) const` returns an owned native path. Both slash styles separate components. Repeated separators and `.` normalize away, `..` can cancel a preceding component, and `resolve(".")` returns the base directory. The operation only composes paths. The caller opens the file or creates directories. A symlink can still lead elsewhere, so use separate access controls for untrusted paths.
+
+| Input | Error at `ResourceLocate` |
+|---|---|
+| Empty base or name | `AssetPathEmpty` |
+| Relative base or embedded NUL | `AssetPathInvalid` |
+| Invalid UTF-8 name, rooted name, drive prefix or traversal above the base | `AssetPathInvalid` |
 
 ### **path_from_utf8**
 
@@ -44,7 +85,7 @@ See: [Owning header](include/FlowUi/Public/Core/resources/Resources.hpp).
 
 #### `Result<std::filesystem::path> locate_resource(const std::filesystem::path& name, const ResourceConfig& config = {}) noexcept`
 
-Checks a direct absolute path, or searches a relative name within configured roots. Explicit roots precede enabled environment/platform roots and the optional build directory. Relative parent traversal is rejected. Discovery returns a path and does not open or cache the file.
+Checks an absolute file directly or searches a relative name in the framework roots. Explicit `roots` come first. With platform discovery enabled, a deployment record supplies the last framework directory. In its absence, enabled platform and build locations follow the explicit roots. A relative name cannot escape its root via parent traversal. The function checks for a regular file without reading its contents or changing the configuration. Application asset lookup uses `app.resources()` separately. See [native discovery](docs/portability.md) for precedence and failure behavior.
 
 **Example:**
 

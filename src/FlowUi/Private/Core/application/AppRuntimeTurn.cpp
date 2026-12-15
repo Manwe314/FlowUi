@@ -132,11 +132,27 @@ Result<RuntimeStep> AppRuntime::progressStartup() noexcept try {
 		if (app_runtime::pendingOperation([&] { return state_->initializePlatform(*this); }) ||
 			stopRequested_)
 			return RuntimeStep::Pending;
-		startupStage_ = StartupStage::Renderer;
+		startupStage_ = StartupStage::Resources;
 		if (startupCheckpoint_)
 			startupCheckpoint_(*this, true);
 		if (stopRequested_)
 			return RuntimeStep::Pending;
+	}
+	if (startupStage_ == StartupStage::Resources) {
+		if (!state_->resourceServiceActive) {
+			state_->resourceServiceActive = true;
+			bindNotifier(state_->resourceService);
+		}
+		const auto prepared =
+			state_->resourceService.prepare(launch_.config.resources, state_->resourceLayout);
+		if (!prepared)
+			return unexpectedError(prepared.error());
+		if (isPending(prepared) || stopRequested_)
+			return RuntimeStep::Pending;
+		if constexpr (ActiveResourceService::mayDeferPreparation)
+			state_->validateTarget(*state_->windows.at(MainWindowId));
+		launch_.config.resources = std::move(state_->resourceLayout.framework);
+		startupStage_ = StartupStage::Renderer;
 	}
 	if (startupStage_ == StartupStage::Renderer) {
 		if (state_->initializeRenderer(*launch_.rendererOverride) ==
@@ -323,31 +339,40 @@ void AppRuntime::retireClosedWindows() {
 	}
 }
 
-bool AppRuntime::canBuild(const AppWindow& window, SteadyClock::time_point now) const noexcept {
+std::optional<app_runtime::FrameTarget>
+AppRuntime::frameForBuild(const AppWindow& window, FrameCheck check,
+						  SteadyClock::time_point now) const noexcept {
 	if (window.phase != AppWindow::Phase::Idle || window.closeRequested || window.targetPending ||
 		now < window.frameRetryAt
 #if FLOW_UI_DEV_MODE
 		|| window.dev_suspended || window.dev_suspending
 #endif
 	)
-		return false;
-	const auto& platform = state_->platformService;
-	const auto host = platform.hostTargetSnapshot(window.platformState);
-	return host.available && host.identity == window.observedTarget &&
-		   host.drawableExtent.drawable() &&
-		   host.drawableExtent == window.observedFramebufferExtent &&
-		   platform.isVisible(window.platformState) &&
-		   !platform.isMinimized(window.platformState) &&
-		   !platform.shouldClose(window.platformState) &&
-		   state_->rendererService.drawable(window.graphics);
+		return std::nullopt;
+	if (window.pendingPresentationCount == window.presentations.size())
+		return std::nullopt;
+	// A wake is a scheduling hint. Only admission needs a fresh host measurement.
+	const auto admitted =
+		check == FrameCheck::Admit
+			? state_->sampleTarget(window)
+			: app_runtime::FrameTarget{window.observedHost,
+									   state_->rendererService.targetSnapshot(window.graphics),
+									   state_->rendererService.runtimeSnapshot()};
+	if (!state_->canPresent(window, admitted) ||
+		!state_->platformService.isVisible(window.platformState) ||
+		state_->platformService.isMinimized(window.platformState))
+		return std::nullopt;
+	return admitted;
 }
 
-Result<WindowFrameOutcome> AppRuntime::executeWindowFrame(AppWindow& window) noexcept {
+Result<WindowFrameOutcome>
+AppRuntime::executeWindowFrame(AppWindow& window,
+							   const app_runtime::FrameTarget& admitted) noexcept {
 	auto& state = *state_;
 	const auto id = window.id;
 	const auto presentedBefore = window.presentedVisibleFrames;
 	try {
-		if (app_runtime::pendingOperation([&] { return state.beginFrame(id); }))
+		if (app_runtime::pendingOperation([&] { return state.beginFrame(id, admitted); }))
 			return WindowFrameOutcome::Deferred;
 		if constexpr (app_runtime::Manifest::mayDeferFrameStart) {
 			window.frameRetryAt = {};
@@ -359,19 +384,15 @@ Result<WindowFrameOutcome> AppRuntime::executeWindowFrame(AppWindow& window) noe
 		auto& build = id == MainWindowId ? launch_.initialBuild : window.build;
 		requireSuccess(build(service_, window.ui));
 		requireSuccess(window.ui.frameStatus());
-		if (stopRequested_ || window.closeRequested || state.platformService.shouldClose(window.platformState)) {
+		if (stopRequested_ || window.closeRequested || !state.stillCurrent(window, admitted)) {
 			requireSuccess(state.tryCancelStorageFrame(window));
 			return WindowFrameOutcome::Skipped;
 		}
-		state.endFrame(id);
+		state.endFrame(id, admitted);
 		if (afterLayout_)
 			requireSuccess(afterLayout_(service_, id));
-		const auto host = state.platformService.hostTargetSnapshot(window.platformState);
-		if (stopRequested_ || window.closeRequested || !host.available || host.identity != window.observedTarget) {
-			requireSuccess(state.tryCancelStorageFrame(window));
-			return WindowFrameOutcome::Skipped;
-		}
-		const auto outcome = state.drawFrame(id, *this);
+		// drawFrame checks the post-layout target immediately before acquiring an image.
+		const auto outcome = state.drawFrame(id, *this, admitted);
 		state.requireQuiescent();
 		if (afterPresent_ && window.presentedVisibleFrames != presentedBefore) {
 			const auto observed = afterPresent_(service_, id);
@@ -406,7 +427,8 @@ RuntimeWake AppRuntime::collectWakeDemand() const noexcept {
 		wake.maintenanceAt = now;
 	for (const auto id : state.dispatch_order) {
 		const auto& window = *state.windows.at(id);
-		wake.wantsVisualTurn |= canBuild(window, now);
+		if (!wake.wantsVisualTurn)
+			wake.wantsVisualTurn = frameForBuild(window, FrameCheck::Predict, now).has_value();
 		if (window.frameRetryAt > now)
 			wake.maintenanceAt = std::min(*wake.maintenanceAt, window.frameRetryAt);
 		if (window.closeRequested || window.phase == AppWindow::Phase::Closing)
@@ -419,6 +441,10 @@ RuntimeProgress AppRuntime::advanceRetirement() noexcept {
 	phase_ = Phase::Stopping;
 	servicesReady_ = false;
 	if (state_) {
+		if (state_->resourceServiceActive && startupStage_ == StartupStage::Resources) {
+			state_->resourceService.shutdown();
+			state_->resourceServiceActive = false;
+		}
 		const auto previousProgress = state_->cleanupProgress;
 		const auto previousPhase = state_->cleanupPhase;
 		const auto previousDisposal = state_->disposalStage;
@@ -453,10 +479,16 @@ RuntimeProgress AppRuntime::advanceRetirement() noexcept {
 			++state_->cleanupProgress;
 		}
 		const auto disposed = state_->shutdownChecked();
+		if (state_->sharedGraphicsFailure && !terminalFailure_)
+			rememberFailure(state_->sharedGraphicsFailure);
 		if (!disposed)
 			return retry(disposed.error());
 		if (isPending(disposed))
 			return retry({});
+		if (state_->resourceServiceActive) {
+			state_->resourceService.shutdown();
+			state_->resourceServiceActive = false;
+		}
 	}
 	phase_ = Phase::Stopped;
 	return terminalStatus(terminalFailure_);
@@ -516,9 +548,10 @@ RuntimeProgress AppRuntime::advance(FrameOpportunity opportunity) noexcept {
 				if (stopRequested_)
 					break;
 				auto& window = *state.windows.at(id);
-				if (!canBuild(window, SteadyClock::now()))
+				const auto admitted = frameForBuild(window, FrameCheck::Admit, SteadyClock::now());
+				if (!admitted)
 					continue;
-				const auto frame = executeWindowFrame(window);
+				const auto frame = executeWindowFrame(window, *admitted);
 				if (!frame) {
 					const auto error = frame.error();
 					if (state.sharedGraphicsFailure || state.activeWindowFrame != InvalidWindowId ||

@@ -208,9 +208,9 @@ Status RendererService::trackOwnedWindow(WindowState& window) noexcept try {
 } catch (...) {
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppCreateWindow));
 }
-void RendererService::observeNativeLossForTesting() noexcept {
+void RendererService::observeNativeLossForTesting(FlowUiError cause) noexcept {
 	nativeLossObserved_ = true;
-	markLost();
+	markLost(cause);
 }
 renderer::TerminalReleaseSnapshot RendererService::terminalReleaseSnapshot() const noexcept {
 	auto observed = terminalSnapshot_;
@@ -717,14 +717,14 @@ void RendererService::releaseSharedResources() noexcept {
 			fallbackSampler_ = {};
 		}
 	} catch (...) {
-		markLost();
+		markLost(detail::currentExceptionError(ErrorSite::AppDestroyWindow));
 	}
 }
 void RendererService::beginShutdown() noexcept {
 	if (snapshot_.state == renderer::RendererDomainState::Initializing) {
 		const auto canceled = cancelInitialization();
 		if (!canceled)
-			markLost();
+			markLost(canceled.error());
 	}
 	if (snapshot_.state == renderer::RendererDomainState::Ready) {
 		snapshot_.state = renderer::RendererDomainState::Draining;
@@ -732,10 +732,11 @@ void RendererService::beginShutdown() noexcept {
 	}
 	traceLifecycle(LifecycleEventKind::AdmissionStopped);
 }
-void RendererService::markLost() noexcept {
+void RendererService::markLost(FlowUiError cause) noexcept {
 	if (snapshot_.state == renderer::RendererDomainState::Lost ||
 		snapshot_.state == renderer::RendererDomainState::Destroyed)
 		return;
+	snapshot_.lossCause = cause;
 	snapshot_.state = renderer::RendererDomainState::Lost;
 	if (storage_)
 		storage_->stopSubmissionAdmission();
@@ -876,7 +877,7 @@ RendererService::progressTransfers(renderer::ProgressBudget budget) noexcept try
 			report.outcome = renderer::WorkReportOutcome::Quarantined;
 			report.error = executed.error();
 			reporting->publish(report);
-			markLost();
+			markLost(executed.error());
 			return unexpectedError(executed.error());
 		}
 		const auto committed = storage_->commitUpload(std::move(prepared), receipt);
@@ -884,7 +885,7 @@ RendererService::progressTransfers(renderer::ProgressBudget budget) noexcept try
 			report.outcome = renderer::WorkReportOutcome::Quarantined;
 			report.error = committed.error();
 			reporting->publish(report);
-			markLost();
+			markLost(committed.error());
 			return unexpectedError(committed.error());
 		}
 		report.outcome = renderer::WorkReportOutcome::Accepted;
@@ -1209,21 +1210,23 @@ void RendererService::advancePresentations() noexcept {
 				frame.presentationReady = true;
 }
 void RendererService::completePresentation(WindowState& window, FrameState& frame) noexcept {
-	renderer::RuntimeEvent event{.graphicsDomainIdentity = operations_.domainIdentity(),
-								 .deviceEpoch = window.deviceEpoch,
-								 .targetGeneration = window.generation,
+	renderer::RuntimeEvent event{.work = frame.report,
+								 .graphicsDomainIdentity = frame.report.graphicsDomainIdentity,
+								 .deviceEpoch = frame.report.deviceEpoch,
+								 .targetGeneration = frame.report.targetGeneration,
 								 .window = window.windowId,
 								 .domainState = snapshot_.state,
 								 .targetState = targetSnapshot(window).availability,
-								 .kind = renderer::RuntimeEventKind::WindowState};
+								 .kind = renderer::RuntimeEventKind::Work};
+	event.work.receipt = frame.presentationReceipt;
+	event.work.stage = renderer::WorkReportStage::Presentation;
+	event.work.outcome = renderer::WorkReportOutcome::Cancelled;
+	event.work.attemptIdentity = frame.reports.attemptIdentity();
 	// Retirement can consume a pending presentation without its host ever showing the frame.
 	if (frame.presentationReady && !nativeLossObserved_ &&
 		snapshot_.state != renderer::RendererDomainState::Lost && window.registered &&
 		window.extent.drawable() && frame.presentationReceipt &&
 		frame.report.receipt == frame.presentationReceipt) {
-		event.work = frame.report;
-		event.work.attemptIdentity = frame.reports.attemptIdentity();
-		event.work.stage = renderer::WorkReportStage::Presentation;
 		event.work.outcome = renderer::WorkReportOutcome::Completed;
 		event.kind = renderer::RuntimeEventKind::Presented;
 		for (auto& trace : traces_)
@@ -1756,7 +1759,7 @@ Result<storage::SubmissionToken> RendererService::submitJobs(WindowState& window
 		consumed.report_.receipt = receipt;
 		consumed.report_.error = submitted.error();
 		consumed.report_.outcome = renderer::WorkReportOutcome::Quarantined;
-		markLost();
+		markLost(submitted.error());
 		return unexpectedError(submitted.error());
 	}
 	const auto committed = storage_->commitSubmission(std::move(*reservation), receipt);
@@ -1764,7 +1767,7 @@ Result<storage::SubmissionToken> RendererService::submitJobs(WindowState& window
 		consumed.report_.error = committed.error();
 		consumed.report_.outcome = renderer::WorkReportOutcome::Quarantined;
 		window.uncertainFrameEpoch = lease.frame.epoch;
-		markLost();
+		markLost(committed.error());
 		return unexpectedError(committed.error());
 	}
 	auto& frame = window.frames[window.currentFrame];
@@ -1836,7 +1839,7 @@ Result<RendererService::AcceptedSubmission> RendererService::submit(WindowState&
 		consumed.report_.receipt = receipt;
 		consumed.report_.error = submitted.error();
 		consumed.report_.outcome = renderer::WorkReportOutcome::Quarantined;
-		markLost();
+		markLost(submitted.error());
 		return unexpectedError(submitted.error());
 	}
 	const auto committed = storage_->commitSubmission(std::move(*reservation), receipt);
@@ -1844,7 +1847,7 @@ Result<RendererService::AcceptedSubmission> RendererService::submit(WindowState&
 		consumed.report_.error = committed.error();
 		consumed.report_.outcome = renderer::WorkReportOutcome::Quarantined;
 		window.uncertainFrameEpoch = lease.frame.epoch;
-		markLost();
+		markLost(committed.error());
 		return unexpectedError(committed.error());
 	}
 	auto& frame = window.frames[imageIndex];

@@ -68,8 +68,20 @@ target_link_libraries(flowui_runtime_recording_tests PRIVATE FlowUi::FlowUi)
 target_compile_features(flowui_runtime_recording_tests PRIVATE cxx_std_23)
 flowui_package_resources(flowui_runtime_recording_tests)
 
+option(RESOURCE_TEST_DEFER_PREPARATION "Exercise pending resource layouts on manual owner turns" OFF)
+if(RESOURCE_TEST_DEFER_PREPARATION)
+    foreach(target IN ITEMS flowui flowui_runtime_recording_tests)
+        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../Resources")
+        target_compile_definitions(${target} PRIVATE
+            FLOWUI_RESOURCE_SERVICE_HEADER="DeferredService.hpp"
+            FLOWUI_RESOURCE_SERVICE_TYPE=::FlowUi::test::DeferredService)
+    endforeach()
+endif()
+
 enable_testing()
 foreach(scenario IN ITEMS launch windows frame wake teardown)
     add_test(NAME flowui.runtime.recording.${scenario} COMMAND flowui_runtime_recording_tests ${scenario})
     set_tests_properties(flowui.runtime.recording.${scenario} PROPERTIES LABELS runtime-cutover TIMEOUT 60)
 endforeach()
+
+add_subdirectory(../Resources Resources)

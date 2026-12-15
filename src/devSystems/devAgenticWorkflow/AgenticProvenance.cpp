@@ -2,6 +2,7 @@
 #include "devSystems/devAgenticWorkflow/AgenticProvenance.hpp"
 #include "devSystems/devAgenticWorkflow/detail/AgenticProvenanceState.hpp"
 #if FLOW_UI_AGENTIC_WORKFLOW
+#include "FlowUi/Private/ResourceInventory.hpp"
 #include "FlowUi/Private/Core/providerSelection/renderer/RendererTypesSelection.hpp"
 #include "FlowUi/Public/Core/application/AppService.hpp"
 #include "devSystems/DevApplication.hpp"
@@ -482,21 +483,14 @@ Status detail::complete_provenance(AgenticCaptureSnapshot& snapshot, AppService&
 								   {"sha256", *digest},
 								   {"bytes", decimal(std::filesystem::file_size(path))}}));
 		};
-		for (const auto name :
-			 {"flowui_ui_textured.vert", "flowui_ui_textured.frag", "flowui_ui_solid.vert",
-			  "flowui_ui_solid.frag", "flowui_ui_msdf.vert", "flowui_ui_msdf.frag"}) {
-			const auto resource_name = "shaders/" + std::string(name) + ".spv";
-			auto path = locate_resource(resource_name, resources);
+		for (const auto resource_name : FlowUi::detail::packagedResources) {
+			auto path = locate_resource(FlowUi::detail::requireApiValue(path_from_utf8(resource_name)),
+										resources);
 			if (path)
 				add_file(resource_name, *path, true);
 			else
 				pack_complete = false;
 		}
-		auto default_font = locate_resource("fonts/Inter.arfont", resources);
-		if (default_font)
-			add_file("fonts/Inter.arfont", *default_font, true);
-		else
-			pack_complete = false;
 		for (const auto& entry : tooling.catalogues().queryFonts())
 			if (!entry.sourcePath.empty())
 				add_file("font:" + std::string(entry.familyName) + ":" +

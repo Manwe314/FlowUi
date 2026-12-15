@@ -61,8 +61,10 @@ int main() {
 	std::ofstream(packaged / "test.bin") << "packaged";
 	check(locate_resource("fonts/test.bin", config).has_value(),
 		  "Relocatable platform resource discovery failed");
+#if FLOWUI_RENDERER_VULKAN
 	check(locate_resource("shaders/flowui_ui_solid.vert.spv").has_value(),
 		  "Automatic shader staging failed");
+#endif
 	check(locate_resource("fonts/Inter.arfont").has_value(),
 		  "Automatic default font staging failed");
 	return failures == 0 ? 0 : 1;

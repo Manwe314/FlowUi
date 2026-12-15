@@ -392,7 +392,9 @@ public:
 	/**
 	 * @brief Queue a semantic text command for the field focused now.
 	 *
-	 * payload is copied. The queue captures field identity and selection-extension state; commands execute during field processing, not necessarily at submission.
+	 * The queue captures field identity and selection-extension state. Commands execute during
+	 * field processing. Paste reads the clipboard only if the field is writable and the
+	 * platform supports immediate access.
 	 *
 	 * @return true when queued or false when no primary field owns focus.
 	 * @throws FlowUiException for library validation/storage failures. Allocation and other operation exceptions propagate unchanged. Every exception latches frame failure; abandon the current frame.
@@ -402,7 +404,16 @@ public:
 	 * const auto queued = manager.enqueueCommand(command);
 	 * @endcode
 	 */
-	[[nodiscard]] bool enqueueCommand(TextCommand command, std::string_view payload = {});
+	[[nodiscard]] bool enqueueCommand(TextCommand command);
+	/**
+	 * @brief Queue a command for the currently focused field and copy its payload.
+	 *
+	 * Paste uses only the supplied text. An empty payload preserves text and selection.
+	 * @return true when queued or false when no primary field owns focus.
+	 * @throws FlowUiException for library validation/storage failures. Allocation and other
+	 * operation exceptions propagate unchanged. Every exception latches frame failure.
+	 */
+	[[nodiscard]] bool enqueueCommand(TextCommand command, std::string_view payload);
 
 	/**
 	 * @brief Validate and atomically apply a replacement batch to an existing field.
@@ -530,6 +541,8 @@ private:
 		bool preserveCaret);
 
 	void applyCapturedEdits(detail::input_field::InputFieldKey fieldId, FieldState& field);
+	[[nodiscard]] bool enqueueCommandImpl(TextCommand command, std::string_view payload,
+										  bool hasPayload);
 	void applyPendingCommands(detail::input_field::InputFieldKey fieldId, FieldState& field);
 	EditResult applyEditsByKey(
 		detail::input_field::InputFieldKey fieldId,

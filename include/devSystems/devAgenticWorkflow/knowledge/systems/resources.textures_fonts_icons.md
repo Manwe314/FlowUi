@@ -17,4 +17,6 @@ Startup diagnostics retain initialization instead of hiding it behind warmup. Co
 
 Inspect source dictionaries and resource catalogue entries scoped to the affected component. Use the startup failure recipe when no window exists, and the viewport topic for image layouts and readback. Missing provenance is unknown, not inferred from the executable directory.
 
-Source: [FlowUi::ResourceConfig](include/FlowUi/Public/Core/resources/Resources.hpp).
+Check the two origins separately. Startup freezes the framework search for the renderer and implicit default font. Relative image, SVG and explicit font paths use the configured application directory or, without one, the working directory. Check the executable's deployment record before interpreting a missing asset. A declared layout error can precede renderer initialization.
+
+See [ResourceConfig](include/FlowUi/Public/Core/configuration/ResourceConfig.hpp) and [ResourceRoot](include/FlowUi/Public/Core/resources/Resources.hpp).

@@ -5,9 +5,32 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace FlowUi {
+
+/** An owned, absolute base for lexical path composition. Copyable independently of a run.
+ * Neither construction nor resolution accesses the filesystem or confines symlinks. */
+class ResourceRoot final {
+public:
+	/** Create a base from a native absolute path, even if the directory does not exist yet.
+	 * An empty path returns AssetPathEmpty. Relative or NUL-containing paths return
+	 * AssetPathInvalid. */
+	[[nodiscard]] static Result<ResourceRoot>
+	fromAbsolute(const std::filesystem::path& directory) noexcept;
+
+	/** Join a relative UTF-8 name, interpreting both slash styles as separators.
+	 * Empty input returns AssetPathEmpty. Invalid UTF-8, NUL, rooted names, drive prefixes
+	 * and traversal above the base return AssetPathInvalid. The result owns its storage. */
+	[[nodiscard]] Result<std::filesystem::path>
+	resolve(std::string_view relativeName) const noexcept;
+
+private:
+	explicit ResourceRoot(std::filesystem::path directory) noexcept
+		: directory_(std::move(directory)) {}
+	std::filesystem::path directory_;
+};
 
 /**
  * @brief Convert UTF-8 text to a native filesystem path without a Windows code-page conversion.

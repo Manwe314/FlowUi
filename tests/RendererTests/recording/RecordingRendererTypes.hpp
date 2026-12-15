@@ -22,7 +22,7 @@ struct RecordingRendererManifest {
 	using ResourceOps = recording_resources::ResourceOps;
 	using Service = recording_resources::RendererService;
 	using Options = RecordingRendererOptions;
-	static constexpr std::uint32_t contractRevision = 5;
+	static constexpr std::uint32_t contractRevision = 6;
 	static constexpr std::uint32_t storageBridgeRevision =
 		::FlowUi::detail::renderer::rendererStorageBridgeContractRevision;
 	static constexpr std::uint32_t platformBridgeRevision = 1;

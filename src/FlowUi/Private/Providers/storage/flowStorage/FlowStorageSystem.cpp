@@ -3024,16 +3024,30 @@ void FlowStorageSystem::initialize(const StorageConfig& config) {
 	impl_->admissionRegistryOpen.store(true, std::memory_order_release);
 }
 
-Status FlowStorageSystem::quiesceForTerminalRelease() noexcept try {
-	std::unique_lock lock(impl_->mutex);
+StepResult<FlowStorageSystem::mayDeferTerminalQuiescence>
+FlowStorageSystem::quiesceForTerminalRelease() noexcept try {
+	const auto step = []<bool deferred = mayDeferTerminalQuiescence>(
+						  RuntimeStep outcome) noexcept -> StepResult<deferred> {
+		if constexpr (deferred)
+			return outcome;
+		else
+			return {};
+	};
+	std::unique_lock lock(impl_->mutex, std::defer_lock);
+	if constexpr (mayDeferTerminalQuiescence) {
+		if (!lock.try_lock())
+			return step(RuntimeStep::Pending);
+	} else {
+		lock.lock();
+	}
 	if (impl_->terminalDisposalInProgress)
 		return unexpectedError(
 			makeError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageShutdown));
 	if (impl_->terminated)
-		return {};
+		return step(RuntimeStep::Ready);
 	impl_->terminalAdmissionStopped = true;
 	impl_->submissionAdmissionStopped = true;
-	impl_->bufferCommitCondition.wait(lock, [this] {
+	const auto writesIdle = [this] {
 		if (impl_->uploadFlushActive)
 			return false;
 		for (const auto& [windowId, window] : impl_->windows)
@@ -3041,11 +3055,19 @@ Status FlowStorageSystem::quiesceForTerminalRelease() noexcept try {
 				if (frame->activeBufferCommits != 0)
 					return false;
 		return true;
-	});
+	};
+	if constexpr (mayDeferTerminalQuiescence) {
+		if (!writesIdle())
+			return step(RuntimeStep::Pending);
+	} else {
+		impl_->bufferCommitCondition.wait(lock, writesIdle);
+	}
 	for (;;) {
 		const uint32_t publishers =
 			impl_->activeAdmissionPublications.load(std::memory_order_acquire);
 		if (publishers != 0) {
+			if constexpr (mayDeferTerminalQuiescence)
+				return step(RuntimeStep::Pending);
 			// Publication cannot take the registry lock. Atomic waiting avoids a missed
 			// notification between a condition predicate and its unlocked publication.
 			lock.unlock();
@@ -3061,10 +3083,12 @@ Status FlowStorageSystem::quiesceForTerminalRelease() noexcept try {
 		// counts are zero, closed admission prevents another legitimate publisher.
 		if (impl_->activeAdmissionPublications.load(std::memory_order_acquire) == 0)
 			break;
+		if constexpr (mayDeferTerminalQuiescence)
+			return step(RuntimeStep::Pending);
 	}
 	impl_->admissionRegistryOpen.store(false, std::memory_order_release);
 	impl_->terminalQuiescent = true;
-	return {};
+	return step(RuntimeStep::Ready);
 } catch (...) {
 	return unexpectedError(::FlowUi::detail::currentExceptionError(ErrorSite::StorageShutdown));
 }
@@ -3129,6 +3153,9 @@ void FlowStorageSystem::shutdown() noexcept {
 	}
 	if (const auto quiesced = quiesceForTerminalRelease(); !quiesced)
 		::FlowUi::detail::terminateForFatalError(quiesced.error());
+	else if (isPending(quiesced))
+		::FlowUi::detail::terminateForFatalError(
+			makeError(ErrorCode::InternalInvariantBroken, ErrorSite::StorageShutdown));
 	shutdownAuthorized();
 }
 

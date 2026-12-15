@@ -241,6 +241,18 @@ function(flowui_probe_result_backend)
         #endif
         std::expected<void, int> value;
     ]=] FLOWUI_HAS_STD_EXPECTED)
+    check_cxx_source_compiles([=[
+        #include <functional>
+        #include <memory>
+        std::move_only_function<int()> callback = [value = std::make_unique<int>(1)] {
+            return *value;
+        };
+    ]=] FLOWUI_HAS_MOVE_ONLY_FUNCTION)
+    if(FLOWUI_HAS_MOVE_ONLY_FUNCTION)
+        set(FLOWUI_STD_MOVE_ONLY_FUNCTION 1 PARENT_SCOPE)
+    else()
+        set(FLOWUI_STD_MOVE_ONLY_FUNCTION 0 PARENT_SCOPE)
+    endif()
     if(FLOWUI_HAS_STD_EXPECTED)
         set(FLOWUI_STD_EXPECTED 1 PARENT_SCOPE)
     else()
@@ -251,7 +263,8 @@ flowui_probe_result_backend()
 
 # Link-time identity for construction across installed generated-header/library boundaries.
 string(CONCAT FLOWUI_ABI_INPUT
-    "managed-run2;move-only-callback1;element-service1;execution1;renderer5;viewport5;platform3;"
+    "resource-layout1;${CMAKE_SYSTEM_NAME};${CMAKE_SIZEOF_VOID_P};"
+    "managed-run2;move-only-callback2;${FLOWUI_STD_MOVE_ONLY_FUNCTION};element-service1;execution1;renderer6;viewport5;platform3;"
     "native-viewport2;storage-bridge3;storage-contract6;storage12;resource-key1;packet4;common3;dev-observation1;policy1;"
     "${FLOWUI_EXECUTION_MANIFEST_HEADER};${FLOWUI_EXECUTION_MANIFEST_TYPE};${FLOWUI_EXECUTION_MODE};"
     "${FLOWUI_EXECUTION_OPTIONS_HEADER};${FLOWUI_EXECUTION_OPTIONS_TYPE};${FLOWUI_EXECUTION_OPTIONS_REVISION};"
@@ -329,19 +342,7 @@ endforeach()
 
 endif()
 
-add_custom_target(flowui_shaders DEPENDS ${FLOWUI_SHADER_SPIRV_FILES})
-set(FLOWUI_RESOURCE_DIRECTORY "${CMAKE_BINARY_DIR}/share/${FLOWUI_RESOURCE_SUBDIRECTORY}")
-add_custom_target(flowui_resources ALL
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${FLOWUI_RESOURCE_DIRECTORY}/shaders" "${FLOWUI_RESOURCE_DIRECTORY}/fonts"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/Inter.arfont" "${FLOWUI_RESOURCE_DIRECTORY}/fonts/Inter.arfont"
-    DEPENDS flowui_shaders "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/Inter.arfont"
-    VERBATIM)
-
-if(FLOWUI_SHADER_SPIRV_FILES)
-    add_custom_command(TARGET flowui_resources POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${FLOWUI_SHADER_SPIRV_FILES} "${FLOWUI_RESOURCE_DIRECTORY}/shaders"
-        VERBATIM)
-endif()
+include(cmake/FlowUiResourcePack.cmake)
 
 set(FLOWUI_MSDF_ATLAS_GEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/msdf-atlas-gen")
 
@@ -587,7 +588,10 @@ endif()
 set_target_properties(flowui PROPERTIES
     WINDOWS_EXPORT_ALL_SYMBOLS ON
     POSITION_INDEPENDENT_CODE ON
-    FLOWUI_RESOURCE_DIRECTORY "${FLOWUI_RESOURCE_DIRECTORY}")
+    FLOWUI_RESOURCE_DIRECTORY "${FLOWUI_RESOURCE_DIRECTORY}"
+    FLOWUI_RESOURCE_SUBDIRECTORY "${FLOWUI_RESOURCE_SUBDIRECTORY}"
+    FLOWUI_RESOURCE_INVENTORY "${FLOWUI_RESOURCE_INVENTORY}"
+    FLOWUI_RESOURCE_FILES "${FLOWUI_RESOURCE_FILES}")
 target_compile_options(flowui PUBLIC
     $<$<CXX_COMPILER_ID:MSVC>:/Zc:preprocessor>
     $<$<CXX_COMPILER_ID:MSVC>:/bigobj>
@@ -619,6 +623,7 @@ target_sources(flowui
         src/FlowUi/Public/Core/defaults/TextureDefaults.cpp
         src/FlowUi/Public/Core/defaults/ThemeDefaults.cpp
         src/FlowUi/Private/Core/resources/discovery/ResourceDiscovery.cpp
+        src/FlowUi/Private/Providers/resources/native/NativeResourceService.cpp
         src/FlowUi/Public/Core/managers/FontManager.cpp
         src/FlowUi/Private/Core/managers/fonts/FontCatalogController.cpp
         src/FlowUi/Public/Core/managers/ElementManager.cpp
@@ -1117,7 +1122,8 @@ if(FLOWUI_INSTALL)
             DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/${flowui_header_directory}")
     endforeach()
     install(DIRECTORY include/FSEL include/devSystems DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-    install(DIRECTORY "${FLOWUI_RESOURCE_DIRECTORY}/" DESTINATION "${FLOWUI_INSTALL_RESOURCE_DIRECTORY}")
+    flowui_install_resource_pack()
+    install(FILES cmake/FlowUiStagePack.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/FlowUi)
     install(FILES cmake/FlowUiResources.cmake cmake/FlowUiCopyResources.cmake cmake/FlowUiCopyRuntime.cmake cmake/FlowUiPlatformProvider.cmake cmake/FlowUiStorageSystem.cmake cmake/FlowUiContentProviders.cmake cmake/FlowUiRenderer.cmake cmake/FlowUiExecution.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/FlowUi)
     install(FILES external/clay.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/external)
     install(FILES

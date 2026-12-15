@@ -69,16 +69,17 @@ Defaults below are declaration defaults unless an effective app default is expli
 
 ### ResourceConfig
 
-[Declaration](include/FlowUi/Public/Core/configuration/ResourceConfig.hpp); [consumer](src/FlowUi/Private/Core/resources/discovery/ResourceDiscovery.cpp).
+[Declaration](include/FlowUi/Public/Core/configuration/ResourceConfig.hpp) and [native discovery](src/FlowUi/Private/Providers/resources/native/NativeResourceService.cpp).
 
 | Member | Default | Meaning |
 |---|---|---|
-| `roots` | empty | Ordered explicit resource roots, searched before default roots. |
-| `executable_directory` | empty | Override executable-directory discovery inside platform-default lookup. |
-| `use_platform_defaults` | `true` | Add environment/executable/module/platform resource locations. |
-| `use_build_directory` | `true` | Append the configured build-resource directory. |
+| `roots` | empty | Ordered framework overrides, searched before the packaged shaders and font. Relative directories are fixed at startup for a run. |
+| `executable_directory` | empty | Override the directory for deployment records and platform lookup, retaining the executable's filename and skipping module lookup. |
+| `use_platform_defaults` | `true` | Read the executable's deployment record. In its absence, probe environment, executable, module and system locations. |
+| `use_build_directory` | `true` | Append the build-tree pack when no deployment record was selected. Independent of `use_platform_defaults`. |
+| `applicationRoot` | unset | Optional absolute directory for relative application files. Overrides the record's `assets` entry. The selected directory must exist and be accessible during startup. |
 
-`FLOWUI_RESOURCE_ROOT` participates when platform-default discovery is enabled. Explicit roots precede it; the build directory follows platform roots. Absolute resource filenames are checked directly. Relative parent traversal is rejected.
+The [native packaging helper](docs/portability.md) writes a per-executable `.flowui-roots` record for custom layouts. A present record must be valid and supply an accessible `flowui` directory. It ends automatic discovery, including `FLOWUI_RESOURCE_ROOT` and build-tree fallback. Disable both switches to use only explicit configuration. Without an application root, relative file registrations keep working-directory semantics. Absolute filenames bypass either root. See [ResourceRoot](docs/api/resources.md) for lexical resolution and project directories.
 
 ### WindowConfig and WindowConfigOverrides
 
@@ -150,7 +151,7 @@ Rendering uses sample count one; there is no MSAA setting to configure.
 | Type.member | Default | Meaning |
 |---|---|---|
 | `FontFamilyCreateInfo.faces` | one Inter face | Faces belonging to the family; default face overrides its path to `assets/fonts/Inter.arfont`. |
-| `FontFaceCreateInfo.path` | empty | Source font resource path; the family's default face supplies the Inter path. |
+| `FontFaceCreateInfo.path` | empty | In the startup family, an empty path or `assets/fonts/Inter.arfont` selects framework Inter. Explicit `fonts/Inter.arfont` uses normal application file lookup. |
 | `FontFaceCreateInfo.pixelSize` | `18` | Requested face size, relevant to runtime font baking. Baked font data carries its own metrics. |
 | `FontFaceCreateInfo.weight` | `400` | Weight used for face selection. |
 | `FontFaceCreateInfo.style` | `Normal` | Normal/italic face selection. |
@@ -462,8 +463,8 @@ These change the compiled library or package and cannot be replaced with runtime
 | `COMPILE_FSELI` | `ON` | Include standard elements through the public Flow header; development builds force effective FSEL support on. |
 | `FLOW_UI_ENABLE_BAKED_CHANGES` | `ON` | Enable automatic baked-change compilation. |
 | `FLOWUI_GLFW_PROVIDER` | `auto` | Choose auto/system/vendored GLFW. |
-| `FLOWUI_RESOURCE_SUBDIRECTORY` | `flowui` | Resource-pack directory name. |
-| `FLOWUI_INSTALL_RESOURCE_DIRECTORY` | platform-derived | Installed resource-pack destination: bindir on Windows, datadir elsewhere, plus resource subdirectory. |
+| `FLOWUI_RESOURCE_SUBDIRECTORY` | `flowui` | Framework pack subdirectory reserved inside a declared application asset tree. |
+| `FLOWUI_INSTALL_RESOURCE_DIRECTORY` | platform-derived | SDK pack destination under the bindir on Windows or datadir elsewhere. Application installation uses [per-target options](docs/portability.md). |
 | `FLOWUI_INSTALL` | `ON` | Enable install rules. |
 | `FLOWUI_BUILD_TESTS` | top-level `ON`, dependency `OFF` | Build test targets. |
 | `FLOWUI_REQUIRE_VULKAN_TEST_DEVICE` | `OFF` | Fail rather than skip device-dependent storage tests when no suitable device exists. |

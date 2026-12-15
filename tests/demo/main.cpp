@@ -1741,6 +1741,15 @@ int main(int argument_count, char** arguments) {
 				devSystems::request_dev_interface_toggle(app);
 #endif
 			if (smoke) {
+#if defined(FLOWUI_FSEL_ASSETS)
+				const auto& assets = ::FlowUi::test::requireValue(app.resources()).get();
+				const auto inter =
+					::FlowUi::test::requireValue(assets.resolve("fonts/Inter.arfont"));
+				if (!std::filesystem::equivalent(inter, std::filesystem::path(FLOWUI_FSEL_ASSETS) /
+															"fonts/Inter.arfont") ||
+					::FlowUi::test::requireValue(read_file_bytes(inter)).empty())
+					throw std::runtime_error("Application asset resolution failed");
+#endif
 				constexpr ResourceKey smokeActionKey{"fsel.demo.smoke.action"};
 				auto& appActions = ::FlowUi::test::requireValue(app.actions()).get().appActions();
 				const auto selected = ::FlowUi::test::requireValue(appActions.select(smokeActionKey));

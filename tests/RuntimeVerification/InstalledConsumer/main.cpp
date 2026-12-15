@@ -32,6 +32,7 @@ static_assert(requires(AppConfig config, vulkan::Options options) {
 } // namespace
 
 int main() {
+	FLOWUI_RUNTIME_CHECK(rendererBuildInformation().contractRevision == 6u);
 	AppConfig config;
 	config.resources.use_build_directory = false;
 	config.window.width = 200;

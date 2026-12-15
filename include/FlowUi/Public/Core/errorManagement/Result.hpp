@@ -3,7 +3,9 @@
 #include "FlowUi/Private/Core/errorManagement/ResultSupport.hpp"
 #include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
 #include "FlowUi/Public/Core/errorManagement/ErrorValue.hpp"
+#if __has_include(<expected>)
 #include <expected>
+#endif
 #include <type_traits>
 #include <utility>
 #include <variant>

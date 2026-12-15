@@ -237,7 +237,7 @@ public:
 	setWindowRetirementAssuranceForTesting(WindowId window,
 										   renderer::RetirementAssurance assurance) noexcept;
 	/** Trusted deterministic native-loss observation, independent of logical domain stop. */
-	void observeNativeLossForTesting() noexcept;
+	void observeNativeLossForTesting(FlowUiError cause = {}) noexcept;
 	[[nodiscard]] Result<renderer::TerminalReleasePermit> prepareTerminalRelease() noexcept;
 	[[nodiscard]] Status beginTerminalDisposal(renderer::TerminalReleasePermit&& permit) noexcept;
 	[[nodiscard]] renderer::TerminalReleaseSnapshot terminalReleaseSnapshot() const noexcept;
@@ -271,6 +271,14 @@ public:
 	}
 	void deferNextPresentation() noexcept { deferNextPresentation_ = true; }
 	void advancePresentations() noexcept;
+	/** Send an observation through normal sequenced delivery, independently of native progress. */
+	[[nodiscard]] Status publishForTesting(renderer::RuntimeEvent event) noexcept {
+		auto reporting = workReports_.reserve(1);
+		if (!reporting)
+			return unexpectedError(reporting.error());
+		reporting->publish(std::move(event));
+		return {};
+	}
 	[[nodiscard]] uint64_t acquisitionCleanupCount() const noexcept {
 		return acquisitionCleanupCount_;
 	}
@@ -386,7 +394,8 @@ public:
 	[[nodiscard]] Status cancelReadback(renderer::ReadbackTicket) noexcept;
 	[[nodiscard]] Status releaseReadback(renderer::ReadbackTicket) noexcept;
 	[[nodiscard]] Status destroyDrained() noexcept;
-	void markLost() noexcept;
+	/** Retain the first checked failure for this domain independently of report collection. */
+	void markLost(FlowUiError cause = {}) noexcept;
 	[[nodiscard]] renderer::RendererHardwareSnapshot hardwareSnapshot() const noexcept;
 	void configureDiagnostics(bool gpuTiming, bool gpuMemory) noexcept;
 	[[nodiscard]] Status createWindow(WindowState&, WindowId, const WindowConfig&,

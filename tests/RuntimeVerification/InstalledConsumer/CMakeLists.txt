@@ -27,6 +27,12 @@ foreach(forbidden_header IN ITEMS
         FlowUi/Private/Core/application/NativeAppAccess.hpp
         FlowUi/Private/Core/application/DevAppAccess.hpp
         FlowUi/Private/Core/application/RuntimeTestAccess.hpp
+        FlowUi/Private/Contracts/resources/ResourceServiceConcept.hpp
+        FlowUi/Private/Core/providerSelection/resources/ResourceServiceSelection.hpp
+        FlowUi/Private/Providers/resources/native/NativeResourceService.hpp
+        FlowUi/Private/Core/resources/discovery/ResourceDiscovery.hpp
+        FlowUi/Private/Core/resources/discovery/ExecutableDirectory.hpp
+        FlowUi/Private/ResourceInventory.hpp
         FlowUi/Private/Contracts/application/BootstrapContract.hpp
         FlowUi/Private/Contracts/application/RuntimeTurnTypes.hpp
         FlowUi/Private/Contracts/application/OrchestratorConcept.hpp
@@ -38,6 +44,17 @@ foreach(forbidden_header IN ITEMS
         message(FATAL_ERROR "Unexpected installed runtime header: ${forbidden_header}")
     endif()
 endforeach()
+
+foreach(helper IN ITEMS FlowUiResources FlowUiCopyResources FlowUiStagePack FlowUiCopyRuntime)
+    if(NOT EXISTS "${FlowUi_DIR}/${helper}.cmake")
+        message(FATAL_ERROR "Missing installed resource helper: ${helper}.cmake")
+    endif()
+endforeach()
+
+add_test(NAME flowui.resources.C06 COMMAND "${CMAKE_COMMAND}"
+    "-DPACKAGE_DIRECTORY=${FlowUi_DIR}" "-DSYSTEM=${CMAKE_SYSTEM_NAME}"
+    "-DWIDTH=${CMAKE_SIZEOF_VOID_P}" -P "${CMAKE_CURRENT_LIST_DIR}/TargetMismatch.cmake")
+set_tests_properties(flowui.resources.C06 PROPERTIES LABELS resource-manager TIMEOUT 30)
 
 # Compile a direct consumer override against the generated header's explicit preprocessor guard.
 add_library(runtime_mismatched_header OBJECT EXCLUDE_FROM_ALL MismatchProbe.cpp)

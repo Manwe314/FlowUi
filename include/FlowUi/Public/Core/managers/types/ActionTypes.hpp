@@ -85,7 +85,7 @@ struct AppActionCall {
 class UiActionCall {
 public:
 	/** Maximum inline payload bytes available for UI resource bindings. */
-	static constexpr std::size_t InlineBytes = 2u * sizeof(void*);
+	static constexpr std::size_t InlineBytes = sizeof(void*) < 8u ? 16u : 2u * sizeof(void*);
 	/** Dispatch function for the inline payload; used by the action binding machinery. */
 	using InvokeThunk = void (*)(const std::byte* payload);
 

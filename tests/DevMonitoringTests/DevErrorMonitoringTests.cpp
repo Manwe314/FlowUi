@@ -501,10 +501,10 @@ int main() {
 	expectCoveredRange(ErrorCode::InvalidWindowId, ErrorCode::WindowOperationFailed);
 	expectCoveredRange(ErrorCode::FrameAlreadyActive, ErrorCode::FrameCapacityExceeded);
 	expectCoveredRange(ErrorCode::VulkanVersionUnsupported, ErrorCode::PresentIdSpaceExhausted);
-	expectCoveredRange(ErrorCode::ShaderUnavailable, ErrorCode::RendererNativeResourceInvalid);
+	expectCoveredRange(ErrorCode::ShaderUnavailable, ErrorCode::RendererDeviceLost);
 	expectCoveredRange(ErrorCode::StorageConfigurationInvalid, ErrorCode::StorageGenerationExhausted);
 	expectCoveredRange(ErrorCode::InvalidResourceKey, ErrorCode::ResourceGenerationExhausted);
-	expectCoveredRange(ErrorCode::AssetPathEmpty, ErrorCode::AssetDecodeFailed);
+	expectCoveredRange(ErrorCode::AssetPathEmpty, ErrorCode::AssetPathInvalid);
 	expectCoveredRange(ErrorCode::FontFamilyAlreadyExists, ErrorCode::DefaultFontUnavailable);
 	expectCoveredRange(ErrorCode::ImageDecodeFailed, ErrorCode::ImagePublicationFailed);
 	expectCoveredRange(ErrorCode::IconSourceInvalid, ErrorCode::IconKeyCollision);

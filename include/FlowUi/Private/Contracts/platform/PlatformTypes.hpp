@@ -32,5 +32,7 @@ struct HostTargetSnapshot {
 	PixelExtent drawableExtent{};
 	Point2D contentScale{1.0f, 1.0f};
 	bool available = false;
+
+	[[nodiscard]] constexpr bool operator==(const HostTargetSnapshot&) const noexcept = default;
 };
 } // namespace FlowUi::detail::platform

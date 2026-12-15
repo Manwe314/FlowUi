@@ -1,5 +1,14 @@
 @PACKAGE_INIT@
 
+# The generated version file rejects an incompatible pointer width. Also reject
+# same-width SDKs for another target before looking up any provider dependencies.
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "@CMAKE_SYSTEM_NAME@")
+    set(FlowUi_FOUND FALSE)
+    set(FlowUi_NOT_FOUND_MESSAGE
+        "FlowUi target mismatch: SDK built for @CMAKE_SYSTEM_NAME@, consumer targets ${CMAKE_SYSTEM_NAME}")
+    return()
+endif()
+
 include(CMakeFindDependencyMacro)
 set(_flowui_package_prefix "${PACKAGE_PREFIX_DIR}")
 
@@ -33,8 +42,14 @@ endif()
 set(PACKAGE_PREFIX_DIR "${_flowui_package_prefix}")
 set(FLOWUI_RESOURCE_SUBDIRECTORY "@FLOWUI_RESOURCE_SUBDIRECTORY@")
 set_property(TARGET FlowUi::FlowUi PROPERTY FLOWUI_RESOURCE_KEY_FORMAT_VERSION 1)
-set_property(TARGET FlowUi::FlowUi PROPERTY FLOWUI_RESOURCE_DIRECTORY
-    "@PACKAGE_FLOWUI_INSTALL_RESOURCE_DIRECTORY@")
+set_and_check(_flowui_pack "@PACKAGE_FLOWUI_INSTALL_RESOURCE_DIRECTORY@")
+set_and_check(_flowui_inventory "${_flowui_pack}.flowui-files")
+file(STRINGS "${_flowui_inventory}" _flowui_files ENCODING UTF-8)
+set_target_properties(FlowUi::FlowUi PROPERTIES
+    FLOWUI_RESOURCE_DIRECTORY "${_flowui_pack}"
+    FLOWUI_RESOURCE_SUBDIRECTORY "${FLOWUI_RESOURCE_SUBDIRECTORY}"
+    FLOWUI_RESOURCE_INVENTORY "${_flowui_inventory}"
+    FLOWUI_RESOURCE_FILES "${_flowui_files}")
 include("${CMAKE_CURRENT_LIST_DIR}/FlowUiResources.cmake")
 
 check_required_components(FlowUi)

@@ -16,7 +16,7 @@
       "repository_id": "flowui",
       "file": "src/FlowUi/Private/Core/application/AppRuntimeTurn.cpp",
       "symbol": "FlowUi::detail::AppRuntime::advance",
-      "sha256": "571f1b0ae0ad7b09ea517edadccdd44668970d9c04d69c6006314225e3d80d5a"
+      "sha256": "5f3be41bcc5717bb6bffc99b5916d90e38596282022318ba81e71964e45a2ca6"
     },
     {
       "selector_id": "elements.identity_and_state.primary",
@@ -72,7 +72,7 @@
       "repository_id": "flowui",
       "file": "include/FlowUi/Public/Core/configuration/ResourceConfig.hpp",
       "symbol": "FlowUi::ResourceConfig",
-      "sha256": "9471130548928a817750d77e0b320668be1abaaece481c27b68f47347bf3b81c"
+      "sha256": "383ab40aad5c77996f78868ab4210657b297116d6669e58a5f5bd3c1b18cc588"
     },
     {
       "selector_id": "input.actions_and_popups.primary",
@@ -80,7 +80,7 @@
       "repository_id": "flowui",
       "file": "include/FlowUi/Public/Core/managers/ActionManager.hpp",
       "symbol": "FlowUi::ActionManager",
-      "sha256": "6cb8da398c01b1888bb12856644f23ac5c1846048584ff6791e50e356c9c4ea2"
+      "sha256": "2655c4ddfcf891600ed3499b63d42c33d06248927cd1a2f0006fb2462087bb3f"
     },
     {
       "selector_id": "viewports.rendering_and_capture.primary",

@@ -14,6 +14,7 @@
 #include "FlowUi/Private/Contracts/application/RuntimeNotifier.hpp"
 #include "FlowUi/Private/Core/providerSelection/application/OrchestratorSelection.hpp"
 #include "FlowUi/Private/Core/application/OwnedLaunch.hpp"
+#include "FlowUi/Private/Core/providerSelection/resources/ResourceServiceSelection.hpp"
 #if FLOW_UI_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/memory/DevContainerMemory.hpp"
 #endif
@@ -76,6 +77,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -282,6 +284,36 @@ struct AppWindow {
 	AppWindow(AppWindow&&) = delete;
 	AppWindow& operator=(AppWindow&&) = delete;
 
+	struct PendingPresentation {
+		storage::SubmissionToken receipt{};
+		std::uint64_t graphicsDomainIdentity = 0;
+		std::uint64_t deviceEpoch = 0;
+		std::uint64_t targetGeneration = 0;
+
+		[[nodiscard]] bool matches(const detail::renderer::RuntimeEvent& event) const noexcept {
+			return receipt && receipt.scope == storage::FrameScope::WindowFrame &&
+				   receipt.window == event.window && receipt == event.work.receipt &&
+				   graphicsDomainIdentity == event.graphicsDomainIdentity &&
+				   deviceEpoch == event.deviceEpoch && targetGeneration == event.targetGeneration;
+		}
+	};
+
+	std::array<PendingPresentation, maximumRendererFramesInFlight> presentations{};
+	std::size_t pendingPresentationCount = 0;
+
+	/** Presentation reports may arrive after the submission slot has been reused. */
+	void finishPresentation(const detail::renderer::RuntimeEvent& event) noexcept {
+		for (std::size_t index = 0; index < pendingPresentationCount; ++index) {
+			if (!presentations[index].matches(event))
+				continue;
+			presentations[index] = presentations[--pendingPresentationCount];
+			presentations[pendingPresentationCount] = {};
+			if (event.kind == detail::renderer::RuntimeEventKind::Presented)
+				++presentedVisibleFrames;
+			return;
+		}
+	}
+
 	WindowId id = InvalidWindowId;
 	storage::ActiveStorageSystem* storageSystem = nullptr;
 	detail::renderer::ActiveRendererService* rendererService = nullptr;
@@ -294,6 +326,7 @@ struct AppWindow {
 #endif
 
 	std::chrono::steady_clock::time_point previousBeginFrameTimestamp{};
+	detail::platform::HostTargetSnapshot observedHost{};
 	PixelExtent observedFramebufferExtent{};
 	detail::platform::PresentationTargetIdentity observedTarget{};
 	std::chrono::steady_clock::time_point frameRetryAt{};
@@ -328,11 +361,59 @@ struct AppWindow {
 
 namespace detail::app_runtime {
 
+/** The measurements and graphics lifetime used for one frame attempt. */
+struct FrameTarget {
+	platform::HostTargetSnapshot host{};
+	renderer::RendererTargetSnapshot target{};
+	renderer::RendererRuntimeSnapshot domain{};
+};
+
+[[nodiscard]] inline bool usable(const platform::HostTargetSnapshot& host) noexcept {
+	const auto size = host.logicalExtent;
+	return host.available && host.drawableExtent.drawable() && std::isfinite(size.width) &&
+		   size.width > 0.0f && std::isfinite(size.height) && size.height > 0.0f;
+}
+
+[[nodiscard]] inline bool ready(const AppWindow& window, const FrameTarget& frame) noexcept {
+	return usable(frame.host) && frame.host.identity == window.observedTarget &&
+		   frame.host.identity.window == window.id &&
+		   frame.domain.state == renderer::RendererDomainState::Ready &&
+		   frame.target.deviceEpoch == frame.domain.deviceEpoch &&
+		   frame.target.availability == renderer::TargetAvailability::Ready &&
+		   frame.target.targetGeneration != 0 && frame.target.activeExtent.drawable() &&
+		   frame.target.requestedExtent == frame.host.drawableExtent;
+}
+
+[[nodiscard]] inline bool sameGraphicsLifetime(const FrameTarget& before,
+											   const FrameTarget& now) noexcept {
+	return now.host.identity == before.host.identity &&
+		   now.domain.state == renderer::RendererDomainState::Ready &&
+		   now.domain.domainIdentity == before.domain.domainIdentity &&
+		   now.domain.deviceEpoch == before.domain.deviceEpoch &&
+		   now.target.deviceEpoch == now.domain.deviceEpoch &&
+		   now.target.targetGeneration == before.target.targetGeneration;
+}
+
 /** Immediate backends can report transient slot contention only at admission. */
 struct FrameAdmissionUnavailable final {};
 
 using Manifest = renderer::ActiveRendererManifest;
 using Platform = platform::ActivePlatformProviderService;
+
+/** Callback execution must be able to yield at every existing deferral point. */
+template <class Host, class Graphics, class Storage>
+inline constexpr bool allOperationsMayDefer =
+	Host::mayDeferInitialization && Host::mayDeferWindowBinding &&
+	Graphics::mayDeferInitializationCancel && Graphics::mayDeferWindowAttach &&
+	Graphics::mayDeferSharedResources && Graphics::mayDeferWindowCreation &&
+	Graphics::mayDeferViewportInitialization && Graphics::mayDeferWindowCancel &&
+	Graphics::mayDeferFrameStart && Graphics::mayDeferWindowDrain &&
+	Graphics::mayDeferTerminalRelease && Storage::mayDeferTerminalQuiescence;
+
+static_assert(ActiveExecutionManifest::mode != ExecutionMode::CallbackDriven ||
+				  allOperationsMayDefer<Platform, Manifest, storage::ActiveStorageSystem>,
+			  "CallbackDriven requires every selected mayDefer flag to be true.");
+
 inline constexpr bool platformMayDefer =
 	Platform::mayDeferInitialization || Platform::mayDeferWindowBinding;
 inline constexpr bool managersMayDefer =
@@ -451,6 +532,7 @@ private:
 		Cold,
 		Platform,
 		MainTarget,
+		Resources,
 		Renderer,
 		RendererPending,
 		RendererCanceling,
@@ -498,6 +580,8 @@ private:
 #endif
 #endif
 	AppConfig& config;
+	ResourceLayout resourceLayout;
+	[[no_unique_address]] ActiveResourceService resourceService;
 	RendererDiagnosticsSnapshot rendererDiagnostics{};
 	detail::renderer::ActiveRendererService rendererService;
 	detail::renderer::ActiveRendererPlatformBridge platformBridge;
@@ -573,6 +657,7 @@ private:
 		Platform
 	};
 	CleanupPhase cleanupPhase = CleanupPhase::Running;
+	bool resourceServiceActive = false;
 	bool cleanupEntered = false;
 	uint32_t runtimeOperationDepth = 0;
 	DisposalStage disposalStage = DisposalStage::Reports;
@@ -635,7 +720,8 @@ private:
 	void validateTarget(const AppWindow& window) const;
 
 	void requireQuiescent() const;
-	void requireGraphicsRunning() const;
+	void checkDomainLoss(const renderer::RendererRuntimeSnapshot& domain);
+	void requireGraphicsRunning();
 	void stopWindowRendering(AppWindow& window) noexcept;
 
 	void requirePlatformThread() const;
@@ -692,13 +778,18 @@ private:
 
 	void collectRetiredSwapchains(AppWindow& window);
 
-	app_runtime::Step<app_runtime::Manifest::mayDeferFrameStart> beginFrame(WindowId id);
+	[[nodiscard]] app_runtime::FrameTarget sampleTarget(const AppWindow& window) const noexcept;
+	[[nodiscard]] bool canPresent(const AppWindow& window,
+								  const app_runtime::FrameTarget& frame) const noexcept;
+	[[nodiscard]] bool stillCurrent(AppWindow& window,
+									const app_runtime::FrameTarget& admitted) const noexcept;
+	[[nodiscard]] bool reconcileTarget(AppWindow& window, const platform::HostTargetSnapshot& host);
 
-	void endFrame(WindowId id);
-
-	[[nodiscard]] WindowFrameOutcome drawFrame(WindowId id, AppRuntime& runtime);
-
-	bool recreateSwapchainIfNeeded(AppWindow& window);
+	app_runtime::Step<app_runtime::Manifest::mayDeferFrameStart>
+	beginFrame(WindowId id, const app_runtime::FrameTarget& admitted);
+	void endFrame(WindowId id, const app_runtime::FrameTarget& admitted);
+	[[nodiscard]] WindowFrameOutcome drawFrame(WindowId id, AppRuntime& runtime,
+											   const app_runtime::FrameTarget& admitted);
 
 	app_runtime::Step<app_runtime::Manifest::mayDeferWindowDrain> destroyWindow(WindowId id);
 
@@ -722,16 +813,20 @@ private:
 	[[nodiscard]] Result<RuntimeStep> progressStartup() noexcept;
 	void commitWindowRequests(size_t requestCount);
 	void retireClosedWindows();
-	[[nodiscard]] bool canBuild(const AppWindow& window,
-								std::chrono::steady_clock::time_point now) const noexcept;
-	[[nodiscard]] Result<WindowFrameOutcome> executeWindowFrame(AppWindow& window) noexcept;
+	enum class FrameCheck : uint8_t { Predict, Admit };
+	[[nodiscard]] std::optional<app_runtime::FrameTarget>
+	frameForBuild(const AppWindow& window, FrameCheck check,
+				  std::chrono::steady_clock::time_point now) const noexcept;
+	[[nodiscard]] Result<WindowFrameOutcome>
+	executeWindowFrame(AppWindow& window, const app_runtime::FrameTarget& admitted) noexcept;
 	[[nodiscard]] RuntimeProgress advanceRetirement() noexcept;
 	[[nodiscard]] RuntimeWake collectWakeDemand() const noexcept;
 	void rememberFailure(FlowUiError cause) noexcept;
 
 	struct NoNotifier {};
 	using WakeSource =
-		std::conditional_t<ActiveExecutionManifest::mode == ExecutionMode::CallbackDriven,
+		std::conditional_t<ActiveExecutionManifest::mode == ExecutionMode::CallbackDriven ||
+							   ActiveResourceService::mayDeferPreparation,
 						   RuntimeNotifier, NoNotifier>;
 
 	template <class Provider, class Source = WakeSource>
@@ -755,7 +850,7 @@ private:
 	bool advancing_ = false;
 	uint8_t retirementFailures_ = 0;
 
-	using FrameObserver = std::move_only_function<Status(AppService&, WindowId)>;
+	using FrameObserver = ::FlowUi::detail::OwnedCallback<Status(AppService&, WindowId)>;
 	FrameObserver afterLayout_;
 	FrameObserver afterPresent_;
 	void (*beforePresent_)(AppRuntime&, WindowId) noexcept = nullptr;

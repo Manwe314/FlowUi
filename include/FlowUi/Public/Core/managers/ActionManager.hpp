@@ -228,7 +228,7 @@ public:
 	 * @brief Validate a UiAction recipe selector, then pack its arguments into a checked direct
 	 * UiActionCall with no retained app binding.
 	 *
-	 * Arguments must match the recipe and fit UiActionCall::InlineBytes = 2 * sizeof(void*), which is 16 bytes with 64-bit pointers. Referenced lvalues must outlive every call copy; value arguments are stored inline. Argument conversion must be nothrow; perform fallible conversion before make(). Size and argument rules are compile-time checks.
+	 * Arguments must match the recipe and fit UiActionCall::InlineBytes (two pointer widths, at least 16 bytes). Referenced lvalues must outlive every call copy; value arguments are stored inline. Argument conversion must be nothrow; perform fallible conversion before make(). Size and argument rules are compile-time checks.
 	 *
 	 * @par Example
 	 * @code{.cpp}

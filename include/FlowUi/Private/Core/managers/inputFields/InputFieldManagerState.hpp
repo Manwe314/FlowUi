@@ -59,6 +59,7 @@ struct InputPendingCommand {
 	input_field::InputFieldKey fieldId{};
 	TextCommand command = TextCommand::SelectAll;
 	bool extendSelection = false;
+	bool hasPayload = false;
 };
 
 struct InputWrapCacheEntry {

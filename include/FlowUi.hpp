@@ -1,5 +1,7 @@
 #pragma once
 
+#include "FlowUi/Public/Core/resources/Resources.hpp"
+
 /**
  * @defgroup flowui_app App
  * @brief App-exclusive lifecycle and application entry points.

@@ -27,6 +27,10 @@
 namespace {
 using namespace FlowUi;
 
+static_assert(requires(const AppService& app) {
+	{ app.resources() } noexcept -> std::same_as<AppService::ManagerAccess<const ResourceRoot>>;
+});
+
 static_assert(std::same_as<detail::StepResult<false>, Status>);
 static_assert(std::same_as<detail::StepResult<true>, Result<detail::RuntimeStep>>);
 static_assert(std::same_as<detail::renderer::ReleaseResult<false>,

@@ -1,7 +1,9 @@
 #pragma once
 
 #include "FlowUi/Public/Core/errorManagement/ErrorValue.hpp"
+#if __has_include(<expected>)
 #include <expected>
+#endif
 
 namespace FlowUi {
 

@@ -2,6 +2,7 @@
 #include "FlowUi/Public/Core/application/RendererBuildInfo.hpp"
 #include "FlowUi/Public/Providers/renderer/vulkan/Configuration.hpp"
 #include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
+#include "../RuntimeVerification/PublicFixture.hpp"
 #include "TestHarness.hpp"
 
 #include <type_traits>
@@ -14,7 +15,7 @@ static_assert(
 							  FlowUi::detail::storage::ActiveStorageSystem,
 							  renderer::ActiveRendererPlatformBridge>);
 static_assert(FlowUi::detail::render::renderPacketRevision == 4u);
-static_assert(renderer::rendererServiceContractRevision == 5u);
+static_assert(renderer::rendererServiceContractRevision == 6u);
 static_assert(renderer::rendererViewportContractRevision == 5u);
 static_assert(!std::is_default_constructible_v<FlowUi::detail::render::FinalizedRenderPacket>);
 static_assert(!std::is_constructible_v<FlowUi::detail::render::FinalizedRenderPacket,
@@ -157,22 +158,24 @@ void acquiredOwnershipMovesAndAbandonsExactlyOnce() {
 
 void invalidConfigurationsFailBeforeHostAcquisition() {
 	FlowUi::AppConfig configuration;
+	const auto checkRejected = [&] {
+		const auto result = FlowUi::run(configuration, FlowUi::test::runtime::buildFixture);
+		FLOWUI_CHECK(FlowUi::test::runtime::rejected(result).code ==
+					 FlowUi::ErrorCode::RendererConfigurationInvalid);
+	};
 	for (const uint32_t count : {0u, FlowUi::maximumRendererFramesInFlight + 1u, UINT32_MAX}) {
 		configuration.renderer.framesInFlight = count;
-		const auto result = FlowUi::makeApplication(configuration);
-		FLOWUI_CHECK(!result &&
-					 result.error().code == FlowUi::ErrorCode::RendererConfigurationInvalid);
+		checkRejected();
 	}
 	configuration.renderer.framesInFlight = FlowUi::maximumRendererFramesInFlight;
+	configuration.renderer.initializationModel = FlowUi::RendererInitializationModel::Immediate;
 	FLOWUI_CHECK(renderer::validateRendererConfiguration(configuration.renderer));
 	configuration.renderer.presentMode = static_cast<FlowUi::PresentMode>(255u);
-	FLOWUI_CHECK(!FlowUi::makeApplication(configuration));
+	checkRejected();
 	configuration.renderer.presentMode = FlowUi::PresentMode::Fifo;
 	configuration.renderer.initializationModel =
 		static_cast<FlowUi::RendererInitializationModel>(255u);
-	const auto invalidModel = FlowUi::makeApplication(configuration);
-	FLOWUI_CHECK(!invalidModel &&
-				 invalidModel.error().code == FlowUi::ErrorCode::RendererConfigurationInvalid);
+	checkRejected();
 }
 
 void rejectsUnownedWorkBeforeNativeAccess() {

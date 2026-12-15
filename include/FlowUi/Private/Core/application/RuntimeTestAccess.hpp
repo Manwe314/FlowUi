@@ -9,7 +9,7 @@ namespace FlowUi::detail {
 
 /** In-tree runtime evidence and lifecycle control for verification fixtures. */
 struct RuntimeTestAccess {
-	using FrameObserver = std::move_only_function<Status(AppService&, WindowId)>;
+	using FrameObserver = ::FlowUi::detail::OwnedCallback<Status(AppService&, WindowId)>;
 
 	/** Install window-qualified layout and successful presentation observations in ready setup. */
 	[[nodiscard]] static Status setFrameObservers(AppService& service, FrameObserver afterLayout,

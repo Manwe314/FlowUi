@@ -73,7 +73,16 @@ concept RendererDomainOwnerConcept =
 		{ renderer.destroyDrained() } noexcept -> std::same_as<Status>;
 	};
 
-/** Complete window lifecycle and presentation progress surface, expressed in neutral inputs. */
+/** Complete window lifecycle and presentation progress surface, expressed in neutral inputs.
+ * Callback-driven operations must never wait for a future turn or GPU signal. Use startup upload
+ * tickets whenever draining transfers would wait. Order initialization uploads before first use.
+ * A pending admission leaves frame-local ownership unopened. A ready admission can be abandoned
+ * until that ownership begins. Closing windows advance through drainWindow retries without draws.
+ *
+ * requestTargetConfiguration accepts the latest request and publishes its requestedExtent.
+ * True means ready now. False retains a pending or suspended request. Progress and observation
+ * suffice until a newer request supersedes it, even when the new size repeats an earlier one.
+ */
 template <typename Renderer>
 concept RendererWindowRuntimeConcept =
 	std::is_default_constructible_v<typename Renderer::WindowState> &&

@@ -70,7 +70,7 @@ template <FlowElement Element, class Configurator>
 Result<WindowId>
 AppService::requestWindow(const WindowConfigOverrides& overrides, const Element& element,
 						  Configurator&& configurator, LocalElementName localName) noexcept try {
-	using Configure = std::move_only_function<Status(ElementBuilder<Element>&, WindowId)>;
+	using Configure = ::FlowUi::detail::OwnedCallback<Status(ElementBuilder<Element>&, WindowId)>;
 	auto retained = detail::retainAppCallback<Configure>(
 		std::forward<Configurator>(configurator), ErrorSite::AppCreateWindow);
 	if (!retained)

@@ -30,6 +30,7 @@ But The biggest reason to use FlowUi is if you already want Clay as your layout 
 
 - Custom element system built around Clay elements for fast, reusable functional blocks.
 - Font manager for font registration and usage, with tooling to generate `.arfont` files.
+- [Resource roots](docs/api/resources.md) for packaged application assets and independent project directories.
 - Icon manager for dynamically sized SVG icons throughout an app.
 - Image manager for loading and reusing `png` images.
 - Input field manager for user text input, caret placement, and text state.
@@ -73,6 +74,16 @@ int main() {
 ```
 
 See the [multi-window example](example/main.cpp) for retained state and window requests. The shipped driver blocks until cleanup completes. Integrations that supply a callback driver must keep the host and borrowed application state alive through retirement.
+
+### Package native resources
+
+After linking your executable to `FlowUi::FlowUi`, use `flowui_package_resources(my_app)` to stage the selected renderer's files and default Inter font. To use your own assets during development, use this form instead.
+
+```cmake
+flowui_package_resources(my_app ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/assets")
+```
+
+Register `assets/images/hero.png` as `images/hero.png`. Relative image, SVG and explicit font paths now start at the declared directory. Without an application root, they keep their working-directory behavior. Your project installs its executable and assets. See [native packaging](docs/portability.md) for the corresponding `INSTALL` options and relocation examples.
 
 ### Start Using FlowUi
 

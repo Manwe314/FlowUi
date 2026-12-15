@@ -26,6 +26,7 @@
 
 #include "FlowUi/Private/Core/managers/icons/IconCacheController.hpp"
 #include "FlowUi/Private/Core/resources/color/ColorTextureConversions.hpp"
+#include "FlowUi/Private/Core/resources/discovery/ResourceDiscovery.hpp"
 #include "FlowUi/Private/Core/resources/icons/IconRasterCalculations.hpp"
 #include "FlowUi/Private/Core/managers/storage/ManagerStateAccess.hpp"
 #include "FlowUi/Private/Core/managers/storage/ResourceKeyNormalization.hpp"
@@ -297,7 +298,6 @@ void IconManager::resetVariantFrameMarks() {
 
 IconManager::AtlasPage IconManager::createAtlasPage(uint32_t pageIndex) const
 {
-	(void)pageIndex;
 	if (!storage_ || !controller_ || !controller_->atlasSampler) {
 		throw FlowUiException(makeError(ErrorCode::ObjectNotInitialized, ErrorSite::IconPublishAtlas));
 	}
@@ -339,7 +339,7 @@ IconManager::AtlasPage IconManager::createAtlasPage(uint32_t pageIndex) const
 						});
 		std::vector<std::byte> zeroes(pageBytes.value, std::byte{0});
 		zeroBlob = storage_->system().createBlob(zeroes, name);
-		(void)storage_->system().enqueueUpload(storage::UploadRequest{
+		const auto clear = storage_->system().enqueueUpload(storage::UploadRequest{
 			.byteCount = zeroes.size(),
 			.imageRegion = storage::ImageRegion{.width = page.width, .height = page.height},
 			.source = zeroBlob,
@@ -348,6 +348,8 @@ IconManager::AtlasPage IconManager::createAtlasPage(uint32_t pageIndex) const
 			.releaseSourceWhenComplete = true,
 		});
 		zeroBlob = {};
+		if (pageIndex == 0)
+			controller_->startupClear = clear;
 	} catch (...) {
 		if (zeroBlob)
 			storage_->system().releaseBlob(zeroBlob);
@@ -947,7 +949,7 @@ void IconManager::beginAppTick() {
 
 void IconManager::init(storage::StorageBinding& storageBinding, const IconManagerConfig& config,
 					   IconGenerationFailurePolicy generationPolicy,
-					   CacheCapacityPolicy capacityPolicy) {
+					   CacheCapacityPolicy capacityPolicy, const ResourceRoot* applicationRoot) {
 	auto& storageSystem = storageBinding.system();
 	destroy();
 	generationPolicy_ = generationPolicy;
@@ -991,6 +993,7 @@ void IconManager::init(storage::StorageBinding& storageBinding, const IconManage
 			FlowUi::detail::InitialCapacityTarget::icons_retired_regions));
 	try {
 		controller_->atlasPages.push_back(createAtlasPage(0u));
+		applicationRoot_ = applicationRoot;
 	} catch (...) {
 		destroy();
 		throw;
@@ -1063,12 +1066,13 @@ Result<bool> IconManager::registerFromFile(ResourceKey key, std::string_view fil
 	return unexpectedError(detail::currentExceptionError(ErrorSite::IconRegisterSource));
 }
 
-Result<bool> IconManager::register_file(ResourceKey key, const std::filesystem::path& path) noexcept try {
+Result<bool> IconManager::register_file(ResourceKey key, const std::filesystem::path& filePath) noexcept try {
 	if (!storage_ || !controller_) return unexpectedError(makeError(ErrorCode::ObjectNotInitialized, ErrorSite::IconRegisterSource));
 	const auto normalized = iconKey(key);
 	if (!normalized)
 		return unexpectedError(normalized.error());
-	if (path.empty()) return unexpectedError(makeError(ErrorCode::AssetPathEmpty, ErrorSite::IconRegisterSource));
+	if (filePath.empty()) return unexpectedError(makeError(ErrorCode::AssetPathEmpty, ErrorSite::IconRegisterSource));
+	const auto path = detail::requireApiValue(detail::resolveApplicationFile(applicationRoot_, filePath));
 	std::error_code pathError;
 	if (!std::filesystem::is_regular_file(path, pathError)) {
 		return unexpectedError(makeError(
@@ -1330,6 +1334,7 @@ void IconManager::destroy() noexcept {
 	controller_ = nullptr;
 	controllerHandle_ = 0;
 	storage_ = nullptr;
+	applicationRoot_ = nullptr;
 	generationPolicy_ = IconGenerationFailurePolicy::UseFallbackTexture;
 	capacityPolicy_ = CacheCapacityPolicy::RejectOperation;
 }

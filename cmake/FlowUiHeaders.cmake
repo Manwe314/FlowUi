@@ -290,6 +290,9 @@ set(FLOWUI_RUNTIME_ONLY_HEADERS
     FlowUi/Private/Core/managers/ui/UiManagerState.hpp
     FlowUi/Private/Core/resources/discovery/ExecutableDirectory.hpp
     FlowUi/Private/Core/managers/icons/IconCacheController.hpp
+    FlowUi/Private/Contracts/resources/ResourceServiceConcept.hpp
+    FlowUi/Private/Core/providerSelection/resources/ResourceServiceSelection.hpp
+    FlowUi/Private/Providers/resources/native/NativeResourceService.hpp
     FlowUi/Private/Core/resources/discovery/ResourceDiscovery.hpp
     FlowUi/Private/Core/managers/storage/ManagerStateAccess.hpp
     FlowUi/Private/Core/text/TextAnalysis.hpp

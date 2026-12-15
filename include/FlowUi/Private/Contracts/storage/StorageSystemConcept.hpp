@@ -22,7 +22,11 @@
 
 namespace FlowUi::detail::storage {
 
-/** Complete private storage contract for the selected renderer family. */
+/** Complete private storage contract for the selected renderer family.
+ * Finish frame-local CPU publication before yielding. On a callback-driven owner, terminal
+ * quiescence closes admission and returns Pending until any outstanding publishers finish.
+ * Retry without blocking and retain the storage roots until release is authorized.
+ */
 template <typename Storage>
 concept StorageSystemConcept =
 	std::is_constructible_v<Storage, renderer::ActiveResourceOps&> &&

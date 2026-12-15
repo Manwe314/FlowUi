@@ -149,8 +149,10 @@ Status VulkanRendererService::initializeDevice(const AppConfig& configuration,
 
 RendererRuntimeSnapshot VulkanRendererService::runtimeSnapshot() const noexcept {
 	auto snapshot = snapshot_;
-	if (nativeLossPending_.load(std::memory_order_acquire))
+	if (nativeLossPending_.load(std::memory_order_acquire)) {
 		snapshot.state = RendererDomainState::Lost;
+		snapshot.lossCause = context_.nativeLossError();
+	}
 	return snapshot;
 }
 VulkanRendererService::DeviceContext& VulkanRendererService::deviceContext() noexcept {
@@ -479,6 +481,8 @@ void VulkanRendererService::markLost() noexcept {
 	const auto nativeCause = context_.nativeLossError();
 	if (nativeCause && !terminalSnapshot_.error)
 		terminalSnapshot_.error = nativeCause;
+	if (nativeCause && !snapshot_.lossCause)
+		snapshot_.lossCause = nativeCause;
 	if (snapshot_.state == RendererDomainState::Lost ||
 		snapshot_.state == RendererDomainState::Destroyed)
 		return;

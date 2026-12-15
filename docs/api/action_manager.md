@@ -25,7 +25,7 @@ Resource names use `ResourceKey`: literals hash at compile time, and runtime tex
 
 `UiActions::make()` returns `Result<UiActionCall>`. Invalid, wrong-domain and window-attributed named recipes return selector errors before packing. Anonymous recipes retain their direct callable-type path and cannot reconstruct through an authored-name reference.
 
-UI recipes must be stateless, trivial, concrete and return `void`. `UiActionCall::InlineBytes` is `2 * sizeof(void*)`: 16 bytes on a platform with 64-bit pointers. Reference arguments require matching lvalues; value arguments are stored in the fixed payload. Fallible argument conversion must happen before the `noexcept make()` call. Release-mode size assertions bound `UiActionCall` and `ActionCall` to 24 and 32 bytes respectively on supported 64-bit targets; development metadata can enlarge them.
+UI recipes must be stateless, trivial, concrete and return `void`. `UiActionCall::InlineBytes` holds two pointer widths with a minimum of 16 bytes. Reference arguments require matching lvalues; value arguments are stored in the fixed payload. Fallible argument conversion must happen before the `noexcept make()` call. Release-mode size assertions bound `UiActionCall` and `ActionCall` to 24 and 32 bytes respectively on supported 64-bit targets; development metadata can enlarge them.
 
 `ActionCall{}` is inert. Availability observers do not invoke anything. `AppActionAvailability{.enabled = false}` disables a live app binding; UI calls with an operation are enabled directly. Conditional developer observation methods do not alter these application contracts.
 
@@ -206,7 +206,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/ActionManager.hpp).
 
 Pack a stateless, trivial, concrete void-returning UiAction recipe and its arguments into a direct UiActionCall with no retained app binding.
 
-Arguments must match the recipe and fit UiActionCall::InlineBytes = 2 * sizeof(void*), which is 16 bytes with 64-bit pointers. Referenced lvalues must outlive every call copy; value arguments are stored inline. Argument conversion must be nothrow; perform fallible conversion before make(). Size and argument rules are compile-time checks.
+Arguments must match the recipe and fit `UiActionCall::InlineBytes` (two pointer widths, at least 16 bytes). Referenced lvalues must outlive every call copy; value arguments are stored inline. Argument conversion must be nothrow; perform fallible conversion before make(). Size and argument rules are compile-time checks.
 
 **Example:**
 

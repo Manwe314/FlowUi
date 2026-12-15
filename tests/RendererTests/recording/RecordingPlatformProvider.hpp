@@ -470,6 +470,12 @@ public:
 	RecordingWindowState() noexcept = default;
 	RecordingWindowState(const RecordingWindowState&) = delete;
 	RecordingWindowState& operator=(const RecordingWindowState&) = delete;
+	/** Model unavailable access separately from a checked failure after admission. */
+	enum class ClipboardMode { Available, Unsupported, Failing };
+	ClipboardMode clipboardMode = ClipboardMode::Available;
+	mutable unsigned clipboardReads = 0;
+	/** Suspension can retain the dimensions and identity of the last usable target. */
+	bool targetAvailable = true;
     /** Queue a native-independent input event through this host's real input pipeline. */
 	[[nodiscard]] Status queueInputForTest(InputEvent event) noexcept {
 		return input_.queue(std::move(event));
@@ -619,7 +625,7 @@ public:
 			return {};
 		const auto drawable = state.window_.framebufferExtent();
 		return {presentationTarget(state).identity(), state.window_.windowExtent(), drawable,
-				state.window_.contentScale(), drawable.drawable()};
+				state.window_.contentScale(), state.targetAvailable && drawable.drawable()};
 	}
 	[[nodiscard]] platform::HostTargetSnapshot
 	targetSnapshot(const PresentationTarget& target) const noexcept {
@@ -682,6 +688,9 @@ public:
 	[[nodiscard]] Status setClipboardText(WindowState& state, std::string_view text) noexcept {
 		if (const auto status = validateWindowOwner(state); !status)
 			return status;
+		if (state.clipboardMode != WindowState::ClipboardMode::Available)
+			return unexpectedError(makeError(ErrorCode::WindowOperationUnsupported,
+											 ErrorSite::WindowWriteClipboard, state.id_));
 		return state.input_.setClipboardText(text);
 	}
 	[[nodiscard]] Status setCursor(WindowState& state, CursorType cursor) noexcept {
@@ -715,7 +724,9 @@ public:
 		return validateWindowOwner(state) ? state.input_.supportsRawMouseMotion() : false;
 	}
 	[[nodiscard]] bool hasClipboardAccess(const WindowState& state) const noexcept {
-		return validateWindowOwner(state) ? state.input_.hasClipboardAccess() : false;
+		return validateWindowOwner(state) &&
+			   state.clipboardMode != WindowState::ClipboardMode::Unsupported &&
+			   state.input_.hasClipboardAccess();
 	}
 	[[nodiscard]] bool isFocused(const WindowState& state) const noexcept {
 		return validateWindowOwner(state) ? state.window_.isFocused() : false;
@@ -733,6 +744,10 @@ public:
 	[[nodiscard]] Result<std::string> clipboardText(const WindowState& state) const noexcept {
 		if (const auto status = validateWindowOwner(state); !status)
 			return unexpectedError(status.error());
+		++state.clipboardReads;
+		if (state.clipboardMode != WindowState::ClipboardMode::Available)
+			return unexpectedError(makeError(ErrorCode::WindowOperationUnsupported,
+											 ErrorSite::WindowReadClipboard, state.id_));
 		return state.input_.clipboardText();
 	}
 	[[nodiscard]] void* nativeHandle(const WindowState& state) const noexcept {
