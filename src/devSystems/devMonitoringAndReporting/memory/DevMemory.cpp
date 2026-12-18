@@ -1,15 +1,15 @@
 #include "devSystems/devMonitoringAndReporting/memory/DevMemory.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <unordered_map>
 
-#include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
+#include "FlowUi/Private/Core/Service/managers/storage/StorageBinding.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 #include "devSystems/devMonitoringAndReporting/memory/DevEnvironmentMemoryProbe.hpp"
 #endif
 
@@ -17,7 +17,7 @@ namespace FlowUi::devSystems {
 namespace {
 
 [[nodiscard]] constexpr MemoryMonitoringLevel compiledMemoryLevel() noexcept {
-	return static_cast<MemoryMonitoringLevel>(FLOWUI_DEV_MEMORY_LEVEL);
+	return static_cast<MemoryMonitoringLevel>(FLOWUI_CONFIG_DEV_MEMORY_LEVEL);
 }
 
 [[nodiscard]] DevMemoryConfig normalizeConfig(DevMemoryConfig config) noexcept {
@@ -44,7 +44,7 @@ struct DevMemory::Impl {
 	std::unordered_map<MemoryTuningTargetId, MemoryTuningTargetDescriptor> tuningTargets{};
 	std::vector<RegisteredMemoryProbe> probes{};
 	::FlowUi::detail::storage::StorageBinding* storage = nullptr;
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 	DevEnvironmentMemoryProbe environment{};
 #endif
 	std::atomic<uint64_t> sourceCollisions{0u};
@@ -55,7 +55,7 @@ DevMemory::DevMemory(DevMemoryConfig config)
 	impl_->demand_control.enabled.store(
 		impl_->config.level >= MemoryMonitoringLevel::SubsystemCapacity, std::memory_order_relaxed);
 	for (const auto& source : memory_sources::kAll) (void)registerSource(source);
-#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	for (const auto& definition : FlowUi::detail::initial_capacity_definitions) {
 		if (!definition.storage_member.empty())
 			continue;
@@ -80,7 +80,7 @@ DevMemory::DevMemory(DevMemoryConfig config)
 
 DevMemory::~DevMemory() = default;
 
-#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 const ::FlowUi::detail::MemoryDemandControl* DevMemory::demand_control() const noexcept {
 	return &impl_->demand_control;
 }
@@ -96,12 +96,12 @@ void DevMemory::setConfig(const DevMemoryConfig& config) noexcept {
 		demand_enabled)
 		impl_->demand_control.generation.fetch_add(1, std::memory_order_relaxed);
 	impl_->recorder.setLevel(normalized.level);
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 	impl_->environment.setConfig(normalized);
 #endif
 }
 
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 Status DevMemory::initializeEnvironmentProbes(const GpuMemoryProbeBinding& binding) noexcept {
 	impl_->environment.setConfig(config());
 	return impl_->environment.bindGpuProbe(binding);

@@ -4,9 +4,9 @@
  * @brief Application integration declarations for the optional development services.
  */
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -30,7 +30,9 @@ class DevMonitoringAndReporting;
 struct PerformanceCaptureSettings;
 class DevTooling;
 
-/** Immutable accepted-frame semantic replay for development previews.
+/**
+ * @brief Immutable accepted-frame semantic replay for development previews.
+ *
  * Shared publication ownership keeps exact image and glyph backing alive across source replacement.
  */
 struct DevUiReplaySource {

@@ -1,8 +1,8 @@
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticAction.hpp"
-#if FLOW_UI_AGENTIC_WORKFLOW
-#include "FlowUi/Public/Core/application/AppService.hpp"
-#include "FlowUi/Public/Core/managers/ActionManager.hpp"
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
+#include "FlowUi/Public/Core/Service/AppService.hpp"
+#include "FlowUi/Public/Core/Service/managers/ActionManager.hpp"
 #include <algorithm>
 #include <limits>
 

@@ -3,15 +3,20 @@
 /** @file
  * @brief Public AgenticSnapshot declarations for optional development services.
  */
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_AGENTIC_WORKFLOW
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/AgenticCapture.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticImage.hpp"
 #include <span>
 
 namespace FlowUi::devSystems::agentic {
 
-/** One observed window frame, keyed by application identity rather than slot/count. */
+/**
+ * @brief One observed window frame identified by the run, window and tick in its EvidenceFrameKey.
+ *
+ * The frame slot can be reused. Correlate accepted submissions by logical domain, queue and serial.
+ * Host timestamps record CPU observations and cannot establish GPU completion.
+ */
 struct AgenticFrameRecord {
 	/** @brief Exact producer frame identity attached to this record. */
 	EvidenceFrameKey key;
@@ -19,22 +24,33 @@ struct AgenticFrameRecord {
 	std::uint64_t begin_ns = 0;
 	/** @brief Monotonic frame end timestamp, in nanoseconds. */
 	std::uint64_t end_ns = 0;
-	/** @brief Monotonic queue submission timestamp, in nanoseconds. */
+	/**
+	 * @brief Monotonic host timestamp in nanoseconds sampled after submission acceptance. This does
+	 * not establish GPU completion.
+	 */
 	std::uint64_t submit_ns = 0;
 	/**
-	 * @brief Monotonic present-call timestamp, in nanoseconds; it does not imply scanout
-	 * completion.
+	 * @brief Monotonic host timestamp in nanoseconds sampled after the present call returns.
+	 * Scanout may still be pending.
 	 */
 	std::uint64_t present_ns = 0;
 	/**
 	 * @brief Producer-supplied queue submission serial; independent of renderer frame slots.
 	 */
 	std::uint64_t submission_serial = 0;
-	/** @brief Producer-supplied GPU device identity. */
+	/**
+	 * @brief Logical runtime domain used to correlate submissions. Build provenance records the
+	 * hardware device identifier separately.
+	 */
 	std::uint64_t device_id = 0;
-	/** @brief Producer-supplied GPU queue identity. */
+	/**
+	 * @brief Logical queue identity within the runtime domain, encoded as completion lane plus one.
+	 * Zero means unavailable.
+	 */
 	std::uint64_t queue_id = 0;
-	/** @brief Measured CPU frame duration, in nanoseconds. */
+	/**
+	 * @brief Elapsed host time for the frame in nanoseconds, including any waits in that interval.
+	 */
 	std::uint64_t cpu_duration_ns = 0;
 	/**
 	 * @brief Measured GPU duration in nanoseconds, valid only when availability is reported.
@@ -66,7 +82,7 @@ struct AgenticFrameRecord {
 	 */
 	bool interrupted = false;
 };
-/** A complete immutable artifact payload, owned before publication. */
+/** @brief A complete immutable artifact payload, owned before publication. */
 struct AgenticArtifactPayload {
 	/** @brief Complete owned immutable artifact payload bytes. */
 	std::vector<std::uint8_t> bytes;
@@ -88,7 +104,7 @@ struct AgenticArtifactPayload {
 	 */
 	std::string integer_encoding = "decimal_strings";
 };
-/** One logical cutoff, with independent producer revisions and explicit limitations. */
+/** @brief One logical cutoff, with independent producer revisions and explicit limitations. */
 struct AgenticCaptureSnapshot {
 	/** @brief Owned observed window frame records retained at the capture cutoff. */
 	std::vector<AgenticFrameRecord> frames;
@@ -147,15 +163,17 @@ struct AgenticCaptureSnapshot {
 	 * @brief Transfer owned snapshot storage; the moved-from object remains destructible.
 	 */
 	AgenticCaptureSnapshot& operator=(AgenticCaptureSnapshot&&) noexcept = default;
+	/** Move the snapshot to transfer its owned evidence without duplicating buffers. */
 	AgenticCaptureSnapshot(const AgenticCaptureSnapshot&) = delete;
+	/** Use move assignment to transfer the captured artifacts. */
 	AgenticCaptureSnapshot& operator=(const AgenticCaptureSnapshot&) = delete;
 };
-/** Encode exact frame identities with decimal strings. */
+/** @brief Encode exact frame identities with decimal strings. */
 [[nodiscard]] Json to_json(const AgenticFrameRecord& frame);
-/** Account for owned container capacities, nested dictionaries, images and artifact bytes. */
+/** @brief Account for owned container capacities, nested dictionaries, images and artifact bytes. */
 [[nodiscard]] Result<std::uint64_t>
 snapshot_owned_bytes(const AgenticCaptureSnapshot& snapshot) noexcept;
-/** Add a bounded UTF-8 artifact to an owned snapshot. */
+/** @brief Add a bounded UTF-8 artifact to an owned snapshot. */
 [[nodiscard]] Status add_text_artifact(AgenticCaptureSnapshot& snapshot, std::string artifact_id,
 									   std::string path, std::string media_type, std::string schema,
 									   std::string text, std::string schema_version = "1.0",
@@ -163,4 +181,4 @@ snapshot_owned_bytes(const AgenticCaptureSnapshot& snapshot) noexcept;
 
 } // namespace FlowUi::devSystems::agentic
 
-#endif // FLOW_UI_AGENTIC_WORKFLOW
+#endif // FLOWUI_CONFIG_AGENTIC_WORKFLOW

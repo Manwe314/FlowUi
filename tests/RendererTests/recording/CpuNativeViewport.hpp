@@ -1,7 +1,7 @@
 #pragma once
 
 #include "FlowUi/Public/Contracts/renderer/ViewportTypes.hpp"
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
 #include <cstddef>
 #include <span>
 

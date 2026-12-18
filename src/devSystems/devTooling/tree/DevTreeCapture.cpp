@@ -1,6 +1,6 @@
 #include "devSystems/devTooling/tree/DevTreeCapture.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <algorithm>
 #include <limits>
@@ -50,7 +50,7 @@ DevTreeCapture::DevTreeCapture(DevTreeCaptureConfig config,
 	activeFlowScopes_.reserve(
 		capacities.get(FlowUi::detail::InitialCapacityTarget::development_tree_active_depth));
 	lastFlowChild_.reserve(config_.flowNodeReserve);
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	building_.flow.directClayNodes.reserve(config_.directLinkReserve);
 	building_.clay.nodes.reserve(config_.clayNodeReserve);
 	building_.clay.roots.reserve(config_.clayRootReserve);
@@ -86,7 +86,7 @@ void DevTreeCapture::clearSnapshot(DevTreeSnapshot& snapshot) noexcept {
 
 	clearRetained(snapshot.flow.nodes);
 	clearRetained(snapshot.flow.roots);
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	clearRetained(snapshot.flow.directClayNodes);
 	clearRetained(snapshot.clay.nodes);
 	clearRetained(snapshot.clay.roots);
@@ -174,7 +174,7 @@ DevTreeCapture::Token DevTreeCapture::beginFlow(const FlowBegin& begin) noexcept
 		node.sourceColumn = begin.sourceColumn;
 		node.flags = begin.constructed ? DevFlowNodeFlag::Constructed : DevFlowNodeFlag::Drawn;
 		if (begin.internalDev) node.flags |= DevFlowNodeFlag::InternalDev;
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 		node.emissionBegin = ::FlowUi::detail::clayDevLayoutElementCount(*clay_);
 #endif
 		const auto oldCapacity = building_.flow.nodes.capacity();
@@ -216,7 +216,7 @@ void DevTreeCapture::endFlow(Token token, bool autoClosed) noexcept {
 			activeFlowScopes_.pop_back();
 			if (!dangling.suppressed && dangling.token.node < building_.flow.nodes.size()) {
 				DevFlowNode& node = building_.flow.nodes[dangling.token.node];
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 				node.emissionEnd = ::FlowUi::detail::clayDevLayoutElementCount(*clay_);
 #endif
 				node.subtreeEnd = static_cast<uint32_t>(building_.flow.nodes.size());
@@ -232,14 +232,14 @@ void DevTreeCapture::endFlow(Token token, bool autoClosed) noexcept {
 	activeFlowScopes_.pop_back();
 	if (active.suppressed || active.token.node >= building_.flow.nodes.size()) return;
 	DevFlowNode& node = building_.flow.nodes[active.token.node];
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	node.emissionEnd = ::FlowUi::detail::clayDevLayoutElementCount(*clay_);
 #endif
 	node.subtreeEnd = static_cast<uint32_t>(building_.flow.nodes.size());
 	if (autoClosed) node.flags |= DevFlowNodeFlag::AutoClosed;
 }
 
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 void DevTreeCapture::noteAuthoredClayEnd() noexcept {
 	if (frameActive_ && clay_) {
 		building_.authoredClayElementCount = ::FlowUi::detail::clayDevLayoutElementCount(*clay_);
@@ -253,7 +253,7 @@ void DevTreeCapture::finalizeFlowStats() noexcept {
 	uint32_t invalid = 0;
 	for (const DevFlowNode& node : building_.flow.nodes) {
 		uint32_t invalidMask = static_cast<uint32_t>(DevFlowNodeFlag::Truncated);
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 		invalidMask |= static_cast<uint32_t>(DevFlowNodeFlag::MissingClayRoot) |
 			static_cast<uint32_t>(DevFlowNodeFlag::DuplicateClayRoot) |
 			static_cast<uint32_t>(DevFlowNodeFlag::ClayNameMismatch) |
@@ -271,7 +271,7 @@ void DevTreeCapture::updateMemoryStats(DevTreeSnapshot& snapshot) noexcept {
 		liveBytes(snapshot.strings) + liveBytes(snapshot.diagnostics);
 	uint64_t capacity = capacityBytes(snapshot.flow.nodes) + capacityBytes(snapshot.flow.roots) +
 		capacityBytes(snapshot.strings) + capacityBytes(snapshot.diagnostics);
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	live += liveBytes(snapshot.flow.directClayNodes) + liveBytes(snapshot.clay.nodes) +
 		liveBytes(snapshot.clay.roots);
 	capacity += capacityBytes(snapshot.flow.directClayNodes) + capacityBytes(snapshot.clay.nodes) +
@@ -305,14 +305,14 @@ void DevTreeCapture::finishAfterLayout() noexcept {
 		activeFlowScopes_.pop_back();
 		if (active.suppressed || active.token.node >= building_.flow.nodes.size()) continue;
 		DevFlowNode& node = building_.flow.nodes[active.token.node];
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 		node.emissionEnd = building_.authoredClayElementCount;
 #endif
 		node.subtreeEnd = static_cast<uint32_t>(building_.flow.nodes.size());
 		node.flags |= DevFlowNodeFlag::AutoClosed;
 		addDiagnostic({.code = DevTreeDiagnosticCode::FlowCaptureUnbalanced, .flow = active.token.node});
 	}
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	{
 		FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(
 			timing_, TimingCategory::DevTool, TimingZoneRole::DevToolWork,
@@ -370,7 +370,7 @@ void DevTreeCapture::cancelFrame() noexcept {
 	timing_ = nullptr;
 }
 
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 bool DevTreeCapture::copyRootCallback(void* userData, const ::FlowUi::detail::ClayDevRootView& root) noexcept {
 	auto& context = *static_cast<CopyContext*>(userData);
 	try { return context.self->copyRoot(root); }
@@ -721,7 +721,7 @@ void DevTreeCapture::resolveAndValidateFlowRoots() {
 #endif
 
 void DevTreeCapture::appendDevMemorySamples(MemorySampleSink& sink) const noexcept {
-#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	try {
 		FLOWUI_MEMORY_DEMAND_RECORD(
 			capacity_demand_, FlowUi::detail::InitialCapacityTarget::development_tree_flow_nodes,
@@ -754,7 +754,7 @@ void DevTreeCapture::appendDevMemorySamples(MemorySampleSink& sink) const noexce
 		const auto addSnapshot = [&](const DevTreeSnapshot& value) {
 			memory.add(value.flow.nodes);
 			memory.add(value.flow.roots);
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 			memory.add(value.flow.directClayNodes);
 			memory.add(value.clay.nodes);
 			memory.add(value.clay.roots);
@@ -766,7 +766,7 @@ void DevTreeCapture::appendDevMemorySamples(MemorySampleSink& sink) const noexce
 		addSnapshot(published_);
 		memory.add(activeFlowScopes_);
 		memory.add(lastFlowChild_);
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 		memory.add(clayTraversalScratch_);
 		memory.add(layoutIndexToClayNode_);
 		memory.add(clayIdIndex_);

@@ -1,7 +1,7 @@
 #pragma once
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 #include "FlowUi/Private/Contracts/resources/common/Rgba8Image.hpp"
-#include "FlowUi/Public/Core/managers/types/FontTypes.hpp"
+#include "FlowUi/Public/Core/Service/managers/types/FontTypes.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -63,7 +63,7 @@ enum class FontCharsetMode : uint8_t {
 	FileSpecification,
 };
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 /** Font CPU backing exposed by the default codec or baker. */
 enum class DevFontAllocation : uint8_t { Decode, Atlas, Geometry, Bitmap, Count };
 
@@ -108,7 +108,7 @@ struct FontBakeRequest {
 	uint32_t workerThreadCount = 1;
 	uint32_t weight = 400;
 	FontCharsetMode charsetMode = FontCharsetMode::RuntimeAscii;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	DevFontMemoryObserver devMemory{};
 #endif
 };

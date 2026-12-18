@@ -1,8 +1,8 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Inspector/TypeEditorElements/DevTypeEditorElements.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <algorithm>
 #include <array>
@@ -30,9 +30,9 @@
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevActionButton.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Public/Core/managers/IconManager.hpp"
-#include "FlowUi/Public/Core/managers/ImageManager.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/IconManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ImageManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 namespace {
@@ -1065,7 +1065,7 @@ constexpr auto kChooseTextureResource = UiAction(
 			replacement = FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(editor.app->images()).get().getTexture(key));
 #endif
 		} else if (editor.choiceResourceDomains[index] == 2u) {
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 			replacement = FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(editor.app->icons()).get().textureRef(key));
 #endif
 		}
@@ -1465,7 +1465,7 @@ constexpr auto kElevateAllChanges = UiAction(
 
 [[nodiscard]] TextureRef editor_action_icon([[maybe_unused]] AppService* app,
 											[[maybe_unused]] ResourceKey key) {
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 	if (app) {
 		auto& icons = FlowUi::ValueOrThrow(app->icons()).get();
 		if (!FlowUi::ValueOrThrow(icons.contains(key)))
@@ -1705,7 +1705,7 @@ void drawCard(
 } // namespace
 
 DevEditorCardHeaderResources::DevEditorCardHeaderResources(AppService& app) {
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 	IconManager& icons = FlowUi::ValueOrThrow(app.icons()).get();
 	interface_icons::registerDevInterfaceIcons(icons);
 	auto resolve = [&icons](ResourceKey key) -> TextureRef {
@@ -2326,7 +2326,7 @@ void DevCatalogueChoice::buildElement(BuildContext& context) {
 }
 
 DevNineSplitEditorResources::DevNineSplitEditorResources(AppService& app) {
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 	constexpr ResourceKey key{"flowui/dev-interface/nine-split/link"};
 	(void)FlowUi::ValueOrThrow(app.icons()).get().registerSvg(key, kLinkIconSvg);
 	linkIcon = FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app.icons()).get().textureRef(key));

@@ -1,8 +1,8 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Inspector/DevThemeInspector.hpp"
 #include "devSystems/devInterface/Inspect/DevThemeEditorData.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "FSEL/RadioChoice.hpp"
 #include "FSEL/TextInput.hpp"
 #include "devSystems/devInterface/Inspect/Inspector/TypeEditorElements/DevTypeEditorElements.hpp"

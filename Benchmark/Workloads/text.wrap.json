@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "text.wrap",
+  "revision": 1,
+  "hosts": ["native", "profile", "recording"],
+  "axis": {"name": "words", "unit": "words", "quantum": 1},
+  "levels": [32, 128, 512, 1024, 2048, 4096],
+  "maximum": 4096,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {"columnWidth": 480},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "checks": ["text_extent", "glyphs", "no_errors"],
+  "variants": ["fixed", "alternating"]
+}

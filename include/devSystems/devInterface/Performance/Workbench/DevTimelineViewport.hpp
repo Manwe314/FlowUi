@@ -1,6 +1,6 @@
 #pragma once
 #include "DevTimelineLayout.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include <memory>
 
 namespace FlowUi {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -12,7 +12,11 @@
 
 namespace FlowUi::FSEL {
 
-/** Optional appearance overrides for one interaction state; empty values inherit the active theme. */
+/** @addtogroup flowui_fsel
+ * @{
+ */
+
+/** @brief Optional appearance overrides for one interaction state; empty values inherit the active theme. */
 struct SwitchStateOverrides {
 	/** Track background color in Clay RGBA channels. Empty inherits the active theme. */
 	std::optional<Clay_Color> trackColor = std::nullopt;
@@ -24,7 +28,7 @@ struct SwitchStateOverrides {
 	std::optional<Clay_Color> knobBorderColor = std::nullopt;
 };
 
-/** Per-interaction-state overrides for one boolean value. */
+/** @brief Per-interaction-state overrides for one boolean value. */
 struct SwitchValueOverrides {
 	/** Appearance when enabled and idle. */
 	SwitchStateOverrides idle{};
@@ -36,10 +40,7 @@ struct SwitchValueOverrides {
 	SwitchStateOverrides disabled{};
 };
 
-/**
- * Per-invocation Switch configuration. Borrowed models and text must remain valid through the
- * frame; empty visual overrides inherit the active FSELTheme.
- */
+/** @brief Supply the displayed value, toggle action and optional switch appearance. */
 struct SwitchParameters {
 	/** Application-provided switch value; onToggle does not mutate it. */
 	bool isOn = false;
@@ -71,18 +72,18 @@ struct SwitchParameters {
 	std::optional<uint8_t> cursorPriority = std::nullopt;
 };
 
-/** Retained interaction state used by this standard element. */
+/** @brief Retained interaction state used by this standard element. */
 using SwitchState = detail::boolean_control::State;
 
-/** Build-only boolean switch rendered as a track and movable knob. */
+/** @brief Build-only boolean switch rendered as a track and movable knob. */
 struct Switch {
-	/** Per-invocation configuration copied into ElementBuilder. */
+	/** @brief Per-invocation configuration copied into ElementBuilder. */
 	using Parameters = SwitchParameters;
-	/** Per-instance state owned and retained by ElementManager. */
+	/** @brief Per-instance state owned and retained by ElementManager. */
 	using State = SwitchState;
-	/** Frame-scoped context supplied to the element build hooks. */
+	/** @brief Frame-scoped context supplied to the element build hooks. */
 	using BuildContext = ElementBuildContext<Switch>;
-	/** Frame-scoped context supplied to pointer and logic hooks. */
+	/** @brief Frame-scoped context supplied to pointer and logic hooks. */
 	using InteractionContext = ElementInteractionContext<Switch>;
 
 	/** Stable definition identity used for registration, state and semantic parts. */
@@ -91,8 +92,8 @@ struct Switch {
 	static constexpr std::string_view debugName = "FSEL Switch";
 
 	/**
-	 * ElementBuilder hover hook; requests the enabled control cursor. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Request the hover cursor when the toggle action is available.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onHovered(InteractionContext& context) {
 		if (!detail::boolean_control::isEnabled(
@@ -108,32 +109,32 @@ struct Switch {
 	}
 
 	/**
-	 * ElementBuilder press hook; begins the enabled control interaction. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Arm the enabled control for a subsequent toggle.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onPressed(InteractionContext& context) {
 		detail::boolean_control::onPressed(context, context.params.onToggle);
 	}
 
 	/**
-	 * ElementBuilder release hook; completes or cancels the pending interaction. @param context
-	 * Borrowed context valid for this callback only.
+	 * @brief Invoke onToggle on an armed release while the control is still enabled.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onReleased(InteractionContext& context) {
 		detail::boolean_control::onReleased(context, context.params.onToggle);
 	}
 
 	/**
-	 * ElementBuilder logic hook; reconciles retained interaction state with the current input.
-	 * @param context Borrowed context valid for this callback only.
+	 * @brief Disarm the control if it loses the gesture or its action becomes unavailable.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void runLogic(InteractionContext& context) {
 		detail::boolean_control::runLogic(context, context.params.onToggle);
 	}
 
 	/**
-	 * ElementBuilder draw hook; emits this control and its children for the active frame. @param
-	 * context Borrowed context valid for this callback only.
+	 * @brief Draw the switch track and thumb for the supplied value and interaction state.
+	 * @param context Build data borrowed for this callback.
 	 */
 	static void buildElement(BuildContext& context) {
 		const auto& theme = FlowUi::ValueOrThrow(context.uiManager.theme<FSELTheme>()).get().switchTheme;
@@ -240,12 +241,11 @@ private:
 	}
 };
 
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a Switch. */
 inline constexpr Switch kSwitch{};
 static_assert(validate_flow_element<Switch>());
 static_assert(DrawableFlowElement<Switch>);
+
+/** @} */
 
 } // namespace FlowUi::FSEL

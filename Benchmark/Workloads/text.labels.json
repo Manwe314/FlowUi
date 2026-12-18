@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "text.labels",
+  "revision": 1,
+  "hosts": ["native", "profile", "recording"],
+  "axis": {"name": "labels", "unit": "24-character labels", "quantum": 1},
+  "levels": [16, 64, 128, 256, 512, 1024],
+  "maximum": 1024,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {"characters": 24},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "checks": ["label_bounds", "text_length", "glyphs", "no_errors"],
+  "variants": ["unique", "repeated", "changing"]
+}

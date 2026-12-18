@@ -1,8 +1,8 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Selector/DevThemeSelector.hpp"
 #include "devSystems/devInterface/Inspect/DevThemeEditorData.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devInterface/Inspect/Selector/DevInspectSelectorElements.hpp"
 namespace FlowUi::devSystems::interface_elements {
 using namespace theme_editor;
@@ -53,7 +53,7 @@ void DevThemeSelector::buildElement(BuildContext& context) {
 		context.uiManager.createElement(kDevInterfaceSelectorControls, "controls")
 			.setParameters(DevInterfaceSelectorControlsParameters{
 				&state->inspectForest, &state->inspect_theme_filter, cache.options,
-				FLOW_UI_DEV_CAPTURE_CLAY != 0})
+				FLOWUI_CONFIG_DEV_CAPTURE_CLAY != 0})
 			.setDevInternalCapture(true)
 			.draw();
 		context.uiManager.createElement(kDevSelectorSearch, "search")

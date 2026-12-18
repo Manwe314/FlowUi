@@ -34,7 +34,7 @@ target_sources(flowui PRIVATE
     ${PROJECT_SOURCE_DIR}/src/devSystems/devAgenticWorkflow/AgenticInteractionRuntime.cpp
     ${PROJECT_SOURCE_DIR}/src/devSystems/devAgenticWorkflow/AgenticInteractionTargets.cpp
     ${PROJECT_SOURCE_DIR}/src/devSystems/devAgenticWorkflow/AgenticAction.cpp)
-if(NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
+if(NOT FLOWUI_CONFIG_PROVIDER_RENDERER_CUSTOM)
     target_sources(flowui PRIVATE ${PROJECT_SOURCE_DIR}/src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanAgenticFrameCapture.cpp)
 endif()
 target_link_libraries(flowui PRIVATE flowui_agentic_format)

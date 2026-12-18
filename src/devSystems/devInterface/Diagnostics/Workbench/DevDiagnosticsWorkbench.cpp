@@ -1,7 +1,7 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/devInterface/Diagnostics/Workbench/DevDiagnosticsWorkbench.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsUi.hpp"
 #include <algorithm>

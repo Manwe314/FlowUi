@@ -10,7 +10,7 @@
 #include <type_traits>
 #include <utility>
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingTypes.hpp"
 #endif
 
@@ -64,7 +64,7 @@ concept RendererServiceWorkConcept =
 			 const storage::FrameToken& frame, const render::PacketTarget& expectedTarget,
 			 render::RenderInput input, const typename Renderer::PreparedFrame& prepared,
 			 typename Renderer::PreparedFrame&& owned, WindowId windowId, uint32_t imageIndex
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 			 ,
 			 devSystems::DevMonitoringAndReporting& monitoring,
 			 devSystems::WindowFrameKey timingFrame, devSystems::AppTickId tick,
@@ -76,7 +76,7 @@ concept RendererServiceWorkConcept =
 		{ renderer.cancelFrame(window, frame, viewports) } noexcept -> std::same_as<Status>;
 		{
 			renderer.recordFrame(window, windowId, imageIndex, prepared, viewports
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 								 ,
 								 monitoring, timingFrame, tick
 #endif
@@ -96,7 +96,7 @@ concept RendererServiceWorkConcept =
 		{ std::as_const(renderer).frameWorkEscaped(window, frame) } noexcept -> std::same_as<bool>;
 		{
 			renderer.prepare(window, viewports, frame, expectedTarget, input
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 							 ,
 							 timingRecorder
 #endif

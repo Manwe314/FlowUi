@@ -1,8 +1,8 @@
 #include "FlowUi/Private/Providers/resources/native/NativeResourceService.hpp"
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
-#include "FlowUi/Private/Core/resources/discovery/ExecutableDirectory.hpp"
-#include "FlowUi/Private/Core/resources/discovery/ResourceDiscovery.hpp"
-#include "FlowUi/Public/Core/resources/Resources.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/resources/discovery/ExecutableDirectory.hpp"
+#include "FlowUi/Private/Core/Service/resources/discovery/ResourceDiscovery.hpp"
+#include "FlowUi/Public/Core/Service/resources/Resources.hpp"
 #include <cstdlib>
 #include <fstream>
 

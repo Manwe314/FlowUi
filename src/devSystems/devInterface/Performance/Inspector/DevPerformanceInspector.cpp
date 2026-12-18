@@ -1,7 +1,7 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Performance/Inspector/DevPerformanceInspector.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "FSEL/Button.hpp"
 #include "FSEL/NumberInput.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsUi.hpp"
@@ -84,7 +84,7 @@ void disclosure(Context& context, LocalElementName name, std::string_view label,
 	auto parameters = button_style(label);
 	const auto owned_label = std::string(expanded ? "-  " : "+  ") + std::string(label);
 	parameters.text = owned_label;
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 	if (context.params.app) {
 		auto& icons = FlowUi::ValueOrThrow(context.params.app->icons()).get();
 		interface_icons::registerDevInterfaceIcons(icons);

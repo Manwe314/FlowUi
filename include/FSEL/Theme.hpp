@@ -1,19 +1,23 @@
 #pragma once
 
-#include "FlowUi/Public/Core/managers/types/FontTypes.hpp"
-#include "FlowUi/Public/Core/managers/types/InputTypes.hpp"
+#include "FlowUi/Public/Core/Service/managers/types/FontTypes.hpp"
+#include "FlowUi/Public/Core/Runtime/input/InputTypes.hpp"
 #include "clay.h"
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#include "FlowUi/Public/Core/graphics/Color.hpp"
-#if FLOW_UI_DEV_MODE
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devTooling/schema/DevSchemaDescriptor.hpp"
 #endif
-#include "FlowUi/Public/Core/managers/types/InputFieldTypes.hpp"
+#include "FlowUi/Public/Core/UserInterface/inputFields/InputFieldTypes.hpp"
 
 namespace FlowUi::FSEL {
 
+/** @addtogroup flowui_fsel
+ * @{
+ */
+
 /**
- * Default box appearance and geometry. Dimensions use layout pixels and colors use Clay RGBA
+ * @brief Default box appearance and geometry. Dimensions use layout pixels and colors use Clay RGBA
  * channels.
  */
 struct FSELBoxTheme {
@@ -28,7 +32,7 @@ struct FSELBoxTheme {
 };
 
 /**
- * Default popup surface appearance and geometry. Dimensions use layout pixels and colors use Clay
+ * @brief Default popup surface appearance and geometry. Dimensions use layout pixels and colors use Clay
  * RGBA channels.
  */
 struct FSELPopupSurfaceTheme {
@@ -54,7 +58,7 @@ struct FSELPopupSurfaceTheme {
 };
 
 /**
- * Default splitter handle appearance and geometry. Dimensions use layout pixels and colors use
+ * @brief Default splitter handle appearance and geometry. Dimensions use layout pixels and colors use
  * Clay RGBA channels.
  */
 struct FSELSplitterHandleTheme {
@@ -79,7 +83,7 @@ struct FSELSplitterHandleTheme {
 };
 
 /**
- * Default button state appearance and geometry. Dimensions use layout pixels and colors use Clay
+ * @brief Default button state appearance and geometry. Dimensions use layout pixels and colors use Clay
  * RGBA channels.
  */
 struct FSELButtonStateTheme {
@@ -94,7 +98,7 @@ struct FSELButtonStateTheme {
 };
 
 /**
- * Default button appearance and geometry. Dimensions use layout pixels and colors use Clay RGBA
+ * @brief Default button appearance and geometry. Dimensions use layout pixels and colors use Clay RGBA
  * channels.
  */
 struct FSELButtonTheme {
@@ -153,7 +157,7 @@ struct FSELButtonTheme {
 	Clay_Padding padding = CLAY_PADDING_ALL(10);
 	/** Space between adjacent content items, in layout pixels. */
 	uint16_t contentGap = 8;
-	/** Button label font size in layout pixels. */
+	/** Button label font size in points. */
 	uint16_t labelFontSize = 16;
 	/** Alignment of children inside the available content area. */
 	Clay_ChildAlignment childAlignment = {
@@ -165,7 +169,7 @@ struct FSELButtonTheme {
 };
 
 /**
- * Default checkbox state appearance and geometry. Dimensions use layout pixels and colors use
+ * @brief Default checkbox state appearance and geometry. Dimensions use layout pixels and colors use
  * Clay RGBA channels.
  */
 struct FSELCheckboxStateTheme {
@@ -178,7 +182,7 @@ struct FSELCheckboxStateTheme {
 };
 
 /**
- * Default checkbox value appearance and geometry. Dimensions use layout pixels and colors use
+ * @brief Default checkbox value appearance and geometry. Dimensions use layout pixels and colors use
  * Clay RGBA channels.
  */
 struct FSELCheckboxValueTheme {
@@ -203,7 +207,7 @@ struct FSELCheckboxValueTheme {
 };
 
 /**
- * Default checkbox appearance and geometry. Dimensions use layout pixels and colors use Clay RGBA
+ * @brief Default checkbox appearance and geometry. Dimensions use layout pixels and colors use Clay RGBA
  * channels.
  */
 struct FSELCheckboxTheme {
@@ -245,7 +249,7 @@ struct FSELCheckboxTheme {
 };
 
 /**
- * Default switch state appearance and geometry. Dimensions use layout pixels and colors use Clay
+ * @brief Default switch state appearance and geometry. Dimensions use layout pixels and colors use Clay
  * RGBA channels.
  */
 struct FSELSwitchStateTheme {
@@ -260,7 +264,7 @@ struct FSELSwitchStateTheme {
 };
 
 /**
- * Default switch value appearance and geometry. Dimensions use layout pixels and colors use Clay
+ * @brief Default switch value appearance and geometry. Dimensions use layout pixels and colors use Clay
  * RGBA channels.
  */
 struct FSELSwitchValueTheme {
@@ -287,7 +291,7 @@ struct FSELSwitchValueTheme {
 };
 
 /**
- * Default switch appearance and geometry. Dimensions use layout pixels and colors use Clay RGBA
+ * @brief Default switch appearance and geometry. Dimensions use layout pixels and colors use Clay RGBA
  * channels.
  */
 struct FSELSwitchTheme {
@@ -336,7 +340,7 @@ struct FSELSwitchTheme {
 };
 
 /**
- * Default slider state appearance and geometry. Dimensions use layout pixels and colors use Clay
+ * @brief Default slider state appearance and geometry. Dimensions use layout pixels and colors use Clay
  * RGBA channels.
  */
 struct FSELSliderStateTheme {
@@ -355,7 +359,7 @@ struct FSELSliderStateTheme {
 };
 
 /**
- * Default slider appearance and geometry. Dimensions use layout pixels and colors use Clay RGBA
+ * @brief Default slider appearance and geometry. Dimensions use layout pixels and colors use Clay RGBA
  * channels.
  */
 struct FSELSliderTheme {
@@ -415,7 +419,7 @@ struct FSELSliderTheme {
 };
 
 /**
- * Default progress bar appearance and geometry. Dimensions use layout pixels and colors use Clay
+ * @brief Default progress bar appearance and geometry. Dimensions use layout pixels and colors use Clay
  * RGBA channels.
  */
 struct FSELProgressBarTheme {
@@ -436,7 +440,7 @@ struct FSELProgressBarTheme {
 };
 
 /**
- * Default label appearance and geometry. Dimensions use layout pixels and colors use Clay RGBA
+ * @brief Default label appearance and geometry. Dimensions use layout pixels and colors use Clay RGBA
  * channels.
  */
 struct FSELLabelTheme {
@@ -448,7 +452,7 @@ struct FSELLabelTheme {
 	uint32_t fontWeight = 400;
 	/** Font style requested for text. */
 	FontStyle fontStyle = FontStyle::Normal;
-	/** Text font size in layout pixels. */
+	/** Text font size in points. */
 	uint16_t fontSize = 14;
 	/** Additional spacing between glyphs in layout pixels. */
 	uint16_t letterSpacing = 0;
@@ -459,7 +463,7 @@ struct FSELLabelTheme {
 };
 
 /**
- * Default text field state appearance and geometry. Dimensions use layout pixels and colors use
+ * @brief Default text field state appearance and geometry. Dimensions use layout pixels and colors use
  * Clay RGBA channels.
  */
 struct FSELTextFieldStateTheme {
@@ -474,7 +478,7 @@ struct FSELTextFieldStateTheme {
 };
 
 /**
- * Default text field appearance and geometry. Dimensions use layout pixels and colors use Clay
+ * @brief Default text field appearance and geometry. Dimensions use layout pixels and colors use Clay
  * RGBA channels.
  */
 struct FSELTextFieldTheme {
@@ -538,7 +542,7 @@ struct FSELTextFieldTheme {
 	Clay_BorderWidth borderWidth = {1, 1, 1, 1, 0};
 	/** Inset between the root border and its children, in layout pixels. */
 	Clay_Padding padding = CLAY_PADDING_ALL(8);
-	/** Text font size in layout pixels. */
+	/** Text font size in points. */
 	uint16_t fontSize = 14;
 	/** Additional spacing between glyphs in layout pixels. */
 	uint16_t letterSpacing = 0;
@@ -549,7 +553,7 @@ struct FSELTextFieldTheme {
 };
 
 /**
- * Default number input step button state appearance and geometry. Dimensions use layout pixels
+ * @brief Default number input step button state appearance and geometry. Dimensions use layout pixels
  * and colors use Clay RGBA channels.
  */
 struct FSELNumberInputStepButtonStateTheme {
@@ -560,7 +564,7 @@ struct FSELNumberInputStepButtonStateTheme {
 };
 
 /**
- * Default number input appearance and geometry. Dimensions use layout pixels and colors use Clay
+ * @brief Default number input appearance and geometry. Dimensions use layout pixels and colors use Clay
  * RGBA channels.
  */
 struct FSELNumberInputTheme {
@@ -589,7 +593,7 @@ struct FSELNumberInputTheme {
 	float stepButtonWidth = 22.0f;
 	/** Step button artwork side length in layout pixels. */
 	float stepIconSize = 10.0f;
-	/** Fallback step symbol font size in layout pixels. */
+	/** Fallback step symbol font size in points. */
 	uint16_t stepTextSize = 12;
 	/** Cursor requested while hovering an enabled step button. */
 	CursorType stepCursor = CursorType::PointingHand;
@@ -598,7 +602,7 @@ struct FSELNumberInputTheme {
 };
 
 /**
- * Default drag value appearance and geometry. Dimensions use layout pixels and colors use Clay
+ * @brief Default drag value appearance and geometry. Dimensions use layout pixels and colors use Clay
  * RGBA channels.
  */
 struct FSELDragValueTheme {
@@ -624,7 +628,7 @@ struct FSELDragValueTheme {
 };
 
 /**
- * Default selectable surface state appearance and geometry. Dimensions use layout pixels and
+ * @brief Default selectable surface state appearance and geometry. Dimensions use layout pixels and
  * colors use Clay RGBA channels.
  */
 struct FSELSelectableSurfaceStateTheme {
@@ -635,7 +639,7 @@ struct FSELSelectableSurfaceStateTheme {
 };
 
 /**
- * Default selectable surface appearance and geometry. Dimensions use layout pixels and colors use
+ * @brief Default selectable surface appearance and geometry. Dimensions use layout pixels and colors use
  * Clay RGBA channels.
  */
 struct FSELSelectableSurfaceTheme {
@@ -680,7 +684,7 @@ struct FSELSelectableSurfaceTheme {
 };
 
 /**
- * Default combo box state appearance and geometry. Dimensions use layout pixels and colors use
+ * @brief Default combo box state appearance and geometry. Dimensions use layout pixels and colors use
  * Clay RGBA channels.
  */
 struct FSELComboBoxStateTheme {
@@ -695,7 +699,7 @@ struct FSELComboBoxStateTheme {
 };
 
 /**
- * Default combo box option state appearance and geometry. Dimensions use layout pixels and colors
+ * @brief Default combo box option state appearance and geometry. Dimensions use layout pixels and colors
  * use Clay RGBA channels.
  */
 struct FSELComboBoxOptionStateTheme {
@@ -708,7 +712,7 @@ struct FSELComboBoxOptionStateTheme {
 };
 
 /**
- * Default combo box appearance and geometry. Dimensions use layout pixels and colors use Clay
+ * @brief Default combo box appearance and geometry. Dimensions use layout pixels and colors use Clay
  * RGBA channels.
  */
 struct FSELComboBoxTheme {
@@ -794,15 +798,27 @@ struct FSELComboBoxTheme {
 	uint16_t popupGap = 4;
 	/** Space reserved between option content and scroll track, in layout pixels. */
 	uint16_t scrollGap = 6;
-	/** Text font size in layout pixels. */
+	/** Text font size in points. */
 	uint16_t fontSize = 16;
 	/** Priority used to arbitrate this control's cursor request. */
 	uint8_t cursorPriority = 10;
 };
 
 /**
- * Theme bundle for the standard element library. Register this type with ThemeManager before
- * drawing themed FSEL elements; per-instance overrides take precedence.
+ * @brief Shared defaults for the Flow Standard Element Library.
+ *
+ * With FLOWUI_CONFIG_FSELI enabled, startup registers and activates the
+ * "default" variant. To customize the theme, optionally register a named
+ * variant with ThemeManager during setup. Per-instance overrides take
+ * precedence. Font sizes use points. Other layout dimensions use layout pixels.
+ *
+ * @code{.cpp}
+ * auto& themes = FlowUi::ValueOrThrow(app.themes()).get();
+ * FlowUi::FSEL::FSELTheme compact{};
+ * compact.buttonTheme.labelFontSize = 10;
+ * const auto status = themes.registerTheme<FlowUi::FSEL::FSELTheme>("compact", compact, true);
+ * if (!status) throw FlowUi::FlowUiException(status.error());
+ * @endcode
  */
 struct FSELTheme {
 	/** Default appearance for box elements. */
@@ -843,7 +859,9 @@ struct FSELTheme {
 	FSELComboBoxTheme comboBoxTheme{};
 };
 
-#if FLOW_UI_DEV_MODE
+/** @} */
+
+#if FLOWUI_CONFIG_DEV_MODE
 FLOWUI_DEV_SCHEMA(FSELBoxTheme, FLOWUI_DEV_FIELD(FSELBoxTheme, backgroundColor),
 				  FLOWUI_DEV_FIELD(FSELBoxTheme, borderColor),
 				  FLOWUI_DEV_FIELD(FSELBoxTheme, borderWidth),

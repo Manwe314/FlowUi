@@ -1,10 +1,15 @@
 # Element API
 
-The application authoring surface is defined by [concepts](include/FlowUi/Public/Contracts/elementSystem/ElementConcepts.hpp), [callback contexts](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp), [ElementBuilder](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp) and [ElementManager](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+The application authoring surface is defined by [concepts](include/FlowUi/Public/Contracts/elementSystem/ElementConcepts.hpp), [callback contexts](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp), [ElementBuilder](include/FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp) and [ElementManager](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
-`FlowElement<Element>` requires a complete, empty, trivially default-constructible and trivially copyable definition tag, nonzero constexpr `definitionId` and at least one output hook. Optional `Parameters` must be default constructible. `State` must be default constructible and nothrow destructible; `Resources` must be default constructible or constructible from `App&` and nothrow destructible. `DrawableFlowElement` enables `draw()` and `ConstructibleFlowElement` enables `construct()`. `ParametersOf` resolves to declared parameters or `NoElementParameters`; `HasState`/`StateOf`, `HasResources`/`ResourcesOf` and `HasParts` describe the corresponding optional capability. `Parts` must be a complete class type.
+`FlowElement<Element>` requires a complete, empty, trivially default-constructible and trivially copyable definition tag, a nonzero constexpr `definitionId` and at least one output hook. `DrawableFlowElement` enables `draw()` and `ConstructibleFlowElement` enables `construct()`.
 
-Optional `onHovered`, `onPressed`, `onHeld`, `onReleased` and `runLogic` hooks take `ElementInteractionContext<Element>&` and return `void`. `buildElement` takes `ElementBuildContext<Element>&` and returns `void`; `constructElement` returns `Clay_ElementDeclaration`. Optional `statePolicy`, `debugName` and `isDevInternal` metadata must be constexpr. Hooks execute synchronously. Pointer callbacks use the previous completed interaction snapshot, followed by enabled logic and output hooks.
+- Optional `Parameters` must be default constructible. `ParametersOf` resolves to the declared parameters or `NoElementParameters`.
+- `State` must be default constructible and nothrow destructible. Use `HasState` and `StateOf` to query this capability.
+- `Resources` must be constructible from `AppService&` or default constructible, with a nonthrowing destructor. `HasResources` and `ResourcesOf` describe this capability.
+- `HasParts` checks for a `Parts` declaration, which must be a complete class type.
+
+Optional `onHovered`, `onPressed`, `onHeld`, `onReleased` and `runLogic` hooks take `ElementInteractionContext<Element>&` and return `void`. `buildElement` takes `ElementBuildContext<Element>&` and returns `void`; `constructElement` returns `Clay_ElementDeclaration`. Optional `statePolicy`, `debugName` and `isDevInternal` metadata must be constexpr. A static `Element::pointerPolicy` can override the default inferred from pointer hooks. Hooks execute synchronously. Pointer callbacks use the previous completed interaction snapshot, followed by enabled logic and output hooks.
 
 The following complete definition is shared by the examples below. It has real per-window instance state and immutable app-wide resources:
 
@@ -35,7 +40,9 @@ inline constexpr Counter counter{};
 static_assert(FlowUi::validate_flow_element<Counter>());
 ```
 
-Builders own a parameter draft; views/pointers within that draft remain borrowed through rendering. Fluent setters return `ElementBuilder&`, while `draw()` and `construct()` return `void`. Library validation throws `FlowUiException`; arbitrary parameter, resource and hook exceptions propagate and poison the frame after scope cleanup. Abandon a failed builder and cancel its frame. `SkipEventCallbacks`, `SkipLogicCallback` and `SkipBuildCallback` can be combined with `operator|`; `SkipBuildCallback` skips draw output but does not suppress `constructElement()`.
+Builders own their parameter draft. Views and pointers in it remain borrowed through rendering. Fluent setters return `ElementBuilder&`. `draw()` and `construct()` return `void`. Combine `SkipEventCallbacks`, `SkipLogicCallback` and `SkipBuildCallback` with `operator|`. `SkipBuildCallback` skips draw output while `construct()` still calls `constructElement()`.
+
+Library validation throws `FlowUiException`. Exceptions from parameter assignment, resource construction or hooks propagate unchanged and latch frame failure. Scope cleanup leaves application changes intact. Abandon the failed builder and propagate the exception or return a failed status. Managed dispatch cancels the frame.
 
 Both contexts expose borrowed `UiManager& uiManager`, strong `FlowElementID id` and `ParametersType& params`. Interaction contexts also expose `previousInteraction`. Contexts, state references and cached resource references must not escape the callback. `state()`/`resources()` return direct references; the root `clayID()` returns directly, while named identity and action-availability helpers retain checked Results. Use public `FlowUi::ValueOrThrow` when deliberately escalating one of those retained results. See [result handling](docs/api/result_handling.md).
 
@@ -50,9 +57,11 @@ Both contexts expose borrowed `UiManager& uiManager`, strong `FlowElementID id` 
 | `Global<kElement>("name")` / `GlobalFlowID` | Explicit definition-scoped address reproducible outside a local branch. |
 | `Part("name")` / `context.part(...)` / `FlowElementPartID` | Semantic declaration and a concrete owner-bound part address. |
 
-Exact identity factories and overloads are documented in [the public API catalog](docs/api/all_public_api.md) and [ElementID.hpp](include/FlowUi/Public/Core/identificationTypes/ElementID.hpp).
+See [identity factories and overloads](docs/api/values.md#literal-and-runtime-name-factories), the [public API catalog](docs/api/all_public_api.md) and [ElementID.hpp](include/FlowUi/Public/Core/Service/identificationTypes/ElementID.hpp).
 
-`App::elements()` returns a checked manager wrapper; `ui.elements()` returns a direct reference. Outside callbacks, check a state lookup error and then check the successful pointer for null. Queries never create state. Pointers are borrowed until erasure, successful-frame transient collection or window destruction. State erasures requested during a build commit only with that successful frame; canceled frames discard them. `ElementStatePolicy::transient(n)` tolerates n committed absent frames and expires on the next; canceled frames do not count. `windowLifetime()` retains until explicit erase or window closure.
+During setup or building, `AppService::elements()` returns a checked manager wrapper. Inside a builder, `ui.elements()` returns a direct borrowed reference. Query an instance from outside its own hook while the owning service remains usable. Check for a lookup error first and then check the successful pointer for null. A query never creates state.
+
+Pointers are borrowed until erasure, successful-frame transient collection or window destruction. Erasures requested during a build commit only with a successful frame. Cancellation discards them. `ElementStatePolicy::transient(n)` tolerates `n` committed absent frames and expires on the next. Canceled frames do not count. `windowLifetime()` retains state until explicit erasure or window closure.
 
 ```cpp
 auto managerResult = app.elements();
@@ -66,15 +75,36 @@ if (!status) {
 }
 ```
 
-Resource preparation is hybrid: known owner validation failures return Status, while resource constructors/allocation can throw; earlier prepared definitions stay ready. Conditional developer schema/capture helpers are described in [developer mode](docs/tutorials/developer_mode.md).
+Resource preparation returns a failed `Status` for known owner validation errors. Resource construction and allocation may throw. Earlier prepared definitions stay ready. Conditional developer schema and capture helpers are described in [developer mode](docs/tutorials/developer_mode.md).
+
+### **ElementBuilder::setPointerPolicy**
+
+#### `[[nodiscard]] ElementBuilder& setPointerPolicy(PointerPolicy policy) noexcept;`
+
+A definition may supply a static `pointerPolicy`. Otherwise the builder infers the hover and primary responses from the definition's pointer hooks.
+
+| Hooks present | Hover | Primary |
+| --- | --- | --- |
+| Any of `onPressed`, `onHeld` or `onReleased` | `Consume` | `Consume` |
+| Only `onHovered` | `Consume` | `Ignore` |
+| No pointer hooks | `Ignore` | `Ignore` |
+
+Call `setPointerPolicy` before `draw()` or `construct()` to override both responses for one invocation. Here the counter can observe a press while allowing a surface behind it to receive the same gesture. Its hook still reads the previous completed snapshot.
+
+```cpp
+ui.createElement(counter, "counter")
+    .setPointerPolicy({.hover = FlowUi::PointerResponse::Ignore,
+                       .primary = FlowUi::PointerResponse::PassThrough})
+    .draw();
+```
+
+See [pointer routing and interaction snapshots](docs/api/ui_manager.md#interaction-snapshots-and-texture-values).
 
 ### **ElementBuilder::setParameters**
 
 #### `[[nodiscard]] ElementBuilder& setParameters(const ParametersType& parameters);`
 
-Copy or move a complete parameter draft into the builder and return this builder by reference. Any views/pointers in the parameters remain borrowed.
-
-Direct throwing API: library validation raises FlowUiException; user assignment/mutator/callback exceptions propagate unchanged and latch frame failure. Scope cleanup does not roll back application state; abandon this builder and cancel the failed frame. Borrowed parameter members must remain valid through rendering.
+Copy a complete parameter draft into the builder. Nested views and pointers remain borrowed.
 
 **Example:**
 
@@ -84,15 +114,13 @@ Counter::Parameters parameters{.width = 160.0f};
 builder.setParameters(parameters).draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::setParameters**
 
 #### `[[nodiscard]] ElementBuilder& setParameters(ParametersType&& parameters);`
 
-Copy or move a complete parameter draft into the builder and return this builder by reference. Any views/pointers in the parameters remain borrowed.
-
-Direct throwing API: library validation raises FlowUiException; user assignment/mutator/callback exceptions propagate unchanged and latch frame failure. Scope cleanup does not roll back application state; abandon this builder and cancel the failed frame. Borrowed parameter members must remain valid through rendering.
+Move a complete parameter draft into the builder. Nested views and pointers remain borrowed.
 
 **Example:**
 
@@ -102,15 +130,13 @@ Counter::Parameters parameters{.width = 160.0f};
 builder.setParameters(std::move(parameters)).draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::mergeParams**
 
 #### `template <typename MergeFn> [[nodiscard]] ElementBuilder& mergeParams(MergeFn&& mergeFn);`
 
 Invoke the mutator immediately on the builder-owned ParametersType& and return this builder by reference. No callback is retained.
-
-Direct throwing API: library validation raises FlowUiException; user assignment/mutator/callback exceptions propagate unchanged and latch frame failure. Scope cleanup does not roll back application state; abandon this builder and cancel the failed frame. Borrowed parameter members must remain valid through rendering.
 
 **Example:**
 
@@ -119,15 +145,13 @@ auto builder = ui.createElement(counter, "counter");
 builder.mergeParams([](Counter::Parameters& parameters) { parameters.width = 160.0f; }).draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::withID**
 
 #### `[[nodiscard]] ElementBuilder& withID(LocalElementName name);`
 
-Replace this builder identity and return this builder by reference. Local/runtime/indexed/automatic names resolve against the parent captured at creation; explicit resolved/global/part IDs must be nonzero.
-
-Direct throwing API: library validation raises FlowUiException; user assignment/mutator/callback exceptions propagate unchanged and latch frame failure. Scope cleanup does not roll back application state; abandon this builder and cancel the failed frame. Borrowed parameter members must remain valid through rendering.
+Resolve the new literal name under the parent captured when creating this builder.
 
 **Example:**
 
@@ -136,15 +160,13 @@ auto builder = ui.createElement(counter, "counter");
 builder.withID("renamed").draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::withID**
 
 #### `[[nodiscard]] ElementBuilder& withID(RuntimeElementName name);`
 
-Replace this builder identity and return this builder by reference. Local/runtime/indexed/automatic names resolve against the parent captured at creation; explicit resolved/global/part IDs must be nonzero.
-
-Direct throwing API: library validation raises FlowUiException; user assignment/mutator/callback exceptions propagate unchanged and latch frame failure. Scope cleanup does not roll back application state; abandon this builder and cancel the failed frame. Borrowed parameter members must remain valid through rendering.
+Resolve a runtime name under the original parent. Keep the spelling valid while developer metadata borrows it.
 
 **Example:**
 
@@ -153,15 +175,13 @@ auto builder = ui.createElement(counter, "counter");
 builder.withID(FlowUi::RuntimeName("renamed")).draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::withID**
 
 #### `[[nodiscard]] ElementBuilder& withID(IndexedElementName name);`
 
-Replace this builder identity and return this builder by reference. Local/runtime/indexed/automatic names resolve against the parent captured at creation; explicit resolved/global/part IDs must be nonzero.
-
-Direct throwing API: library validation raises FlowUiException; user assignment/mutator/callback exceptions propagate unchanged and latch frame failure. Scope cleanup does not roll back application state; abandon this builder and cancel the failed frame. Borrowed parameter members must remain valid through rendering.
+Resolve an indexed or keyed name under the captured parent. An index follows position, while a stable data key follows the item through reordering.
 
 **Example:**
 
@@ -170,15 +190,13 @@ auto builder = ui.createElement(counter, "counter");
 builder.withID(FlowUi::Indexed("row", 1)).draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::withID**
 
 #### `[[nodiscard]] ElementBuilder& withID(AutoElementName name);`
 
-Replace this builder identity and return this builder by reference. Local/runtime/indexed/automatic names resolve against the parent captured at creation; explicit resolved/global/part IDs must be nonzero.
-
-Direct throwing API: library validation raises FlowUiException; user assignment/mutator/callback exceptions propagate unchanged and latch frame failure. Scope cleanup does not roll back application state; abandon this builder and cancel the failed frame. Borrowed parameter members must remain valid through rendering.
+Use the `AutoID()` call site under the captured parent. Calls from the same loop site need distinct explicit identities.
 
 **Example:**
 
@@ -187,15 +205,13 @@ auto builder = ui.createElement(counter, "counter");
 builder.withID(FlowUi::AutoID()).draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::withID**
 
 #### `[[nodiscard]] ElementBuilder& withID(FlowElementID id);`
 
-Replace this builder identity and return this builder by reference. Local/runtime/indexed/automatic names resolve against the parent captured at creation; explicit resolved/global/part IDs must be nonzero.
-
-Direct throwing API: library validation raises FlowUiException; user assignment/mutator/callback exceptions propagate unchanged and latch frame failure. Scope cleanup does not roll back application state; abandon this builder and cancel the failed frame. Borrowed parameter members must remain valid through rendering.
+Use a nonzero, already resolved local instance ID directly.
 
 **Example:**
 
@@ -204,15 +220,13 @@ auto builder = ui.createElement(counter, "counter");
 builder.withID(id).draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::withID**
 
 #### `[[nodiscard]] ElementBuilder& withID(GlobalFlowID id);`
 
-Replace this builder identity and return this builder by reference. Local/runtime/indexed/automatic names resolve against the parent captured at creation; explicit resolved/global/part IDs must be nonzero.
-
-Direct throwing API: library validation raises FlowUiException; user assignment/mutator/callback exceptions propagate unchanged and latch frame failure. Scope cleanup does not roll back application state; abandon this builder and cancel the failed frame. Borrowed parameter members must remain valid through rendering.
+Use a nonzero global ID scoped to this definition.
 
 **Example:**
 
@@ -221,15 +235,13 @@ auto builder = ui.createElement(counter, "counter");
 builder.withID(id).draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::withID**
 
 #### `[[nodiscard]] ElementBuilder& withID(FlowElementPartID id);`
 
-Replace this builder identity and return this builder by reference. Local/runtime/indexed/automatic names resolve against the parent captured at creation; explicit resolved/global/part IDs must be nonzero.
-
-Direct throwing API: library validation raises FlowUiException; user assignment/mutator/callback exceptions propagate unchanged and latch frame failure. Scope cleanup does not roll back application state; abandon this builder and cancel the failed frame. Borrowed parameter members must remain valid through rendering.
+Use a nonzero semantic part ID bound to its owner.
 
 **Example:**
 
@@ -238,7 +250,7 @@ auto builder = ui.createElement(counter, "counter");
 builder.withID(id).draw();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::setDevInternalCapture**
 
@@ -246,15 +258,13 @@ See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp
 
 Return this builder after selecting whether developer capture treats this invocation as internal UI. Without developer support this is a no-op setting.
 
-See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::construct**
 
 #### `void construct(ElementDrawOptions options = ElementDrawOptions::Default) requires ConstructibleFlowElement<ElementType>;`
 
 Run enabled pointer callbacks, runLogic and constructElement synchronously, then open the declared Clay root. Requires ConstructibleFlowElement; close using UiManager::drawConstructed().
-
-Direct throwing API: library validation raises FlowUiException; user assignment/mutator/callback exceptions propagate unchanged and latch frame failure. Scope cleanup does not roll back application state; abandon this builder and cancel the failed frame. Borrowed parameter members must remain valid through rendering.
 
 **Example:**
 
@@ -265,15 +275,13 @@ ui.createElement(counter, "child").draw();
 ui.drawConstructed();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp).
 
 ### **ElementBuilder::draw**
 
 #### `void draw(ElementDrawOptions options = ElementDrawOptions::Default) requires DrawableFlowElement<ElementType>;`
 
 Run enabled pointer callbacks, runLogic and buildElement synchronously. Requires DrawableFlowElement. Returns void.
-
-Direct throwing API: library validation raises FlowUiException; user assignment/mutator/callback exceptions propagate unchanged and latch frame failure. Scope cleanup does not roll back application state; abandon this builder and cancel the failed frame. Borrowed parameter members must remain valid through rendering.
 
 **Example:**
 
@@ -282,7 +290,7 @@ auto builder = ui.createElement(counter, "counter");
 builder.draw(FlowUi::ElementDrawOptions::SkipEventCallbacks);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp).
 
 ### **FlowUi::validate_flow_element**
 
@@ -290,7 +298,7 @@ See: [Owning header](include/FlowUi/Public/Core/elementSystem/ElementBuilder.hpp
 
 Validate the complete element definition at compile time with descriptive assertions; returns true when valid. Use static_assert after the complete definition.
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
+See [ElementConcepts.hpp](include/FlowUi/Public/Contracts/elementSystem/ElementConcepts.hpp).
 
 ### **ElementBuildContext::ElementBuildContext**
 
@@ -306,7 +314,7 @@ See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContex
 
 Return a direct mutable or const state reference for this exact element type. Available only with HasState; the template argument cannot select another element type.
 
-The reference borrows manager-owned per-window state for this callback through the active invocation lease. State validation failures propagate and latch frame failure; cancel the failed frame.
+The reference borrows manager-owned per-window state for this callback through the active invocation lease. State validation failures propagate and latch frame failure.
 
 See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
@@ -316,7 +324,7 @@ See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContex
 
 Return a direct mutable or const state reference for this exact element type. Available only with HasState; the template argument cannot select another element type.
 
-The reference borrows manager-owned per-window state for this callback through the active invocation lease. State validation failures propagate and latch frame failure; cancel the failed frame.
+The reference borrows manager-owned per-window state for this callback through the active invocation lease. State validation failures propagate and latch frame failure.
 
 See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
@@ -324,9 +332,9 @@ See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContex
 
 #### `template <typename E = ElementType> requires HasResources<E> && std::same_as<E, ElementType> [[nodiscard]] const ResourcesOf<E>& resources() const;`
 
-Lazily initialize and return this exact definition immutable app-wide resources by const reference. Available only with HasResources.
+Lazily initialize this definition's immutable resources and borrow them by const reference. Requires `HasResources` for the exact element type.
 
-The reference borrows manager-owned app-wide data for this callback. Resource-constructor and allocation exceptions propagate and latch frame failure; cancel the failed frame. Resources are shared across all instances of this definition.
+The reference borrows manager-owned app-wide data for this callback. Resource-constructor and allocation exceptions propagate and latch frame failure. Resources are shared across all instances of this definition.
 
 See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
@@ -336,7 +344,7 @@ See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContex
 
 Return this element root Clay ID directly.
 
-The root ID returns directly. Operational bridge failures throw and leave the failed frame; no private unwrap helper is needed. Named `clayID(name)` overloads retain checked results.
+The root ID returns directly and operational bridge failures throw. Named `clayID(name)` overloads return checked results.
 
 **Example:**
 
@@ -503,7 +511,7 @@ See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContex
 
 Return a direct mutable or const state reference for this exact element type. Available only with HasState; the template argument cannot select another element type.
 
-The reference borrows manager-owned per-window state for this callback through the active invocation lease. State validation failures propagate and latch frame failure; cancel the failed frame.
+The reference borrows manager-owned per-window state for this callback through the active invocation lease. State validation failures propagate and latch frame failure.
 
 See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
@@ -513,7 +521,7 @@ See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContex
 
 Return a direct mutable or const state reference for this exact element type. Available only with HasState; the template argument cannot select another element type.
 
-The reference borrows manager-owned per-window state for this callback through the active invocation lease. State validation failures propagate and latch frame failure; cancel the failed frame.
+The reference borrows manager-owned per-window state for this callback through the active invocation lease. State validation failures propagate and latch frame failure.
 
 See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
@@ -521,9 +529,9 @@ See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContex
 
 #### `template <typename E = ElementType> requires HasResources<E> && std::same_as<E, ElementType> [[nodiscard]] const ResourcesOf<E>& resources() const;`
 
-Lazily initialize and return this exact definition immutable app-wide resources by const reference. Available only with HasResources.
+Lazily initialize this definition's immutable resources and borrow them by const reference. Requires `HasResources` for the exact element type.
 
-The reference borrows manager-owned app-wide data for this callback. Resource-constructor and allocation exceptions propagate and latch frame failure; cancel the failed frame. Resources are shared across all instances of this definition.
+The reference borrows manager-owned app-wide data for this callback. Resource-constructor and allocation exceptions propagate and latch frame failure. Resources are shared across all instances of this definition.
 
 See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
@@ -533,7 +541,7 @@ See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContex
 
 Return this element root Clay ID directly.
 
-The root ID returns directly. Operational bridge failures throw and leave the failed frame; no private unwrap helper is needed. Named `clayID(name)` overloads retain checked results.
+The root ID returns directly and operational bridge failures throw. Named `clayID(name)` overloads return checked results.
 
 **Example:**
 
@@ -695,7 +703,7 @@ Invoke this action synchronously with this window/element/hook as source. Return
 **Example:**
 
 ```cpp
-const FlowUi::ActionInvocationStatus outcome = actions.invoke(call);
+const FlowUi::ActionInvocationStatus outcome = context.invoke(call);
 const bool invoked = outcome == FlowUi::ActionInvocationStatus::Invoked;
 ```
 
@@ -725,7 +733,7 @@ See: [Owning header](include/FlowUi/Public/Contracts/elementSystem/ElementContex
 
 Combine callback skip flags without throwing. SkipBuildCallback affects draw(), while construct() still calls constructElement().
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
+See [ElementContexts.hpp](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **FlowUi::elementDrawOptionsHas**
 
@@ -733,7 +741,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 Return whether value and flag share any set bit; Default (zero) is never reported as set.
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
+See [ElementContexts.hpp](include/FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp).
 
 ### **FlowUi::elementSet**
 
@@ -741,7 +749,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
 
 Deduce a zero-data catalog of element definition types. Definition objects and their addresses are not retained.
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/ActionTypes.hpp).
+See [ElementSet.hpp](include/FlowUi/Public/Core/UserInterface/elementSystem/ElementSet.hpp).
 
 ### **ElementStatePolicy::transient**
 
@@ -765,49 +773,49 @@ Compare retention mode and grace period by value.
 
 #### `ElementManager() = default;`
 
-Construct a detached manager; application code normally obtains the initialized App-owned manager.
+Construct a detached manager; application code normally obtains the initialized runtime-owned manager.
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
 ### **ElementManager::~ElementManager**
 
 #### `~ElementManager();`
 
-Release owned service data. The App controls this manager lifetime.
+Release owned service data. The runtime controls the manager's lifetime.
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
 ### **ElementManager::ElementManager**
 
 #### `ElementManager(const ElementManager&) = delete;`
 
-Copying and moving are disabled as declared; use the App-owned instance by reference.
+Copying and moving are disabled as declared; use the runtime-owned instance by reference.
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
 ### **ElementManager::operator =**
 
 #### `ElementManager& operator=(const ElementManager&) = delete;`
 
-Copying and moving are disabled as declared; use the App-owned instance by reference.
+Copying and moving are disabled as declared; use the runtime-owned instance by reference.
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
 ### **ElementManager::ElementManager**
 
 #### `ElementManager(ElementManager&&) = delete;`
 
-Copying and moving are disabled as declared; use the App-owned instance by reference.
+Copying and moving are disabled as declared; use the runtime-owned instance by reference.
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
 ### **ElementManager::operator =**
 
 #### `ElementManager& operator=(ElementManager&&) = delete;`
 
-Copying and moving are disabled as declared; use the App-owned instance by reference.
+Copying and moving are disabled as declared; use the runtime-owned instance by reference.
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
 ### **ElementManager::getStatePointerConst**
 
@@ -830,7 +838,7 @@ if (state) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
 ### **ElementManager::getStatePointerConst**
 
@@ -853,7 +861,7 @@ if (state) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
 ### **ElementManager::getStatePointerConst**
 
@@ -876,7 +884,7 @@ if (state) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
 ### **ElementManager::getStatePointer**
 
@@ -899,7 +907,7 @@ if (state) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
 ### **ElementManager::getStatePointer**
 
@@ -922,7 +930,7 @@ if (state) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
 ### **ElementManager::getStatePointer**
 
@@ -945,7 +953,7 @@ if (state) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
 ### **ElementManager::eraseState**
 
@@ -963,7 +971,7 @@ if (!result) {
 const bool erased = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
 ### **ElementManager::eraseState**
 
@@ -981,7 +989,7 @@ if (!result) {
 const bool erased = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
 ### **ElementManager::eraseState**
 
@@ -999,7 +1007,7 @@ if (!result) {
 const bool erased = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
 ### **ElementManager::collectStateGarbage**
 
@@ -1007,7 +1015,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
 
 Collect all currently expired transient state for one window and return the number removed. Successful frame completion normally handles retirement.
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
 ### **ElementManager::prepare**
 
@@ -1026,7 +1034,7 @@ if (!result) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
 ### **ElementManager::prepare**
 
@@ -1045,7 +1053,7 @@ if (!result) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ElementManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ElementManager.hpp).
 
 ## Standard Button callback API
 
@@ -1056,6 +1064,6 @@ The [standard Button](include/FlowUi/Public/Providers/elementSystem/standard/But
 | `[[nodiscard]] static bool isEnabled(const InteractionContext& context) noexcept` | Require `params.enabled` and checked effective action availability. A failed availability lookup records the frame error and returns false. |
 | `static void onHovered(InteractionContext& context) noexcept` | Request the pointing-hand cursor when this control and action are enabled. |
 | `static void onPressed(InteractionContext& context)` | Synchronously invoke `params.onActivate` when enabled. User callback exceptions propagate through the builder frame boundary. |
-| `static void buildElement(BuildContext& context) noexcept` | Emit the root and label using checked identity/text conversions. Failed conversions record the frame error and return; disabled state selects disabled styling. |
+| `static void buildElement(BuildContext& context)` | Emit the root and centered label using direct ID and text conversions. Disabled styling reflects action availability. Library failures throw `FlowUiException`. |
 
 `ButtonParameters` supplies `onActivate`, borrowed `label`, `enabled`, root `sizing`, background/text/border colors (including disabled colors), `cornerRadius`, `borderWidth`, `padding`, `fontId` and `fontSize`. Keep the label and any action resources alive through their use. Button has no retained instance state; action availability drives activation behavior.

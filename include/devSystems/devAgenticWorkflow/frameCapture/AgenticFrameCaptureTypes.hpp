@@ -1,7 +1,7 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_AGENTIC_WORKFLOW
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/AgenticImage.hpp"
 #include <cstdint>
 

@@ -2,7 +2,7 @@
 
 #include "FlowUi/Private/Contracts/renderer/RendererRuntimeTypes.hpp"
 #include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 #include <concepts>
 
 namespace FlowUi::devSystems {
@@ -25,7 +25,7 @@ concept RendererDiagnosticConcept =
 		{ renderer.configureDiagnostics(false, false) } noexcept -> std::same_as<void>;
 		{ observed.hardwareSnapshot() } noexcept -> std::same_as<RendererHardwareSnapshot>;
 	}
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	&&
 	requires(Renderer& renderer, typename Renderer::WindowState& window,
 			 devSystems::DevMonitoringAndReporting& monitoring,
@@ -41,7 +41,7 @@ concept RendererDiagnosticConcept =
 										  collectTimings, completeReadbacks)
 		} noexcept -> std::same_as<Result<uint64_t>>;
 	}
-#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	&&
 	requires(const Renderer& renderer, const typename Renderer::WindowState& window,
 			 devSystems::MemorySampleSink& sink, const typename Renderer::PreparedFrame* prepared) {
@@ -52,7 +52,7 @@ concept RendererDiagnosticConcept =
 	}
 #endif
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	&&
 	requires(Renderer& renderer, const Renderer& observed, typename Renderer::WindowState& window,
 			 WindowId windowId, uint32_t frameSlot, bool enabled,

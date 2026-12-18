@@ -1,7 +1,7 @@
 #pragma once
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_DEV_MODE
-#include "FlowUi/Public/Core/errorManagement/Error.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
+#include "FlowUi/Public/Core/Service/errorManagement/Error.hpp"
 #include "devSystems/devMonitoringAndReporting/reporting/DevMemoryReporting.hpp"
 #include <array>
 #include <span>

@@ -1,17 +1,17 @@
 #include "devSystems/devAgenticWorkflow/AgenticService.hpp"
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticInteractionRuntime.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticVerification.hpp"
 #include "devSystems/devAgenticWorkflow/frameCapture/AgenticFrameCaptureTypes.hpp"
-#if FLOW_UI_AGENTIC_WORKFLOW
-#include "FlowUi/Public/Core/application/AppService.hpp"
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
+#include "FlowUi/Public/Core/Service/AppService.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticAdapters.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticLocalTransport.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticManifest.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticProvenance.hpp"
 #include "devSystems/devAgenticWorkflow/detail/AgenticProvenanceState.hpp"
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 #include "devSystems/devInterface/Memory/Analysis/DevMemorySession.hpp"
 #endif
 #include "devSystems/devInterface/Permanents/Backend/DevInterface.hpp"
@@ -23,8 +23,8 @@
 #include "devSystems/devMonitoringAndReporting/timing/DevTiming.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -135,7 +135,7 @@ struct AgenticWorkflowService::Impl {
 		AgenticCaptureSnapshot snapshot;
 		AgenticJobStatus status;
 		AgenticProducerBaseline baseline;
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 		std::optional<AgenticMemoryCheckpoint> memory_checkpoint;
 #endif
 		std::string request_digest, idempotency_key;
@@ -599,7 +599,7 @@ struct AgenticWorkflowService::Impl {
 		job.baseline.error_producers = dependencies.monitoring->errors().producer_scope();
 		job.baseline.memory = dependencies.monitoring->memoryReporting().status();
 	}
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 	void seal_memory_checkpoint(Job& job) {
 		if (job.snapshot.request.memory == SectionRequirement::omit || job.memory_checkpoint)
 			return;
@@ -632,7 +632,7 @@ struct AgenticWorkflowService::Impl {
 		}
 		for (auto& frame : job.snapshot.frames)
 			frame.key.run_id = job.snapshot.run_id;
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 		std::optional<interface_elements::MemoryDataset> memory_dataset;
 		if (dependencies.interface && job.snapshot.request.memory != SectionRequirement::omit)
 			memory_dataset.emplace();
@@ -897,7 +897,7 @@ struct AgenticWorkflowService::Impl {
 				job->finalizing_ns = safe_point.monotonic_ns;
 				job->snapshot.partial = job->snapshot.partial || capacity_reached;
 			}
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 			if (job->status.phase == JobPhase::finalizing)
 				seal_memory_checkpoint(*job);
 #endif
@@ -1057,14 +1057,14 @@ Status AgenticWorkflowService::configure(const AgenticWorkflowConfig& configurat
 		auto& capabilities = impl_->capabilities;
 		capabilities.application_id = config.application_id;
 		capabilities.limits = config.limits;
-		capabilities.timing_level = FLOWUI_DEV_TIMING_LEVEL;
-		capabilities.memory_level = FLOWUI_DEV_MEMORY_LEVEL;
-		capabilities.error_level = FLOWUI_DEV_ERROR_LEVEL;
+		capabilities.timing_level = FLOWUI_CONFIG_DEV_TIMING_LEVEL;
+		capabilities.memory_level = FLOWUI_CONFIG_DEV_MEMORY_LEVEL;
+		capabilities.error_level = FLOWUI_CONFIG_DEV_ERROR_LEVEL;
 		capabilities.enabled = config.enabled.value_or(false);
 		capabilities.runtime_diagnostics =
-			FLOWUI_DEV_ERROR_LEVEL > 0 && impl_->dependencies.monitoring->errors().config().level !=
+			FLOWUI_CONFIG_DEV_ERROR_LEVEL > 0 && impl_->dependencies.monitoring->errors().config().level !=
 											  DevErrorCaptureLevel::Disabled;
-		capabilities.memory = FLOWUI_DEV_MEMORY_LEVEL > 0 &&
+		capabilities.memory = FLOWUI_CONFIG_DEV_MEMORY_LEVEL > 0 &&
 							  impl_->dependencies.monitoring->memory().config().level !=
 								  MemoryMonitoringLevel::Disabled;
 		capabilities.trees = true;
@@ -1087,10 +1087,10 @@ Status AgenticWorkflowService::configure(const AgenticWorkflowConfig& configurat
 			"capture_memory_included_in_process_totals",
 			"thread_stacks_and_encoder_temporaries_not_individually_classified"};
 		capabilities.details = Json::make_object(
-			{{"clay_geometry", FLOW_UI_DEV_CAPTURE_CLAY != 0},
-			 {"public_vulkan_interop", FLOWUI_PUBLIC_VULKAN_INTEROP != 0},
-			 {"icon_manager", FLOWUI_INCLUDE_ICON_MANAGER != 0},
-			 {"fsel", COMPILE_FSELI != 0},
+			{{"clay_geometry", FLOWUI_CONFIG_DEV_CAPTURE_CLAY != 0},
+			 {"public_vulkan_interop", FLOWUI_CONFIG_VIEWPORT_INTEROP && FLOWUI_CONFIG_RENDERER_VULKAN},
+			 {"icon_manager", FLOWUI_CONFIG_ICON_MANAGER != 0},
+			 {"fsel", FLOWUI_CONFIG_FSELI != 0},
 			 {"gpu_timing", impl_->dependencies.monitoring->timing().config().gpuTimingEnabled},
 			 {"runtime_timing_level",
 			  Json::number(static_cast<std::uint64_t>(
@@ -1153,13 +1153,13 @@ Status AgenticWorkflowService::configure(const AgenticWorkflowConfig& configurat
 		provenance.set("capabilities", to_json(capabilities));
 		provenance.set("capability_flags",
 					   Json::make_object(
-						   {{"timing_compiled", Json::number(FLOWUI_DEV_TIMING_LEVEL)},
-							{"memory_compiled", Json::number(FLOWUI_DEV_MEMORY_LEVEL)},
-							{"error_compiled", Json::number(FLOWUI_DEV_ERROR_LEVEL)},
-							{"clay_geometry", FLOW_UI_DEV_CAPTURE_CLAY != 0},
-							{"public_vulkan_interop", FLOWUI_PUBLIC_VULKAN_INTEROP != 0},
-							{"icon_manager", FLOWUI_INCLUDE_ICON_MANAGER != 0},
-							{"fsel", COMPILE_FSELI != 0},
+						   {{"timing_compiled", Json::number(FLOWUI_CONFIG_DEV_TIMING_LEVEL)},
+							{"memory_compiled", Json::number(FLOWUI_CONFIG_DEV_MEMORY_LEVEL)},
+							{"error_compiled", Json::number(FLOWUI_CONFIG_DEV_ERROR_LEVEL)},
+							{"clay_geometry", FLOWUI_CONFIG_DEV_CAPTURE_CLAY != 0},
+							{"public_vulkan_interop", FLOWUI_CONFIG_VIEWPORT_INTEROP && FLOWUI_CONFIG_RENDERER_VULKAN},
+							{"icon_manager", FLOWUI_CONFIG_ICON_MANAGER != 0},
+							{"fsel", FLOWUI_CONFIG_FSELI != 0},
 							{"gpu_timing",
 							 impl_->dependencies.monitoring->timing().config().gpuTimingEnabled}}));
 		config.provenance = provenance;
@@ -2210,7 +2210,7 @@ Status AgenticWorkflowService::shutdown(const AgenticShutdownPolicy& policy) noe
 				if (job->status.phase != JobPhase::finalizing) {
 					job->snapshot.end_app_tick_exclusive = impl_->safe_point.app_tick;
 					job->snapshot.measurement_end_ns = monotonic_nanoseconds();
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 					if (policy.publish_partial && job->snapshot.first_app_tick)
 						impl_->seal_memory_checkpoint(*job);
 #endif

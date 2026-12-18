@@ -1,4 +1,4 @@
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticManifest.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticAnalysis.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticImage.hpp"

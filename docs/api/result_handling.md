@@ -1,6 +1,6 @@
 # Results and borrowed references
 
-`FlowUi::Result<T>` contains a successful `T` or a `FlowUiError`. `FlowUi::Status` is `Result<void>`. Include [Result.hpp](include/FlowUi/Public/Core/errorManagement/Result.hpp), or a public header that uses these types. Each function reference documents its specific failure contract. `noexcept` applies to the call, not arbitrary work that the caller subsequently performs on its value.
+`FlowUi::Result<T>` contains a successful `T` or a `FlowUiError`. `FlowUi::Status` is `Result<void>`. Include [Result.hpp](include/FlowUi/Public/Core/Service/errorManagement/Result.hpp), or a public header that uses these types. Each function reference documents its specific failure contract. `noexcept` applies to the call, not arbitrary work that the caller subsequently performs on its value.
 
 ## Inspect the launch outcome
 
@@ -8,7 +8,7 @@
 
 ## Propagate a checked result with ValueOrThrow
 
-Include [Color.hpp](include/FlowUi/Public/Core/graphics/Color.hpp), where the public helper is declared beside `Flow_Color`. Use `FlowUi::ValueOrThrow` when this operation deliberately has no local recovery choice:
+Include [Color.hpp](include/FlowUi/Public/Core/Service/graphics/Color.hpp), where the public helper is declared beside `Flow_Color`. Use `FlowUi::ValueOrThrow` when this operation deliberately has no local recovery choice:
 
 ```cpp
 FlowUi::FontManager& fonts = FlowUi::ValueOrThrow(application.fonts()).get();
@@ -29,7 +29,7 @@ Failure throws `FlowUiException` with the original `FlowUiError`, preserving cod
 
 References into an lvalue result remain valid only while that result and its payload do. Temporary results return owned payloads so no reference into a destroyed temporary escapes. A moved reference wrapper, pointer or view still borrows its underlying owner. To move an owned value out of a named result, pass `std::move(result)`; assigning from an lvalue without `auto&` otherwise copies the borrowed payload.
 
-Direct operations such as `ui.toClayString(text)`, root `context.clayID()` and `fields.applyEdits(...)` already return their values and throw on operational failure. Call them directly rather than passing their plain return values to this Result helper. Named identities, theme queries and useful resource operations retain checked interfaces. Select an explicit fallback where it is meaningful, and use `ValueOrThrow` only for chosen propagation. [Migration details](ResultBoundaryMigration.md).
+Direct operations such as `ui.toClayString(text)`, root `context.clayID()` and `fields.applyEdits(...)` already return their values and throw on operational failure. Call them directly rather than passing their plain return values to this Result helper. Named identities, theme queries and useful resource operations retain checked interfaces. Select an explicit fallback where it is meaningful, and use `ValueOrThrow` only for chosen propagation. See [active alternatives](docs/api/values.md#check-the-active-alternative-first) for backend differences.
 
 ## Extract a manager into a normal reference
 
@@ -105,6 +105,6 @@ Caller-recoverable requests and outer supervision use `Result<T>`/`Status`. Fram
 
 ## Portable Result interface
 
-FlowUi aliases `std::expected<T, FlowUiError>` when available, otherwise supplies a compatibility implementation. Portable code uses `has_value()`, explicit `bool`, checked `value()`/`*`/`->`, failure-only `error()`, `value_or()` for copyable values, and `unexpectedError()`. Monadic functions such as `and_then()` are absent from the fallback. Wrong-alternative behavior differs between implementations; accessing an inactive value/error is never a recovery strategy. `value_or()` evaluates its argument before the call, may copy/convert, and discards the error when selecting the fallback.
+FlowUi aliases `std::expected<T, FlowUiError>` when available, otherwise supplies a compatibility implementation. Check `has_value()` or the explicit `bool` conversion before accessing a result. Use `value()`, `*` or `->` on a successful value result and `error()` only on failure. Use `unexpectedError()` to propagate a failure. For copyable values, `value_or()` can supply a fallback. Monadic functions such as `and_then()` are absent from the fallback. Wrong-alternative behavior differs between implementations; accessing an inactive value/error is never a recovery strategy. `value_or()` evaluates its argument before the call, may copy/convert, and discards the error when selecting the fallback.
 
 See [values and errors](docs/api/values.md) for individual observers and overloads, and the [configuration glossary](docs/api/configuration-glossary.md) for recovery/reporting policy.

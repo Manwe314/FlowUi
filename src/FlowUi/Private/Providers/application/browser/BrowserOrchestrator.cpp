@@ -1,7 +1,7 @@
 #include "FlowUi/Private/Providers/application/browser/BrowserOrchestrator.hpp"
 
-#include "FlowUi/Private/Core/application/AppRuntime.hpp"
-#include "FlowUi/Private/Core/application/RunSessionAccess.hpp"
+#include "FlowUi/Private/Core/Runtime/AppRuntime.hpp"
+#include "FlowUi/Private/Core/BootStrap/RunSessionAccess.hpp"
 #include <chrono>
 #include <cstdio>
 #include <emscripten/emscripten.h>

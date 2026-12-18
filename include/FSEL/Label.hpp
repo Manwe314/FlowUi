@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -8,13 +8,19 @@
 #include <string_view>
 
 #include "FSEL/Theme.hpp"
-#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::FSEL {
 
+/** @addtogroup flowui_fsel
+ * @{
+ */
+
 /**
- * Per-invocation Label configuration. Borrowed models and text must remain valid through the
- * frame; empty visual overrides inherit the active FSELTheme.
+ * @brief Configure a Label invocation.
+ *
+ * Keep borrowed models and text alive through the frame. Unset appearance
+ * overrides inherit the active FSELTheme.
  */
 struct LabelParameters {
 	/** Borrowed UTF-8 display text; keep its storage valid through the frame. */
@@ -35,7 +41,7 @@ struct LabelParameters {
 	std::optional<uint32_t> fontWeight = std::nullopt;
 	/** Font style requested for text. Empty inherits the active theme. */
 	std::optional<FontStyle> fontStyle = std::nullopt;
-	/** Text font size in layout pixels. Empty inherits the active theme. */
+	/** Text font size in points. Empty inherits the active theme. */
 	std::optional<uint16_t> fontSize = std::nullopt;
 	/** Additional spacing between glyphs in layout pixels. Empty inherits the active theme. */
 	std::optional<uint16_t> letterSpacing = std::nullopt;
@@ -45,11 +51,11 @@ struct LabelParameters {
 	std::optional<Clay_TextAlignment> textAlignment = std::nullopt;
 };
 
-/** Stateless, build-only passive text with FSEL typography defaults. */
+/** @brief Stateless, build-only passive text with FSEL typography defaults. */
 struct Label {
-	/** Per-invocation configuration copied into ElementBuilder. */
+	/** @brief Per-invocation configuration copied into ElementBuilder. */
 	using Parameters = LabelParameters;
-	/** Frame-scoped context supplied to the element build hooks. */
+	/** @brief Frame-scoped context supplied to the element build hooks. */
 	using BuildContext = ElementBuildContext<Label>;
 
 	/** Stable definition identity used for registration, state and semantic parts. */
@@ -58,8 +64,8 @@ struct Label {
 	static constexpr std::string_view debugName = "FSEL Label";
 
 	/**
-	 * ElementBuilder draw hook; emits this control and its children for the active frame. @param
-	 * context Borrowed context valid for this callback only.
+	 * @brief Draw the borrowed label text with resolved typography and a minimum size of one point.
+	 * @param context Build data borrowed for this callback.
 	 */
 	static void buildElement(BuildContext& context) {
 		const FSELLabelTheme& theme =
@@ -91,12 +97,11 @@ struct Label {
 	}
 };
 
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a Label. */
 inline constexpr Label kLabel{};
 static_assert(validate_flow_element<Label>());
 static_assert(DrawableFlowElement<Label>);
+
+/** @} */
 
 } // namespace FlowUi::FSEL

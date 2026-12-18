@@ -2,8 +2,8 @@
 
 #include "devSystems/devTooling/DevTooling.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
-#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
-#include "FlowUi/Public/Core/managers/types/InputFieldTypes.hpp"
+#include "FlowUi/Public/Core/Service/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/inputFields/InputFieldTypes.hpp"
 
 #include <algorithm>
 #include <array>
@@ -386,7 +386,7 @@ Result<Json> materialize_tree(const tooling::DevTreeSnapshot& tree, std::string_
 				  source_site(tree.string(node.sourceFile), tree.string(node.sourceFunction),
 							  node.sourceLine, node.sourceColumn)},
 				 {"flags", Json::number(static_cast<std::uint32_t>(node.flags))}});
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 			entry.set("clay_root", node_index(node.clayRoot));
 			Json direct_clay = Json::make_array();
 			for (const auto clay_index :
@@ -401,7 +401,7 @@ Result<Json> materialize_tree(const tooling::DevTreeSnapshot& tree, std::string_
 		for (const auto root : tree.flow.roots)
 			flow_roots.array.emplace_back(Json::number(root));
 		result.set("flow_roots", std::move(flow_roots));
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 		if (tree.clay.nodes.size() > maximum_bytes / 256u)
 			return unexpectedError(
 				makeError(ErrorCode::AgenticBudgetExhausted, ErrorSite::AgenticSnapshot));
@@ -463,7 +463,7 @@ Result<Json> materialize_tree(const tooling::DevTreeSnapshot& tree, std::string_
 				 {"flow_node", node_index(diagnostic.flow)},
 				 {"expected", decimal(diagnostic.expected)},
 				 {"observed", decimal(diagnostic.observed)}});
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 			entry.set("clay_node", node_index(diagnostic.clay));
 #endif
 			diagnostics.array.emplace_back(std::move(entry));

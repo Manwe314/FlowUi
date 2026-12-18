@@ -1,10 +1,10 @@
-#include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
+#include "FlowUi/Private/Core/Service/managers/storage/StorageBinding.hpp"
 #define FLOWUI_INTERNAL_VIEWPORT_MANAGER 1
 #include "FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp"
-#include "FlowUi/Public/Core/managers/IconManager.hpp"
-#include "FlowUi/Public/Core/managers/ImageManager.hpp"
-#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
-#if FLOW_UI_DEV_MODE
+#include "FlowUi/Public/Core/Service/managers/IconManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ImageManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ViewPortManager.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/memory/DevContainerMemory.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
 #endif
@@ -20,11 +20,11 @@
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanAgenticFrameCapture.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/StorageFormatConversions.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/ViewportStorageController.hpp"
-#include "FlowUi/Private/Core/managers/storage/ManagerStateAccess.hpp"
-#include "FlowUi/Private/Core/managers/storage/ResourceKeyNormalization.hpp"
-#include "FlowUi/Private/Core/managers/viewports/ViewportManagerAccess.hpp"
+#include "FlowUi/Private/Core/Service/managers/storage/ManagerStateAccess.hpp"
+#include "FlowUi/Private/Core/Service/managers/storage/ResourceKeyNormalization.hpp"
+#include "FlowUi/Private/Core/Service/managers/viewports/ViewportManagerAccess.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanGpuTiming.hpp"
 #endif
 
@@ -193,7 +193,7 @@ void recordPreservedTargetCopies(FlowUi::detail::manager_storage::ViewportRecord
 		destination.pendingFrameEpoch = frameEpoch;
 		destination.pendingLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 		destination.pendingPreservedContentRevision = source.contentRevision;
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 		destination.agentic_producer_app_tick = source.agentic_producer_app_tick;
 		destination.agentic_producer_window_frame = source.agentic_producer_window_frame;
 		destination.agentic_producer_submission_serial = source.agentic_producer_submission_serial;
@@ -208,7 +208,7 @@ namespace FlowUi {
 namespace manager_storage = detail::manager_storage;
 namespace storage = detail::storage;
 
-#if FLOWUI_VIEWPORT_INTEROP
+#if FLOWUI_CONFIG_VIEWPORT_INTEROP
 namespace vulkan::viewport_detail {
 Result<bool>
 registerLegacyViewport(ViewPortManager& manager, ResourceKey key,
@@ -333,7 +333,7 @@ nativeViewportCapabilities(const ViewPortManager& manager) noexcept {
 	return VulkanNativeViewportCapabilities{controller->maximumExtent, true, true};
 }
 
-#if FLOWUI_VIEWPORT_INTEROP
+#if FLOWUI_CONFIG_VIEWPORT_INTEROP
 Result<NativeRetirementReceipt>
 detachNativeViewport(ViewPortManager& manager, ResourceKey key) noexcept {
 	auto* controller = detail::renderer::ViewportManagerAccess::registry(manager);
@@ -365,13 +365,13 @@ detachNativeViewport(ViewPortManager& manager, ResourceKey key) noexcept {
 
 void ViewPortManager::recordFramePasses(VulkanContext& vk, VkCommandBuffer primary,
 										uint32_t frameIndex
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 										,
 										devSystems::DevTimingRecorder* timingRecorder,
 										devSystems::GpuTimingCommandContext* gpuTiming
 #endif
 ) {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	FLOWUI_DEV_TIMING_ZONE_IF(timingRecorder, devSystems::TimingCategory::RendererCpu,
 							  devSystems::TimingZoneRole::Work, "flowui.viewport.record_all");
 #endif
@@ -384,7 +384,7 @@ void ViewPortManager::recordFramePasses(VulkanContext& vk, VkCommandBuffer prima
 		const VkFormat viewportFormat = storage::toVkFormat(record.state.colorFormat);
 		if (!record.flags.has_flag(ViewportRecordFlag::referenced_this_frame))
 			continue;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 		devSystems::GpuCommandTimingZone gpuZone(
 			gpuTiming, primary, devSystems::gpu_timing_zones::kViewportPass,
 			devSystems::TimingEntityRef{
@@ -452,7 +452,7 @@ void ViewPortManager::recordFramePasses(VulkanContext& vk, VkCommandBuffer prima
 				makeError(ErrorCode::ViewportRecordingFailed, ErrorSite::ViewportRecord));
 		}
 		const VkImageLayout previousLayout = recordingLayout;
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 		mark_agentic_recorded(record.state.id, slot);
 #endif
 		if (producer && !raw)
@@ -547,7 +547,7 @@ void ViewPortManager::recordFramePasses(VulkanContext& vk, VkCommandBuffer prima
 								 0, nullptr, 0, nullptr);
 			record.commonRenderer->recordPreparedFrame(vk, primary, {image.width, image.height},
 													   image.nativeView, slot, record.commonPrepared
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 													   ,
 													   timingRecorder, gpuTiming
 #endif
@@ -555,7 +555,7 @@ void ViewPortManager::recordFramePasses(VulkanContext& vk, VkCommandBuffer prima
 		}
 		if (producer && !raw)
 			controller_->recordNativeAccessBarriers(record, primary, false);
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		auto& capture = record.pending_capture;
 		if (capture.texture && !capture.recorded && !capture.submission &&
 			capture.frame_slot == slot && capture.source_generation == record.active.generation) {
@@ -592,7 +592,7 @@ void ViewPortManager::recordFramePasses(VulkanContext& vk, VkCommandBuffer prima
 		recordingLayout = sampledOutput.layout;
 		image.pendingLayout = recordingLayout;
 		image.pendingFrameEpoch = controller_->currentFrameEpoch;
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 		const devSystems::agentic::AgenticImageProducerStamp producerStamp{
 			.source_image_revision = image.agentic_pending_revision
 										 ? image.agentic_pending_revision

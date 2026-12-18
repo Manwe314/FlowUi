@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <clay.h>
 
@@ -94,8 +94,8 @@ template <> struct DevEnumAdapter<Clay_FloatingAttachPointType> {
 		devEnumValue("Right bottom", CLAY_ATTACH_POINT_RIGHT_BOTTOM)); }
 };
 
-template <>
 /** @brief Built-in reflection adapter for Clay__SizingType. */
+template <>
 struct DevEnumAdapter<Clay__SizingType> {
 	/** @brief Enables this built-in specialization during schema discovery. */
 	static constexpr bool enabled = true;
@@ -110,8 +110,8 @@ struct DevEnumAdapter<Clay__SizingType> {
 	}
 };
 
-template <>
 /** @brief Built-in reflection adapter for Clay_Color. */
+template <>
 struct DevTypeAdapter<Clay_Color> {
 	/** @brief Enables this built-in specialization during schema discovery. */
 	static constexpr bool enabled = true;
@@ -126,8 +126,8 @@ struct DevTypeAdapter<Clay_Color> {
 	}
 };
 
-template <>
 /** @brief Built-in reflection adapter for Clay_Padding. */
+template <>
 struct DevTypeAdapter<Clay_Padding> {
 	/** @brief Enables this built-in specialization during schema discovery. */
 	static constexpr bool enabled = true;
@@ -153,8 +153,8 @@ template <> struct DevTypeAdapter<Clay_BorderWidth> {
 		devField<&Clay_BorderWidth::betweenChildren>("betweenChildren")); }
 };
 
-template <>
 /** @brief Built-in reflection adapter for Clay_CornerRadius. */
+template <>
 struct DevTypeAdapter<Clay_CornerRadius> {
 	/** @brief Enables this built-in specialization during schema discovery. */
 	static constexpr bool enabled = true;
@@ -169,8 +169,8 @@ struct DevTypeAdapter<Clay_CornerRadius> {
 	}
 };
 
-template <>
 /** @brief Built-in reflection adapter for Clay_Dimensions. */
+template <>
 struct DevTypeAdapter<Clay_Dimensions> {
 	/** @brief Enables this built-in specialization during schema discovery. */
 	static constexpr bool enabled = true;
@@ -183,8 +183,8 @@ struct DevTypeAdapter<Clay_Dimensions> {
 	}
 };
 
-template <>
 /** @brief Built-in reflection adapter for Clay_Vector2. */
+template <>
 struct DevTypeAdapter<Clay_Vector2> {
 	/** @brief Enables this built-in specialization during schema discovery. */
 	static constexpr bool enabled = true;
@@ -197,8 +197,8 @@ struct DevTypeAdapter<Clay_Vector2> {
 	}
 };
 
-template <>
 /** @brief Built-in reflection adapter for Clay_SizingMinMax. */
+template <>
 struct DevTypeAdapter<Clay_SizingMinMax> {
 	/** @brief Enables this built-in specialization during schema discovery. */
 	static constexpr bool enabled = true;
@@ -211,8 +211,8 @@ struct DevTypeAdapter<Clay_SizingMinMax> {
 	}
 };
 
-template <>
 /** @brief Built-in reflection adapter for Clay_SizingAxis. */
+template <>
 struct DevTypeAdapter<Clay_SizingAxis> {
 	/** @brief Enables this built-in specialization during schema discovery. */
 	static constexpr bool enabled = true;
@@ -226,8 +226,8 @@ struct DevTypeAdapter<Clay_SizingAxis> {
 	}
 };
 
-template <>
 /** @brief Built-in reflection adapter for Clay_Sizing. */
+template <>
 struct DevTypeAdapter<Clay_Sizing> {
 	/** @brief Enables this built-in specialization during schema discovery. */
 	static constexpr bool enabled = true;

@@ -1,11 +1,11 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/devInterface/Inspect/DevValueSummary.hpp"
 
-#if FLOW_UI_DEV_MODE
-#include "FlowUi/Public/Core/application/AppService.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
+#include "FlowUi/Public/Core/Service/AppService.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Public/Core/managers/ActionManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ActionManager.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>

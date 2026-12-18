@@ -1,21 +1,21 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
-#include "FlowUi/Private/Core/memory/capacity/MemoryDemandPeaks.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/capacity/MemoryDemandPeaks.hpp"
 #include <cstdint>
 #include <string_view>
 #include <vector>
 
-#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
-#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/WindowId.hpp"
 #include "clay.h"
 #include "devSystems/DevConfig.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
-#if FLOW_UI_DEV_CAPTURE_CLAY
-#include "FlowUi/Private/Core/layout/clay/ClayDevTreeBridge.hpp"
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
+#include "FlowUi/Private/Core/UserInterface/layout/clay/ClayDevTreeBridge.hpp"
 #endif
 
 namespace FlowUi::devSystems {
@@ -25,7 +25,11 @@ class MemorySampleSink;
 
 namespace FlowUi::devSystems::tooling {
 
-/** @brief Window-frame tree copier with separate building and published buffers. Borrow current() only until the next successful publication or owner destruction. */
+/**
+ * @brief Copy each window frame into a separate buffer before publishing the tree.
+ *
+ * Borrow current() only until the next successful publication or owner destruction.
+ */
 class DevTreeCapture {
 public:
 
@@ -71,11 +75,16 @@ public:
 	explicit DevTreeCapture(DevTreeCaptureConfig config = {},
 							const FlowUi::detail::InitialMemoryCapacities& capacities = {});
 
-	/** Bind the owning application monitoring gate before capture. */
+	/** @brief Bind the owning application monitoring gate before capture. */
 	void bind_memory_demand(const ::FlowUi::detail::MemoryDemandControl* control) noexcept {
 		capacity_demand_.bind(control);
 	}
-	/** @brief Begin a capture for window/frame and borrow Clay context and optional timing until finish/cancel; app_tick and ui_runtime_frame provide source evidence identity. */
+	/**
+	 * @brief Begin recording one window frame.
+	 *
+	 * Keep the Clay context and optional recorder alive through finishAfterLayout() or
+	 * cancelFrame(). The application tick and runtime window frame identify the source evidence.
+	 */
 	void beginFrame(WindowId window, uint64_t frameNumber, Clay_Context& clay,
 					DevTimingRecorder* timing, uint64_t app_tick = 0,
 					uint64_t ui_runtime_frame = 0) noexcept;
@@ -83,7 +92,7 @@ public:
 	[[nodiscard]] Token beginFlow(const FlowBegin& begin) noexcept;
 	/** @brief Close the matching token's scope; autoClosed records that lifecycle recovery closed an unbalanced constructed element. */
 	void endFlow(Token token, bool autoClosed = false) noexcept;
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	/** @brief Mark the boundary between application-authored Clay nodes and synthetic development emission. */
 	void noteAuthoredClayEnd() noexcept;
 #endif
@@ -111,7 +120,7 @@ private:
 	void clearSnapshot(DevTreeSnapshot& snapshot) noexcept;
 	void updateMemoryStats(DevTreeSnapshot& snapshot) noexcept;
 
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	struct ClayIdIndexEntry { uint32_t clayId = 0; DevClayNodeIndex node = InvalidClayNode; };
 	enum class OwnershipEventKind : uint8_t { End, Begin };
 	struct OwnershipEvent {

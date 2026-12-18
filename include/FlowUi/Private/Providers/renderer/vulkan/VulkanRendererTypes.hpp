@@ -3,8 +3,8 @@
 #include "FlowUi/Private/Contracts/renderer/RendererContractTypes.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/VulkanRendererFwd.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/VulkanGraphicsTypes.hpp"
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#include "FlowUi/Public/Core/configuration/RendererConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/RendererConfig.hpp"
 
 #include "FlowUi/Private/Providers/renderer/vulkan/VulkanOptions.hpp"
 

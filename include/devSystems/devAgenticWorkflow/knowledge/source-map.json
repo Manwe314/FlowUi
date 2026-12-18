@@ -6,25 +6,25 @@
       "selector_id": "runtime.frame_lifecycle.primary",
       "topic_id": "runtime.frame_lifecycle",
       "repository_id": "flowui",
-      "file": "include/FlowUi/Public/Core/application/Run.hpp",
+      "file": "include/FlowUi/Public/Core/BootStrap/Run.hpp",
       "symbol": "FlowUi::run",
-      "sha256": "3537322949e0c7efb78829a3b2b575eb9de7ee81d825fdd3561e88933712e334"
+      "sha256": "d4f728bfbbb879ee750b4f2a47748b75103d67508af4ff1f62c9cac937e3a995"
     },
     {
       "selector_id": "runtime.frame_lifecycle.turn",
       "topic_id": "runtime.frame_lifecycle",
       "repository_id": "flowui",
-      "file": "src/FlowUi/Private/Core/application/AppRuntimeTurn.cpp",
+      "file": "src/FlowUi/Private/Core/Runtime/AppRuntimeTurn.cpp",
       "symbol": "FlowUi::detail::AppRuntime::advance",
-      "sha256": "5f3be41bcc5717bb6bffc99b5916d90e38596282022318ba81e71964e45a2ca6"
+      "sha256": "6a5edd62af3a0c4e958b50180c29c253b9b2ca8fdbe19e624ed0eb1e2a52cb3f"
     },
     {
       "selector_id": "elements.identity_and_state.primary",
       "topic_id": "elements.identity_and_state",
       "repository_id": "flowui",
-      "file": "include/FlowUi/Public/Core/identificationTypes/ElementIDTypes.hpp",
+      "file": "include/FlowUi/Public/Core/Service/identificationTypes/ElementIDTypes.hpp",
       "symbol": "FlowUi::FlowElementID",
-      "sha256": "821eb6e520bfc2bdc20e6bd63e84c060f69f7db3880631fe7aefb76fd05f4b27"
+      "sha256": "071f0e49576e176882e3d594c7794939535cc4d5dd10d85eb73565d7d99e8611"
     },
     {
       "selector_id": "layout.flow_and_clay.primary",
@@ -32,7 +32,7 @@
       "repository_id": "flowui",
       "file": "include/devSystems/devTooling/tree/DevTreeTypes.hpp",
       "symbol": "FlowUi::devSystems::tooling::DevTreeSnapshot",
-      "sha256": "0e4fbde040fd01dffa32b03cfefd4e12d1623195b24d2be5757f4df67df65d30"
+      "sha256": "dffa4e1245dc532001dbbd303e17092b6c82cd89e18c3011efa86a981bef362d"
     },
     {
       "selector_id": "timing.interpretation.primary",
@@ -40,7 +40,7 @@
       "repository_id": "flowui",
       "file": "include/devSystems/devMonitoringAndReporting/timing/DevTimingTypes.hpp",
       "symbol": "FlowUi::devSystems::TimingCategory",
-      "sha256": "8a7d42597279076b36ab33790c26b1d5652654805c0acf9e4af4b3aceb8f1be9"
+      "sha256": "4476e1f2eae92011e36d1e66a22f483aaff3f61cd45a6f7b1c11f8e1e2950105"
     },
     {
       "selector_id": "errors.causal_evidence.primary",
@@ -48,7 +48,7 @@
       "repository_id": "flowui",
       "file": "include/devSystems/devMonitoringAndReporting/errors/DevErrorTypes.hpp",
       "symbol": "FlowUi::devSystems::DevErrorContext",
-      "sha256": "798ddccfc81fb020a61e3984fbbcb982efec72aedc008c8992b146bb99a93ce8"
+      "sha256": "cd27828016c20cd4605bda51b2eaf68c25aff276632bf805b58c3112d5d492d0"
     },
     {
       "selector_id": "memory.capacity_and_lifetime.primary",
@@ -56,21 +56,21 @@
       "repository_id": "flowui",
       "file": "include/devSystems/devMonitoringAndReporting/reporting/DevMemoryReporting.hpp",
       "symbol": "FlowUi::devSystems::DevMemoryReporting",
-      "sha256": "73cf19173dbc7d2aaeb8add3eced2e6b43ab3ce0908a5f27013096bf39c24932"
+      "sha256": "ce5b4e62da669a95c55d16e2a20385feea11469ff74bae8f62f97f6779173895"
     },
     {
       "selector_id": "themes.variants_and_overrides.primary",
       "topic_id": "themes.variants_and_overrides",
       "repository_id": "flowui",
-      "file": "include/FlowUi/Public/Core/managers/ThemeManager.hpp",
+      "file": "include/FlowUi/Public/Core/Service/managers/ThemeManager.hpp",
       "symbol": "FlowUi::ThemeManager",
-      "sha256": "0d8beca45a833920f83f98caf256fe9a3e5f85037fe17b0ccef24b39fb9c9f60"
+      "sha256": "9da38a8ec591a6b1606a3fdfb5adfb6eb63a9a6821af83142e295c7cd344f9b0"
     },
     {
       "selector_id": "resources.textures_fonts_icons.primary",
       "topic_id": "resources.textures_fonts_icons",
       "repository_id": "flowui",
-      "file": "include/FlowUi/Public/Core/configuration/ResourceConfig.hpp",
+      "file": "include/FlowUi/Public/Core/BootStrap/configuration/ResourceConfig.hpp",
       "symbol": "FlowUi::ResourceConfig",
       "sha256": "383ab40aad5c77996f78868ab4210657b297116d6669e58a5f5bd3c1b18cc588"
     },
@@ -78,17 +78,17 @@
       "selector_id": "input.actions_and_popups.primary",
       "topic_id": "input.actions_and_popups",
       "repository_id": "flowui",
-      "file": "include/FlowUi/Public/Core/managers/ActionManager.hpp",
+      "file": "include/FlowUi/Public/Core/Service/managers/ActionManager.hpp",
       "symbol": "FlowUi::ActionManager",
-      "sha256": "2655c4ddfcf891600ed3499b63d42c33d06248927cd1a2f0006fb2462087bb3f"
+      "sha256": "77e503627775880a869f7eda482e654397628f4d9ac901bb5539c93fb5a54f76"
     },
     {
       "selector_id": "viewports.rendering_and_capture.primary",
       "topic_id": "viewports.rendering_and_capture",
       "repository_id": "flowui",
-      "file": "include/FlowUi/Public/Core/managers/ViewPortManager.hpp",
+      "file": "include/FlowUi/Public/Core/Service/managers/ViewPortManager.hpp",
       "symbol": "FlowUi::ViewPortManager",
-      "sha256": "f5b483bd197dd6319e92ec16d5a03d98d8a5bfcf14e532ab46895fcf6224fd44"
+      "sha256": "ea5156d3da81093ac43f7703d243a8ccd97baf9f7514b51e146c7577cce0f6b5"
     },
     {
       "selector_id": "changes.review_and_baking.primary",
@@ -96,7 +96,7 @@
       "repository_id": "flowui",
       "file": "include/devSystems/devTooling/bake/DevBakePipeline.hpp",
       "symbol": "FlowUi::devSystems::tooling::DevBakePipeline",
-      "sha256": "052e08c07ead26ccd933dfa3f03b44d0b727f3c0e05c965552b1b6d351c9a2d9"
+      "sha256": "6dc6b3e48cac63d3424f159c89a2536e256eff65af1d47e6f42eeb67ad6b5e78"
     },
     {
       "selector_id": "agentic.evidence_contract.primary",
@@ -104,7 +104,7 @@
       "repository_id": "flowui",
       "file": "include/devSystems/devAgenticWorkflow/AgenticService.hpp",
       "symbol": "FlowUi::devSystems::agentic::AgenticWorkflowService",
-      "sha256": "a84c5341c86c040ef24cc1843f3c6b8b3e200e694d4cfdf1eb8a7949efa80e9e"
+      "sha256": "4ba47f319fd4f39a7da1167b9fefaed4bfab78a4d51ce2c50b08f0d183af9afd"
     },
     {
       "selector_id": "interaction.execution.primary",
@@ -112,7 +112,7 @@
       "repository_id": "flowui",
       "file": "include/devSystems/devAgenticWorkflow/AgenticInteraction.hpp",
       "symbol": "FlowUi::devSystems::agentic::AgenticInteractionPlan",
-      "sha256": "1b90e09b5411485cb6d881f54ccf2ef2447812b7d3c4b520f5831e3cdbc30a62"
+      "sha256": "c668b270903d6912664e7c77b5c8d5d4f99571036b6ab9267b928fbd918ed166"
     }
   ]
 }

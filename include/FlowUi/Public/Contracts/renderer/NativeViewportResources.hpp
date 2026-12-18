@@ -1,43 +1,70 @@
 #pragma once
 
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererNativeGroupTypes.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererResourceAllocationConcept.hpp"
 
 namespace FlowUi {
 
-/** Complete logical native-resource declaration, including accesses hidden inside native
- * descriptors. */
+/** @addtogroup flowui_viewport_manager
+ * @{
+ */
+
+/**
+ * @brief Logical resource declaration, including objects reached through native descriptors.
+ *
+ * For an adopted group use `useOf(owner.handle())` to preserve the renderer object kind,
+ * packed registration, storage and graphics domains, and device epoch together.
+ * A declaration identifies a dependency. Storage retains it when the use is admitted.
+ */
 using NativeResourceUse = detail::storage::ResourceUse;
-/** Typed generation-checked registered native group identity. */
+/**
+ * @brief Non-owning identity of one registered group of type Group.
+ *
+ * A valid registration and nonzero storage domain, graphics domain and device epoch
+ * make the handle well formed. Use NativeResourceAccess::group() to check a live borrow.
+ */
 template <typename Group>
 using NativeObjectGroupHandle = detail::storage::NativeObjectGroupHandle<Group>;
-/** Terminal CPU binding release reason; registered graphics assets still retire through storage. */
+/** @brief Reason for releasing a CPU binding. Storage retires graphics assets separately. */
 enum class NativeViewportReleaseReason : uint8_t {
-	RegistrationFailed,
-	Removed,
-	WindowClosed,
-	DeviceLost
+	RegistrationFailed, /**< The candidate was owned but registration never committed. */
+	Removed, /**< The registered producer was removed. */
+	WindowClosed, /**< The owning window is shutting down. */
+	DeviceLost /**< The graphics device was lost. */
 };
-/** Registered native asset visibility; shared groups may depend only on compatible shared
- * resources. */
-enum class NativeGroupScope : uint8_t { WindowLocal, AppShared };
+/** @brief Visibility of an adopted group within one graphics domain and device epoch. */
+enum class NativeGroupScope : uint8_t {
+	WindowLocal, /**< Only the adopting window may use the group. */
+	AppShared /**< Compatible windows may share the group. All dependencies must also be shared. */
+};
 
 namespace detail::renderer {
 struct NativeResourceAccessFactory;
 }
 
-/** Sole CPU owner of a registered native group's owner reference, enclosed by the App lifetime. */
+/**
+ * @brief Sole owner of the application's reference to a registered native group.
+ *
+ * Reset or destroy the owner while its storage service is alive. Storage keeps the
+ * group alive independently for outstanding dependencies and accepted work.
+ */
 template <typename Group>
 class NativeObjectGroupOwner {
 public:
+	/** @brief Construct an empty owner. */
 	NativeObjectGroupOwner() noexcept = default;
+	/** @brief Attempt reset() and report any failure through the error event stream. */
 	~NativeObjectGroupOwner() noexcept { releaseOwner(); }
+	/** @brief Ownership cannot be duplicated by construction. */
 	NativeObjectGroupOwner(const NativeObjectGroupOwner&) = delete;
+	/** @brief Ownership cannot be duplicated by assignment. */
 	NativeObjectGroupOwner& operator=(const NativeObjectGroupOwner&) = delete;
+	/** @brief Take the reference and leave the source empty. */
 	NativeObjectGroupOwner(NativeObjectGroupOwner&& other) noexcept
 		: owner_(std::exchange(other.owner_, nullptr)), handle_(std::exchange(other.handle_, {})),
 		  release_(other.release_) {}
+	/** @brief Release the previous reference, reporting failure, then take the source reference. */
 	NativeObjectGroupOwner& operator=(NativeObjectGroupOwner&& other) noexcept {
 		if (this != &other) {
 			releaseOwner();
@@ -47,10 +74,14 @@ public:
 		}
 		return *this;
 	}
-	/** Borrow the identity used by complete producer use declarations. */
+	/** @brief Borrow the identity used by complete producer use declarations. */
 	[[nodiscard]] NativeObjectGroupHandle<Group> handle() const noexcept { return handle_; }
+	/** @brief Check whether the owner holds a well-formed registration handle. */
 	[[nodiscard]] explicit operator bool() const noexcept { return static_cast<bool>(handle_); }
-	/** Release only the owner reference; storage preserves every accepted use and dependency. */
+	/**
+	 * @brief Drop the owner's reference without invalidating accepted uses.
+	 * @return Success for an empty or released owner. Failure preserves the handle for retry.
+	 */
 	[[nodiscard]] Status reset() noexcept {
 		if (!handle_)
 			return {};
@@ -74,14 +105,22 @@ private:
 	Status (*release_)(void*, detail::storage::RendererObjectHandle) noexcept = nullptr;
 };
 
-/** Preparation-scoped typed native-group adoption and lookup; submissions remain owned by FlowUi.
+/**
+ * @brief Adopt and borrow native groups during synchronous viewport preparation.
+ *
+ * FlowUi owns submission. Errors are latched even if a callback ignores the result.
  */
 class NativeResourceAccess {
 public:
-	/** Observe the first ignored native resource preparation error. */
+	/** @brief Observe the first preparation error, or success if none has occurred. */
 	[[nodiscard]] Status status() const noexcept { return failure_; }
-	/** Adopt one complete native lifetime unit; a failed adoption leaves the candidate owned by the
-	 * caller. */
+	/**
+	 * @brief Transfer one complete lifetime unit to storage.
+	 *
+	 * The dependency span is read during this call. Include every referenced resource,
+	 * including descriptor dependencies, and use matching graphics domain and device epoch.
+	 * @return A unique owner on success. A failed adoption leaves the candidate with the caller.
+	 */
 	template <typename Group>
 		requires detail::renderer::RendererOwnedPayloadConcept<Group>
 	[[nodiscard]] Result<NativeObjectGroupOwner<Group>>
@@ -144,7 +183,12 @@ public:
 		owner.release_ = release_;
 		return owner;
 	}
-	/** Borrow a typed group only while its owner/reference is retained in the current domain. */
+	/**
+	 * @brief Borrow a live group for this preparation only.
+	 * @return A pointer valid while retained during this callback, or null on failure.
+	 * A foreign storage or graphics domain, stale device epoch, invalid registration or
+	 * failed borrow validation latches an error in status().
+	 */
 	template <typename Group>
 	[[nodiscard]] const Group* group(NativeObjectGroupHandle<Group> handle) const noexcept {
 		if (!view_) {
@@ -196,4 +240,5 @@ private:
 	detail::storage::FrameToken frame_{};
 };
 
+/** @} */
 } // namespace FlowUi

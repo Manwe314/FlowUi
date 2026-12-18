@@ -1,6 +1,6 @@
 #pragma once
 #include "FlowUi/Private/Contracts/platform/PlatformTypes.hpp"
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
 #include <concepts>
 #include <type_traits>
 namespace FlowUi::detail::platform {

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "input.drag",
+  "revision": 1,
+  "hosts": ["native", "profile", "recording"],
+  "axis": {"name": "moves", "unit": "moves per build", "quantum": 1},
+  "levels": [1, 8, 32, 128, 512, 1000, 2048],
+  "maximum": 2048,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {"trackWidth": 640},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "checks": ["drag_capture", "coordinates", "consumed_moves", "no_errors"]
+}

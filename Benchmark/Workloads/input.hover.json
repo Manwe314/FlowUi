@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "input.hover",
+  "revision": 1,
+  "hosts": ["native", "profile", "recording"],
+  "axis": {"name": "regions", "unit": "active regions", "quantum": 1},
+  "levels": [1, 16, 100, 256, 512, 1000, 2048],
+  "maximum": 2048,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {"columns": 64},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "checks": ["recipient", "coordinates", "consumed_moves", "no_errors"],
+  "variants": ["fixed", "moving"]
+}

@@ -1,7 +1,7 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Performance/Workbench/DevPerformanceWorkbench.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "FSEL/SplitterHandle.hpp"
 #include "devSystems/devInterface/Performance/Workbench/DevContiguousTimelineStrip.hpp"
 #include "devSystems/devInterface/Performance/Workbench/DevDrillDownTimelineCard.hpp"

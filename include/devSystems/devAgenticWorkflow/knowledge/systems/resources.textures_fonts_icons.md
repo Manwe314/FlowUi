@@ -19,4 +19,4 @@ Inspect source dictionaries and resource catalogue entries scoped to the affecte
 
 Check the two origins separately. Startup freezes the framework search for the renderer and implicit default font. Relative image, SVG and explicit font paths use the configured application directory or, without one, the working directory. Check the executable's deployment record before interpreting a missing asset. A declared layout error can precede renderer initialization.
 
-See [ResourceConfig](include/FlowUi/Public/Core/configuration/ResourceConfig.hpp) and [ResourceRoot](include/FlowUi/Public/Core/resources/Resources.hpp).
+See [ResourceConfig](include/FlowUi/Public/Core/BootStrap/configuration/ResourceConfig.hpp) and [ResourceRoot](include/FlowUi/Public/Core/Service/resources/Resources.hpp).

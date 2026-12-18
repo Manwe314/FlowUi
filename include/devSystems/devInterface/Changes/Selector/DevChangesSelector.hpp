@@ -2,15 +2,15 @@
 
 #include <string_view>
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include "FSEL/internal/SelectableSurfaceBehavior.hpp"
 #include "devSystems/devInterface/Changes/DevChangesContentParameters.hpp"
 #include "devSystems/devInterface/Changes/DevChangesModel.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsIcons.hpp"
-#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 

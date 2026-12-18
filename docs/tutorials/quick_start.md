@@ -14,7 +14,13 @@ RainbowApp/
 └── src/main.cpp
 ```
 
-Clone FlowUi with its submodules into `external/FlowUi` using your repository URL. Pin the dependency to the revision you intend to build. For an existing clone:
+From `RainbowApp`, clone FlowUi with its submodules and pin the revision you intend to build.
+
+```sh
+git clone --recurse-submodules https://github.com/Manwe314/FlowUi.git external/FlowUi
+```
+
+For an existing clone, update its submodules.
 
 ```sh
 git -C external/FlowUi submodule update --init --recursive
@@ -28,12 +34,9 @@ Create `CMakeLists.txt`:
 cmake_minimum_required(VERSION 3.25)
 project(RainbowApp LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 23)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-
-# Optional: compile modern developer systems for inspection and editing.
-set(FLOW_UI_DEV_MODE ON CACHE BOOL "" FORCE)
+# Optional developer tools for inspection and editing.
+include(external/FlowUi/cmake/FlowUi.cmake)
+flowui_configure(DEV_MODE ON)
 add_subdirectory(external/FlowUi)
 
 add_executable(rainbow_app src/main.cpp)
@@ -41,6 +44,8 @@ target_include_directories(rainbow_app PRIVATE include)
 target_link_libraries(rainbow_app PRIVATE FlowUi::FlowUi)
 flowui_package_resources(rainbow_app)
 ```
+
+The two lines for developer tools are optional. A local `-DFLOWUI_DEV_MODE=OFF` overrides the preference. See [portable builds](docs/portability.md) for SDKs, browser deployment and packaging.
 
 The last line stages the framework files for the built executable. You can launch it from another working directory. To add your own assets, create `RainbowApp/assets` and replace that line with the following call.
 
@@ -61,7 +66,7 @@ Create `include/application.hpp`:
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
-#include <FlowUi/Public/Core/application/Flow.hpp>
+#include <FlowUi/Public/Core/BootStrap/Flow.hpp>
 #include <devSystems/devTooling/schema/DevSchemaDescriptor.hpp>
 
 namespace rainbow {
@@ -154,7 +159,7 @@ int main() {
     configuration.window.title = "RainbowApp";
     configuration.window.width = 800;
     configuration.window.height = 600;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
     configuration.dev.enabled = true;
 #endif
     const auto outcome = FlowUi::run(configuration,
@@ -171,7 +176,7 @@ int main() {
 }
 ```
 
-The included native driver blocks until all windows and resources have retired. A rejection happens before startup. Check `RunCompleted::terminalStatus` for failures during startup, setup, building or cleanup. A custom callback host can receive `RunAccepted` before the first turn and must keep dispatch and borrowed state alive through retirement. See [managed application API](docs/api/app.md) for shutdown and lifetime details.
+The included native driver blocks until all windows and resources have retired. A rejection happens before startup. Check `RunCompleted::terminalStatus` for failures during startup, setup, building or cleanup. The browser driver or a custom callback host can return `RunAccepted` before the first turn and must keep dispatch and borrowed state alive through retirement. See [managed application API](docs/api/app.md) for shutdown and lifetime details.
 
 ## Handle public API results
 
@@ -198,13 +203,24 @@ FlowUi::FontManager& fonts = manager->get();
 
 A frame failure cancels the attempt. The runtime preserves the first UI helper error, including when a callback throws later.
 
-Configure and build:
+## Configure, build and run
+
+From the project directory, build and run the native example. Close the window to finish or check `app.requestStop()` to request a stop from code.
 
 ```sh
 cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Debug
 cmake --build build --target rainbow_app -j
+./build/rainbow_app
 ```
 
-Run the resulting executable from the build directory. If developer systems are enabled, Ctrl+Shift+D toggles the dedicated developer window. A production build can set `FLOW_UI_DEV_MODE=OFF` without changing the element code.
+Press **Ctrl+Shift+D** to toggle the developer window when developer mode is enabled. To build the same element without developer support, use a separate build directory.
+
+```sh
+cmake -G Ninja -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DFLOWUI_DEV_MODE=OFF
+cmake --build build-release --target rainbow_app -j
+./build-release/rainbow_app
+```
+
+On Windows the executable is `rainbow_app.exe`.
 
 Continue with [custom elements](docs/tutorials/custom_elements.md), [element identity and lifetime](docs/concepts/element_system.md), or [input fields and shortcuts](docs/tutorials/input_fields_and_shortcuts.md).

@@ -19,4 +19,4 @@ PPM preserves simple RGB source bytes. PNG is a portable derivative. Alpha disca
 
 Frame slots are reusable resources, not image identity. Prior viewport-image revisions sampled by a window need an explicit producer-to-consumer relation. Retained preview snapshots pin their exact image/icon/atlas publications; subsequent writes replace pinned viewport backing and preserve initialized contents where LOAD is requested. All UI composition uses linear-sRGB premultiplied color. Primitive color bytes retain authored sRGB values until shader conversion; common viewport storage uses sRGB encoding so sampling recovers linear-premultiplied values. `artifact image` exports an inventoried image/crop; visual comparison supplies pixel evidence without replacing product review.
 
-Source: [FlowUi::ViewPortManager](include/FlowUi/Public/Core/managers/ViewPortManager.hpp).
+Source: [FlowUi::ViewPortManager](include/FlowUi/Public/Core/Service/managers/ViewPortManager.hpp).

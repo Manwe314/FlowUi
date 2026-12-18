@@ -1,12 +1,12 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Catalogue/Workbench/DevCatalogueWorkbench.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "FSEL/TextInput.hpp"
-#include "FlowUi/Private/Core/text/TextAnalysis.hpp"
-#include "FlowUi/Private/Core/text/TextLayoutService.hpp"
-#include "FlowUi/Public/Core/managers/FontManager.hpp"
+#include "FlowUi/Private/Core/UserInterface/text/TextAnalysis.hpp"
+#include "FlowUi/Private/Core/UserInterface/text/TextLayoutService.hpp"
+#include "FlowUi/Public/Core/Service/managers/FontManager.hpp"
 #include "devSystems/devInterface/Catalogue/DevCatalogueFocus.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsUi.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"

@@ -1,8 +1,8 @@
 #pragma once
 
 #include "FlowUi/Private/Contracts/storage/StorageSystemValidation.hpp"
-#include "FlowUi/Public/Core/configuration/RendererConfig.hpp"
-#include "FlowUi/Public/Core/errorManagement/Error.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/RendererConfig.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Error.hpp"
 
 namespace FlowUi::detail::storage {
 

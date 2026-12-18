@@ -1,7 +1,7 @@
 #pragma once
 
 #include "FlowUi/Private/Contracts/renderer/RendererResourceAllocationConcept.hpp"
-#include "FlowUi/Private/Core/errorManagement/ErrorReporting.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ErrorReporting.hpp"
 
 #include <algorithm>
 #include <array>
@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-#include "FlowUi/Private/Core/memory/StorageCalculations.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/StorageCalculations.hpp"
 #include "FlowUi/Private/Providers/renderer/webgl/WebGlGraphicsTypes.hpp"
 namespace FlowUi::detail::webgl {
 /** Storage owns the shadows and views. WebGL lazily synchronizes a sampled texture by revision. */

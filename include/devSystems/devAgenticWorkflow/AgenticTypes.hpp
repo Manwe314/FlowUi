@@ -3,8 +3,8 @@
 /** @file
  * @brief Public AgenticTypes declarations for optional development services.
  */
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_AGENTIC_WORKFLOW
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 
 #include "devSystems/devAgenticWorkflow/AgenticJson.hpp"
 
@@ -20,12 +20,12 @@ namespace FlowUi::devSystems::agentic {
 
 /** @brief Supported version of the serialized agentic evidence schema. */
 inline constexpr std::string_view agentic_schema_version = "1.0";
-/** Local errors are carried by the canonical FlowUi result model. */
+/** @brief Local errors are carried by the canonical FlowUi result model. */
 enum class AgenticError : std::uint8_t {
 	invalid_request, /**< Request validation failed. */
 	unavailable, /**< Required capability or evidence is unavailable. */
-	busy, /**< An exclusive operation already owns the required control. */
-	stale_generation, /**< Expected revision no longer matches. */
+	busy, /**< A resource is busy, for example a held capture lease or full command queue. */
+	stale_generation, /**< The referenced target, action or capture revision changed. */
 	invalid_scope, /**< The selected evidence or control scope is invalid. */
 	budget_exhausted, /**< A declared admission or retention bound was exceeded. */
 	incomplete, /**< Required evidence or completion is incomplete. */
@@ -55,7 +55,7 @@ enum class AgenticError : std::uint8_t {
 /** @brief Return the current UTC time as a serialized provenance timestamp. */
 [[nodiscard]] std::string utc_timestamp();
 
-/** Exact producer-supplied evidence key; slots are independent resource indices. */
+/** @brief Frame identity supplied by the producer, independent of reusable resource slots. */
 struct EvidenceFrameKey {
 	/**
 	 * @brief Immutable application run identity, separate from job and capture identities.
@@ -180,7 +180,7 @@ enum class ObserverActivity : std::uint32_t {
  */
 [[nodiscard]] std::string_view name(JobPhase value) noexcept;
 
-/** Half-open retained interval with independently reported uncertainty and loss. */
+/** @brief Half-open retained interval with independently reported uncertainty and loss. */
 struct TickRange {
 	/** @brief Inclusive lower bound of the application-tick interval. */
 	std::uint64_t first_app_tick = 0;
@@ -243,7 +243,7 @@ struct AgenticLimits {
 	std::uint32_t maximum_queued_jobs = 8;
 };
 /**
- * @brief Agentic service startup policy, available with FLOW_UI_AGENTIC_WORKFLOW.
+ * @brief Agentic service startup policy, available with FLOWUI_CONFIG_AGENTIC_WORKFLOW.
  * Unset enablement accepts launch handoff; explicit false keeps the service dormant.
  * Directories, worker threads and endpoints are created only when the service is enabled.
  */
@@ -325,7 +325,7 @@ struct AgenticCapabilities {
 	/** @brief Whether an authenticated local endpoint is available for this run. */
 	bool local_attachment = false;
 };
-/** Job identities remain recoverable after client disconnect. */
+/** @brief Job identities remain recoverable after client disconnect. */
 using AgenticJobId = std::string;
 /** @brief Owned current capture lifecycle and measurement progress snapshot. */
 struct AgenticJobStatus {
@@ -356,7 +356,7 @@ struct AgenticJobStatus {
 	 */
 	bool cancellation_requested = false;
 };
-/** Query metadata and owned records; pagination is bound to manifest and query digests. */
+/** @brief Owned page of results with pagination bound to the manifest and query digests. */
 struct AgenticPage {
 	/** @brief Owned bounded page records; continuation is identified by cursor. */
 	Json records = Json::make_array();
@@ -378,4 +378,4 @@ struct AgenticPage {
 
 } // namespace FlowUi::devSystems::agentic
 
-#endif // FLOW_UI_AGENTIC_WORKFLOW
+#endif // FLOWUI_CONFIG_AGENTIC_WORKFLOW

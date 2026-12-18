@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 #include <algorithm>
 #include <optional>
@@ -8,11 +8,15 @@
 
 #include "FSEL/Theme.hpp"
 #include "FSEL/internal/BoundedValueMath.hpp"
-#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::FSEL {
 
-/** Axis along which progress is displayed. */
+/** @addtogroup flowui_fsel
+ * @{
+ */
+
+/** @brief Axis along which progress is displayed. */
 enum class ProgressBarAxis {
 	/** Represent values or resizing along the horizontal axis. */
 	Horizontal,
@@ -20,10 +24,7 @@ enum class ProgressBarAxis {
 	Vertical,
 };
 
-/**
- * Per-invocation ProgressBar configuration. Borrowed models and text must remain valid through
- * the frame; empty visual overrides inherit the active FSELTheme.
- */
+/** @brief Supply a value snapshot, range and optional overrides for the progress indicator. */
 struct ProgressBarParameters {
 	/** Axis along which the control represents its value or extent. */
 	ProgressBarAxis axis = ProgressBarAxis::Horizontal;
@@ -53,11 +54,11 @@ struct ProgressBarParameters {
 	std::optional<Clay_CornerRadius> cornerRadius = std::nullopt;
 };
 
-/** Stateless, build-only display of a caller-owned bounded value snapshot. */
+/** @brief Stateless, build-only display of a caller-owned bounded value snapshot. */
 struct ProgressBar {
-	/** Per-invocation configuration copied into ElementBuilder. */
+	/** @brief Per-invocation configuration copied into ElementBuilder. */
 	using Parameters = ProgressBarParameters;
-	/** Frame-scoped context supplied to the element build hooks. */
+	/** @brief Frame-scoped context supplied to the element build hooks. */
 	using BuildContext = ElementBuildContext<ProgressBar>;
 
 	/** Stable definition identity used for registration, state and semantic parts. */
@@ -67,8 +68,8 @@ struct ProgressBar {
 	static constexpr std::string_view debugName = "FSEL ProgressBar";
 
 	/**
-	 * ElementBuilder draw hook; emits this control and its children for the active frame. @param
-	 * context Borrowed context valid for this callback only.
+	 * @brief Draw the track and fill from the normalized, clamped value.
+	 * @param context Build data borrowed for this callback.
 	 */
 	static void buildElement(BuildContext& context) {
 		const FSELProgressBarTheme& theme =
@@ -172,12 +173,11 @@ private:
 	}
 };
 
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a ProgressBar. */
 inline constexpr ProgressBar kProgressBar{};
 static_assert(validate_flow_element<ProgressBar>());
 static_assert(DrawableFlowElement<ProgressBar>);
+
+/** @} */
 
 } // namespace FlowUi::FSEL

@@ -1,9 +1,9 @@
 #pragma once
 
 #include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 #include "FlowUi/Public/Providers/renderer/vulkan/NativeUse.hpp"
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 #include "devSystems/devMonitoringAndReporting/memory/DevContainerMemory.hpp"
 #endif
 
@@ -199,7 +199,7 @@ public:
 
 	[[nodiscard]] bool hasCleanupActions() const noexcept { return !cleanup_.empty(); }
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	/** Account for the provider's registration tables and their retained backing. */
 	void appendMemory(devSystems::DevContainerMemoryAccumulator& memory) const noexcept {
 		memory.add(uses_);

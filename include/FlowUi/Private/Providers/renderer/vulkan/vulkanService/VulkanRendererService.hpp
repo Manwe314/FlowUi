@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererConfigurationValidation.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererRuntimeTypes.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererTeardownTypes.hpp"
@@ -17,10 +17,10 @@
 #include <atomic>
 #include <optional>
 #include <thread>
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanGpuMemoryProbe.hpp"
 #endif
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingTypes.hpp"
 #endif
@@ -32,7 +32,7 @@ namespace FlowUi::detail::storage {
 class StorageBinding;
 }
 
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 namespace FlowUi::devSystems::agentic::frame_capture {
 struct AgenticFrameCaptureRequest;
 }
@@ -253,7 +253,7 @@ public:
 	[[nodiscard]] Status advanceFrame(WindowState& window) noexcept;
 	/** Observe the negotiated presentation choice in semantic terms. */
 	[[nodiscard]] PresentMode presentationMode(const WindowState& window) const noexcept;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	/** Append app-wide cold cache metadata once, without charging it to every window. */
 	void appendDomainMemorySamples(devSystems::MemorySampleSink& sink) const noexcept;
 	/** Append semantic renderer observations without exposing encoder/native implementation types.
@@ -268,7 +268,7 @@ public:
 												const storage::FrameToken& frame,
 												const render::PacketTarget& expectedTarget,
 												render::RenderInput input
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 												,
 												devSystems::DevTimingRecorder* timingRecorder
 #endif
@@ -362,7 +362,7 @@ public:
 	[[nodiscard]] Result<FrameRecordingResult>
 	recordFrame(WindowState& window, WindowId id, std::uint32_t imageIndex,
 				const PreparedFrame& prepared, ViewPortManager& viewports
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 				,
 				devSystems::DevMonitoringAndReporting& monitoring,
 				devSystems::WindowFrameKey timingFrame, devSystems::AppTickId tick
@@ -380,7 +380,7 @@ public:
 									  std::uint32_t descriptorCapacity, bool allowGrowth) noexcept;
 	/** Resolve accepted work before releasing a window's registered resource owners. */
 	[[nodiscard]] Status drainWindow(WindowState& window, WindowId windowId
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 									 ,
 									 devSystems::DevGpuTiming* timing = nullptr
 #endif
@@ -397,13 +397,13 @@ public:
 														  const RendererConfig& rendererConfig,
 														  PixelExtent extent,
 														  storage::SubmissionSerial lastUse
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 														  ,
 														  devSystems::DevGpuTiming* timing = nullptr
 #endif
 														  ) noexcept;
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	/** Connect native timestamp and allocator probes to the shared monitoring/reporting owners. */
 	[[nodiscard]] Status
 	initializeDiagnostics(devSystems::DevMonitoringAndReporting& monitoring,
@@ -415,7 +415,7 @@ public:
 	markObservationSubmitted(WindowState& window, const storage::SubmissionToken& receipt,
 							 devSystems::DevMonitoringAndReporting& monitoring) noexcept;
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	/** Configure bounded native readback before target creation. */
 	[[nodiscard]] Status configureReadback(bool enabled) noexcept;
 	/** Admit the selected semantic readback request for one unsubmitted frame. */
@@ -428,7 +428,7 @@ public:
 	void quarantineReadback(WindowState& window, WindowId windowId) noexcept;
 #endif
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	/** Resolve selected observation work after native completion without exposing fences to
 	 * consumers. */
 	[[nodiscard]] Result<std::uint64_t>
@@ -436,7 +436,7 @@ public:
 						 std::uint64_t firstAppTick, std::uint64_t endAppTickExclusive,
 						 bool collectTimings, bool completeReadbacks) noexcept;
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	/** Observe retained readback memory and failures without exposing native capture
 	 * implementation. */
 	[[nodiscard]] RendererReadbackSnapshot readbackSnapshot() const noexcept;
@@ -446,7 +446,7 @@ public:
 	struct ViewportRecordingContext {
 		VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
 		uint32_t frameSlot = 0;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		devSystems::DevTimingRecorder* timing = nullptr;
 		devSystems::GpuTimingCommandContext* gpuTiming = nullptr;
 #endif
@@ -486,7 +486,7 @@ private:
 	[[nodiscard]] VkResult waitForTargetPresentation(SwapchainGeneration& generation,
 												 WindowId window) noexcept;
 	[[nodiscard]] Status releaseReadbackOwners() noexcept;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 	/** Resolve a timing submission once the service has proved native completion. */
 	void resolveIndependentGpuTiming(devSystems::VulkanIndependentGpuQueries& queries) noexcept;
 #endif
@@ -527,13 +527,13 @@ private:
 	ResourceOps resourceOps_;
 	SharedUiByteResources sharedUiResources_{};
 	storage::ActiveStorageSystem* storage_ = nullptr;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	devSystems::DevMonitoringAndReporting* monitoring_ = nullptr;
 	devSystems::DevTimingRecorder* timingRecorder_ = nullptr;
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 	std::optional<devSystems::VulkanGpuTiming> gpuTiming_{};
 #endif
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 	std::optional<VulkanGpuMemoryProbe> gpuMemoryProbe_{};
 #endif
 #endif
@@ -544,7 +544,7 @@ private:
 		WorkReportReservation reports{};
 		WorkReport report{};
 		bool accepted = false;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 		devSystems::VulkanIndependentGpuQueries gpuQueries{};
 #endif
 	};

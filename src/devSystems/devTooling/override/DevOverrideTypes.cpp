@@ -1,9 +1,9 @@
 #include "devSystems/devTooling/override/DevOverrideTypes.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
-#include "FlowUi/Public/Core/graphics/TextureRef.hpp"
-#include "FlowUi/Private/Core/utility/TypeOperations.hpp"
+#include "FlowUi/Public/Core/Service/graphics/TextureRef.hpp"
+#include "FlowUi/Private/Core/Service/utility/TypeOperations.hpp"
 #include <algorithm>
 #include <stdexcept>
 #include <utility>

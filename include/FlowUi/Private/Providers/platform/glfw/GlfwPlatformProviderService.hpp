@@ -1,6 +1,6 @@
 #pragma once
 #include "FlowUi/Private/Providers/platform/glfw/GlfwEventBinding.hpp"
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 #include "devSystems/devMonitoringAndReporting/memory/DevMemoryProbe.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
 #endif
@@ -72,7 +72,7 @@ public:
 	void shutdown() noexcept { runtime_.shutdown(); }
 	/** Observe initialized runtime state. */
 	[[nodiscard]] bool ready() const noexcept { return runtime_.ready(); }
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	/** Report the native runtime count without assigning a byte estimate to GLFW's opaque data. */
 	void appendDevDomainMemorySamples(devSystems::MemorySampleSink& sink) const noexcept {
 		(void)sink.append(devSystems::MemoryValueSample{

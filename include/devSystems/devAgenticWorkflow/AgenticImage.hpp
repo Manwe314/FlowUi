@@ -3,11 +3,11 @@
 /** @file
  * @brief Public AgenticImage declarations for optional development services.
  */
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_AGENTIC_WORKFLOW
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 
 #include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
-#include "FlowUi/Public/Core/errorManagement/Error.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Error.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticJson.hpp"
 
 #include <cstdint>
@@ -17,7 +17,10 @@
 
 namespace FlowUi::devSystems::agentic {
 
-/** Exact producer identities and immutable RGB bytes transferred after a frame fence completes. */
+/**
+ * @brief Exact producer identities and immutable RGB bytes transferred after a frame fence
+ * completes.
+ */
 struct AgenticCompletedImage {
 	/** @brief Owned tightly packed RGB8 pixels in row-major order, three bytes per pixel. */
 	std::vector<std::uint8_t> rgb;
@@ -59,9 +62,12 @@ struct AgenticCompletedImage {
 	 * @brief Producer-supplied queue submission serial; independent of renderer frame slots.
 	 */
 	std::uint64_t submission_serial = 0;
-	/** @brief Producer-supplied GPU device identity. */
+	/**
+	 * @brief Logical graphics domain on the sampling submission, valid when submission_available is
+	 * true.
+	 */
 	std::uint64_t device_id = 0;
-	/** @brief Producer-supplied GPU queue identity. */
+	/** @brief Logical queue within the graphics domain. Vulkan records completion lane plus one. */
 	std::uint64_t queue_id = 0;
 	/** @brief Expected or observed UI tree generation, independent of layout revision. */
 	std::uint64_t tree_generation = 0;
@@ -81,7 +87,11 @@ struct AgenticCompletedImage {
 	std::uint64_t recorded_monotonic_ns = 0;
 	/** @brief Monotonic completion timestamp, in nanoseconds; zero means unavailable. */
 	std::uint64_t completed_monotonic_ns = 0;
-	/** @brief Measured readback copy duration, in nanoseconds. */
+	/**
+	 * @brief Host readback work in nanoseconds.
+	 * Vulkan measures from host allocation invalidation through RGB conversion, excluding the
+	 * earlier GPU transfer and wait.
+	 */
 	std::uint64_t copy_duration_ns = 0;
 	/**
 	 * @brief Stable application window identity associated with this request or evidence.
@@ -120,7 +130,7 @@ struct AgenticCompletedImage {
 	bool producer_current_submission = false;
 };
 
-/** Content production is independent of the window frame that samples a viewport image. */
+/** @brief Content production is independent of the window frame that samples a viewport image. */
 struct AgenticImageProducerStamp {
 	/** @brief Image content revision supplied by the producer. */
 	std::uint64_t source_image_revision = 0;
@@ -143,7 +153,7 @@ struct AgenticImageProducerStamp {
 	bool current_submission = false;
 };
 
-/** A crop in physical source pixels; output retains the original image transform. */
+/** @brief Crop in physical source pixels preserving the original image transform. */
 struct AgenticImageCrop {
 	/** @brief Horizontal crop origin in physical source pixels. */
 	std::uint32_t x = 0;
@@ -155,7 +165,7 @@ struct AgenticImageCrop {
 	std::uint32_t height = 0;
 };
 
-/** Pixel comparison evidence; appearance acceptance remains a separate product decision. */
+/** @brief Pixel comparison evidence for evaluating visual changes against application criteria. */
 struct AgenticImageDifference {
 	/**
 	 * @brief Owned RGB image encoding raw channel differences between the compared images.
@@ -177,50 +187,50 @@ struct AgenticImageDifference {
 	std::uint8_t maximum_channel_difference = 0;
 };
 
-/** Serialize exact image/frame/submission identities as lossless decimal-string metadata. */
+/** @brief Serialize exact image/frame/submission identities as lossless decimal-string metadata. */
 [[nodiscard]] Json image_metadata(const AgenticCompletedImage& image);
-/** Restore validated frame/color/transform metadata onto decoded bytes without losing integer
+/** @brief Restore validated frame/color/transform metadata onto decoded bytes without losing integer
  * identities. */
 [[nodiscard]] Status restore_image_metadata(AgenticCompletedImage& image,
 											const Json& metadata) noexcept;
-/** Resolve exactly one Flow node by node_index, instance_id or debug_name, rejecting ambiguity. */
+/** @brief Resolve exactly one Flow node by node_index, instance_id or debug_name, rejecting ambiguity. */
 [[nodiscard]] Result<std::uint32_t> select_flow_node(const Json& tree,
 													 const Json& selector) noexcept;
-/** Intersect selected window-node geometry with known clips and convert it to physical image
+/** @brief Intersect selected window-node geometry with known clips and convert it to physical image
  * pixels. */
 [[nodiscard]] Result<AgenticImageCrop> flow_node_image_crop(const AgenticCompletedImage& image,
 															const Json& tree,
 															const Json& selector) noexcept;
-/** Name the exact immutable theme/schema revision retained for a selected image. */
+/** @brief Name the exact immutable theme/schema revision retained for a selected image. */
 [[nodiscard]] std::string theme_revision_artifact_id(std::uint64_t theme_revision,
 													 std::uint64_t schema_generation);
 
-/** Check dimensions, transform and exact RGB payload length without allocating. */
+/** @brief Check dimensions, transform and exact RGB payload length without allocating. */
 [[nodiscard]] Status validate_image(const AgenticCompletedImage& image,
 									std::uint64_t maximum_bytes = 134217728u) noexcept;
-/** Serialize RGB8 source evidence as P6 PPM. Alpha was discarded by readback. */
+/** @brief Serialize RGB8 source evidence as P6 PPM. Alpha was discarded by readback. */
 [[nodiscard]] Result<std::vector<std::uint8_t>>
 encode_ppm(const AgenticCompletedImage& image, std::uint64_t maximum_bytes = 134217728u) noexcept;
-/** Encode a portable lossless RGB8 PNG using bounded, uncompressed DEFLATE blocks. */
+/** @brief Encode a portable lossless RGB8 PNG using bounded, uncompressed DEFLATE blocks. */
 [[nodiscard]] Result<std::vector<std::uint8_t>>
 encode_png(const AgenticCompletedImage& image, std::uint64_t maximum_bytes = 134217728u) noexcept;
-/** Decode a bounded PNG or P6 PPM, retaining no untrusted source pointers. */
+/** @brief Decode a bounded PNG or P6 PPM, retaining no untrusted source pointers. */
 [[nodiscard]] Result<AgenticCompletedImage>
 decode_image(std::span<const std::uint8_t> bytes,
 			 std::uint64_t maximum_bytes = 134217728u) noexcept;
-/** Copy one bounded physical-pixel crop while preserving source/frame identity. */
+/** @brief Copy one bounded physical-pixel crop while preserving source/frame identity. */
 [[nodiscard]] Result<AgenticCompletedImage>
 crop_image(const AgenticCompletedImage& image, const AgenticImageCrop& crop,
 		   std::uint64_t maximum_bytes = 134217728u) noexcept;
-/** Arrange bounded images in row-major cells, retaining the input order. */
+/** @brief Arrange bounded images in row-major cells, retaining the input order. */
 [[nodiscard]] Result<AgenticCompletedImage>
 make_contact_sheet(std::span<const AgenticCompletedImage> images, std::uint32_t columns,
 				   std::uint32_t padding = 4u, std::uint64_t maximum_bytes = 134217728u) noexcept;
-/** Compare equal-size RGB images and return raw differences and an RGB heatmap. */
+/** @brief Compare equal-size RGB images and return raw differences and an RGB heatmap. */
 [[nodiscard]] Result<AgenticImageDifference>
 compare_images(const AgenticCompletedImage& baseline, const AgenticCompletedImage& candidate,
 			   std::uint8_t tolerance = 0u, std::uint64_t maximum_bytes = 134217728u) noexcept;
 
 } // namespace FlowUi::devSystems::agentic
 
-#endif // FLOW_UI_AGENTIC_WORKFLOW
+#endif // FLOWUI_CONFIG_AGENTIC_WORKFLOW

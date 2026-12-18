@@ -3,13 +3,13 @@
 /** @file
  * @brief Public AgenticKnowledge declarations for optional development services.
  */
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_AGENTIC_WORKFLOW
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/AgenticTypes.hpp"
 
 namespace FlowUi::devSystems::agentic {
 
-/** Finite installed semantic pack lookup, usable without library source or a GPU. */
+/** @brief Finite installed semantic pack lookup, usable without library source or a GPU. */
 class AgenticKnowledge {
 public:
 	/**
@@ -32,7 +32,7 @@ public:
 	 */
 	[[nodiscard]] Result<Json> read(std::string_view topic_id,
 									std::uint64_t maximum_bytes = 12000) const noexcept;
-	/** Validate source selectors and content digests against the matching checkout. */
+	/** @brief Validate source selectors and content digests against the matching checkout. */
 	[[nodiscard]] Result<Json> validate() const noexcept;
 
 private:
@@ -42,4 +42,4 @@ private:
 
 } // namespace FlowUi::devSystems::agentic
 
-#endif // FLOW_UI_AGENTIC_WORKFLOW
+#endif // FLOWUI_CONFIG_AGENTIC_WORKFLOW

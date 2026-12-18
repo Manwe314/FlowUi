@@ -1,11 +1,11 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devTooling/overlay/DevOverlayTypes.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
-#include "FlowUi/Public/Core/managers/types/InputTypes.hpp"
+#include "FlowUi/Public/Core/Runtime/input/InputTypes.hpp"
 
 namespace FlowUi::devSystems::tooling {
 
@@ -17,7 +17,7 @@ enum class DevInspectPickDomain : uint8_t {
 	Clay = 1
 };
 
-/** Window-qualified identity retained independently of a captured tree's indices. */
+/** @brief Window-qualified identity retained independently of a captured tree's indices. */
 struct DevInspectTarget {
 	/** @brief Stable selection key independent of transient snapshot indices. */
 	uint64_t selection_key = 0u;
@@ -49,7 +49,13 @@ struct DevInspectTarget {
 		: selection_key(s_key), window(win), clay_id(c_id), clay_root(c_root), clay_index(c_index),
 		  kind(DevInspectTargetKind::Clay) {}
 
-	/** @brief Return whether a nonzero window and a valid Flow/Clay target identity are present. */
+	/**
+	 * @brief Check whether the selection supplies a window and a candidate identity.
+	 *
+	 * A Flow instance suffices without a definition. A Clay ID, index or selection key suffices for
+	 * a Clay target. An index can be stale. Use resolve_inspect_target() to check the target
+	 * against a completed snapshot.
+	 */
 	[[nodiscard]] explicit operator bool() const noexcept {
 		if (window == InvalidWindowId || kind == DevInspectTargetKind::None) {
 			return false;
@@ -73,7 +79,7 @@ enum class DevInspectPickMode : uint8_t {
 	Secondary
 };
 
-/** Raw pointer history belongs to each application window, including consumed releases. */
+/** @brief Raw pointer history belongs to each application window, including consumed releases. */
 struct DevInspectPointerState {
 	/** @brief Last raw pointer X coordinate in layout space. */
 	float pointer_x = 0.0f;
@@ -89,45 +95,45 @@ struct DevInspectPointerState {
 	bool consume_until_release = false;
 };
 
-/** Resolve a stable identity against one completed capture. */
+/** @brief Resolve a stable identity against one completed capture. */
 [[nodiscard]] DevOverlayTargetSpec resolve_inspect_target(const DevInspectTarget& target,
 														  const DevTreeSnapshot& snapshot) noexcept;
 
-/** Return the topmost visible owner or primitive, respecting Clay paint order and clipping. */
+/** @brief Return the topmost visible owner or primitive, respecting Clay paint order and clipping. */
 [[nodiscard]] DevInspectTarget hit_test_inspect_target(
 	const DevTreeSnapshot& snapshot, float pointer_x, float pointer_y,
 	DevInspectPickDomain domain = DevInspectPickDomain::Flow) noexcept;
 
-/** Session-owned inspection state; contains no borrowed UI or snapshot pointers. */
+/** @brief Session-owned inspection state independent of UI and snapshot storage. */
 class DevInspectInteractionController {
 public:
-	/** Set the excluded developer window. Removing it cancels active picking. */
+	/** @brief Set the excluded developer window. Removing it cancels active picking. */
 	void set_interface_window(WindowId window) noexcept;
-	/** Toggle primary picking, or cancel either currently active pick mode. */
+	/** @brief Toggle primary picking, or cancel either currently active pick mode. */
 	void toggle_primary_pick() noexcept;
-	/** Arm a same-window comparison pick when a primary is assigned. */
+	/** @brief Arm a same-window comparison pick when a primary is assigned. */
 	void begin_secondary_pick() noexcept;
-	/** Restore committed overlays without changing the inspector selection. */
+	/** @brief Restore committed overlays without changing the inspector selection. */
 	void cancel_pick() noexcept;
-	/** Commit a selection; inspector synchronization observes the revision. */
+	/** @brief Commit a selection; inspector synchronization observes the revision. */
 	void select_primary(DevInspectTarget target) noexcept;
-	/** Clear both targets and notify the inspector, retaining surface choices. */
+	/** @brief Clear both targets and notify the inspector, retaining surface choices. */
 	void clear_selection() noexcept;
-	/** Remove identities belonging to a destroyed window. */
+	/** @brief Remove identities belonging to a destroyed window. */
 	void remove_window(WindowId window) noexcept;
-	/** Toggle one overlay surface without changing targets or pick mode. */
+	/** @brief Toggle one overlay surface without changing targets or pick mode. */
 	void toggle_surface(DevOverlayModeFlags flag) noexcept;
-	/** Set the active element pick domain (Flow vs Clay). */
+	/** @brief Set the active element pick domain (Flow vs Clay). */
 	void set_pick_domain(DevInspectPickDomain domain) noexcept;
-	/** Toggle between Flow and Clay element picking. */
+	/** @brief Toggle between Flow and Clay element picking. */
 	void toggle_pick_domain() noexcept;
-	/** Filter application input before UI dispatch, preserving raw pointer history. */
+	/** @brief Filter application input before UI dispatch, preserving raw pointer history. */
 	void filter_input(WindowId window, const DevTreeSnapshot& snapshot, FrameInput& input,
 					  DevInspectPointerState& pointer) noexcept;
-	/** Validate a candidate and update hover from the newly completed layout. */
+	/** @brief Validate a candidate and update hover from the newly completed layout. */
 	void finish_frame(const DevTreeSnapshot& snapshot,
 					  const DevInspectPointerState& pointer) noexcept;
-	/** Build this controller's frame-local renderer specification. */
+	/** @brief Build this controller's frame-local renderer specification. */
 	[[nodiscard]] bool overlay_selection(const DevTreeSnapshot& snapshot,
 										 DevOverlaySelectionSpec& selection) const noexcept;
 	/** @brief Return whether window is a nonzero application window other than the excluded developer window. */

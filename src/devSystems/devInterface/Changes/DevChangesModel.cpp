@@ -1,7 +1,7 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/devInterface/Changes/DevChangesModel.hpp"
-#if FLOW_UI_DEV_MODE
-#include "FlowUi/Public/Core/application/AppService.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
+#include "FlowUi/Public/Core/Service/AppService.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Selector/DevInspectSelectorElements.hpp"
 #include "devSystems/devInterface/Memory/Analysis/DevMemorySession.hpp"
@@ -9,8 +9,8 @@
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #include "devSystems/devMonitoringAndReporting/reporting/DevMemoryReporting.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Private/Core/identificationTypes/IdentityHash.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Private/Core/Service/identificationTypes/IdentityHash.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 #include <algorithm>
 #include <bit>
 #include <cctype>

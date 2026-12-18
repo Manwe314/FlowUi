@@ -1,8 +1,8 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Inspector/DevInspectInspector.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devInterface/Inspect/Inspector/DevThemeInspector.hpp"
 
 #include <algorithm>
@@ -13,7 +13,7 @@
 #include "devSystems/devInterface/Inspect/Selector/DevInspectSelectorElements.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 namespace {

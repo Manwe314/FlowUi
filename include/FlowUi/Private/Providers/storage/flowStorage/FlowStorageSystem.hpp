@@ -11,9 +11,9 @@
 #include "FlowUi/Private/Contracts/renderer/RendererTransferTypes.hpp"
 #include "FlowUi/Private/Contracts/storage/StorageContractMetadata.hpp"
 #include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
 
-#include "FlowUi/Private/Core/providerSelection/renderer/RendererTypesSelection.hpp"
+#include "FlowUi/Private/Core/BootStrap/providerSelection/renderer/RendererTypesSelection.hpp"
 
 namespace FlowUi::detail::storage {
 
@@ -21,7 +21,7 @@ namespace FlowUi::detail::storage {
 class FlowStorageSystem final {
 public:
 	static constexpr uint32_t contractRevision = storageContractRevision;
-	static constexpr bool mayDeferTerminalQuiescence = (FLOWUI_CONFIG_STORAGE_POLICY & 1u) != 0;
+	static constexpr bool mayDeferTerminalQuiescence = (FLOWUI_CONFIG_PROVIDER_STORAGE_POLICY & 1u) != 0;
 	static constexpr uint32_t interfaceVersionValue = currentStorageInterfaceVersion;
 	static constexpr uint64_t supportedCapabilities = flowStorageSupportedCapabilities;
 	static constexpr uint32_t CurrentInterfaceVersion = interfaceVersionValue;
@@ -129,7 +129,7 @@ public:
 	[[nodiscard]] uint32_t interfaceVersion() const noexcept;
 	[[nodiscard]] uint64_t capabilities() const noexcept;
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	[[nodiscard]] const ::FlowUi::detail::MemoryDemandControl*
 	memory_demand_control() const noexcept;
 #endif
@@ -212,7 +212,7 @@ public:
 	[[nodiscard]] TextureMetadata textureMetadata(TextureHandle texture) const noexcept;
 	[[nodiscard]] bool textureRetirementComplete(TextureHandle texture) const noexcept;
 	void setFallbackTexture(TextureHandle texture);
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	[[nodiscard]] DevTextureMetadata devTextureMetadata(TextureHandle texture) const noexcept;
 	[[nodiscard]] bool retainTextureForDevInspection(TextureHandle texture) noexcept;
 	void releaseTextureFromDevInspection(TextureHandle texture);
@@ -289,7 +289,7 @@ public:
 
 	[[nodiscard]] StorageStats stats() const;
 	[[nodiscard]] ResourceStats resourceStats(ResourceKind kind) const;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	void appendMemorySnapshot(const StorageMemorySnapshotRequest& request,
 							  StorageMemorySnapshot& destination) const;
 #endif
@@ -419,6 +419,9 @@ public:
 
 private:
 	void shutdownAuthorized() noexcept;
+	void acknowledgeTextureBindingsImpl(const FrameToken& frame,
+										std::span<const DescriptorWriteRecord> appliedBindings,
+										std::optional<RendererBindingHandle> target);
 	[[nodiscard]] Status finishUpload(SubmissionToken token, bool completed) noexcept;
 	[[nodiscard]] FrameToken beginScopedFrame(WindowId owner, const FrameStorageDesc& desc,
 											  FrameScope scope);

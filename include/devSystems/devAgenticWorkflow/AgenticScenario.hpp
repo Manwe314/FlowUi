@@ -3,8 +3,8 @@
 /** @file
  * @brief Public AgenticScenario declarations for optional development services.
  */
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_AGENTIC_WORKFLOW
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/AgenticCapture.hpp"
 #include <functional>
 
@@ -12,12 +12,12 @@ namespace FlowUi {
 class AppService;
 }
 namespace FlowUi::devSystems::agentic {
-/** Callback result; pending steps resume through normal application polling. */
+/** @brief Callback result controlling whether polling resumes the step at a later safe point. */
 enum class AgenticScenarioProgress : std::uint8_t {
 	pending, /**< Resume this nonblocking stage at a later safe point. */
 	complete /**< This scenario stage completed. */
 };
-/** One application-declared semantic action or assertion, copied into workload evidence. */
+/** @brief One application-declared semantic action or assertion, copied into workload evidence. */
 struct AgenticScenarioAction {
 	/**
 	 * @brief Owned request or semantic action arguments; callback objects are never serialized.
@@ -38,7 +38,9 @@ struct AgenticScenarioAction {
 	/** @brief Whether this recorded semantic assertion passed. */
 	bool passed = true;
 };
-/** Semantic workload declaration owned by the application, including source/fixture identity. */
+/**
+ * @brief Semantic workload declaration owned by the application, including source/fixture identity.
+ */
 struct AgenticScenarioDescriptor {
 	/** @brief Application-declared semantic workload identity. */
 	std::string scenario_id;
@@ -79,7 +81,7 @@ struct AgenticScenarioDescriptor {
 	/** @brief Whether the scenario declares dependencies on external services. */
 	bool external_services = false;
 };
-/** Safe-point callback context; callbacks must never wait for a future UI frame. */
+/** @brief Safe-point callback context. Return without waiting for a future UI frame. */
 struct AgenticScenarioContext {
 	/** @brief Borrowed application dependency; it must outlive this operation or service. */
 	AppService* application = nullptr;
@@ -108,7 +110,7 @@ struct AgenticScenarioContext {
 	 * thread.
 	 */
 	Status (*record_action_sink)(void*, const AgenticScenarioAction&) noexcept = nullptr;
-	/** Record owned semantic arguments and optional observed identities during this callback.
+	/** @brief Record owned semantic arguments and optional observed identities during this callback.
 	 * The context/sink must not be retained or called from another thread. */
 	[[nodiscard]] Status record_action(const AgenticScenarioAction& action) const noexcept;
 };
@@ -118,7 +120,10 @@ struct AgenticScenarioContext {
  */
 using AgenticScenarioCallback =
 	std::function<Result<AgenticScenarioProgress>(const AgenticScenarioContext&)>;
-/** Setup/readiness, measured step, assertions and reset all have explicit completion/deadlines. */
+/**
+ * @brief Setup/readiness, measured step, assertions and reset all have explicit
+ * completion/deadlines.
+ */
 struct AgenticScenario {
 	/**
 	 * @brief Owned workload declaration; callbacks remain separate from serializable metadata.
@@ -140,8 +145,8 @@ struct AgenticScenario {
 	 */
 	AgenticScenarioCallback cleanup;
 };
-/** Serialize only the declaration; callback objects never cross a transport boundary. */
+/** @brief Serialize only the declaration; callback objects never cross a transport boundary. */
 [[nodiscard]] Json to_json(const AgenticScenarioDescriptor& descriptor);
 } // namespace FlowUi::devSystems::agentic
 
-#endif // FLOW_UI_AGENTIC_WORKFLOW
+#endif // FLOWUI_CONFIG_AGENTIC_WORKFLOW

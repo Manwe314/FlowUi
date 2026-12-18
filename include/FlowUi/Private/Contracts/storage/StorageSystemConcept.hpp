@@ -15,10 +15,10 @@
 #include "FlowUi/Private/Contracts/renderer/RendererTransferTypes.hpp"
 #include "FlowUi/Private/Contracts/storage/StorageContractMetadata.hpp"
 #include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
 
-#include "FlowUi/Private/Core/providerSelection/renderer/RendererTypesSelection.hpp"
+#include "FlowUi/Private/Core/BootStrap/providerSelection/renderer/RendererTypesSelection.hpp"
 
 namespace FlowUi::detail::storage {
 
@@ -102,7 +102,7 @@ concept StorageSystemConcept =
 		{ observed.interfaceVersion() } noexcept -> std::same_as<uint32_t>;
 		{ observed.capabilities() } noexcept -> std::same_as<uint64_t>;
 		{ observed.initial_memory_capacity(capacityTarget) } noexcept -> std::same_as<uint64_t>;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 		{
 			observed.memory_demand_control()
 		} noexcept -> std::same_as<const FlowUi::detail::MemoryDemandControl*>;
@@ -186,7 +186,7 @@ concept StorageSystemConcept =
 		{ observed.textureMetadata(texture) } noexcept -> std::same_as<TextureMetadata>;
 		{ observed.textureRetirementComplete(texture) } noexcept -> std::same_as<bool>;
 		{ storage.setFallbackTexture(texture) } -> std::same_as<void>;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		{ observed.devTextureMetadata(texture) } noexcept -> std::same_as<DevTextureMetadata>;
 		{ storage.retainTextureForDevInspection(texture) } noexcept -> std::same_as<bool>;
 		{ storage.releaseTextureFromDevInspection(texture) } -> std::same_as<void>;
@@ -293,7 +293,7 @@ concept StorageSystemConcept =
 		{ observed.nativeImageView(imageView) } noexcept -> std::same_as<NativeImageViewInfo>;
 		{ observed.nativeSampler(sampler) } noexcept -> std::same_as<NativeSamplerInfo>;
 	}
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	&&
 	requires(const Storage& observed, const StorageMemorySnapshotRequest& request,
 			 StorageMemorySnapshot& destination) {

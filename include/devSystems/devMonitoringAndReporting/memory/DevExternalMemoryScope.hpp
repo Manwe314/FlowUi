@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 
 #include <chrono>
 
@@ -10,11 +10,16 @@
 
 namespace FlowUi::devSystems {
 
-/** Records a known third-party or temporary buffer without owning its lifetime. */
+/**
+ * @brief Record acquisition and release of external bytes without owning the buffer.
+ *
+ * Move construction transfers the sole responsibility for recording release. Keep the recorder
+ * alive until the last active scope ends.
+ */
 class DevExternalMemoryScope {
 public:
 	/**
-	 * Record acquisition of bytes from source when recorder is present; recorder is borrowed and must
+	 * @brief Record acquisition of bytes from source when recorder is present; recorder is borrowed and must
 	 * outlive the scope.
 	 */
 	DevExternalMemoryScope(
@@ -22,13 +27,16 @@ public:
 		MemorySourceId source,
 		uint64_t bytes,
 		MemoryLifetimeId lifetime = 0u) noexcept;
-	/** Record release of the tracked external bytes without freeing their actual storage. */
+	/** @brief Record release of the tracked external bytes without freeing their actual storage. */
 	~DevExternalMemoryScope() noexcept;
 
+	/** Each acquisition has a single release recorder. */
 	DevExternalMemoryScope(const DevExternalMemoryScope&) = delete;
+	/** Copy assignment would duplicate release responsibility. */
 	DevExternalMemoryScope& operator=(const DevExternalMemoryScope&) = delete;
-	/** Transfer release-recording responsibility; the moved-from scope becomes inactive. */
+	/** @brief Transfer release-recording responsibility; the moved-from scope becomes inactive. */
 	DevExternalMemoryScope(DevExternalMemoryScope&& other) noexcept;
+	/** Only move construction can transfer responsibility for recording release. */
 	DevExternalMemoryScope& operator=(DevExternalMemoryScope&&) = delete;
 
 private:

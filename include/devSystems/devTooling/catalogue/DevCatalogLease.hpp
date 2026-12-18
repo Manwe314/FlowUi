@@ -1,12 +1,12 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <vector>
 
-#include "FlowUi/Public/Core/identificationTypes/TextureHandle.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/TextureHandle.hpp"
 
 namespace FlowUi::detail::storage {
 class StorageBinding;
@@ -14,14 +14,21 @@ class StorageBinding;
 
 namespace FlowUi::devSystems::tooling {
 
-/** @brief Move-only retention of generation-checked inspection textures. Destruction releases the retained bindings; the backing storage owner must outlive the lease. */
+/**
+ * @brief Move-only lease for generation-checked inspection textures.
+ *
+ * Destruction releases the retained bindings. Keep the backing storage owner alive through the
+ * lease.
+ */
 class DevCatalogLease {
 public:
 	/** @brief Construct an empty lease that retains no textures. */
 	DevCatalogLease() = default;
 	/** @brief Release every retained texture binding; never destroy application-owned texture sources. */
 	~DevCatalogLease();
+	/** Only one lease can release these retained bindings. */
 	DevCatalogLease(const DevCatalogLease&) = delete;
+	/** Copy assignment would duplicate responsibility for releasing bindings. */
 	DevCatalogLease& operator=(const DevCatalogLease&) = delete;
 	/** @brief Transfer retained texture bindings and leave other empty. */
 	DevCatalogLease(DevCatalogLease&& other) noexcept;

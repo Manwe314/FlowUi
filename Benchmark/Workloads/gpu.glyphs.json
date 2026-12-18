@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "gpu.glyphs",
+  "revision": 1,
+  "hosts": ["native", "profile"],
+  "axis": {"name": "glyphs", "unit": "visible glyphs", "quantum": 1},
+  "levels": [64, 256, 512, 1024, 2048, 4096],
+  "maximum": 4096,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {"columns": 64},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "checks": ["glyph_grid", "text_extent", "no_errors"]
+}

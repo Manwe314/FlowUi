@@ -1,16 +1,16 @@
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererService.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevContainerMemory.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemory.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanAgenticFrameCapture.hpp"
 #endif
 
 namespace FlowUi::detail::renderer {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 Status VulkanRendererService::initializeDiagnostics(
 	devSystems::DevMonitoringAndReporting& monitoring,
 	devSystems::DevTimingRecorder& timingRecorder) noexcept {
@@ -21,24 +21,24 @@ Status VulkanRendererService::initializeDiagnostics(
 		return unexpectedError(
 			makeError(ErrorCode::ObjectAlreadyInitialized, ErrorSite::AppInitialize));
 	try {
-#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 		if (!monitoring.memory().registerSource(
 				devSystems::memory_sources::kVulkanInstanceDescriptors) ||
 			!monitoring.memory().registerSource(
 				devSystems::memory_sources::kVulkanSampledDescriptors))
 			return unexpectedError(makeError(ErrorCode::ResourceCreationFailed, ErrorSite::AppInitialize));
 #endif
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 		gpuTiming_.emplace(monitoring.gpuTiming(), resourceOps_.domainIdentity(), 1u);
 		gpuTiming_->initialize(context_);
 #endif
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 		gpuMemoryProbe_.emplace(context_);
 		if (const auto bound =
 				monitoring.memory().initializeEnvironmentProbes(gpuMemoryProbe_->binding());
 			!bound) {
 			gpuMemoryProbe_.reset();
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 			gpuTiming_.reset();
 #endif
 			return bound;
@@ -48,23 +48,23 @@ Status VulkanRendererService::initializeDiagnostics(
 		timingRecorder_ = &timingRecorder;
 		return {};
 	} catch (...) {
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 		monitoring.memory().detachEnvironmentProbes();
 		gpuMemoryProbe_.reset();
 #endif
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 		gpuTiming_.reset();
 #endif
 		return unexpectedError(detail::currentExceptionError(ErrorSite::AppInitialize));
 	}
 }
 void VulkanRendererService::releaseDiagnostics() noexcept {
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 	if (monitoring_)
 		monitoring_->memory().detachEnvironmentProbes();
 	gpuMemoryProbe_.reset();
 #endif
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 	gpuTiming_.reset();
 #endif
 	monitoring_ = nullptr;
@@ -83,11 +83,11 @@ Status VulkanRendererService::markObservationSubmitted(
 	if (&monitoring != monitoring_)
 		return unexpectedError(makeError(ErrorCode::RendererGenerationStale,
 										 ErrorSite::AppSubmitFrame, receipt.window));
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 	if (gpuTiming_)
 		gpuTiming_->markSubmitted(frame.gpuTiming, frame.workReport);
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	devSystems::agentic::frame_capture::mark_submitted(
 		context_, receipt.window, receipt.frameSlot, receipt.serial, resourceOps_.domainIdentity(),
 		static_cast<std::uint64_t>(receipt.completionLane) + 1u);
@@ -95,7 +95,7 @@ Status VulkanRendererService::markObservationSubmitted(
 	return {};
 }
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 Status VulkanRendererService::configureReadback(bool enabled) noexcept {
 	return devSystems::agentic::frame_capture::configure_resources(context_, enabled);
 }
@@ -115,7 +115,7 @@ void VulkanRendererService::quarantineReadback(WindowState& window, WindowId win
 #endif
 } // namespace FlowUi::detail::renderer
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 namespace FlowUi::detail::renderer {
 void VulkanRendererService::appendWindowMemorySamples(
 	const WindowState& window, devSystems::MemorySampleSink& sink,
@@ -123,7 +123,7 @@ void VulkanRendererService::appendWindowMemorySamples(
 	window.renderer.appendDevMemorySamples(sink, prepared);
 	devSystems::DevContainerMemoryAccumulator memory{};
 	memory.add(window.frames.frames);
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 	for (const auto& frame : window.frames.frames) {
 		memory.add(frame.gpuTiming.zones);
 		memory.add(frame.gpuTiming.activeZones);
@@ -158,7 +158,7 @@ void VulkanRendererService::appendWindowMemorySamples(
 } // namespace FlowUi::detail::renderer
 #endif
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 namespace FlowUi::detail::renderer {
 void VulkanRendererService::appendDomainMemorySamples(
 	devSystems::MemorySampleSink& sink) const noexcept {
@@ -168,7 +168,7 @@ void VulkanRendererService::appendDomainMemorySamples(
 	cacheMemory.objectCount = sharedUiResources_.rendererCache.metadataObjectCount();
 	context_.nativeViewportUses.appendMemory(cacheMemory);
 	cacheMemory.add(pendingTransfers_);
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 	const auto addGpuQueries = [&](const devSystems::VulkanIndependentGpuQueries& queries) noexcept {
 		cacheMemory.add(queries.slot.zones);
 		cacheMemory.add(queries.slot.activeZones);
@@ -177,7 +177,7 @@ void VulkanRendererService::appendDomainMemorySamples(
 	for (const auto& pending : pendingTransfers_)
 		addGpuQueries(pending.gpuQueries);
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	const auto captureMemory = devSystems::agentic::frame_capture::metadataMemoryFacts(context_);
 	cacheMemory.liveBytes += captureMemory.liveBytes;
 	cacheMemory.capacityBytes += captureMemory.capacityBytes;
@@ -190,7 +190,7 @@ void VulkanRendererService::appendDomainMemorySamples(
 		cacheMemory.capacityBytes += sizeof(VulkanReadbackRecord);
 		++cacheMemory.objectCount;
 		cacheMemory.add(record->image.bytes);
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 		addGpuQueries(record->gpuQueries);
 #endif
 	}

@@ -10,3 +10,5 @@ execute_process(COMMAND "${CMAKE_COMMAND}" --build "${BUILD_DIRECTORY}" --target
 if(status STREQUAL "0" OR NOT "${output}\n${errors}" MATCHES "${EXPECTED}")
     message(FATAL_ERROR "Mismatch probe did not fail as expected:\n${output}\n${errors}")
 endif()
+
+message(STATUS "[checkpoint] mismatch")

@@ -1,22 +1,22 @@
 #include "RecordingRendererService.hpp"
-#include "FlowUi/Private/Core/errorManagement/ErrorReporting.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ErrorReporting.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererConfigurationValidation.hpp"
-#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
-#include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
-#include "FlowUi/Public/Core/defaults/TextureDefaults.hpp"
-#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
+#include "FlowUi/Private/Core/Service/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/Service/managers/storage/StorageBinding.hpp"
+#include "FlowUi/Public/Core/Service/defaults/TextureDefaults.hpp"
+#include "FlowUi/Public/Core/Service/managers/ViewPortManager.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevContainerMemory.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemory.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevGpuTiming.hpp"
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/frameCapture/AgenticFrameCaptureTypes.hpp"
 #endif
 
@@ -28,7 +28,7 @@ thread_local bool rejectNextRecording = false;
 void rejectNextRecordingForTest() noexcept {
 	rejectNextRecording = true;
 }
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 namespace {
 void accumulateTraceMemory(devSystems::DevContainerMemoryAccumulator& memory,
 						   const CommandTrace& trace) noexcept {
@@ -778,7 +778,7 @@ Status RendererService::destroyDrained() noexcept {
 	context_ = {};
 	renderer::TerminalReleaseAuthority::finish(terminalState_);
 	traceLifecycle(LifecycleEventKind::RootsDestroyed);
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	monitoring_ = nullptr;
 	timingRecorder_ = nullptr;
 #endif
@@ -1002,7 +1002,7 @@ Status RendererService::createWindow(WindowState& window, WindowId id,
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppCreateWindow));
 }
 Status RendererService::drainWindow(WindowState& window, WindowId id
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 									,
 									devSystems::DevGpuTiming* timing
 #endif
@@ -1012,7 +1012,7 @@ Status RendererService::drainWindow(WindowState& window, WindowId id
 		if (!valid)
 			return valid;
 	}
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	if (timing && timing->supported())
 		return unexpectedError(
 			errorAt(ErrorCode::RendererGenerationStale, ErrorSite::AppSubmitFrame, id));
@@ -1125,7 +1125,7 @@ Result<bool> RendererService::requestTargetConfiguration(WindowState& window, Wi
 														 const RendererConfig& rendererConfig,
 														 PixelExtent extent,
 														 storage::SubmissionSerial lastUse
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 														 ,
 														 devSystems::DevGpuTiming* timing
 #endif
@@ -1162,7 +1162,7 @@ Result<bool> RendererService::requestTargetConfiguration(WindowState& window, Wi
 		return false;
 	}
 	if (const auto drained = drainWindow(window, id
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 										 ,
 										 timing
 #endif
@@ -1462,7 +1462,7 @@ Result<RendererService::PreparedFrame>
 RendererService::prepare(WindowState& window, ViewPortManager& viewports,
 						 const storage::FrameToken& frame, const render::PacketTarget& expected,
 						 render::RenderInput input
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 						 ,
 						 devSystems::DevTimingRecorder*
 #endif
@@ -1564,7 +1564,7 @@ RendererService::prepare(WindowState& window, ViewPortManager& viewports,
 Result<renderer::FrameRecordingResult>
 RendererService::recordFrame(WindowState& window, WindowId id, uint32_t imageIndex,
 							 const PreparedFrame& prepared, ViewPortManager& viewports
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 							 ,
 							 devSystems::DevMonitoringAndReporting& monitoring,
 							 devSystems::WindowFrameKey timingFrame, devSystems::AppTickId tick
@@ -1582,7 +1582,7 @@ RendererService::recordFrame(WindowState& window, WindowId id, uint32_t imageInd
 		prepared.originatingFrameSlot != window.currentFrame)
 		return recordingFailure(
 			prepared, errorAt(ErrorCode::PreparedFrameStale, ErrorSite::AppDrawFrame, id));
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	if (timingFrame.window != 0 && timingFrame.window != id)
 		return recordingFailure(
 			prepared, errorAt(ErrorCode::RendererGenerationStale, ErrorSite::AppDrawFrame, id));
@@ -1620,7 +1620,7 @@ RendererService::recordFrame(WindowState& window, WindowId id, uint32_t imageInd
 								layer.resources.end());
 	}
 	trace->window = id;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	trace->appTick = tick;
 #endif
 	trace->extent = window.extent;
@@ -1994,7 +1994,7 @@ Result<renderer::ProgressReport> RendererService::progress(WindowState& window,
 	return unexpectedError(detail::currentExceptionError(ErrorSite::AppSubmitFrame));
 }
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 Status RendererService::initializeDiagnostics(devSystems::DevMonitoringAndReporting& monitoring,
 											  devSystems::DevTimingRecorder& recorder) noexcept {
 	if (snapshot_.state != renderer::RendererDomainState::Ready || monitoring_ || timingRecorder_)
@@ -2005,7 +2005,7 @@ Status RendererService::initializeDiagnostics(devSystems::DevMonitoringAndReport
 	auto& quality = devSystems::GpuTimingProviderAccess::state(monitoring.gpuTiming());
 	quality.supported_ = false;
 	quality.timestampCommandsAvailable_ = false;
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 	if (gpuMemoryRequested_)
 		monitoring.memory().detachEnvironmentProbes();
 #endif
@@ -2033,7 +2033,7 @@ Result<uint64_t> RendererService::progressObservations(WindowState& window, Wind
 		return unexpectedError(
 			errorAt(ErrorCode::RendererGenerationStale, ErrorSite::AppSubmitFrame, id));
 	uint64_t pendingReadbacks = 0;
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	// Admission rejects pixels explicitly; polling an empty accepted set still succeeds.
 	if (completeReadbacks)
 		pendingReadbacks = readbackSnapshot().pendingBytes != 0 ? 1 : 0;
@@ -2049,7 +2049,7 @@ Result<uint64_t> RendererService::progressObservations(WindowState& window, Wind
 	return pendingReadbacks;
 }
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 Status RendererService::configureReadback(bool enabled) noexcept {
 	if (enabled) {
 		++readbackFailures_;

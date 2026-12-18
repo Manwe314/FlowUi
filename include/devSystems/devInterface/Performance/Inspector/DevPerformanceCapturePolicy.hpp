@@ -1,6 +1,6 @@
 #pragma once
 #include "devSystems/devInterface/Performance/DevPerformanceContentParameters.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include <cmath>
 namespace FlowUi::devSystems::interface_elements {
 /* Shared UI validation before converting floating capture values to nanoseconds. */

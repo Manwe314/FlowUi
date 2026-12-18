@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "input.passthrough",
+  "revision": 1,
+  "hosts": ["native", "profile", "recording"],
+  "axis": {"name": "observers", "unit": "nested observers", "quantum": 1},
+  "levels": [1, 2, 4, 8, 16, 32, 64],
+  "maximum": 64,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {"size": 160},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "checks": ["recipient_order", "consumed_moves", "no_errors"]
+}

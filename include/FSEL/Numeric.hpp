@@ -8,12 +8,16 @@
 #include <optional>
 #include <type_traits>
 
-#include "FlowUi/Public/Core/managers/types/ActionTypes.hpp"
+#include "FlowUi/Public/Core/Service/managers/types/ActionTypes.hpp"
 
 namespace FlowUi::FSEL {
 
+/** @addtogroup flowui_fsel
+ * @{
+ */
+
 /**
- * Native arithmetic type accepted by numeric controls. Boolean and character
+ * @brief Native arithmetic type accepted by numeric controls. Boolean and character
  * types are excluded; use an explicit definition ID for control specializations
  * other than int, unsigned int and float.
  */
@@ -29,7 +33,7 @@ concept NumericValueType =
 	!std::same_as<std::remove_cv_t<T>, char16_t> &&
 	!std::same_as<std::remove_cv_t<T>, char32_t>;
 
-/** Shared begin/change/commit/cancel contract for numeric controls. */
+/** @brief Shared begin/change/commit/cancel contract for numeric controls. */
 struct NumericEditActions {
 	/** Optional notification when an edit or drag transaction begins. */
 	ActionCall onBegin{};
@@ -41,7 +45,7 @@ struct NumericEditActions {
 	ActionCall onCancel{};
 };
 
-/** When complete numeric editor text updates the bound native value. */
+/** @brief When complete numeric editor text updates the bound native value. */
 enum class NumericTextSyncPolicy : uint8_t {
 	/** Publish complete accepted native values during editing. */
 	Live = 0,
@@ -49,7 +53,7 @@ enum class NumericTextSyncPolicy : uint8_t {
 	OnCommit,
 };
 
-/** How numeric text outside the configured bounds is displayed. */
+/** @brief How numeric text outside the configured bounds is displayed. */
 enum class NumericTextBoundsPolicy : uint8_t {
 	/** Preserve out-of-range edit text while clamping accepted native values. */
 	SoftClamp = 0,
@@ -57,7 +61,7 @@ enum class NumericTextBoundsPolicy : uint8_t {
 	ClampTextImmediately,
 };
 
-/** Classification of numeric text against its grammar, native type and configured bounds. */
+/** @brief Classification of numeric text against its grammar, native type and configured bounds. */
 enum class NumericTextStatus : uint8_t {
 	/** Complete text representing a value within the configured bounds. */
 	Complete = 0,
@@ -73,7 +77,7 @@ enum class NumericTextStatus : uint8_t {
 	ConfigurationError,
 };
 
-/** Floating point output notation used by numeric editors. */
+/** @brief Floating point output notation used by numeric editors. */
 enum class NumericFloatNotation : uint8_t {
 	/** Use general floating point notation. */
 	General = 0,
@@ -83,7 +87,7 @@ enum class NumericFloatNotation : uint8_t {
 	Scientific,
 };
 
-/** Locale-independent formatting and floating text grammar policy. */
+/** @brief Locale-independent formatting and floating text grammar policy. */
 struct NumericFormatOptions {
 	/** Output notation for floating point values. */
 	NumericFloatNotation notation = NumericFloatNotation::General;
@@ -97,7 +101,7 @@ struct NumericFormatOptions {
 	bool allowScientificInput = false;
 };
 
-/** Per-instance native edit transaction state; controls maintain this bookkeeping. */
+/** @brief Per-instance native edit transaction state; controls maintain this bookkeeping. */
 template<NumericValueType T>
 struct NumericEditSession {
 	/** Whether a numeric edit transaction is in progress. */
@@ -111,6 +115,8 @@ struct NumericEditSession {
 	/** Most recent complete accepted native value during the edit transaction. */
 	T lastValidValue{};
 };
+
+/** @} */
 
 namespace detail::numeric {
 

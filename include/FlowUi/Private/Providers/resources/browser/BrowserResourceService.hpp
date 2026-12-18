@@ -1,7 +1,7 @@
 #pragma once
 
 #include "FlowUi/Private/Contracts/resources/ResourceServiceConcept.hpp"
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 
 namespace FlowUi::detail {
 
@@ -18,8 +18,11 @@ public:
 								 .use_platform_defaults = false,
 								 .use_build_directory = false,
 								 .applicationRoot = config.applicationRoot};
-		if (config.use_platform_defaults)
+		if (config.use_platform_defaults) {
 			effective.roots.emplace_back("/flowui");
+			if (!effective.applicationRoot && std::filesystem::is_directory("/assets"))
+				effective.applicationRoot.emplace("/assets");
+		}
 		return effective;
 	} catch (...) {
 		return unexpectedError(currentExceptionError(ErrorSite::ResourceLocate));

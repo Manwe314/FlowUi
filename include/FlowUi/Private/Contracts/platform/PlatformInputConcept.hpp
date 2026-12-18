@@ -1,6 +1,6 @@
 #pragma once
-#include "FlowUi/Public/Core/configuration/InputConfig.hpp"
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/InputConfig.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
 #include <concepts>
 #include <string>
 #include <string_view>

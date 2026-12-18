@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Private/Core/providerSelection/renderer/RendererTypesSelection.hpp"
+#include "FlowUi/Private/Core/BootStrap/providerSelection/renderer/RendererTypesSelection.hpp"
 #include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
 
 namespace FlowUi::detail::storage {
@@ -70,6 +70,8 @@ struct BindingHotRecord {
 struct PreparedTextureBindings {
 	std::span<const DescriptorWriteRecord> dirtyBindings{};
 	std::span<const BindingHotRecord> bindingsByTextureIndex{};
+	/** Distinct unassigned color requests using slot zero for this frame epoch only. */
+	std::span<const TextureHandle> capacityFallbacks{};
 	uint64_t planId = 0;
 	uint64_t domainIdentity = 0;
 	RendererBindingHandle targetBundle{};
@@ -89,12 +91,12 @@ struct StorageReadView {
 	std::span<const ImageViewHotRecord> imageViews{};
 	std::span<const SamplerHotRecord> samplers{};
 	FrameEpoch epoch = 0;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	std::shared_ptr<const ReadLeaseState> validation{};
 #endif
 
 	[[nodiscard]] bool valid() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return validation && validation->valid.load(std::memory_order_acquire);
 #else
 		return epoch != 0;
@@ -133,12 +135,12 @@ struct StorageReadView {
 struct WindowBindingView {
 	std::span<const BindingHotRecord> bindingsByTextureIndex{};
 	FrameEpoch epoch = 0;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	std::shared_ptr<const ReadLeaseState> validation{};
 #endif
 
 	[[nodiscard]] bool valid() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return validation && validation->valid.load(std::memory_order_acquire);
 #else
 		return epoch != 0;

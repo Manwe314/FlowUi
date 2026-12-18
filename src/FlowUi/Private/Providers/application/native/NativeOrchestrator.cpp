@@ -1,6 +1,6 @@
 #include "FlowUi/Private/Providers/application/native/NativeOrchestrator.hpp"
 
-#include "FlowUi/Private/Core/application/AppRuntime.hpp"
+#include "FlowUi/Private/Core/Runtime/AppRuntime.hpp"
 
 namespace FlowUi::detail {
 

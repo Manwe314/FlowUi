@@ -1,7 +1,7 @@
 #pragma once
 #include "devSystems/devInterface/Memory/Workbench/DevMemoryWorkbenchData.hpp"
-#if FLOW_UI_DEV_MODE
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 #include <memory>
 namespace FlowUi {
 namespace detail::manager_storage {

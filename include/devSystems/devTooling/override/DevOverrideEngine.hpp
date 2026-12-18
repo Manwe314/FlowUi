@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <cstddef>
 #include <cstdint>
@@ -12,20 +12,24 @@
 #include <type_traits>
 #include <vector>
 
-#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
-#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/WindowId.hpp"
 #include "devSystems/DevConfig.hpp"
 #include "devSystems/devTooling/override/DevOverrideApply.hpp"
 #include "devSystems/devTooling/override/DevOverrideCapture.hpp"
 #include "devSystems/devTooling/schema/DevSchemaRegistry.hpp"
-#include "FlowUi/Private/Core/utility/TypeOperations.hpp"
+#include "FlowUi/Private/Core/Service/utility/TypeOperations.hpp"
 
 namespace FlowUi { class ThemeManager; }
 namespace FlowUi::devSystems { class DevTimingRecorder; }
 
 namespace FlowUi::devSystems::tooling {
 
-/** @brief Queues owned change sets for validated safe-point application and captures their effective/authored values. Schema registry and app theme services remain caller-owned. */
+/**
+ * @brief Queue change sets for safe-point application and capture authored and effective values.
+ *
+ * The engine owns queued changes and borrows the schema registry and application theme services.
+ */
 class DevOverrideEngine {
 public:
 	/** @brief Owned theme assignment and baseline values used by live preview and persistence review. */
@@ -71,13 +75,24 @@ public:
 	/** @brief Release owned commands, assignments, and captures; the borrowed registry remains alive. */
 	~DevOverrideEngine();
 
+	/** A single engine owns each queue of pending change sets. */
 	DevOverrideEngine(const DevOverrideEngine&) = delete;
+	/** Copy assignment would replace pending changes and schema bindings. */
 	DevOverrideEngine& operator=(const DevOverrideEngine&) = delete;
 
-	/** @brief Move a transaction into the bounded ingress queue; return false when configured transaction/command capacities reject ingress. Validation, including empty-transaction rejection, occurs later at commitAtSafePoint(). */
+	/**
+	 * @brief Queue a transaction for validation and application at commitAtSafePoint().
+	 *
+	 * An accepted transaction can still fail validation, for example if it contains no commands.
+	 * @return False when the transaction or command count exceeds a queue limit.
+	 */
 	[[nodiscard]] bool submit(DevChangeSet changeSet);
 
-	/** @brief Copy a registered typed value into destination; return Unsupported when its schema/adapter is unavailable. Destination owns the copy and retained text referents. */
+	/**
+	 * @brief Copy a registered value and its referenced text into destination.
+	 * @return Unsupported when the schema or adapter is unavailable. On success destination owns
+	 * the copy and retained text.
+	 */
 	template <typename T>
 	tooling::DevValueOperationStatus copyValue(
 		const T& source,
@@ -92,7 +107,12 @@ public:
 		return DevOwnedValue::copyFrom(*schema, index, std::addressof(source), destination);
 	}
 
-	/** @brief Validate the whole transaction before execution. Later execution failure preserves completed prefix facts and may leave partial effects; arbitrary payload changes are not rolled back or automatically retried. */
+	/**
+	 * @brief Validate each entire transaction before executing its commands.
+	 *
+	 * An execution failure can leave earlier effects in place. The engine records completed work
+	 * without automatically rolling back payload changes or retrying failed commands.
+	 */
 	void commitAtSafePoint(
 		ThemeManager& themes,
 		DevTimingRecorder* timing = nullptr) noexcept;
@@ -102,9 +122,9 @@ public:
 	void endWindowFrame(WindowId window) noexcept;
 	/** @brief Discard in-progress window capture and preserve prior published observations. */
 	void cancelWindowFrame(WindowId window) noexcept;
-	/** Release completed and in-progress observations for a retired window. */
+	/** @brief Release completed and in-progress observations for a retired window. */
 	void release_window(WindowId window) noexcept { capture_.release_window(window); }
-	/** Disable optional value snapshots; committed overrides continue to apply. */
+	/** @brief Disable optional value snapshots; committed overrides continue to apply. */
 	void set_value_collection(bool enabled) noexcept { value_collection_enabled_ = enabled; }
 	/** @brief Return whether optional owned-value snapshots are enabled. */
 	[[nodiscard]] bool value_collection() const noexcept { return value_collection_enabled_; }
@@ -116,7 +136,7 @@ public:
 		::FlowUi::detail::element::ElementInstanceKey instance,
 		void* draftParameters,
 		DevTimingRecorder* timing = nullptr) const noexcept;
-	/** Own the current invocation's application inputs before baked/live changes. */
+	/** @brief Own the current invocation's application inputs before baked/live changes. */
 	[[nodiscard]] DevAuthoredElementCapture captureAuthoredParameters(
 		FlowDefinitionID definition, const void* parameters) const noexcept;
 	/** @brief Copy one invocation's effective parameters and optional state/resources when value collection is enabled; inputs are borrowed for the call. */
@@ -153,7 +173,7 @@ public:
 		WindowId window) const noexcept {
 		return capture_.elements(window);
 	}
-	/** Visit published values without exposing mutable capture buffers. */
+	/** @brief Visit published values without exposing mutable capture buffers. */
 	void visitElementSnapshots(void* context,
 		bool (*visitor)(void*, const DevElementCaptureSnapshot&) noexcept) const noexcept {
 		if (value_collection_enabled_)

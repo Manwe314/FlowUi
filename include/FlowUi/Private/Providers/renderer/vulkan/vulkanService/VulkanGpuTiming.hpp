@@ -1,6 +1,6 @@
 #pragma once
 #include "devSystems/devMonitoringAndReporting/timing/DevGpuTiming.hpp"
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 #include <vulkan/vulkan.h>
 struct VulkanContext;
 namespace FlowUi::detail::renderer { struct WorkReport; }

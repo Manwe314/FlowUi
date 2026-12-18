@@ -26,6 +26,7 @@ public:
 		input_ = &input;
 		input.sink_ = &sink;
 		input.target_ = target;
+		input.pointerSampleInBatch_ = false;
 		auto* native = window.native();
 		glfwSetWindowUserPointer(native, this);
 		glfwSetWindowPosCallback(native, [](GLFWwindow* native, int, int) noexcept {
@@ -43,21 +44,20 @@ public:
 		glfwSetCursorPosCallback(
 			native, [](GLFWwindow* native, double positionX, double positionY) noexcept {
 				if (auto* binding = from(native))
-					GlfwWindowInput::emit(binding->input_->sink_->pointerMove(
-						{.device = 1u,
-						 .target = binding->input_->target_,
-						 .x = static_cast<float>(positionX),
-						 .y = static_cast<float>(positionY),
-						 .inside = glfwGetWindowAttrib(native, GLFW_HOVERED) == GLFW_TRUE}));
+					binding->input_->pointerMove(native, positionX, positionY);
 			});
 		glfwSetCursorEnterCallback(native, [](GLFWwindow* native, int) noexcept {
 			if (auto* binding = from(native))
-				GlfwWindowInput::emit(binding->input_->refresh());
+				binding->input_->samplePointer(native);
 		});
 		glfwSetMouseButtonCallback(
 			native, [](GLFWwindow* native, int button, int action, int) noexcept {
-				if (auto* binding = from(native))
+				if (auto* binding = from(native)) {
+					// Prefer the preceding motion callback. Polling here can read a later move.
+					if (!binding->input_->pointerSampleInBatch_)
+						binding->input_->samplePointer(native);
 					binding->input_->pointerButton(button, action != GLFW_RELEASE);
+				}
 			});
 		glfwSetScrollCallback(
 			native, [](GLFWwindow* native, double horizontal, double vertical) noexcept {

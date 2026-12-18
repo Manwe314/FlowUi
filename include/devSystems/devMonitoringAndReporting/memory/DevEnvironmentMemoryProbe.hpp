@@ -1,10 +1,10 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
 #include <concepts>
 #include <memory>
 
@@ -13,14 +13,30 @@
 
 namespace FlowUi::devSystems {
 
-/** Borrowed CPU producer callbacks; these are not native graphics handles. */
+/**
+ * @brief Borrowed GPU memory provider callbacks.
+ *
+ * Callbacks run synchronously on the calling thread under the probe lock. Avoid reentering the
+ * probe or waiting for the GPU. Keep the provider alive until detachment, replacement or probe
+ * destruction.
+ */
 struct GpuMemoryProbeBinding {
+	/** Required provider context passed unchanged to each callback. */
 	void* owner = nullptr;
+	/**
+	 * Required callback receiving the owner, current settings, monotonic time in nanoseconds,
+	 * detail request and output snapshot. A failed Status marks the sample unavailable. Check
+	 * GpuMemorySnapshot::available even on success.
+	 */
 	Status (*sample)(void*, const DevMemoryConfig&, uint64_t, bool,
 					 GpuMemorySnapshot&) noexcept = nullptr;
+	/**
+	 * Optional frame hint. The runtime passes the low 32 bits of the application tick when GPU
+	 * sampling is enabled. A null callback skips the hint.
+	 */
 	void (*advanceFrameIndex)(void*, uint32_t) noexcept = nullptr;
 };
-/** Typed selected producer contract for optional GPU memory observations. */
+/** @brief Typed selected producer contract for optional GPU memory observations. */
 template <class Provider>
 concept GpuMemoryProbeConcept =
 	requires(Provider& provider, const DevMemoryConfig& config, uint64_t nowNs, bool detailed,
@@ -30,27 +46,39 @@ concept GpuMemoryProbeConcept =
 		{ provider.advanceFrameIndex(frameIndex) } noexcept -> std::same_as<void>;
 	};
 
-/** Process observations and selected GPU memory probes. Sampling never waits for graphics. */
+/**
+ * @brief Collect process memory and selected GPU memory samples without waiting for graphics.
+ *
+ * Provider callbacks run synchronously under the probe lock. Detach the provider before its owner
+ * is destroyed.
+ */
 class DevEnvironmentMemoryProbe {
 public:
-	/** Create detached platform/GPU probes. */
+	/** @brief Create detached platform/GPU probes. */
 	DevEnvironmentMemoryProbe();
-	/** Destroy probe state without owning its borrowed GPU producer. */
+	/** @brief Destroy probe state without owning its borrowed GPU producer. */
 	~DevEnvironmentMemoryProbe();
+	/** The probe owns its cached samples and borrows its provider. */
 	DevEnvironmentMemoryProbe(const DevEnvironmentMemoryProbe&) = delete;
+	/** Rebind a provider explicitly instead of copying a probe. */
 	DevEnvironmentMemoryProbe& operator=(const DevEnvironmentMemoryProbe&) = delete;
 
-	/** Attach a complete selected CPU producer binding; its owner must outlive attachment. */
+	/**
+	 * @brief Bind a borrowed provider and clear the previous GPU sample.
+	 * A null owner or sample callback fails without replacing the current binding.
+	 */
 	[[nodiscard]] Status bindGpuProbe(GpuMemoryProbeBinding binding) noexcept;
-	/** Detach the borrowed producer and explicitly mark GPU observations unavailable. */
+	/** @brief Detach the borrowed producer and explicitly mark GPU observations unavailable. */
 	void detachGpuProbe() noexcept;
-	/** Apply process/GPU sampling intervals and detail controls. */
+	/** @brief Apply process/GPU sampling intervals and detail controls. */
 	void setConfig(const DevMemoryConfig& config) noexcept;
-	/** Advance the selected producer's frame sampling hint. */
+	/** @brief Forward the low 32 bits of the application tick to the optional provider callback. */
 	void advanceGpuFrameIndex(uint32_t frameIndex) noexcept;
 	/**
-	 * Return an owned environment sample at monotonic nowNs. Cached process/GPU values obey configured
-	 * intervals unless force is true; attributable bytes qualify the residual estimate.
+	 * @brief Read process and GPU memory at monotonic nowNs and estimate unattributed residency.
+	 *
+	 * Unless force is true, each enabled probe reuses cached data until its own sampling interval
+	 * elapses. Check the returned availability flags before interpreting missing measurements.
 	 */
 	[[nodiscard]] MemoryEnvironmentSnapshot sample(
 		uint64_t nowNs,

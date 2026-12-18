@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Private/Core/errorManagement/ErrorReporting.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ErrorReporting.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererResourceAllocationConcept.hpp"
 
 #include <algorithm>
@@ -17,7 +17,7 @@
 #include <vector>
 
 #include "FlowUi/Private/Contracts/renderer/RendererTeardownAuthority.hpp"
-#include "FlowUi/Private/Core/memory/StorageCalculations.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/StorageCalculations.hpp"
 #include "recording/RecordingGraphicsTypes.hpp"
 
 namespace FlowUi::test::recording_resources {

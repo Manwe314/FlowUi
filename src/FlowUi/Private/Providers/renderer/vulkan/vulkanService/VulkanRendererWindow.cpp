@@ -1,4 +1,4 @@
-#include "FlowUi/Private/Core/errorManagement/ErrorReporting.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ErrorReporting.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererCompletionProof.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererConfigurationValidation.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererTeardownAuthority.hpp"
@@ -6,10 +6,10 @@
 #include "VulkanCpuTiming.hpp"
 #include <algorithm>
 #include <utility>
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanAgenticFrameCapture.hpp"
 #endif
 
@@ -153,7 +153,7 @@ Status VulkanRendererService::createWindow(
 }
 
 Status VulkanRendererService::drainWindow(WindowState& window, WindowId windowId
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 										  ,
 										  devSystems::DevGpuTiming* timing
 #endif
@@ -186,11 +186,11 @@ Status VulkanRendererService::drainWindow(WindowState& window, WindowId windowId
 				});
 			frame.submissionPending = false;
 		}
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		if (timing && monitoring_ && timing != &monitoring_->gpuTiming())
 			return unexpectedError(
 				makeError(ErrorCode::RendererGenerationStale, ErrorSite::AppSubmitFrame, windowId));
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 		if (gpuTiming_) {
 			FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
 				devSystems::TimingZoneRole::DevToolWork, "flowui.dev.resolve_gpu_timing");
@@ -223,7 +223,7 @@ Status VulkanRendererService::drainWindow(WindowState& window, WindowId windowId
 VkResult VulkanRendererService::waitForTargetPresentation(SwapchainGeneration& generation,
 														  [[maybe_unused]] WindowId window) noexcept {
 	return generation.waitForPresentCompletion(context_
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 												, timingRecorder_, window
 #endif
 	);
@@ -380,7 +380,7 @@ Status VulkanRendererService::releaseWindow(WindowState& window, WindowId window
 			return retired;
 		if (const auto references = releaseWindowReferences(window, windowId, lastUse); !references)
 			return references;
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 		devSystems::agentic::frame_capture::release_window(context_, windowId);
 #endif
 	}
@@ -424,7 +424,7 @@ Status VulkanRendererService::releaseWindow(WindowState& window, WindowId window
 Result<bool> VulkanRendererService::requestTargetConfiguration(
 	WindowState& window, WindowId windowId, const WindowConfig& nativeConfig,
 	const RendererConfig& rendererConfig, PixelExtent extent, storage::SubmissionSerial lastUse
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	,
 	devSystems::DevGpuTiming* timing
 #endif
@@ -458,7 +458,7 @@ Result<bool> VulkanRendererService::requestTargetConfiguration(
 		return false;
 	}
 	if (const auto drained = drainWindow(window, windowId
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 										 ,
 										 timing
 #endif

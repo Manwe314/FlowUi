@@ -1,14 +1,18 @@
 # Input Fields and Shortcuts
 
-Use application-owned values with FSEL text controls, and use `InputFieldManager` directly when authoring a custom editor. `ShortcutManager` dispatches commands by focus scope and priority. Both systems belong to the window's `UiManager`.
+Use application-owned values with FSEL text controls, and use `InputFieldManager` directly when authoring a custom editor. `ShortcutManager` dispatches commands by focus scope and priority. Each window has its own field and shortcut managers. Use the [Quick Start project](docs/tutorials/quick_start.md) with `FLOWUI_FSELI=ON`. Copy the node, board, shortcut and launch blocks into one source file. The custom editor fragments are an optional alternative to the built-in text field.
 
 ## Application values and editable elements
 
 A node's title belongs to the document model. `FSEL::TextInput` borrows it and synchronizes the manager's editable state without a separate static element-state pool.
 
 ```cpp
-#include <FlowUi/Public/Core/application/Flow.hpp>
+#include <FlowUi/Public/Core/BootStrap/Flow.hpp>
 #include <FSEL/TextInput.hpp>
+#include <FlowUi/Public/Contracts/input/Key.hpp>
+
+#include <array>
+#include <variant>
 
 #include <cstdint>
 #include <string>
@@ -64,13 +68,20 @@ inline constexpr EditableNode kEditableNode{};
 static_assert(FlowUi::FlowElement<EditableNode>);
 ```
 
-Register a font family through `FontManager` and configure the FSEL theme's font family before drawing text. Keep each borrowed node/string alive during invocation and any action using it. Avoid invalidating container references while constructing the frame. For a list, use a stable data key:
+The startup font supplies the default face. To use another family, register it in setup and configure the FSEL theme before building. Keep nodes and their strings stable through the frame. Use a data key so focus and edit state follow a node when its position changes.
 
 ```cpp
-for (auto& node : board_nodes) {
-    FlowUi::ValueOrThrow(application.ui()).get().createElement(kEditableNode, FlowUi::Keyed("node", node.key))
-        .setParameters({.node = &node})
-        .draw();
+struct Board {
+    std::array<BoardNode, 2> nodes{{{1, "First"}, {2, "Second"}}};
+    std::array<std::string, 2> savedTitles{};
+};
+
+void drawBoard(Board& board, FlowUi::UiManager& ui) {
+    for (auto& node : board.nodes) {
+        ui.createElement(kEditableNode, FlowUi::Keyed("node", node.key))
+            .setParameters({.node = &node})
+            .draw();
+    }
 }
 ```
 
@@ -78,66 +89,71 @@ Primary text focus and focused-element shortcut state are separate. A title fiel
 
 ## Custom input fields
 
-For a custom editor, request the same typed field identity every frame it is visible:
+Inside the editor’s build hook, request the same typed field every visible frame. The root `context.clayID()` is direct. Named children and Clay parts return checked results. Unwrap those before passing them to a manager.
 
 ```cpp
-const auto field_id = context.childID("title-field");
-const auto field = context.uiManager.inputFields().requestField(field_id, {
+const auto fieldId = FlowUi::ValueOrThrow(context.childID("title-field"));
+const auto field = context.uiManager.inputFields().requestField(fieldId, {
     .initialText = "Untitled",
     .config = {
         .maxBytes = 128,
         .mode = FlowUi::TextFieldMode::SingleLine,
     },
-    .textElementId = context.clayID("title-text"),
-    .contentElementId = context.clayID("title-content"),
+    .textElementId = FlowUi::ValueOrThrow(context.clayID("title-text")),
+    .contentElementId = FlowUi::ValueOrThrow(context.clayID("title-content")),
 });
-const std::string owned_text = field.text.copy();
+const std::string ownedText = FlowUi::ValueOrThrow(field.text.copy());
 ```
 
-`initialText` seeds a new field; later requests preserve its edited text. Use `TextFieldMode::MultiLine` when line breaks are supported. Mode governs normalization, editing, and keyboard input.
+`initialText` seeds a new field. Later requests preserve its edited text. Use `TextFieldMode::MultiLine` when line breaks are supported. Mode governs normalization, editing, and keyboard input.
 
-`FieldTextView` borrows manager text and can span several chunks. Use `.contiguous()` only when the view is contiguous, `.copy()` for an owned string, or `.forEachChunk()` for traversal. Mutating the field invalidates its borrowed text view. There is no implicit string-view conversion.
+`FieldTextView` borrows manager text and can span several chunks. Use `.contiguous()` only when the view is contiguous, `.copy()` for a checked result containing an owned string, or `.forEachChunk()` for traversal. Mutating the field invalidates its borrowed text view. There is no implicit string-view conversion.
 
 Custom input elements must supply layout and editable text rendering as required by their field mode. FSEL `TextInput`, `TextArea`, and numeric editors already implement these contracts, including synchronization, focus, and caret/selection presentation.
 
-Use typed identities with `requestCaret()` to focus or add a caret. `ClearAll` ignores the supplied identity:
+On a focus request, use the same ID. Calling this unconditionally on every frame can steal focus from other editors.
 
 ```cpp
-context.uiManager.inputFields().requestCaret(field_id, FlowUi::CaretRequestKind::SetPrimary);
-FlowUi::ValueOrThrow(application.ui()).get().inputFields().requestCaret(
-    FlowUi::FlowElementID{}, FlowUi::CaretRequestKind::ClearAll);
+context.uiManager.inputFields().requestCaret(fieldId, FlowUi::CaretRequestKind::SetPrimary);
 ```
 
-`replaceText(field_id, text, preserve_caret)` updates managed text explicitly. `removeField(field_id)` removes one field; `clear()` resets all managed input state. All accept supported strong identities or `ResourceKey`, not path strings. Configure caret/selection appearance through `AppConfig::ui.inputManager` before application creation, or field-local overlay styles.
+To clear caret focus in a separate builder action, use the builder’s `ui`. The strong-ID overload ignores its identity for `ClearAll`.
+
+```cpp
+ui.inputFields().requestCaret(FlowUi::FlowElementID{}, FlowUi::CaretRequestKind::ClearAll);
+```
+
+`replaceText(fieldId, text, preserveCaret)` updates managed text and `removeField(fieldId)` removes one field. Both accept supported strong IDs or a `ResourceKey`. The zero-argument `ui.inputFields().clear()` removes all managed field state. Configure default caret and selection appearance through `AppConfig::ui.inputManager` before launch or use field-local overlay styles.
 
 ## Register text shortcuts
 
-Shortcut registration returns `Result<ShortcutId>`. Check it before retaining the ID. The following uses GLFW key codes; include GLFW's header when using its symbolic constants.
+Built-in text shortcuts already cover clipboard operations when enabled. These examples add higher-priority Ctrl+C and Ctrl+V handlers for the main window. The platform maps native keys to [FlowUi key codes](include/FlowUi/Public/Contracts/input/Key.hpp). Register once in ready setup. Each registration returns a checked `Result<ShortcutId>`.
 
 ```cpp
-const auto copy_shortcut = FlowUi::ValueOrThrow(application.ui()).get().shortcuts().registerShortcut(
-    {.key = GLFW_KEY_C, .ctrl = true},
-    FlowUi::ShortcutScope::FocusedInput,
-    100,
-    [](FlowUi::ShortcutContext& context) {
-        const std::string selected(context.ui.inputFields().getSelectedText());
-        if (selected.empty()) return false;
-        FlowUi::ValueOrThrow(context.ui.setClipboardText(selected));
-        return true;
-    });
-if (!copy_shortcut) {
-    throw FlowUi::FlowUiException(copy_shortcut.error());
-}
+void registerTextShortcuts(FlowUi::AppService& app) {
+    auto& shortcuts = FlowUi::ValueOrThrow(app.shortcuts(app.mainWindowId())).get();
+    const auto copy = shortcuts.registerShortcut(
+        "editor/copy", {.key = FlowUi::keyCode(FlowUi::Key::C), .ctrl = true},
+        FlowUi::ShortcutScope::FocusedInput, 100,
+        [](FlowUi::ShortcutContext& context) {
+            const std::string selected{context.ui.inputFields().getSelectedText()};
+            if (selected.empty())
+                return false;
+            FlowUi::ValueOrThrow(context.ui.setClipboardText(selected));
+            return true;
+        });
+    if (!copy)
+        throw FlowUi::FlowUiException(copy.error());
 
-const auto paste_shortcut = FlowUi::ValueOrThrow(application.ui()).get().shortcuts().registerShortcut(
-    {.key = GLFW_KEY_V, .ctrl = true},
-    FlowUi::ShortcutScope::FocusedInput,
-    100,
-    [](FlowUi::ShortcutContext& context) {
-        return context.ui.inputFields().insertTextAtPrimaryCaret(FlowUi::ValueOrThrow(context.ui.clipboardText()));
-    });
-if (!paste_shortcut) {
-    throw FlowUi::FlowUiException(paste_shortcut.error());
+    const auto paste = shortcuts.registerShortcut(
+        "editor/paste", {.key = FlowUi::keyCode(FlowUi::Key::V), .ctrl = true},
+        FlowUi::ShortcutScope::FocusedInput, 100,
+        [](FlowUi::ShortcutContext& context) {
+            const auto text = FlowUi::ValueOrThrow(context.ui.clipboardText());
+            return context.ui.inputFields().insertTextAtPrimaryCaret(text);
+        });
+    if (!paste)
+        throw FlowUi::FlowUiException(paste.error());
 }
 ```
 
@@ -145,27 +161,46 @@ A callback returns `true` only when it handled the chord. Returning `false` allo
 
 ## Register app commands
 
-Semantic application commands can be shared between a Button and a shortcut. Bind an app action once, check the result, and retain only its `AppActionCall`:
+An application action can be shared by a button and a shortcut. Bind it through the shared action manager, then register its call on the target window. This save command copies the current titles into an in-memory snapshot.
 
 ```cpp
-constexpr FlowUi::ResourceKey saveDocument{"editor.save"};
-const auto save_binding = FlowUi::ValueOrThrow(application.actions()).get().appActions().bind(
-    saveDocument, [](std::string* document) { document->append(" saved"); }, &document_text);
-if (!save_binding) {
-    throw FlowUi::FlowUiException(save_binding.error());
-}
-const auto save_shortcut = FlowUi::ValueOrThrow(application.ui()).get().shortcuts().registerShortcut(
-    {.key = GLFW_KEY_S, .ctrl = true},
-    FlowUi::ShortcutScope::Global,
-    0,
-    *save_binding,
-    FlowUi::ShortcutHandling::Consume);
-if (!save_shortcut) {
-    throw FlowUi::FlowUiException(save_shortcut.error());
+void registerSave(FlowUi::AppService& app, Board& board) {
+    auto& actions = FlowUi::ValueOrThrow(app.actions()).get().appActions();
+    const auto save = FlowUi::ValueOrThrow(actions.bind(
+        "editor/save", [](Board* model) {
+            for (std::size_t index = 0; index < model->nodes.size(); ++index)
+                model->savedTitles[index] = model->nodes[index].title;
+        }, &board));
+    auto& shortcuts = FlowUi::ValueOrThrow(app.shortcuts(app.mainWindowId())).get();
+    const auto registered = shortcuts.registerShortcut(
+        "editor/save", {.key = FlowUi::keyCode(FlowUi::Key::S), .ctrl = true},
+        FlowUi::ShortcutScope::Global, 0, save, FlowUi::ShortcutHandling::Consume);
+    if (!registered)
+        throw FlowUi::FlowUiException(registered.error());
 }
 ```
 
-The example operation changes a borrowed string to make its effect explicit; substitute the application's actual document-save operation. Borrowed resources must outlive the binding. Shortcuts cannot retain local `UiActionCall` recipes; use those for immediate local UI behavior. See [Actions](docs/api/action_manager.md).
+The binding borrows the board. Here the board has process lifetime, so a callback-driven host can continue using it after launch returns. For a shorter-lived board, retire the binding and finish active invocations before destroying the board. Keep local `UiActionCall` recipes for immediate UI behavior. See [Actions](docs/api/action_manager.md).
+
+```cpp
+int main() {
+    static Board board;
+    FlowUi::AppConfig config{};
+    const auto outcome = FlowUi::run(config,
+        [](FlowUi::AppService&, FlowUi::UiManager& ui) { drawBoard(board, ui); },
+        [](FlowUi::AppService& app) {
+            registerTextShortcuts(app);
+            registerSave(app, board);
+        });
+    if (std::holds_alternative<FlowUi::RunRejected>(outcome))
+        return 1;
+    if (const auto* completed = std::get_if<FlowUi::RunCompleted>(&outcome))
+        return completed->terminalStatus ? 0 : 1;
+    return 0;
+}
+```
+
+The native driver returns after retirement. For `RunAccepted` keep host callbacks running through shutdown. The builder can also use `ui.shortcuts()` for this window. Repeating registration every frame would conflict with the window-local names above.
 
 Whole-node copy, paste, and delete remain application model operations. Register them in `FocusedElement` scope, use `ShortcutContext::focusedElementId` to find the model target, and return `false` when no suitable target exists. Stage mutations that would invalidate node references until the current UI invocation has completed.
 
@@ -181,6 +216,6 @@ Within a scope, higher priorities run first, then registration order. Callbacks 
 
 `ShortcutTrigger::Press` fires on a press edge, `Release` on release, and `Down` every frame while held. Modifiers must match the registered chord. Frame dispatch uses current/previous input; focus assigned during UI construction affects subsequent dispatch.
 
-Registrations belong to the window's `ShortcutManager`. Keep captures/resources alive for their full registration lifetime. Remove a checked registration with `unregisterShortcut(*result)`, or call `clear()` to remove all registrations. `clearFocusedElement()` clears only element shortcut focus; input caret focus is managed separately.
+Registrations belong to the window's `ShortcutManager`. Keep captures/resources alive for their full registration lifetime. Check the result of `unregisterShortcut("editor/copy")` or `unregisterShortcut(id)`. A successful `false` means the registration was absent. `clear()` removes all registrations. `clearFocusedElement()` clears only element shortcut focus; input caret focus is managed separately.
 
 See [InputFieldManager API](docs/api/input_field_manager.md), [ShortcutManager API](docs/api/shortcut_manager.md), and [custom elements](docs/tutorials/custom_elements.md).

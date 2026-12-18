@@ -6,136 +6,140 @@
 
 namespace FlowUi {
 
-/** FlowUi physical key identities. Numeric values preserve the established shortcut encoding. */
+/** @brief Physical key identities used by FrameInput and shortcut chords.
+ *
+ * Providers translate native events into these stable slots. Gaps, including zero,
+ * are reserved. Use keyFromCode() when importing integers. A key position carries
+ * no committed character or keyboard layout. Read TextInputEvent for Unicode text. */
 enum class Key : std::uint16_t {
-	Space = 32,
-	Apostrophe = 39,
-	Comma = 44,
-	Minus = 45,
-	Period = 46,
-	Slash = 47,
-	Digit0 = 48,
-	Digit1 = 49,
-	Digit2 = 50,
-	Digit3 = 51,
-	Digit4 = 52,
-	Digit5 = 53,
-	Digit6 = 54,
-	Digit7 = 55,
-	Digit8 = 56,
-	Digit9 = 57,
-	Semicolon = 59,
-	Equal = 61,
-	A = 65,
-	B = 66,
-	C = 67,
-	D = 68,
-	E = 69,
-	F = 70,
-	G = 71,
-	H = 72,
-	I = 73,
-	J = 74,
-	K = 75,
-	L = 76,
-	M = 77,
-	N = 78,
-	O = 79,
-	P = 80,
-	Q = 81,
-	R = 82,
-	S = 83,
-	T = 84,
-	U = 85,
-	V = 86,
-	W = 87,
-	X = 88,
-	Y = 89,
-	Z = 90,
-	LeftBracket = 91,
-	Backslash = 92,
-	RightBracket = 93,
-	GraveAccent = 96,
-	World1 = 161,
-	World2 = 162,
-	Escape = 256,
-	Enter = 257,
-	Tab = 258,
-	Backspace = 259,
-	Insert = 260,
-	Delete = 261,
-	Right = 262,
-	Left = 263,
-	Down = 264,
-	Up = 265,
-	PageUp = 266,
-	PageDown = 267,
-	Home = 268,
-	End = 269,
-	CapsLock = 280,
-	ScrollLock = 281,
-	NumLock = 282,
-	PrintScreen = 283,
-	Pause = 284,
-	F1 = 290,
-	F2 = 291,
-	F3 = 292,
-	F4 = 293,
-	F5 = 294,
-	F6 = 295,
-	F7 = 296,
-	F8 = 297,
-	F9 = 298,
-	F10 = 299,
-	F11 = 300,
-	F12 = 301,
-	F13 = 302,
-	F14 = 303,
-	F15 = 304,
-	F16 = 305,
-	F17 = 306,
-	F18 = 307,
-	F19 = 308,
-	F20 = 309,
-	F21 = 310,
-	F22 = 311,
-	F23 = 312,
-	F24 = 313,
-	F25 = 314,
-	Keypad0 = 320,
-	Keypad1 = 321,
-	Keypad2 = 322,
-	Keypad3 = 323,
-	Keypad4 = 324,
-	Keypad5 = 325,
-	Keypad6 = 326,
-	Keypad7 = 327,
-	Keypad8 = 328,
-	Keypad9 = 329,
-	KeypadDecimal = 330,
-	KeypadDivide = 331,
-	KeypadMultiply = 332,
-	KeypadSubtract = 333,
-	KeypadAdd = 334,
-	KeypadEnter = 335,
-	KeypadEqual = 336,
-	LeftShift = 340,
-	LeftControl = 341,
-	LeftAlt = 342,
-	LeftSuper = 343,
-	RightShift = 344,
-	RightControl = 345,
-	RightAlt = 346,
-	RightSuper = 347,
-	Menu = 348,
+	Space = 32, /**< Space key. */
+	Apostrophe = 39, /**< Apostrophe key. */
+	Comma = 44, /**< Comma key. */
+	Minus = 45, /**< Main minus key. */
+	Period = 46, /**< Period key. */
+	Slash = 47, /**< Slash key. */
+	Digit0 = 48, /**< Number row 0. */
+	Digit1 = 49, /**< Number row 1. */
+	Digit2 = 50, /**< Number row 2. */
+	Digit3 = 51, /**< Number row 3. */
+	Digit4 = 52, /**< Number row 4. */
+	Digit5 = 53, /**< Number row 5. */
+	Digit6 = 54, /**< Number row 6. */
+	Digit7 = 55, /**< Number row 7. */
+	Digit8 = 56, /**< Number row 8. */
+	Digit9 = 57, /**< Number row 9. */
+	Semicolon = 59, /**< Semicolon key. */
+	Equal = 61, /**< Main equals key. */
+	A = 65, /**< A key. */
+	B = 66, /**< B key. */
+	C = 67, /**< C key. */
+	D = 68, /**< D key. */
+	E = 69, /**< E key. */
+	F = 70, /**< F key. */
+	G = 71, /**< G key. */
+	H = 72, /**< H key. */
+	I = 73, /**< I key. */
+	J = 74, /**< J key. */
+	K = 75, /**< K key. */
+	L = 76, /**< L key. */
+	M = 77, /**< M key. */
+	N = 78, /**< N key. */
+	O = 79, /**< O key. */
+	P = 80, /**< P key. */
+	Q = 81, /**< Q key. */
+	R = 82, /**< R key. */
+	S = 83, /**< S key. */
+	T = 84, /**< T key. */
+	U = 85, /**< U key. */
+	V = 86, /**< V key. */
+	W = 87, /**< W key. */
+	X = 88, /**< X key. */
+	Y = 89, /**< Y key. */
+	Z = 90, /**< Z key. */
+	LeftBracket = 91, /**< Left Bracket key. */
+	Backslash = 92, /**< Backslash key. */
+	RightBracket = 93, /**< Right Bracket key. */
+	GraveAccent = 96, /**< Grave Accent key. */
+	World1 = 161, /**< First non-US key position, when reported by the provider. */
+	World2 = 162, /**< Second non-US key position, when reported by the provider. */
+	Escape = 256, /**< Escape key. */
+	Enter = 257, /**< Main Return or Enter key. */
+	Tab = 258, /**< Tab key. */
+	Backspace = 259, /**< Backspace key. */
+	Insert = 260, /**< Insert key. */
+	Delete = 261, /**< Delete key. */
+	Right = 262, /**< Right arrow. */
+	Left = 263, /**< Left arrow. */
+	Down = 264, /**< Down arrow. */
+	Up = 265, /**< Up arrow. */
+	PageUp = 266, /**< Page Up key. */
+	PageDown = 267, /**< Page Down key. */
+	Home = 268, /**< Home key. */
+	End = 269, /**< End key. */
+	CapsLock = 280, /**< Caps Lock key. */
+	ScrollLock = 281, /**< Scroll Lock key. */
+	NumLock = 282, /**< Num Lock key. */
+	PrintScreen = 283, /**< Print Screen key. */
+	Pause = 284, /**< Pause key. */
+	F1 = 290, /**< Function key F1. */
+	F2 = 291, /**< Function key F2. */
+	F3 = 292, /**< Function key F3. */
+	F4 = 293, /**< Function key F4. */
+	F5 = 294, /**< Function key F5. */
+	F6 = 295, /**< Function key F6. */
+	F7 = 296, /**< Function key F7. */
+	F8 = 297, /**< Function key F8. */
+	F9 = 298, /**< Function key F9. */
+	F10 = 299, /**< Function key F10. */
+	F11 = 300, /**< Function key F11. */
+	F12 = 301, /**< Function key F12. */
+	F13 = 302, /**< Function key F13. */
+	F14 = 303, /**< Function key F14. */
+	F15 = 304, /**< Function key F15. */
+	F16 = 305, /**< Function key F16. */
+	F17 = 306, /**< Function key F17. */
+	F18 = 307, /**< Function key F18. */
+	F19 = 308, /**< Function key F19. */
+	F20 = 309, /**< Function key F20. */
+	F21 = 310, /**< Function key F21. */
+	F22 = 311, /**< Function key F22. */
+	F23 = 312, /**< Function key F23. */
+	F24 = 313, /**< Function key F24. */
+	F25 = 314, /**< Function key F25. */
+	Keypad0 = 320, /**< Numeric keypad 0. */
+	Keypad1 = 321, /**< Numeric keypad 1. */
+	Keypad2 = 322, /**< Numeric keypad 2. */
+	Keypad3 = 323, /**< Numeric keypad 3. */
+	Keypad4 = 324, /**< Numeric keypad 4. */
+	Keypad5 = 325, /**< Numeric keypad 5. */
+	Keypad6 = 326, /**< Numeric keypad 6. */
+	Keypad7 = 327, /**< Numeric keypad 7. */
+	Keypad8 = 328, /**< Numeric keypad 8. */
+	Keypad9 = 329, /**< Numeric keypad 9. */
+	KeypadDecimal = 330, /**< Keypad decimal separator. */
+	KeypadDivide = 331, /**< Keypad division. */
+	KeypadMultiply = 332, /**< Keypad multiplication. */
+	KeypadSubtract = 333, /**< Keypad minus. */
+	KeypadAdd = 334, /**< Keypad plus. */
+	KeypadEnter = 335, /**< Keypad Enter, distinct from the main Return key. */
+	KeypadEqual = 336, /**< Keypad equals key. */
+	LeftShift = 340, /**< Left Shift modifier. */
+	LeftControl = 341, /**< Left Control modifier. */
+	LeftAlt = 342, /**< Left Alt or Option modifier. */
+	LeftSuper = 343, /**< Left system modifier (Command or Windows). */
+	RightShift = 344, /**< Right Shift modifier. */
+	RightControl = 345, /**< Right Control modifier. */
+	RightAlt = 346, /**< Right Alt or Option modifier. */
+	RightSuper = 347, /**< Right system modifier (Command or Windows). */
+	Menu = 348, /**< Application context menu key. */
 };
 
-/** Return a key's stable integer encoding for shortcut and frame array APIs. */
+/** @brief Return the shortcut and frame slot number without validating the key. */
 [[nodiscard]] constexpr int keyCode(Key key) noexcept {
 	return static_cast<int>(key);
 }
 
-/** Decode only named FlowUi keys; native providers must translate their own codes. */
+/** @brief Decode a FlowUi key code, returning std::nullopt for every unassigned value. */
 [[nodiscard]] constexpr std::optional<Key> keyFromCode(int code) noexcept {
 	switch (code) {
 	case 32:
@@ -383,7 +387,7 @@ enum class Key : std::uint16_t {
 	}
 }
 
-/** Checked array slot; rejects invalid values cast into Key. */
+/** @brief Return a valid frame array index or std::nullopt for an unnamed key. */
 [[nodiscard]] constexpr std::optional<std::size_t> keySlot(Key key) noexcept {
 	return keyFromCode(keyCode(key)) ? std::optional<std::size_t>(static_cast<std::size_t>(key))
 									 : std::nullopt;

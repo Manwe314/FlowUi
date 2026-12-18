@@ -1,11 +1,11 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devInterface/Catalogue/DevCatalogueModel.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 #include <algorithm>
 
 namespace FlowUi::devSystems::interface_elements::catalogue_focus {

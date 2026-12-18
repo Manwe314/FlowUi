@@ -2,8 +2,8 @@
 
 #include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
 #include "FlowUi/Public/Contracts/renderer/GraphicsTypes.hpp"
-#include "FlowUi/Public/Core/graphics/TextureRef.hpp"
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/Service/graphics/TextureRef.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
 #include <optional>
 #include <vector>
 

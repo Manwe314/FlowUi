@@ -1,5 +1,5 @@
-#include "../../PublicFixture.hpp"
-#include "FlowUi/Private/Core/application/RuntimeTestAccess.hpp"
+#include "../../../cases/runtime/PublicFixture.hpp"
+#include "FlowUi/Private/Core/Runtime/access/RuntimeTestAccess.hpp"
 
 #include <filesystem>
 #include <fstream>

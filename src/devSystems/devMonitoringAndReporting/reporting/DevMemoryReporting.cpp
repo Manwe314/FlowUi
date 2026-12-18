@@ -1,5 +1,5 @@
 #include "devSystems/devMonitoringAndReporting/reporting/DevMemoryReporting.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <algorithm>
 #include <cassert>
@@ -663,7 +663,7 @@ void DevMemoryReporting::consume(AppTickId appTick) noexcept {
 		});
 		std::vector<MemoryValueSample> samples;
 		bool managerSampled = false;
-#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 		const DevMemoryConfig memoryConfig = impl_->memory->config();
 		const bool managerDue = impl_->forceCompleteCheckpoint || eventCheckpoint || impl_->lastManagerSampleTick == 0u ||
 			appTick - impl_->lastManagerSampleTick >= impl_->reportingConfig.managerSampleEveryTicks;
@@ -753,7 +753,7 @@ void DevMemoryReporting::consume(AppTickId appTick) noexcept {
 		::FlowUi::detail::storage::StorageMemorySnapshot storage;
 		bool hasStorage = false;
 		uint64_t storageDuration = 0u;
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 		if (impl_->memory->config().level != MemoryMonitoringLevel::Disabled) {
 			const uint64_t begin = nowNs();
 			hasStorage = impl_->memory->appendStorageSnapshot({
@@ -762,7 +762,7 @@ void DevMemoryReporting::consume(AppTickId appTick) noexcept {
 					: ::FlowUi::detail::storage::StorageMemoryDetail::Summary}, storage);
 			storageDuration = nowNs() - begin;
 			if (hasStorage) {
-#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 				if (impl_->memory->config().level >= MemoryMonitoringLevel::SubsystemCapacity) {
 					for (const auto& demand : storage.capacity_demands)
 						samples.emplace_back(MemoryValueSample{
@@ -777,7 +777,7 @@ void DevMemoryReporting::consume(AppTickId appTick) noexcept {
 											uint16_t(MemoryValueField::Backing)});
 				}
 #endif
-#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 				if (impl_->memory->config().level >= MemoryMonitoringLevel::SubsystemCapacity) {
 					std::unordered_map<MemorySourceId, MemoryValueSample> demand_maxima;
 					for (const auto& demand : storage.capacity_demands)
@@ -867,7 +867,7 @@ void DevMemoryReporting::consume(AppTickId appTick) noexcept {
 			})) attributableCpu += sample.backingAllocatedBytes;
 		}
 		std::optional<MemoryEnvironmentSnapshot> environment;
-#if FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 		if (impl_->memory->config().level != MemoryMonitoringLevel::Disabled) {
 			environment = impl_->memory->sampleEnvironment(consumeBegin, attributableCpu,
 				impl_->forceEnvironmentCheckpoint || eventCheckpoint || impl_->forceCompleteCheckpoint);

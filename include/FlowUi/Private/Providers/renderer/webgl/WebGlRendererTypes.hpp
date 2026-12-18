@@ -3,7 +3,7 @@
 #include "FlowUi/Private/Contracts/renderer/RendererContractTypes.hpp"
 #include "FlowUi/Private/Providers/renderer/webgl/WebGlGraphicsTypes.hpp"
 #include "FlowUi/Private/Providers/renderer/webgl/WebGlViewportTypes.hpp"
-#include "FlowUi/Public/Core/configuration/RendererConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/RendererConfig.hpp"
 #include <string_view>
 
 namespace FlowUi::detail::webgl {

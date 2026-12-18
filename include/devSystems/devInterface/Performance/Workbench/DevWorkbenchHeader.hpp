@@ -1,6 +1,6 @@
 #pragma once
 #include "devSystems/devInterface/Performance/Workbench/DevTimelineControls.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 namespace FlowUi::devSystems::interface_elements {
 /* Pinned transport, history scrubber and breadcrumb path. */
 struct DevWorkbenchHeader {

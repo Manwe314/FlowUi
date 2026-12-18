@@ -1,5 +1,5 @@
 #include "FlowUi/Private/Providers/resources/iconRaster/plutoSvg/PlutoSvgIconRasterProvider.hpp"
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 #include "FlowUi/Private/Providers/resources/iconRaster/plutoSvg/PlutoSvgPixelConversions.hpp"
 #include <cmath>
 #include <cstring>
@@ -17,12 +17,12 @@ struct PlutoDocumentDeleter {
 	}
 };
 struct PlutoSurfaceDeleter {
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	const IconRasterRequest* observedRequest = nullptr;
 #endif
 	void operator()(plutovg_surface_t* surface) const noexcept {
 		plutovg_surface_destroy(surface);
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 		if (observedRequest)
 			observedRequest->observeAllocation(observedRequest->allocationContext,
 				IconRasterAllocation::Surface, 0u);
@@ -48,7 +48,7 @@ PlutoSvgIconRasterProvider::Document::~Document() noexcept = default;
 PlutoSvgIconRasterProvider::Document::Document(Document&&) noexcept = default;
 PlutoSvgIconRasterProvider::Document&
 PlutoSvgIconRasterProvider::Document::operator=(Document&&) noexcept = default;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 size_t PlutoSvgIconRasterProvider::Document::devOwnedBytes() const noexcept {
 	return impl_ ? sizeof(Impl) + impl_->source.capacity() : 0u;
 }
@@ -126,7 +126,7 @@ PlutoSvgIconRasterProvider::rasterize(const Document& document,
 				return unexpectedError(
 					makeError(ErrorCode::IconRasterInvalid, ErrorSite::IconRasterize));
 			}
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 			if (request.observeAllocation) {
 				request.observeAllocation(request.allocationContext, IconRasterAllocation::Surface,
 					static_cast<size_t>(stride) * request.height);
@@ -136,7 +136,7 @@ PlutoSvgIconRasterProvider::rasterize(const Document& document,
 			Rgba8Image output{.pixels = std::vector<std::byte>(outputBytes.value),
 							  .width = request.width,
 							  .height = request.height};
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 			if (request.observeAllocation)
 				request.observeAllocation(request.allocationContext, IconRasterAllocation::Output,
 					output.pixels.capacity());

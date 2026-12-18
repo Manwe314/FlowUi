@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "layout.clip",
+  "revision": 1,
+  "hosts": ["native", "profile", "recording"],
+  "axis": {"name": "clips", "unit": "nested clip regions", "quantum": 1},
+  "levels": [1, 2, 4, 8, 16, 32],
+  "maximum": 32,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {"tiles": 256},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "checks": ["clip_bounds", "tile_count", "no_errors"]
+}

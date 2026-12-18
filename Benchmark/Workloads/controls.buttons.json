@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "controls.buttons",
+  "revision": 1,
+  "hosts": ["native", "profile", "recording"],
+  "axis": {"name": "buttons", "unit": "buttons", "quantum": 1},
+  "levels": [8, 16, 32, 64, 128, 256, 512],
+  "maximum": 512,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {"columns": 16},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "checks": ["control_ids", "labels", "hovered_item", "no_errors"],
+  "variants": ["enabled", "disabled", "active"]
+}

@@ -1,12 +1,12 @@
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 #pragma once
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_DEV_MODE
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
 #include "FSEL/internal/SelectableSurfaceBehavior.hpp"
 #include "devSystems/devInterface/Performance/Workbench/DevTimelineData.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceIcons.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 #include <array>
 #include <cstdio>
 

@@ -1,10 +1,10 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if !FLOWUI_RENDERER_VULKAN
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if !FLOWUI_CONFIG_RENDERER_VULKAN
 #error "FlowUi Vulkan font atlas access requires the selected Vulkan renderer"
 #else
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
 #include <cstdint>
 #include <vulkan/vulkan.h>
 
@@ -13,22 +13,21 @@ struct VmaAllocation_T;
 namespace FlowUi::Font {
 
 /**
- * @brief Vulkan resources for the font atlas array.
+ * @brief Borrowed Vulkan resources for the font atlas array.
  *
- * Use FlowUi::vulkan::fontAtlasResource(manager) to observe the native bundle.
- * The common FontManager::getAtlasResource() returns neutral publication facts.
- * All handles are borrowed from the font manager; do not destroy them. Atlas
- * growth may replace binding resources, so re-read them when bindingRevision
- * changes and do not retain handles beyond the owning App lifetime.
+ * Use FlowUi::vulkan::fontAtlasResource() for the native bundle and
+ * FontManager::getAtlasResource() for provider-independent publication facts.
+ * FlowUi owns the resources. Reacquire the bundle whenever bindingRevision
+ * changes and discard handles before the owning service retires.
  */
 struct AtlasArrayResource {
-	/** @brief Vulkan image handle. */
+	/** @brief Atlas array image, null before publication. */
 	VkImage image = VK_NULL_HANDLE;
-	/** @brief VMA allocation handle. */
+	/** @brief Reserved allocation slot. The Vulkan observer currently leaves it null. */
 	VmaAllocation_T* allocation = nullptr;
-	/** @brief Vulkan image view handle. */
+	/** @brief Array image view, null if unavailable. */
 	VkImageView view = VK_NULL_HANDLE;
-	/** @brief Vulkan sampler handle. */
+	/** @brief Atlas sampler, null if unavailable. */
 	VkSampler sampler = VK_NULL_HANDLE;
 	/** @brief Atlas width in pixels. */
 	uint32_t width = 0;
@@ -48,9 +47,15 @@ namespace FlowUi {
 struct FontManager;
 }
 namespace FlowUi::vulkan {
-/** Observe borrowed native atlas handles by value; reacquire after binding publication changes. */
+/**
+ * @brief Observe the native atlas by value without acquiring ownership.
+ *
+ * An uninitialized manager fails. A successful snapshot can contain null handles
+ * before publication. Check the handles required for sampling and reacquire on
+ * binding revision changes.
+ */
 [[nodiscard]] Result<Font::AtlasArrayResource>
 fontAtlasResource(const FontManager& manager) noexcept;
 } // namespace FlowUi::vulkan
 
-#endif // FLOWUI_RENDERER_VULKAN
+#endif // FLOWUI_CONFIG_RENDERER_VULKAN

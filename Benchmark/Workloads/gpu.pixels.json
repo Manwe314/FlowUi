@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "gpu.pixels",
+  "revision": 1,
+  "hosts": ["native"],
+  "axis": {"name": "pixels", "unit": "framebuffer pixels", "quantum": 1},
+  "levels": [268800, 1075200, 2073600, 3686400, 8294400],
+  "maximum": 8294400,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {"layers": 8},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "variants": ["quads", "tiles", "glyphs"],
+  "checks": ["framebuffer_extent", "content_count", "no_errors"]
+}

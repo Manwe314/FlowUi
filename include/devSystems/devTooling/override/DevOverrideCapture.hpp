@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <cstddef>
 #include <cstdint>
@@ -25,11 +25,15 @@ public:
 		WindowId window,
 		std::uint64_t frameNumber,
 		tooling::DevSchemaView schema);
-	/** Copy declared application inputs before any tooling assignment is applied. */
+	/** @brief Copy declared application inputs before any tooling assignment is applied. */
 	[[nodiscard]] DevAuthoredElementCapture captureAuthoredParameters(
 		FlowDefinitionID definition, tooling::DevSchemaView schema,
 		const void* parameters) const noexcept;
-	/** @brief Copy the current invocation's effective parameters and optional state/resources; pointer arguments are correctly typed borrowed inputs consumed synchronously. */
+	/**
+	 * @brief Copy effective parameters and optional state and resources for this invocation.
+	 *
+	 * Supply pointers of the declared types. Capture reads them synchronously.
+	 */
 	void captureElement(
 		FlowDefinitionID definition,
 		WindowId window,
@@ -46,7 +50,7 @@ public:
 	void endWindowFrame(WindowId window) noexcept;
 	/** @brief Discard an in-progress capture and preserve the previous successful window publication. */
 	void cancelWindowFrame(WindowId window) noexcept;
-	/** Retire both capture buffers when their application window is destroyed. */
+	/** @brief Retire both capture buffers when their application window is destroyed. */
 	void release_window(WindowId window) noexcept;
 
 	/** @brief Copy reflected theme values; the borrowed override callback annotates the contributing layer without mutating themes. */
@@ -64,7 +68,7 @@ public:
 
 	/** @brief Borrow the latest successful capture for window, or an empty snapshot when absent. */
 	[[nodiscard]] const DevElementCaptureSnapshot& elements(WindowId window) const noexcept;
-	/** Visit current immutable window publications; borrowed views expire at the next frame. */
+	/** @brief Visit current immutable window publications; borrowed views expire at the next frame. */
 	void visitElementSnapshots(void* context,
 		bool (*visitor)(void*, const DevElementCaptureSnapshot&) noexcept) const noexcept;
 	/** @brief Borrow the latest theme publication until the next capture or destruction. */

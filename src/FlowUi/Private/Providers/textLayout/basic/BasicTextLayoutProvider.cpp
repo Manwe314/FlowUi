@@ -4,9 +4,9 @@
 #include <cmath>
 #include <limits>
 
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 
-#include "FlowUi/Private/Core/text/TextAnalysis.hpp"
+#include "FlowUi/Private/Core/UserInterface/text/TextAnalysis.hpp"
 
 namespace FlowUi::detail::text {
 

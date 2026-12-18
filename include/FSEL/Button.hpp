@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -8,12 +8,17 @@
 #include <string_view>
 
 #include "FSEL/Theme.hpp"
-#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
+#include "FSEL/internal/PointerInteraction.hpp"
+#include "FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::FSEL {
 
+/** @addtogroup flowui_fsel
+ * @{
+ */
+
 /**
- * Automatic child content emitted by Button::buildElement(); constructElement() ignores this
+ * @brief Automatic child content emitted by Button::buildElement(); constructElement() ignores this
  * setting.
  */
 enum class ButtonContentMode : uint8_t {
@@ -29,7 +34,7 @@ enum class ButtonContentMode : uint8_t {
 	TextThenIcon,
 };
 
-/** Optional appearance overrides for one interaction state; empty values inherit the active theme. */
+/** @brief Optional appearance overrides for one interaction state; empty values inherit the active theme. */
 struct ButtonStateOverrides {
 	/** Surface background color in Clay RGBA channels. Empty inherits the active theme. */
 	std::optional<Clay_Color> backgroundColor = std::nullopt;
@@ -42,11 +47,13 @@ struct ButtonStateOverrides {
 };
 
 /**
- * Per-invocation Button configuration. Borrowed models and text must remain valid through the
- * frame; empty visual overrides inherit the active FSELTheme.
+ * @brief Configure a Button invocation.
+ *
+ * Keep borrowed models and text alive through the frame. Unset appearance
+ * overrides inherit the active FSELTheme.
  */
 struct ButtonParameters {
-	/** Action invoked for an enabled activation gesture. */
+	/** Arm on press and invoke on eligible release while the button and action remain enabled. */
 	ActionCall onActivate{};
 	/** Borrowed texture reference for content artwork; an empty reference draws no icon. */
 	TextureRef icon{};
@@ -94,7 +101,7 @@ struct ButtonParameters {
 	std::optional<Clay_Padding> padding = std::nullopt;
 	/** Space between adjacent content items, in layout pixels. Empty inherits the active theme. */
 	std::optional<uint16_t> contentGap = std::nullopt;
-	/** Button label font size in layout pixels. Empty inherits the active theme. */
+	/** Button label font size in points. Empty inherits the active theme. */
 	std::optional<uint16_t> labelFontSize = std::nullopt;
 	/** Alignment of children inside the available content area. Empty inherits the active theme. */
 	std::optional<Clay_ChildAlignment> childAlignment = std::nullopt;
@@ -117,7 +124,7 @@ struct ButtonParameters {
 	bool tintIcon = true;
 };
 
-/** Per-instance interaction state maintained by the element and retained by ElementManager. */
+/** @brief Per-instance interaction state maintained by the element and retained by ElementManager. */
 struct ButtonState {
 	/** Whether an enabled press is waiting for a matching release. */
 	bool isArmed = false;
@@ -126,17 +133,20 @@ struct ButtonState {
 };
 
 /**
- * Action-driven button supporting draw() content modes or construct() with caller-authored
- * children. Activation occurs after a completed enabled click.
+ * @brief FlowUi::FSEL::Button arms on press and activates on an eligible release.
+ *
+ * The button must still be enabled when released. Use draw() for built-in
+ * text and icon modes or construct() for caller-provided children.
+ * FlowUi::Button invokes on press.
  */
 struct Button {
-	/** Per-invocation configuration copied into ElementBuilder. */
+	/** @brief Per-invocation configuration copied into ElementBuilder. */
 	using Parameters = ButtonParameters;
-	/** Per-instance state owned and retained by ElementManager. */
+	/** @brief Per-instance state owned and retained by ElementManager. */
 	using State = ButtonState;
-	/** Frame-scoped context supplied to the element build hooks. */
+	/** @brief Frame-scoped context supplied to the element build hooks. */
 	using BuildContext = ElementBuildContext<Button>;
-	/** Frame-scoped context supplied to pointer and logic hooks. */
+	/** @brief Frame-scoped context supplied to pointer and logic hooks. */
 	using InteractionContext = ElementInteractionContext<Button>;
 
 	/** Stable definition identity used for registration, state and semantic parts. */
@@ -145,8 +155,8 @@ struct Button {
 	static constexpr std::string_view debugName = "FSEL Button";
 
 	/**
-	 * ElementBuilder hover hook; requests the enabled control cursor. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Request the themed or overridden cursor while activation is available.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onHovered(InteractionContext& context) {
 		if (!isEnabled(context)) {
@@ -160,8 +170,8 @@ struct Button {
 	}
 
 	/**
-	 * ElementBuilder press hook; begins the enabled control interaction. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Arm an enabled FSEL button for a later release. This hook does not invoke the action.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onPressed(InteractionContext& context) {
 		auto& state = context.state();
@@ -175,8 +185,8 @@ struct Button {
 	}
 
 	/**
-	 * ElementBuilder release hook; completes or cancels the pending interaction. @param context
-	 * Borrowed context valid for this callback only.
+	 * @brief Disarm the button and invoke onActivate for an armed, still-enabled release.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onReleased(InteractionContext& context) {
 		auto& state = context.state();
@@ -192,8 +202,8 @@ struct Button {
 	}
 
 	/**
-	 * ElementBuilder logic hook; reconciles retained interaction state with the current input.
-	 * @param context Borrowed context valid for this callback only.
+	 * @brief Clear a pending press if the button becomes disabled or loses the gesture.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void runLogic(InteractionContext& context) {
 		auto& state = context.state();
@@ -205,26 +215,15 @@ struct Button {
 			return;
 		}
 
-		const bool pointerDown =
-			context.uiManager.getCurrentFrameInput().mouseDown[0];
-		if (pointerDown) {
-			if (state.mouseUpObserved) {
-				clearInteraction(state);
-			}
-			return;
-		}
-
-		if (state.mouseUpObserved) {
-			clearInteraction(state);
-		} else {
-			state.mouseUpObserved = true;
-		}
+		detail::pointer::reconcilePress(context.previousInteraction, context.id,
+										context.uiManager.getCurrentFrameInput().mouseDown[0],
+										state.isArmed, state.mouseUpObserved);
 	}
 
 	/**
-	 * ElementBuilder construct hook; returns the themed root declaration for caller-authored
-	 * children. @param context Borrowed context valid for this callback only. @return Root Clay
-	 * declaration; the builder opens it for child composition.
+	 * @brief Resolve the button surface for caller-provided children.
+	 * @param context Build data borrowed for this callback.
+	 * @return The root declaration that construct() opens for child composition.
 	 */
 	static Clay_ElementDeclaration constructElement(BuildContext& context) {
 		const FSELButtonStateTheme appearance = resolveAppearance(context);
@@ -232,8 +231,8 @@ struct Button {
 	}
 
 	/**
-	 * ElementBuilder draw hook; emits this control and its children for the active frame. @param
-	 * context Borrowed context valid for this callback only.
+	 * @brief Draw the themed button and the text or icon children selected by contentMode.
+	 * @param context Build data borrowed for this callback.
 	 */
 	static void buildElement(BuildContext& context) {
 		const auto& theme = FlowUi::ValueOrThrow(context.uiManager.theme<FSELTheme>()).get().buttonTheme;
@@ -338,14 +337,14 @@ private:
 
 	static VisualState resolveVisualState(BuildContext& context) {
 		if (!isEnabled(context)) {
+			context.uiManager.setPointerPolicy(context.id, detail::pointer::blocked);
 			return VisualState::Disabled;
 		}
 
 		const bool hovered = context.uiManager
 			.getPreviousFramesInteraction()
 			.isHovered(context.clayID());
-		const bool pressed = context.state().isArmed && hovered &&
-			context.uiManager.getCurrentFrameInput().mouseDown[0];
+		const bool pressed = context.state().isArmed && hovered && !context.state().mouseUpObserved;
 		if (pressed) {
 			return VisualState::Pressed;
 		}
@@ -404,13 +403,12 @@ private:
 	}
 };
 
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a Button. */
 inline constexpr Button kButton{};
 static_assert(validate_flow_element<Button>());
 static_assert(DrawableFlowElement<Button>);
 static_assert(ConstructibleFlowElement<Button>);
+
+/** @} */
 
 } // namespace FlowUi::FSEL

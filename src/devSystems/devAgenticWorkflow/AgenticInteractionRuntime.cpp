@@ -1,15 +1,15 @@
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticInteractionRuntime.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
-#if FLOW_UI_AGENTIC_WORKFLOW
-#include "FlowUi/Public/Core/application/AppService.hpp"
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
+#include "FlowUi/Public/Core/Service/AppService.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticAction.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticInteraction.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticInteractionTargets.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticManifest.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticService.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -154,7 +154,7 @@ struct AgenticInteractionRuntime::Impl {
 		idempotency_receipts.reserve(maximum_idempotency_receipts);
 		handoffs.reserve(64);
 		scales.reserve(64);
-		capabilities.geometry_targets = FLOW_UI_DEV_CAPTURE_CLAY != 0;
+		capabilities.geometry_targets = FLOWUI_CONFIG_DEV_CAPTURE_CLAY != 0;
 		capabilities.custom_targets = true;
 		capabilities.text_focus_observations = true;
 		capabilities.limits.maximum_artifact_bytes = std::min(

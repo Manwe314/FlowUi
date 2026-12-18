@@ -1,6 +1,6 @@
 #pragma once
 #include "devSystems/devMonitoringAndReporting/memory/DevEnvironmentMemoryProbe.hpp"
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 struct VulkanContext;
 namespace FlowUi::detail::renderer {
 /** Selected allocator/heap observations; this CPU object borrows the renderer's live roots. */

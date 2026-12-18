@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -8,11 +8,16 @@
 #include <string_view>
 
 #include "FSEL/Theme.hpp"
-#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
+#include "FSEL/internal/PointerInteraction.hpp"
+#include "FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::FSEL {
 
-/** Axis along which dragging changes the target extent. */
+/** @addtogroup flowui_fsel
+ * @{
+ */
+
+/** @brief Axis along which dragging changes the target extent. */
 enum class SplitterAxis {
 	/** Represent values or resizing along the horizontal axis. */
 	Horizontal,
@@ -20,7 +25,7 @@ enum class SplitterAxis {
 	Vertical
 };
 
-/** Position of the handle relative to the element whose extent it changes. */
+/** @brief Position of the handle relative to the element whose extent it changes. */
 enum class SplitterPosition {
 	/** Handle precedes the target; positive-axis pointer movement reduces the extent. */
 	Leading,
@@ -28,10 +33,7 @@ enum class SplitterPosition {
 	Trailing
 };
 
-/**
- * Per-invocation SplitterHandle configuration. Borrowed models and text must remain valid through
- * the frame; empty visual overrides inherit the active FSELTheme.
- */
+/** @brief Borrow a resize target through the frame and constrain its extent during drags. */
 struct SplitterHandleParameters {
 	/** Axis along which the control represents its value or extent. */
 	SplitterAxis axis = SplitterAxis::Horizontal;
@@ -74,7 +76,7 @@ struct SplitterHandleParameters {
 	std::optional<uint8_t> cursorPriority = std::nullopt;
 };
 
-/** Per-instance interaction state maintained by the element and retained by ElementManager. */
+/** @brief Per-instance interaction state maintained by the element and retained by ElementManager. */
 struct SplitterHandleState {
 	/** Whether a pointer drag is currently active. */
 	bool isDragging = false;
@@ -84,15 +86,15 @@ struct SplitterHandleState {
 	float extentAtPress = 0.0f;
 };
 
-/** Build-only draggable separator that updates a borrowed application extent. */
+/** @brief Build-only draggable separator that updates a borrowed application extent. */
 struct SplitterHandle {
-	/** Per-invocation configuration copied into ElementBuilder. */
+	/** @brief Per-invocation configuration copied into ElementBuilder. */
 	using Parameters = SplitterHandleParameters;
-	/** Per-instance state owned and retained by ElementManager. */
+	/** @brief Per-instance state owned and retained by ElementManager. */
 	using State = SplitterHandleState;
-	/** Frame-scoped context supplied to the element build hooks. */
+	/** @brief Frame-scoped context supplied to the element build hooks. */
 	using BuildContext = ElementBuildContext<SplitterHandle>;
-	/** Frame-scoped context supplied to pointer and logic hooks. */
+	/** @brief Frame-scoped context supplied to pointer and logic hooks. */
 	using InteractionContext = ElementInteractionContext<SplitterHandle>;
 
 	/** Stable definition identity used for registration, state and semantic parts. */
@@ -102,8 +104,8 @@ struct SplitterHandle {
 	static constexpr std::string_view debugName = "FSEL SplitterHandle";
 
 	/**
-	 * ElementBuilder hover hook; requests the enabled control cursor. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Request a resize cursor while a target extent is bound.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onHovered(InteractionContext& context) {
 		if (context.params.targetExtent) {
@@ -112,8 +114,8 @@ struct SplitterHandle {
 	}
 
 	/**
-	 * ElementBuilder press hook; begins the enabled control interaction. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Capture the current extent and pointer coordinate as the drag origin.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onPressed(InteractionContext& context) {
 		auto& state = context.state();
@@ -122,15 +124,15 @@ struct SplitterHandle {
 			return;
 		}
 
-		const FrameInput& input = context.uiManager.getCurrentFrameInput();
 		state.extentAtPress = *context.params.targetExtent;
-		state.pointerAtPress = pointerPosition(context.params.axis, input);
+		state.pointerAtPress =
+			pointerPosition(context.params.axis, detail::pointer::pressPosition(context));
 		state.isDragging = true;
 	}
 
 	/**
-	 * ElementBuilder logic hook; reconciles retained interaction state with the current input.
-	 * @param context Borrowed context valid for this callback only.
+	 * @brief Apply the signed pointer delta to the borrowed extent and clamp it to the sorted bounds.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void runLogic(InteractionContext& context) {
 		auto& state = context.state();
@@ -142,15 +144,17 @@ struct SplitterHandle {
 			return;
 		}
 
-		const FrameInput& input = context.uiManager.getCurrentFrameInput();
-		if (!input.mouseDown[0]) {
+		const auto sample = detail::pointer::dragSample(context);
+		if (!sample) {
 			state.isDragging = false;
 			return;
 		}
 
-		requestResizeCursor(context);
+		state.isDragging = !sample->released;
+		if (state.isDragging)
+			requestResizeCursor(context);
 		const float delta =
-			pointerPosition(context.params.axis, input) - state.pointerAtPress;
+			pointerPosition(context.params.axis, sample->position) - state.pointerAtPress;
 		const float signedDelta =
 			context.params.position == SplitterPosition::Trailing ? delta : -delta;
 		const auto [minimumExtent, maximumExtent] = std::minmax(
@@ -163,10 +167,12 @@ struct SplitterHandle {
 	}
 
 	/**
-	 * ElementBuilder draw hook; emits this control and its children for the active frame. @param
-	 * context Borrowed context valid for this callback only.
+	 * @brief Draw the themed handle and block pointer input if there is no resize target.
+	 * @param context Build data borrowed for this callback.
 	 */
 	static void buildElement(BuildContext& context) {
+		if (!context.params.targetExtent)
+			context.uiManager.setPointerPolicy(context.id, detail::pointer::blocked);
 		const auto& theme = FlowUi::ValueOrThrow(context.uiManager.theme<FSELTheme>()).get();
 		const auto& splitterTheme = theme.splitterHandleTheme;
 		const auto& state = context.state();
@@ -244,8 +250,8 @@ struct SplitterHandle {
 	}
 
 private:
-	static float pointerPosition(SplitterAxis axis, const FrameInput& input) {
-		return axis == SplitterAxis::Horizontal ? input.mouseX : input.mouseY;
+	[[nodiscard]] static float pointerPosition(SplitterAxis axis, Clay_Vector2 position) noexcept {
+		return axis == SplitterAxis::Horizontal ? position.x : position.y;
 	}
 
 	static void requestResizeCursor(InteractionContext& context) {
@@ -260,11 +266,10 @@ private:
 	}
 };
 
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a SplitterHandle. */
 inline constexpr SplitterHandle kSplitterHandle{};
 static_assert(validate_flow_element<SplitterHandle>());
+
+/** @} */
 
 } // namespace FlowUi::FSEL

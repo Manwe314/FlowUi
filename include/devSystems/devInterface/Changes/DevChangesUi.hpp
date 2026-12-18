@@ -1,12 +1,12 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "FSEL/RadioChoice.hpp"
-#include "FlowUi/Private/Core/text/TextLayoutService.hpp"
-#include "FlowUi/Public/Core/managers/FontManager.hpp"
+#include "FlowUi/Private/Core/UserInterface/text/TextLayoutService.hpp"
+#include "FlowUi/Public/Core/Service/managers/FontManager.hpp"
 #include "devSystems/devInterface/Changes/DevChangesModel.hpp"
 #include "devSystems/devInterface/Changes/DevChangesViewportState.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsUi.hpp"

@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <cstdint>
 #include <optional>
@@ -10,12 +10,12 @@
 #include <vector>
 
 #include "FlowUi/Private/Contracts/renderer/RenderPacket.hpp"
-#include "FlowUi/Public/Core/graphics/TextureRef.hpp"
-#include "FlowUi/Public/Core/managers/types/FontTypes.hpp"
+#include "FlowUi/Public/Core/Service/graphics/TextureRef.hpp"
+#include "FlowUi/Public/Core/Service/managers/types/FontTypes.hpp"
 
 namespace FlowUi::devSystems::tooling {
 
-/** Semantic overlay bounds in layout coordinates. */
+/** @brief Semantic overlay bounds in layout coordinates. */
 using OverlayBounds = ::FlowUi::detail::render::RenderRect;
 
 /** @brief Renderer-only primitive recorded by the overlay generator. */

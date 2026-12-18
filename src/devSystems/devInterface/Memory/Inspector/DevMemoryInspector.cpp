@@ -1,7 +1,7 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Memory/Inspector/DevMemoryInspector.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "FSEL/Button.hpp"
 #include "devSystems/devInterface/Memory/Analysis/DevMemoryCapacityTool.hpp"
 #include "devSystems/devInterface/Memory/Analysis/DevMemoryUi.hpp"
@@ -9,7 +9,7 @@
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemory.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -36,7 +36,7 @@ void disclosure(DevMemoryInspector::BuildContext& context, LocalElementName name
 	parameters.idleOverrides.labelColor = interface_theme::kTextCanvas;
 	parameters.hoveredOverrides.backgroundColor = interface_theme::kHoverSurface;
 	parameters.hoveredOverrides.labelColor = interface_theme::kTextCanvas;
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 	auto& icons = FlowUi::ValueOrThrow(context.params.app->icons()).get();
 	interface_icons::registerDevInterfaceIcons(icons);
 	parameters.icon =
@@ -462,7 +462,7 @@ void build_capacity_tool(DevMemoryInspector::BuildContext& context,
 					text(context, "1  Evidence", interface_theme::kTextCanvas, 12);
 					if (FlowUi::ValueOrThrow(devMonitoring(*context.params.app)).get().memory().config().level <
 						MemoryMonitoringLevel::SubsystemCapacity) {
-#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 						button(context, state, 413, "Enable detailed demand monitoring");
 #else
 						text(context,

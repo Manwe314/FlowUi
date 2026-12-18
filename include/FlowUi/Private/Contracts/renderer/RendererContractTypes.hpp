@@ -1,6 +1,6 @@
 #pragma once
 #include "FlowUi/Private/Contracts/renderer/RenderPacket.hpp"
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 #include <cstdint>
 namespace FlowUi::detail::renderer {
 inline constexpr uint32_t commonViewportContractRevision = 2u;
@@ -48,5 +48,5 @@ inline constexpr RendererFeature allRendererFeatures =
 /** Whether the configured build exposes a native viewport extension implemented by the provider. */
 template <typename Manifest>
 inline constexpr bool nativeViewportExtensionEnabled =
-	FLOWUI_VIEWPORT_INTEROP && Manifest::nativeViewportAvailable;
+	FLOWUI_CONFIG_VIEWPORT_INTEROP && Manifest::nativeViewportAvailable;
 } // namespace FlowUi::detail::renderer

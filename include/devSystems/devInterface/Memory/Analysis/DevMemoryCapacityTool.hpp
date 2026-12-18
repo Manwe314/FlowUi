@@ -1,6 +1,6 @@
 #pragma once
 #include "devSystems/devInterface/Memory/Analysis/DevMemorySession.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devInterface/Memory/Selector/DevMemorySelection.hpp"
 namespace FlowUi::devSystems::interface_elements {
 /* Normalize physical selector branches to one functional policy identity. */

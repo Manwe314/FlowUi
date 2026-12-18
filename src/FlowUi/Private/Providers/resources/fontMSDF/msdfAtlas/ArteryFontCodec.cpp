@@ -54,7 +54,7 @@ struct StbiImageDeleter {
 	void operator()(stbi_uc* pixels) const noexcept { stbi_image_free(pixels); }
 };
 [[nodiscard]] Rgba8Image decodeImage(const ArteryFont::Image& image
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 									, DevFontMemoryObserver observer
 #endif
 ) {
@@ -78,11 +78,11 @@ struct StbiImageDeleter {
 			invalidFont();
 		if (channels != 3 && channels != 4)
 			invalidFont(ErrorCode::AssetFormatUnsupported);
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 		const DevFontTemporary decodedPixels(observer, DevFontAllocation::Decode, byteSize.value);
 #endif
 		result.pixels.resize(byteSize.value);
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 		observer.set(DevFontAllocation::Atlas, result.pixels.capacity());
 #endif
 		std::memcpy(result.pixels.data(), pixels.get(), byteSize.value);
@@ -103,7 +103,7 @@ struct StbiImageDeleter {
 			image.rawBinaryFormat.orientation != artery_font::ORIENTATION_BOTTOM_UP)
 			invalidFont();
 		result.pixels.resize(byteSize.value);
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 		observer.set(DevFontAllocation::Atlas, result.pixels.capacity());
 #endif
 		const bool topDown = image.rawBinaryFormat.orientation == artery_font::ORIENTATION_TOP_DOWN;
@@ -155,7 +155,7 @@ struct BakedFontMemoryWriter {
 } // namespace
 
 Result<FontCpuAsset>
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 MsdfAtlasFontProvider::loadBaked(std::span<const std::byte> bakedBytes) noexcept {
 	return loadBakedObserved(bakedBytes, {});
 }
@@ -181,7 +181,7 @@ MsdfAtlasFontProvider::loadBaked(std::span<const std::byte> bakedBytes) noexcept
 			invalidFont(ErrorCode::AssetFormatUnsupported);
 		FontCpuAsset asset;
 		asset.atlas = decodeImage(image
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 								 , observer
 #endif
 		);

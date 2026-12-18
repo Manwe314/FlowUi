@@ -2,7 +2,7 @@
 
 #include <memory>
 
-#include "FlowUi/Public/Core/application/RunResult.hpp"
+#include "FlowUi/Public/Core/BootStrap/RunResult.hpp"
 
 namespace FlowUi::detail {
 

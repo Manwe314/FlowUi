@@ -1,14 +1,14 @@
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
-#include "FlowUi/Private/Core/errorManagement/ErrorReporting.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ErrorReporting.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererCompletionProof.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererService.hpp"
-#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ViewPortManager.hpp"
 #include "VulkanCpuTiming.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/timing/DevTiming.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanAgenticFrameCapture.hpp"
 #endif
 
@@ -114,14 +114,14 @@ Status VulkanRendererService::beginFrame(WindowState& window) noexcept {
 			return completed;
 		frame.submissionPending = false;
 	}
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 	if (gpuTiming_) {
 		FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
 			devSystems::TimingZoneRole::DevToolWork, "flowui.dev.resolve_gpu_timing");
 		gpuTiming_->resolveCompleted(context_, frame.gpuTiming);
 	}
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	{
 		FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
 			devSystems::TimingZoneRole::DevToolWork, "flowui.dev.complete_frame_readback");
@@ -212,7 +212,7 @@ Result<FrameAcquisition> VulkanRendererService::acquireFrame(WindowState& window
 }
 
 Status VulkanRendererService::beginCommandRecording(FrameVk::Frame& frame, WindowId window) noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::RendererCpu,
 		devSystems::TimingZoneRole::Work, "flowui.renderer.command_buffer_begin");
 #endif
@@ -233,7 +233,7 @@ Status VulkanRendererService::beginCommandRecording(FrameVk::Frame& frame, Windo
 Result<FrameRecordingResult>
 VulkanRendererService::recordFrame(WindowState& window, WindowId id, std::uint32_t imageIndex,
 								   const PreparedFrame& prepared, ViewPortManager& viewports
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 								   ,
 								   devSystems::DevMonitoringAndReporting& monitoring,
 								   devSystems::WindowFrameKey timingFrame,
@@ -257,9 +257,9 @@ VulkanRendererService::recordFrame(WindowState& window, WindowId id, std::uint32
 		auto& frame = window.frames.getCurrentFrame();
 		if (const auto begun = beginCommandRecording(frame, id); !begun)
 			return unexpectedError(begun.error());
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		auto* recorder = timingRecorder_;
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 		auto gpuTiming = gpuTiming_ ? gpuTiming_->beginFrameRecording(context_, frame.gpuTiming,
 																	  frame.cmd, timingFrame, tick)
 									: devSystems::GpuTimingCommandContext{};
@@ -268,17 +268,17 @@ VulkanRendererService::recordFrame(WindowState& window, WindowId id, std::uint32
 		transitionSwapchainImageLayout(frame.cmd, window.swapchain.swapchain.images[imageIndex],
 									   window.swapchain.layouts[imageIndex],
 									   VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 		const auto observationFailuresBefore =
 			devSystems::agentic::frame_capture::failure_count(context_);
 #endif
 		const auto viewportStatus =
 			recordViewport(viewports, {.commandBuffer = frame.cmd,
 									   .frameSlot = window.frames.currentFrame
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 									   ,
 										   .timing = recorder
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 										   ,
 									   .gpuTiming = &gpuTiming
 #endif
@@ -289,22 +289,22 @@ VulkanRendererService::recordFrame(WindowState& window, WindowId id, std::uint32
 		window.renderer.recordPreparedFrame(context_, frame.cmd, window.swapchain.swapchain.extent,
 											window.swapchain.swapchain.views[imageIndex],
 											window.frames.currentFrame, prepared
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 											,
 												recorder
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 												, &gpuTiming
 #endif
 #endif
 		);
 		FrameRecordingResult outcome{};
 		outcome.observationInterrupted = window.observationPreparationInterrupted;
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 		outcome.observationInterrupted =
 			outcome.observationInterrupted || devSystems::agentic::frame_capture::failure_count(
 												  context_) != observationFailuresBefore;
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 		if (devSystems::agentic::frame_capture::requested(context_) &&
 			devSystems::agentic::frame_capture::supports_surface(context_, window.surface)) {
 			FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
@@ -318,14 +318,14 @@ VulkanRendererService::recordFrame(WindowState& window, WindowId id, std::uint32
 		}
 #endif
 		{
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 			FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(recorder, devSystems::TimingCategory::RendererCpu,
 				devSystems::TimingZoneRole::Work, "flowui.renderer.command_buffer_end");
 #endif
 			transitionSwapchainImageLayout(frame.cmd, window.swapchain.swapchain.images[imageIndex],
 									   VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
 									   VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 			if (gpuTiming_)
 				gpuTiming_->endFrameRecording(gpuTiming, frame.cmd);
 #endif
@@ -401,7 +401,7 @@ Result<VulkanRendererService::PreparedFrame>
 VulkanRendererService::prepare(WindowState& window, ViewPortManager& viewports,
 							   const storage::FrameToken& frame,
 							   const render::PacketTarget& expectedTarget, render::RenderInput input
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 							   ,
 							   devSystems::DevTimingRecorder* timingRecorder
 #endif
@@ -457,7 +457,7 @@ VulkanRendererService::prepare(WindowState& window, ViewPortManager& viewports,
 
 		auto encoded =
 			window.renderer.prepareFrame(context_, *storage_, frame, expectedTarget, input
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 										 ,
 										 timingRecorder
 #endif
@@ -473,7 +473,7 @@ VulkanRendererService::prepare(WindowState& window, ViewPortManager& viewports,
 			}
 		}
 		window.observationPreparationInterrupted = false;
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 		if (devSystems::agentic::frame_capture::requested(context_)) {
 			const auto observation = devSystems::agentic::frame_capture::prepareFrame(
 				context_, *storage_, frame, viewports, window.swapchain.swapchain.extent,
@@ -489,7 +489,7 @@ VulkanRendererService::prepare(WindowState& window, ViewPortManager& viewports,
 		PreparedSubmission prepared{};
 		static_cast<PreparedUiFrame&>(prepared) = encoded;
 		{
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 			FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder, devSystems::TimingCategory::Prepare,
 				devSystems::TimingZoneRole::Work, "flowui.storage.seal_frame");
 #endif
@@ -755,7 +755,7 @@ VulkanRendererService::prepareJobs(WindowState& window, ViewPortManager& viewpor
 		PreparedSubmission prepared{};
 		prepared.epoch = frame.epoch;
 		{
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 			FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::Prepare,
 				devSystems::TimingZoneRole::Work, "flowui.storage.seal_job");
 #endif
@@ -798,7 +798,7 @@ VulkanRendererService::recordJobs(WindowState& window, const PreparedFrame& prep
 		auto& frame = window.frames.frames[prepared.lease_.frame.frameSlot];
 		if (const auto begun = beginCommandRecording(frame, window.windowId); !begun)
 			return unexpectedError(begun.error());
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 		const auto appTick = timingRecorder_ ? timingRecorder_->currentAppTick() : 0u;
 		devSystems::GpuTimingCommandContext gpuTiming{};
 		if (gpuTiming_) {
@@ -812,10 +812,10 @@ VulkanRendererService::recordJobs(WindowState& window, const PreparedFrame& prep
 		const auto recorded =
 			recordViewport(viewports, {.commandBuffer = frame.cmd,
 									   .frameSlot = prepared.lease_.frame.frameSlot
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 									   ,
 										   .timing = timingRecorder_
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 										   ,
 										   .gpuTiming = &gpuTiming
 #endif
@@ -824,10 +824,10 @@ VulkanRendererService::recordJobs(WindowState& window, const PreparedFrame& prep
 		if (!recorded)
 			return unexpectedError(recorded.error());
 		{
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 			FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::RendererCpu,
 				devSystems::TimingZoneRole::Work, "flowui.renderer.job_command_buffer_end");
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 			if (gpuTiming_)
 				gpuTiming_->endFrameRecording(gpuTiming, frame.cmd);
 #endif

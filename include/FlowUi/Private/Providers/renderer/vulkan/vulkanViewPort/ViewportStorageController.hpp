@@ -1,8 +1,8 @@
 #pragma once
-#include "FlowUi/Private/Core/managers/viewports/ViewportRegistry.hpp"
+#include "FlowUi/Private/Core/Service/managers/viewports/ViewportRegistry.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_UiRenderer.hpp"
 #include "FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp"
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 #include "devSystems/devMonitoringAndReporting/memory/DevContainerMemory.hpp"
 #endif
 #include <thread>
@@ -22,7 +22,7 @@ public:
 	void reserveRetirement();
 	void retireTargets(ViewportTargetGeneration&& generation);
 	void collectRetired();
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	[[nodiscard]] bool supports_dev_capture(storage::PixelFormat format) const noexcept;
 	[[nodiscard]] ViewportDevCapture create_dev_capture(uint32_t width, uint32_t height,
 														storage::PixelFormat format);
@@ -60,13 +60,13 @@ public:
 	void cancelViewportWork(uint64_t frameEpoch) noexcept { cancelNativeAccesses(frameEpoch); }
 	[[nodiscard]] bool nativeStagesSupported(VkPipelineStageFlags stages) const noexcept;
 	void encodeCommon(ViewportRecord& record, const storage::FrameToken& frame);
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 	/** Use the application recorder while preparing this window's viewports. */
 	void bindTimingRecorder(devSystems::DevTimingRecorder* recorder) noexcept {
 		timingRecorder_ = recorder;
 	}
 #endif
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	/** Account for native access journals and their per-attempt scratch. */
 	void appendProviderMemory(devSystems::DevContainerMemoryAccumulator& memory) const noexcept {
 		memory.add(acceptedNativeAccesses_);
@@ -85,7 +85,7 @@ private:
 	};
 	std::vector<NativeAccessEntry> acceptedNativeAccesses_{}, pendingNativeAccesses_{};
 	std::vector<ViewportId> nativeAttemptProducers_{};
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 	devSystems::DevTimingRecorder* timingRecorder_ = nullptr;
 #endif
 	uint64_t pendingNativeEpoch_ = 0;

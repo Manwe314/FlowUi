@@ -1,17 +1,17 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevInspectOverlayMenu.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "FSEL/Button.hpp"
 #include "FSEL/Checkbox.hpp"
-#include "FlowUi/Public/Core/application/AppService.hpp"
+#include "FlowUi/Public/Core/Service/AppService.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceIcons.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevActionButton.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Public/Core/managers/ActionManager.hpp"
-#include "FlowUi/Public/Core/managers/PopupManager.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ActionManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/popups/PopupManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -124,7 +124,7 @@ void separator(DevInspectOverlayMenu::BuildContext& context, uint64_t index) {
 	std::string label(role);
 	label += ": ";
 	if (target.kind == tooling::DevInspectTargetKind::Clay) {
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 		if (app.hasWindow(target.window)) {
 			const auto& snapshot = FlowUi::ValueOrThrow(devUi(app, target.window)).get().devTreeSnapshot();
 			const auto resolved = tooling::resolve_inspect_target(target, snapshot);
@@ -230,7 +230,7 @@ void DevInspectOverlayMenu::buildElement(BuildContext& context) {
 			button_parameters(
 			pick_label,
 			ActionCall{FlowUi::ValueOrThrow(actions.make(toggle_pick, controller, state))},
-							  controller.picking(), FLOW_UI_DEV_CAPTURE_CLAY);
+							  controller.picking(), FLOWUI_CONFIG_DEV_CAPTURE_CLAY);
 		action_button::set_icon(pick, context.resources().pick_icon);
 		context.uiManager.createElement(FSEL::kButton, pick_id)
 			.setParameters(std::move(pick))
@@ -288,12 +288,12 @@ void DevInspectOverlayMenu::buildElement(BuildContext& context) {
 					ActionCall{
 						FlowUi::ValueOrThrow(actions.make(pick_secondary, controller, state))},
 					state.keyboard_focus && state.focused_row == 0,
-					FLOW_UI_DEV_CAPTURE_CLAY && bool(controller.primary_target())))
+					FLOWUI_CONFIG_DEV_CAPTURE_CLAY && bool(controller.primary_target())))
 				.draw();
 			if (!controller.primary_target())
 				text(context, "Pick an element or select a Flow tree row first.",
 					 interface_theme::kTextMuted, 11);
-#if !FLOW_UI_DEV_CAPTURE_CLAY
+#if !FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 			text(context, "Picking requires Clay tree capture.", interface_theme::kStatusAmber);
 #endif
 			separator(context, 1);
@@ -391,7 +391,7 @@ void DevInspectOverlayMenu::buildElement(BuildContext& context) {
 }
 
 DevInspectOverlayMenuResources::DevInspectOverlayMenuResources([[maybe_unused]] AppService& app) {
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 	IconManager& icons = FlowUi::ValueOrThrow(app.icons()).get();
 	interface_icons::registerDevInterfaceIcons(icons);
 	if (FlowUi::ValueOrThrow(icons.contains(interface_icons::kClearKey)))

@@ -2,7 +2,7 @@
 
 ## One managed run
 
-Call [`FlowUi::run`](docs/api/app.md) once with a window builder and optional setup. FlowUi owns a single cold runtime and binds it to the calling thread. The selected driver supplies maintenance turns and visual opportunities. Native execution blocks through retirement. A custom callback driver can return an accepted session before startup. Both drivers follow the same Core state transitions.
+Call [`FlowUi::run`](docs/api/app.md) once with a window builder and optional setup. FlowUi binds its runtime to the calling thread. The selected driver supplies maintenance turns and visual opportunities. `RunRejected` means launch failed. The native driver blocks through retirement and returns `RunCompleted` with the terminal status. The browser and other callback drivers can return `RunAccepted` before startup. Keep borrowed captures alive through retirement and let the host continue delivering turns even after requesting a stop.
 
 | Phase | Owner-thread work | Decision before proceeding |
 | --- | --- | --- |
@@ -27,20 +27,16 @@ Only a fresh visual opportunity can run a visible sweep. A deferring renderer at
 
 Each window measures elapsed time from its previous begin call. `FrameInput::dt` drives caret blinking, key repeat, scroll updates and user element timing.
 
-Next, the runtime resolves the current frame slot:
+The [runtime](src/FlowUi/Private/Core/Runtime/AppRuntime.cpp) asks the selected renderer for the window's `frameSlot`. It starts viewport tracking for that slot and opens a storage frame with the window ID, slot and new frame number. This frame also supplies the font publication used during layout and rendering.
 
-```text
-frameSlot = frames.currentFrame % frames.frames.size()
-```
-
-That slot is passed to frame-aware managers. The texture registry reclaims descriptor slots that were retired in the same bucket during an earlier frame. The image manager starts its frame and can retire image resources safely. The viewport manager starts its frame and resets or advances per-frame viewport tracking.
+A slot can recur while a resource is still in use elsewhere. [Storage](include/FlowUi/Private/Providers/storage/flowStorage/FlowStorageSystem.hpp) tracks accepted submissions by their exact receipts. Reclamation requires the corresponding completion proofs or a certified drain covering those uses. Slot rotation and the largest reported serial alone provide no such guarantee.
 
 FlowUi drains the selected window's queued input into its current frame snapshot.
 This is still window/input-space data. FlowUi then computes layout-space values
 using `AppConfig::ui.uiScale`, the current logical window extent, and the current
 framebuffer extent.
 
-This produces two important scale relationships:
+Two scale relationships determine how pointer coordinates and UI dimensions reach the screen.
 
 - Input is divided by `uiScale` before Clay sees it.
 - UI-to-framebuffer scale is computed so render commands can later be converted into framebuffer pixels.
@@ -61,22 +57,17 @@ When the builder starts, the following conditions hold.
 
 ## UI Construction
 
-The code between `beginFrame()` and `endFrame()` is where user code describes the frame. This is immediate-mode UI: the tree is emitted again every frame, but long-lived data is stored elsewhere.
-
-Typical user code touches several layers at once:
+On each admitted frame the runtime calls your builder with `AppService& app` and `UiManager& ui`. Emit the current UI tree here. For example, with the [Disclosure definition](docs/concepts/element_system.md) in scope, use the same local identity each time so the expanded state persists.
 
 ```cpp
-FlowUi::TextureRef icon = FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app.icons()).get().textureRef("save"));
-FlowUi::FontId labelFont = ui.resolveFont("Body", 600, FlowUi::FontStyle::Normal);
-
-ui.createElement(kToolbarButton, "toolbar/save")
-    .setParameters(ToolbarButtonParams{.icon = icon, .label = "Save", .fontId = labelFont})
+ui.createElement(kDisclosure, "sidebar/details")
+    .setParameters({.title = "Details"})
     .draw();
 ```
 
-The element builder turns this into a structured callback sequence. It converts the element id string into a Flow id and Clay root id, checks previous-frame interaction for event callbacks, optionally runs logic, applies dev-mode parameter overrides when enabled, and then calls either `buildElement` or `constructElement`.
+The [element builder](include/FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp) resolves the Flow identity and Clay root ID. It applies baked defaults and live overrides to the parameter draft. Eligible interaction hooks then use the previous completed snapshot, followed by optional `runLogic` and the selected `buildElement` or `constructElement` callback. These callbacks see the effective parameters.
 
-Inside the element callback, user-authored code emits Clay nodes. The callback may also ask managers for subsystem state:
+Inside the element callback, user-authored code emits Clay nodes. The callback can also use the window and application services.
 
 - Fonts resolve through `FlowUi::FontManager`, usually from `UiManager::resolveFont()`.
 - Images and icons provide `TextureRef` values for Clay image commands.
@@ -90,68 +81,47 @@ This phase does not present anything. It builds a layout description and registe
 
 ## End Frame
 
-`endFrame()` closes UI construction and turns the frame's immediate-mode description into renderable command data.
-
-Core calls `UiManager::endFrame()` after the builder returns successfully. The UI manager ensures constructed elements are closed. If user code called `construct()` without a matching `drawConstructed()`, FlowUi auto-closes those roots and warns. In developer mode, the dev panel can be drawn before the root is closed.
+After a successful builder invocation, Core calls `UiManager::endFrame()`. It closes any remaining constructed roots and warns about missing `drawConstructed()` calls. The developer interface has its own window. Optional inspection overlays for the application window become a separate render layer.
 
 Then `Clay_EndLayout()` finalizes layout and produces a `Clay_RenderCommandArray`. At this point Clay has measured text, resolved layout sizes, generated bounding boxes, and produced commands such as rectangles, borders, text, images, and custom commands.
 
-After layout, `UiManager` captures interaction state from Clay. It reads pointer-over ids, classifies hovered, pressed, held, and released elements from current and previous primary pointer state, then stores that snapshot for the next frame. This is why element event callbacks use the previous completed frame's interaction data: callbacks run while building the next frame, but interaction was only known after the last layout finished.
+[UiManager](src/FlowUi/Public/Core/UserInterface/UiManager.cpp) resolves pointer interaction using the completed bounds, this frame's pointer transitions and each surface's [pointer policy](include/FlowUi/Public/Core/UserInterface/UiTypes.hpp).
 
-This is a deliberate tradeoff in FlowUi's immediate-mode model. During UI construction, Clay has not yet produced final bounds for the nodes currently being emitted, so FlowUi cannot know which of those new nodes are hovered or pressed until `Clay_EndLayout()` runs. The current snapshot captured at `endFrame()` therefore becomes useful on the following frame. Public element callbacks use that previous snapshot internally, which gives interaction-driven visuals and state changes a one-frame lag.
+- Hover and primary input walk hits independently from front to back. `Consume` receives and stops, `PassThrough` receives and continues, `Ignore` skips the hit and `Block` stops without delivery. A raw Clay hit without a policy passes both channels through.
+- A press selects the [gesture recipients](src/FlowUi/Private/Core/UserInterface/PointerInteraction.cpp). They can receive holds as the pointer moves outside. Release activates only recipients still eligible at the release position. Cancellation or loss of the consuming owner ends the gesture.
+- Popup dismissal can consume an outside press or suppress the anchor that would otherwise immediately reopen the popup.
 
-For most UI, that lag is minor because the next frame is normally only one refresh interval away. If the app is configured with `RendererConfig::presentMode = PresentMode::Immediate`, presentation does not wait for vertical sync in the same way as FIFO-style presentation, so the perceived delay can be even less noticeable. The cost of the tradeoff is one-frame delayed callbacks; the benefit is that interaction tests are based on Clay's final, correct element bounds instead of guessed bounds from partially built UI.
+Callbacks see the result when the next admitted frame starts. This keeps hit testing tied to finished layout even when a window skips visual opportunities. `ui.getCurrentFrameInput()` already exposes this frame's layout-space input during construction.
 
-Input fields also finish their frame during `endFrame()`. `InputFieldManager::endFrame()` receives the Clay render commands, checks which fields were requested this frame, clears focus for fields that disappeared, reads Clay element bounds for text/content nodes, computes caret and selection geometry, and produces render overrides for selection rectangles, carets, and selected text color. Those overrides are later passed to the renderer alongside the Clay commands.
+`InputFieldManager::endFrame()` checks which fields were requested, clears focus for fields that disappeared and reads Clay bounds for text and content nodes. It computes caret and selection geometry and produces selection rectangles, carets and selected-text color overrides for the UI compiler.
 
-`PopupManager::endFrame()` reads the final Clay bounds of submitted popup roots. Measurement-only submissions retain their size for placement on the next frame; visible submissions also commit bounds and stacking order for the next frame's outside-press dismissal test. Popup identities not submitted in the frame are retired from the manager's active session state.
+`PopupManager::endFrame()` reads the final Clay bounds of submitted popup roots. Measurement-only submissions retain their size for placement on the next frame. Visible submissions also commit bounds and stacking order for the next outside-press test. Popups omitted from the frame leave the active session.
 
-Core then lets resource-dependent systems prepare the command array.
+[Core render preparation](src/FlowUi/Private/Core/Runtime/AppRuntime.cpp) then prepares work for this window.
 
-- `ViewPortManager::prepareFrameTargets()` looks at rendered image areas that reference viewport textures, calculates desired framebuffer-sized targets, and prepares target metadata for the upcoming draw.
-- `IconManager::prepareFrameTextures()` looks at icon texture requests, rasterizes SVG variants at the requested draw size when needed, stores them in atlas pages, and rewrites the frame's texture references to concrete atlas-backed entries.
-
-After `endFrame()`, the frame has a stable command array and any per-command texture or viewport remapping needed for rendering has been prepared.
+1. Viewport image areas determine demand and framebuffer target sizes. When icons are enabled, `IconManager::prepareFrameTextures()` rasterizes requested SVG variants as needed and resolves their atlas entries. `ViewPortManager::remapRenderCommandsForFrame()` maps viewport references to the selected slot.
+2. The renderer prepares common viewport targets. Core resolves dependencies, runs common producer callbacks and compiles checked common packets. The renderer encodes this work with `encodeCommonViewport()`. Native recording callbacks have a separate contract.
+3. The UI compiler combines Clay commands, the frame's font view and field overrides. It emits rectangles, borders, textured images and laid-out glyphs in paint order with clip intervals. Core seals shared resource declarations and finalizes revision-4 layers for the exact target.
+4. The provider's [prepare step](src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererWork.cpp) validates the layers and resolves resources. Core retains the prepared work and its storage read lease for submission or cancellation.
 
 ## Draw Frame
 
 Core revalidates the target before submitting GPU work. Acquisition can still be pending after the builder ran. In that case Core cancels the storage attempt before leaving the turn. Once a submission is accepted, a pending presentation has already consumed its output. Retrying that submission could duplicate work. Completion is proven separately from presentation.
 
-The following sequence describes the built-in Vulkan renderer.
+For the built-in Vulkan renderer, the steps below describe a successful frame.
 
-The function first checks whether frame resources and swapchain views exist. If the framebuffer size changed, or if a previous acquire/present reported the swapchain as out of date, FlowUi attempts to recreate the swapchain before drawing. If the framebuffer has zero width or height, such as while minimized, swapchain recreation is deferred and drawing returns early.
-
-After resize handling, FlowUi grabs the current `FrameVk::Frame`. That frame contains the command pool, primary command buffer, image-available semaphore, and in-flight fence for the current frame slot. The runtime waits on the frame's fence so the CPU does not overwrite resources still in use by the GPU.
-
-The next step is swapchain image acquisition. `vkAcquireNextImageKHR()` chooses the swapchain image that will receive this frame. FlowUi tracks fences per swapchain image as well as per frame slot. If the acquired swapchain image is still associated with an older in-flight submission, FlowUi waits for that image fence before reusing it.
-
-Once the image is safe, FlowUi resets the frame fence, resets the frame command pool, begins the primary command buffer, and transitions the acquired swapchain image into attachment layout. From here, all recorded work targets the current frame slot and current swapchain image.
-
-Viewport rendering happens before the main UI renderer. `ViewPortManager::remapRenderCommandsForFrame()` changes viewport texture references to the correct per-frame viewport image. `ViewPortManager::recordFramePasses()` then records managed offscreen viewport passes into command buffers, invoking user render callbacks with `ViewPortRenderContext`. This is where custom rendering such as scene previews, graphs, or editors gets rendered before the UI samples those images.
-
-Then `VulkanUiRenderer::render()` handles the main UI pass. Conceptually it does three jobs:
-
-1. It checks and updates per-frame descriptors when texture bindings or font atlas revisions changed.
-2. It builds a contiguous vector of UI instances and render runs from the Clay render command array.
-3. It records Vulkan dynamic-rendering commands that flush those runs into the swapchain image.
-
-The instance building step is where Clay command data becomes renderer data. Rectangle and border commands become solid instances. Text commands are laid out against the current font face and become MSDF glyph instances. Image and custom commands become textured instances using `TextureRef` values. Input-field selection and caret overrides are interleaved into the command stream. Runs group contiguous instances by pipeline type and scissor so the renderer can draw many instances with fewer state changes.
-
-If the per-frame instance buffer is too small, the renderer grows it and updates the descriptor for that frame slot. The renderer then uploads the instance vector, begins dynamic rendering against the swapchain image view, binds viewport/scissor, the quad vertex buffer, descriptor sets, and the appropriate pipeline per run. Each run is flushed with one instanced draw over a quad vertex buffer.
-
-After UI rendering, FlowUi transitions the swapchain image to present layout, ends the command buffer, submits it to the graphics queue, and signals the semaphore that presentation will wait on. Finally, it presents through the present queue. If presentation reports the swapchain as out of date or suboptimal, FlowUi marks the framebuffer as resized and attempts recreation.
-
-At the very end, `frames.advance()` moves `currentFrame` to the next frame slot. The next loop iteration will use a different command pool, command buffer, fence, descriptors, arenas, and per-frame resource bucket according to the configured frames in flight.
+1. The provider waits for safe reuse of the selected slot's frame resources, including the command pool and buffer. `vkAcquireNextImageKHR()` chooses a swapchain image. Its index can differ from the frame slot. A previous use of that image may require an additional fence wait.
+2. [Recording](src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererWork.cpp) emits viewport work before the main UI samples those outputs. Vulkan interop producers record through their in-pass or separate-pass callbacks. Applications leave queue submission and presentation to the provider.
+3. `recordPreparedFrame()` consumes the prepared UI. The [Vulkan UI renderer](docs/internals/ui_renderer.md) uses packed instances, descriptors and runs grouped by compatible pipeline and scissor. It draws instanced quads into the acquired image. When enabled and requested, the provider can also record a frame capture.
+4. The provider transitions the image for presentation, submits the command buffer to the graphics queue and signals the semaphore for the present queue. Acceptance identifies the work whose completion will later release resources. Presentation can independently report a stale swapchain.
 
 ## Swapchain Recreation and Resize
 
-Window resizing is detected in two places. `beginFrame()` compares the current framebuffer extent with the previously observed extent and marks `framebufferResized` when it changes. `drawFrame()` repeats that check before acquiring the next swapchain image. Vulkan can also report resize-related state through `VK_ERROR_OUT_OF_DATE_KHR` or `VK_SUBOPTIMAL_KHR` during acquire or present.
+Core reconciles the window's framebuffer extent during maintenance and revalidates the target before drawing. Acquisition and presentation can also report `VK_ERROR_OUT_OF_DATE_KHR` or `VK_SUBOPTIMAL_KHR`. A zero extent, common while minimized, defers recreation until a drawable size returns.
 
-When recreation is needed, FlowUi waits for the device to become idle, recreates the swapchain with the new framebuffer extent, updates frame data that depends on the number of swapchain images, notifies the renderer about the swapchain format, resets tracked image layouts to undefined, and clears the resize flag.
+The [Vulkan window service](src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererWindow.cpp) drains affected window work and creates a replacement generation using the old swapchain handle. It refreshes image-dependent state and the renderer's target format. The old generation needs proof that presentation has released its images before destruction. Where supported, the provider waits for the relevant presentations. The [compatibility path](src/FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Swapchain.cpp) can fall back to a device-idle wait when suitable presentation evidence is unavailable.
 
-If the framebuffer extent is zero, FlowUi does not recreate immediately. This commonly happens when a window is minimized. In that case the resize flag stays set and drawing returns early until a non-zero framebuffer size is available.
-
-From user code's perspective, this means normal resize handling is internal. Applications generally keep writing the same frame loop. Layout dimensions, UI-to-framebuffer scale, swapchain images, and renderer targets are refreshed by FlowUi as the window changes.
+Continue emitting the UI from the same builder. FlowUi updates layout dimensions, UI-to-framebuffer scale and renderer targets as the window changes.
 
 ## Failures and cancellation
 
@@ -163,11 +133,11 @@ A user builder can return `Status` or throw. The runtime cancels its frame and p
 
 Build UI only inside your builder. The runtime owns event polling, layout finalization, target acquisition, submission and presentation.
 
-Do not store pointers returned from `UiManager::toClayString()` or `UiManager::imageData()` beyond the frame. They are backed by frame-local arena storage.
+Keep `Clay_String` views returned by `ui.toClayString()` and pointers obtained from `ui.imageData()` within this frame. Their backing storage is transient.
 
 Use stable ids for anything that must survive across frames. The UI tree is rebuilt every frame, but state, resources, input fields, shortcut focus, viewport references, and developer capture need stable names.
 
-Use managers for long-lived subsystem state. Font faces, image textures, icon documents, input text, shortcuts, and viewports should live in their managers rather than in temporary frame-local code.
+Keep fonts, images and optional icons in shared managers. Input fields, shortcuts, popups and viewports belong to their window.
 
 Remember that Flow element interaction callbacks read the previous completed interaction snapshot. If an interaction must react to raw input in the same construction frame, read `UiManager::getCurrentFrameInput()` directly and do your own hit or state logic. For normal root hover, press, hold, and release behavior, prefer the built-in callbacks and accept the intentional one-frame delay.
 

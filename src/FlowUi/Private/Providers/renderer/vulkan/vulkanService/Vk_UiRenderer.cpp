@@ -1,8 +1,8 @@
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_UiRenderer.hpp"
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererConfigurationValidation.hpp"
-#include "FlowUi/Public/Core/resources/Resources.hpp"
-#include "FlowUi/Public/Core/defaults/TextureDefaults.hpp"
+#include "FlowUi/Public/Core/Service/resources/Resources.hpp"
+#include "FlowUi/Public/Core/Service/defaults/TextureDefaults.hpp"
 
 #include <algorithm>
 #include <array>
@@ -18,14 +18,14 @@
 #include <string>
 #include <vector>
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanGpuTiming.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevContainerMemory.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
 #endif
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 void VulkanUiRenderer::appendDevMemorySamples(FlowUi::devSystems::MemorySampleSink& sink,
 											  const PreparedUiFrame* prepared) const noexcept {
 	try {
@@ -1723,13 +1723,13 @@ VulkanUiRenderer::prepareFrame(VulkanContext& context, storage::ActiveStorageSys
 							   const storage::FrameToken& frame,
 							   const FlowUi::detail::render::PacketTarget& expectedTarget,
 							   FlowUi::detail::render::RenderInput input
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 							   ,
 							   FlowUi::devSystems::DevTimingRecorder* timingRecorder
 #endif
 ) {
 	namespace render = FlowUi::detail::render;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	FLOWUI_DEV_TIMING_ZONE_IF(timingRecorder, FlowUi::devSystems::TimingCategory::RendererCpu,
 							  FlowUi::devSystems::TimingZoneRole::Work, "flowui.renderer.prepare");
 #endif
@@ -1751,7 +1751,7 @@ VulkanUiRenderer::prepareFrame(VulkanContext& context, storage::ActiveStorageSys
 							  FlowUi::ErrorSite::RendererConvertCommands));
 
 	// Admit the active mutable storage epoch before native allocations or descriptor writes.
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 2
 	FlowUi::devSystems::ManualTimingZone preparePhase{};
 	const auto beginPhase = [&](const FlowUi::devSystems::TimingZoneDescriptor& descriptor) noexcept {
 		preparePhase.end();
@@ -1801,7 +1801,7 @@ VulkanUiRenderer::prepareFrame(VulkanContext& context, storage::ActiveStorageSys
 		throw FlowUi::FlowUiException(
 			FlowUi::makeError(FlowUi::ErrorCode::RendererCapacityExceeded,
 							  FlowUi::ErrorSite::RendererConvertCommands));
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 2
 	preparePhase.end();
 #endif
 	if (instanceCapacity == 0u)
@@ -1818,14 +1818,14 @@ VulkanUiRenderer::prepareFrame(VulkanContext& context, storage::ActiveStorageSys
 	bindingCacheCounters_.lastFrameEpoch = frame.epoch;
 	const uint64_t requiredBytes = static_cast<uint64_t>(instanceCapacity) * sizeof(UiInstance);
 	{
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder, FlowUi::devSystems::TimingCategory::RendererCpu,
 			FlowUi::devSystems::TimingZoneRole::Work, "flowui.renderer.ensure_instance_buffer");
 #endif
 		EnsureInstanceBufferCapacity(*this, frameSlot, requiredBytes, frame.scope);
 		EnsureGlobalsGeneration(context, *this, slot, frame.scope);
 	}
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 2
 	beginPhase(FlowUi::devSystems::makeTimingDescriptor(
 		FlowUi::devSystems::TimingCategory::RendererCpu, FlowUi::devSystems::TimingZoneRole::Work,
 		"flowui.renderer.prepare_packet_bindings", FlowUi::devSystems::TimingSourceLocation::current(),
@@ -1929,7 +1929,7 @@ VulkanUiRenderer::prepareFrame(VulkanContext& context, storage::ActiveStorageSys
 		}
 	}
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 2
 	beginPhase(FlowUi::devSystems::makeTimingDescriptor(
 		FlowUi::devSystems::TimingCategory::RendererCpu, FlowUi::devSystems::TimingZoneRole::Work,
 		"flowui.renderer.pack_packet_instances", FlowUi::devSystems::TimingSourceLocation::current(),
@@ -1952,11 +1952,11 @@ VulkanUiRenderer::prepareFrame(VulkanContext& context, storage::ActiveStorageSys
 		instanceCount += static_cast<uint32_t>(packet.primitives.size());
 		runCount += *layerRunCount;
 	}
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 2
 	preparePhase.end();
 #endif
 	{
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder, FlowUi::devSystems::TimingCategory::RendererCpu,
 			FlowUi::devSystems::TimingZoneRole::Work, "flowui.renderer.commit_instance_write");
 #endif
@@ -1974,7 +1974,7 @@ VulkanUiRenderer::prepareFrame(VulkanContext& context, storage::ActiveStorageSys
 void VulkanUiRenderer::recordPreparedFrame(VulkanContext& vk, VkCommandBuffer cmd,
 										   VkExtent2D extent, VkImageView targetView,
 										   uint32_t frameIndex, const PreparedUiFrame& prepared
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 										   ,
 										   FlowUi::devSystems::DevTimingRecorder* timingRecorder,
 										   FlowUi::devSystems::GpuTimingCommandContext* gpuTiming
@@ -1983,7 +1983,7 @@ void VulkanUiRenderer::recordPreparedFrame(VulkanContext& vk, VkCommandBuffer cm
 	if (vk.device == VK_NULL_HANDLE)
 		throw FlowUi::FlowUiException(FlowUi::makeError(FlowUi::ErrorCode::ObjectNotInitialized,
 														FlowUi::ErrorSite::RendererInitialize));
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	FLOWUI_DEV_TIMING_ZONE_IF(timingRecorder, FlowUi::devSystems::TimingCategory::RendererCpu,
 							  FlowUi::devSystems::TimingZoneRole::Work,
 							  "flowui.renderer.record_ui");
@@ -2000,7 +2000,7 @@ void VulkanUiRenderer::recordPreparedFrame(VulkanContext& vk, VkCommandBuffer cm
 			FlowUi::makeError(FlowUi::ErrorCode::RendererGenerationStale,
 							  FlowUi::ErrorSite::RendererConvertCommands));
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 	FlowUi::devSystems::GpuCommandTimingZone gpuZone(gpuTiming, cmd,
 													 FlowUi::devSystems::gpu_timing_zones::kUiPass);
 #endif
@@ -2059,7 +2059,7 @@ void VulkanUiRenderer::recordPreparedFrame(VulkanContext& vk, VkCommandBuffer cm
 	vkCmdEndRendering(cmd);
 }
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 VkFormat VulkanUiRenderer::devReplayTargetFormat() const noexcept {
 	return targetFormat_;
 }

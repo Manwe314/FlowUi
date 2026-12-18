@@ -2,10 +2,10 @@
 
 #include "FlowUi/Private/Contracts/application/StepResult.hpp"
 #include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 #include "FlowUi/Public/Contracts/renderer/ViewportTypes.hpp"
-#include "FlowUi/Public/Core/errorManagement/ErrorPolicy.hpp"
-#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/ErrorPolicy.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/WindowId.hpp"
 
 #include <concepts>
 #include <functional>
@@ -107,7 +107,7 @@ concept RendererViewportConcept =
 		{ controller.prepareTargetCommands(record, frame) } -> std::same_as<void>;
 		{ controller.encodeCommon(record, frame) } -> std::same_as<void>;
 	}
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	&&
 	requires(typename Renderer::Manifest::ViewportController& controller,
 			 const typename Renderer::Manifest::ViewportController& observed,
@@ -121,7 +121,7 @@ concept RendererViewportConcept =
 		{ controller.discard_dev_capture(capture) } noexcept -> std::same_as<void>;
 		{ controller.collect_dev_captures() } noexcept -> std::same_as<void>;
 	}
-#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	&&
 	requires(const typename Renderer::Manifest::ViewportTypes::Encoder& encoder,
 			 devSystems::MemorySampleSink& sink,

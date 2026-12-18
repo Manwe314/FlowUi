@@ -1,4 +1,4 @@
-#include "FlowUi/Private/Core/managers/viewports/ViewportManagerAccess.hpp"
+#include "FlowUi/Private/Core/Service/managers/viewports/ViewportManagerAccess.hpp"
 #include "RecordingRendererService.hpp"
 #include "RecordingViewportController.hpp"
 
@@ -185,7 +185,7 @@ Status RendererService::recordViewport(ViewPortManager& manager,
 			makeError(ErrorCode::RendererGenerationStale, ErrorSite::ViewportRecord));
 	auto copied = context;
 	renderer::ViewportManagerAccess::record(manager, context_, &copied, context.frameSlot
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 											,
 											nullptr, nullptr
 #endif
@@ -263,7 +263,7 @@ namespace FlowUi {
 void ViewPortManager::recordFramePasses(detail::renderer::ActiveDeviceContext& context,
 										detail::renderer::ActiveCommandBuffer commands,
 										uint32_t frameSlot
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 										,
 										devSystems::DevTimingRecorder*,
 										devSystems::GpuTimingCommandContext*
@@ -289,7 +289,7 @@ void ViewPortManager::recordFramePasses(detail::renderer::ActiveDeviceContext& c
 			if (!status)
 				throw FlowUiException(status.error());
 		}
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 		mark_agentic_recorded(record->state.id, frameSlot);
 #endif
 		const auto slot = frameSlot % record->active.images.size();

@@ -1,7 +1,7 @@
 #include "FlowUi/Private/Providers/renderer/webgl/WebGlCanvas.hpp"
 
 #include "FlowUi/Private/Contracts/renderer/RendererStorageTypes.hpp"
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 #include "FlowUi/Private/Providers/renderer/webgl/WebGlGraphicsTypes.hpp"
 
 #include <GLES3/gl3.h>

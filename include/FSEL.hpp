@@ -1,16 +1,21 @@
 #pragma once
 
-/** @namespace FlowUi::FSEL
- * @brief Standard FlowUi elements, parameter models and theme customizations.
+/**
+ * @namespace FlowUi::FSEL
+ * @ingroup flowui_fsel
+ * @brief Standard FlowUi elements, parameter models and shared theme settings.
  */
 
 /**
  * @file FSEL.hpp
- * Public umbrella header for the FlowUi standard element library.
+ * @ingroup flowui_fsel
+ * @brief Include the optional Flow Standard Element Library.
  *
- * Register FSELTheme with the app's ThemeManager before using themed controls.
- * Definition tags such as kButton create typed ElementBuilder instances through
- * UiManager::createElement(); parameter models remain application-owned.
+ * When FLOWUI_CONFIG_FSELI is enabled, startup registers and activates the
+ * "default" FSELTheme. Register a custom variant only to change these defaults.
+ * Pass a definition tag such as FlowUi::FSEL::kButton to UiManager::createElement().
+ * The builder owns its parameter draft. Keep borrowed models, text and spans
+ * inside the draft alive through rendering.
  */
 
 #include "FSEL/Theme.hpp"

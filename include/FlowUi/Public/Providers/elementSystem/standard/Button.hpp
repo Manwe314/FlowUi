@@ -2,14 +2,14 @@
 
 #include <string_view>
 
-#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 namespace FlowUi {
 
-/** Parameters for FlowUi's reusable action-driven Button element. */
+/** @brief Label, styling and press action for the standard FlowUi::Button. */
 struct ButtonParameters {
-	/** Action invoked for an enabled activation gesture. */
+	/** Invoke on primary press when the button is enabled and the action is available. */
 	ActionCall onActivate{};
 	/** Borrowed UTF-8 label; keep its storage valid through the frame. */
 	std::string_view label{};
@@ -36,19 +36,24 @@ struct ButtonParameters {
 	Clay_Padding padding = CLAY_PADDING_ALL(10);
 	/** Resolved font face identifier used by Clay text rendering. */
 	uint16_t fontId = 0;
-	/** Text font size in layout pixels. */
+	/** Label font size in points. FlowUi applies the configured DPI and font scale. */
 	uint16_t fontSize = 16;
 	/** Allow interaction; false also selects disabled styling. */
 	bool enabled = true;
 };
 
-/** Stateless standard Button. All activation behavior lives in onActivate. */
+/**
+ * @brief Stateless FlowUi::Button that invokes its enabled action on primary press.
+ *
+ * FlowUi::FSEL::Button has separate timing. It arms on press and invokes
+ * on an eligible release.
+ */
 struct Button {
-	/** Per-invocation configuration copied into ElementBuilder. */
+	/** @brief Per-invocation configuration copied into ElementBuilder. */
 	using Parameters = ButtonParameters;
-	/** Frame-scoped context supplied to the element build hooks. */
+	/** @brief Frame-scoped context supplied to the element build hooks. */
 	using BuildContext = ElementBuildContext<Button>;
-	/** Frame-scoped context supplied to pointer and logic hooks. */
+	/** @brief Frame-scoped context supplied to pointer and logic hooks. */
 	using InteractionContext = ElementInteractionContext<Button>;
 
 	/** Stable definition identity used for registration, state and semantic parts. */
@@ -57,7 +62,10 @@ struct Button {
 	/** Human-readable element name used by development tools. */
 	static constexpr std::string_view debugName = "Button";
 
-	/** Return whether the element and its action are available. */
+	/**
+	 * @brief Test whether the control is enabled and the action is available.
+	 * A failed availability check latches a frame error and returns false.
+	 */
 	[[nodiscard]] static bool isEnabled(const InteractionContext& context) noexcept {
 		if (!context.params.enabled)
 			return false;
@@ -70,8 +78,8 @@ struct Button {
 	}
 
 	/**
-	 * ElementBuilder hover hook; requests the enabled control cursor. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Request a pointing hand while the button and action are available.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onHovered(InteractionContext& context) noexcept {
 		if (isEnabled(context)) {
@@ -80,8 +88,8 @@ struct Button {
 	}
 
 	/**
-	 * ElementBuilder press hook; begins the enabled control interaction. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Invoke onActivate immediately for an enabled press.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onPressed(InteractionContext& context) {
 		if (isEnabled(context)) {
@@ -90,9 +98,9 @@ struct Button {
 	}
 
 	/**
-	 * ElementBuilder draw hook; emits this control and its children for the active frame. @param
-	 * context Borrowed context valid for this callback only.
-	 * Library authoring failures propagate and latch frame failure; abandon the failed frame.
+	 * @brief Draw a centered label using the action's current availability for styling.
+	 * @param context Build data borrowed for this callback.
+	 * @throws FlowUiException on library failure. Propagate failures to managed dispatch.
 	 */
 	static void buildElement(BuildContext& context) {
 		const auto& actions = context.uiManager.actions();
@@ -133,10 +141,7 @@ struct Button {
 	}
 };
 
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() for the standard press-activated button. */
 inline constexpr Button kButton{};
 static_assert(FlowElement<Button>);
 

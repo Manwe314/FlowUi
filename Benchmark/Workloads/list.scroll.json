@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "list.scroll",
+  "revision": 1,
+  "hosts": ["native", "profile"],
+  "axis": {"name": "rows", "unit": "logical rows", "quantum": 1},
+  "levels": [512, 1000, 2048, 4096, 10000, 50000, 100000],
+  "maximum": 100000,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {"rowHeight": 28, "viewportHeight": 560, "overscan": 3},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "checks": ["visible_ids", "declared_rows", "spacer_extent", "no_errors"]
+}

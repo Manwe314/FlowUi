@@ -1,6 +1,6 @@
 # Managed application API
 
-Use `<FlowUi.hpp>` for launch and service declarations. Include `<FlowUi/Public/Core/application/Flow.hpp>` to build elements and use managers. [Run.hpp](include/FlowUi/Public/Core/application/Run.hpp), [RunResult.hpp](include/FlowUi/Public/Core/application/RunResult.hpp) and [AppService.hpp](include/FlowUi/Public/Core/application/AppService.hpp) define the public contract.
+Use `<FlowUi.hpp>` for launch and service declarations. Include `<FlowUi/Public/Core/BootStrap/Flow.hpp>` to build elements and use managers. [Run.hpp](include/FlowUi/Public/Core/BootStrap/Run.hpp), [RunResult.hpp](include/FlowUi/Public/Core/BootStrap/RunResult.hpp) and [AppService.hpp](include/FlowUi/Public/Core/Service/AppService.hpp) define the public contract.
 
 ## Launch once
 
@@ -9,7 +9,7 @@ Use `<FlowUi.hpp>` for launch and service declarations. Include `<FlowUi/Public/
 The builder receives `AppService&` and its window's `UiManager&`. Setup receives `AppService&` once after all startup resources are ready and before the first visible frame. Both can return `void` or `Status`. FlowUi copies eligible lvalues and moves rvalues, including move-only callables. Pass a move-only builder using `std::move`. The library translates exceptions from callback retention, setup and builds into checked errors. Constructing the arguments before the call remains the caller's responsibility.
 
 ```cpp
-#include <FlowUi/Public/Core/application/Flow.hpp>
+#include <FlowUi/Public/Core/BootStrap/Flow.hpp>
 #include <optional>
 
 struct Host {
@@ -47,7 +47,7 @@ struct Host {
 | `RunCompleted{terminalStatus}` | The blocking driver accepted and retired. Check the status even if setup never ran. Startup, setup and later failures can all appear here. |
 | `RunAccepted{session}` | A callback host owns the cold runtime. The first turn occurs after return. Acceptance gives no readiness or terminal status. |
 
-The supplied native driver blocks through retirement. A custom execution package can choose callback delivery. There is one admitted run per library instance, including through capture destruction. A new launch during a run returns a rejection and leaves the active run intact.
+The supplied native driver blocks through retirement. The [browser driver](cmake/FlowUiBrowser.cmake) returns after registration and relies on subsequent browser callbacks. A custom execution package can also choose callback delivery. There is one admitted run per library instance, including through capture destruction. A new launch during a run returns a rejection and leaves the active run intact.
 
 ## Ownership and shutdown
 
@@ -55,7 +55,7 @@ Program configuration is copied during launch. The snapshot includes baked font 
 
 Captured references, error observer contexts and output streams remain borrowed. Use a retained value or host-owned object for anything a callback, including a secondary builder, can access later. Keep host dispatch, code and storage alive until the host observes its terminal release notification. Without such a facility, retain the external state for the lifetime of the host. An error observer reports occurrences and cannot certify safe release. A returned `RunAccepted` never changes into another alternative.
 
-* Use `app.requestStop()` in setup or a builder. Setup can request stop before any visible builder runs. A stop during a frame cancels outstanding frame work at a safe checkpoint.
+* Check the `Status` from `app.requestStop()` in setup or a builder. A callback returning `Status` can simply `return app.requestStop();`. Setup can request stop before any visible builder runs. A stop during a frame cancels outstanding frame work at a safe checkpoint.
 * Use `session.requestStop()` on the owner thread to request stop by the next turn. It returns `Status`. Repeated requests during the active run succeed. Off-thread calls return `WrongThread`. Calls on a detached generation from the owner return `AppUnavailable`.
 * The handle is copyable and grants no service access. Dropping every copy lets the run continue. A session request cannot interrupt a running builder. Continue maintenance delivery through retirement, even for hidden windows. Disconnect outstanding callbacks and handles before unloading the module.
 
@@ -70,7 +70,7 @@ Use `AppService` only during ready callbacks on the owner thread. The runtime ke
 | `app.themes()` | `ThemeManager` |
 | `app.elements()` | `ElementManager` |
 | `app.actions()` | `ActionManager` |
-| `app.icons()` | `IconManager` when `FLOWUI_INCLUDE_ICON_MANAGER` is enabled |
+| `app.icons()` | `IconManager` only under `#if FLOWUI_CONFIG_ICON_MANAGER` |
 | `app.shortcuts(window)` | Window-local `ShortcutManager` |
 | `app.viewPorts(window)` | Window-local `ViewPortManager` |
 
@@ -80,6 +80,8 @@ if (!result)
     return FlowUi::unexpectedError(result.error());
 FlowUi::FontManager& fonts = result->get();
 ```
+
+For [application assets](docs/api/resources.md), `app.resources()` returns a checked borrow of the `const ResourceRoot`. Handle `ResourceNotFound` if the run has no application root.
 
 Window-local managers expire with the window. Build UI only with the `UiManager&` supplied to that window's builder. Its temporary strings, image data and Clay state cannot cross a frame boundary. See [frame lifecycle](docs/concepts/frame_lifecycle.md).
 
@@ -99,7 +101,7 @@ if (!requested)
     return FlowUi::unexpectedError(requested.error());
 ```
 
-The [managed element overloads](include/FlowUi/Public/Core/application/ManagedElementWindows.hpp) accept an element with default parameters, copied parameters, shared parameters or a retained configurator taking `ElementBuilder<Element>&` and `WindowId`. Keep borrowed configurator data alive through its final callback.
+The [managed element overloads](include/FlowUi/Public/Core/Service/windows/ManagedElementWindows.hpp) accept an element with default parameters, copied parameters, shared parameters or a retained configurator taking `ElementBuilder<Element>&` and `WindowId`. Keep borrowed configurator data alive through its final callback.
 
 `requestWindowClose(id)` can cancel a reserved or partially built window. For a live window it requests orderly retirement. Interrupted construction keeps its resources until provider cancellation and rollback are safe. Closing the main window stops the application by default. Set `AppConfig::stopOnMainWindowClose` to false for independent main retirement.
 
@@ -126,4 +128,10 @@ if (capabilities->maximize_restore)
 return FlowUi::Status{};
 ```
 
-Use `rendererDiagnostics()` for a checked snapshot of observed outcomes. `reportError(error)` routes an application occurrence to configured destinations. Reporting alone never stops a run. See [result handling](docs/api/result_handling.md), [the multi-window example](example/main.cpp) and [the quick start](docs/tutorials/quick_start.md).
+## Renderer and developer access
+
+Call [rendererBuildInformation()](include/FlowUi/Public/Core/BootStrap/RendererBuildInfo.hpp) before launch to inspect the linked provider and compiled capabilities. During a ready callback, check `app.rendererDiagnostics()` for a [snapshot of observed outcomes](include/FlowUi/Public/Core/Service/RendererDiagnostics.hpp). The snapshot combines reports across windows. Reads never reset the counters. A maximum submission serial cannot establish completion for a particular resource. Check the live window’s capabilities before requesting a window or viewport operation.
+
+With `FLOWUI_CONFIG_DEV_MODE`, pass `app` to the [developer functions](include/devSystems/DevApplication.hpp) such as `FlowUi::devSystems::devMonitoring` and `FlowUi::devSystems::devTooling`. Check the returned results before borrowing the services. `agentic_workflow` also requires `FLOWUI_CONFIG_AGENTIC_WORKFLOW`.
+
+`app.reportError(error)` routes an application occurrence to configured destinations. Reporting alone never stops a run. See [result handling](docs/api/result_handling.md), [the multi-window example](example/main.cpp) and [the quick start](docs/tutorials/quick_start.md).

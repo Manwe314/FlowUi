@@ -1,40 +1,63 @@
 #pragma once
 
-#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/WindowId.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
 #include <cstdint>
 #include <variant>
 
 namespace FlowUi {
 
-/** Stable device identity selected by the translator; zero resets every device. */
+/** @brief Stable device identity. Assign distinct nonzero IDs to additional devices.
+ * Reserve NativeInputDevice for the platform. A DeviceResetEvent with ID zero
+ * cancels every device on its target window. */
 using InputDeviceId = std::uint64_t;
-/** Distinguish independent producers that share a device identity. */
+/** @brief Distinguish independent producers that share a device identity. */
 using InputSourceId = std::uint64_t;
-/** Stable contact identity for a touch/pen lifetime. */
+/** @brief Stable contact identity for a touch/pen lifetime. */
 using InputContactId = std::uint64_t;
-/** Native keyboard/mouse source; additional translators should choose other identities. */
+/** Reserved device ID for native keyboard and pointer input. */
 inline constexpr InputDeviceId NativeInputDevice = 1;
 
-/** Pointer family, independent of native SDK encodings. */
-enum class PointerKind : std::uint8_t { Mouse, Touch, Pen, Virtual };
-/** Buttons preserve FrameInput's first five slots. */
-enum class PointerButton : std::uint8_t { Primary, Secondary, Middle, Back, Forward };
-/** Lifecycle of a semantic action or contact. */
-enum class InputPhase : std::uint8_t { Begin, Update, End, Cancel };
-/** Logical UI intents. Directional intents project to named navigation keys. */
+/** @brief Pointer family used with the device, source and contact to identify a pointer. */
+enum class PointerKind : std::uint8_t {
+	Mouse, /**< Mouse pointer. */
+	Touch, /**< Finger contact. */
+	Pen, /**< Stylus contact. */
+	Virtual /**< Synthetic pointer from a translator. */
+};
+/** @brief Button slots in FrameInput. Keep the same button and pointer identity
+ * from press until release or cancellation. */
+enum class PointerButton : std::uint8_t {
+	Primary, /**< Primary activation, slot 0. */
+	Secondary, /**< Secondary action, slot 1. */
+	Middle, /**< Middle button, slot 2. */
+	Back, /**< Back button, slot 3. */
+	Forward /**< Forward button, slot 4. */
+};
+/** @brief Lifetime of one action or contact from the same source.
+ * Navigation holds the projected key on Begin and Update. For pointer buttons,
+ * the pressed flag supplies the transition unless the phase is Cancel. */
+enum class InputPhase : std::uint8_t {
+	Begin, /**< Start a new action or contact. */
+	Update, /**< Continue the current action or contact. */
+	End, /**< Finish normally. */
+	Cancel /**< Abandon the action or contact without a normal release. */
+};
+/** @brief Navigation intents projected into the source's FrameInput key state.
+ * End and Cancel clear the projected keys. NavigationAction::Cancel itself
+ * means Escape and has its own phases. */
 enum class NavigationAction : std::uint8_t {
-	Left,
-	Right,
-	Up,
-	Down,
-	Next,
-	Previous,
-	Activate,
-	Cancel
+	Left, /**< Left arrow. */
+	Right, /**< Right arrow. */
+	Up, /**< Up arrow. */
+	Down, /**< Down arrow. */
+	Next, /**< Tab for forward traversal. */
+	Previous, /**< Left Shift and Tab for backward traversal. */
+	Activate, /**< Enter to accept. */
+	Cancel /**< Escape to dismiss. */
 };
 
-/** A physical key transition. Modifiers use Ctrl=1, Shift=2, Alt=4, Super=8. */
+/** @brief A physical key transition. Modifiers use Ctrl=1, Shift=2, Alt=4, Super=8. */
 struct KeyEvent {
 	/** Stable producer device identity; NativeInputDevice denotes the native keyboard/mouse. */
 	InputDeviceId device = NativeInputDevice;
@@ -49,7 +72,7 @@ struct KeyEvent {
 	/** Modifier mask: Control=1, Shift=2, Alt=4, Super=8; no other bits are accepted. */
 	std::uint8_t modifiers = 0;
 };
-/** Committed Unicode scalar value; never synthesized from physical key codes. */
+/** @brief Committed Unicode scalar value; never synthesized from physical key codes. */
 struct TextInputEvent {
 	/** Stable producer device identity; NativeInputDevice denotes the native keyboard/mouse. */
 	InputDeviceId device = NativeInputDevice;
@@ -60,7 +83,7 @@ struct TextInputEvent {
 	/** Committed Unicode scalar; surrogate codepoints and values above 0x10ffff are rejected. */
 	char32_t codepoint = U'\0';
 };
-/** Pointer coordinates in window space; App performs the one layout conversion. */
+/** @brief Window-space pointer coordinates. The runtime converts to layout space once. */
 struct PointerMoveEvent {
 	/** Stable producer device identity; NativeInputDevice denotes the native keyboard/mouse. */
 	InputDeviceId device = NativeInputDevice;
@@ -72,14 +95,17 @@ struct PointerMoveEvent {
 	InputContactId contact = 0;
 	/** Pointer family; additional virtual devices need not impersonate a mouse. */
 	PointerKind kind = PointerKind::Mouse;
-	/** Finite horizontal window-space coordinate or scroll delta, according to this event type. */
+	/** Finite horizontal coordinate in window space. */
 	float x = 0.0f;
-	/** Finite vertical window-space coordinate or scroll delta, according to this event type. */
+	/** Finite vertical coordinate in window space. */
 	float y = 0.0f;
 	/** Whether this pointer is inside the destination window. */
 	bool inside = true;
 };
-/** Button transition; non-mouse contact capture persists through release/cancel. */
+/** @brief Button transition for one pointer. Preserve device, source, kind and contact.
+ * Touch and pen capture routes the contact to its original target through release
+ * or cancellation. A normal release can retain final coordinates for the frame.
+ * Cancellation ends capture without activating a release action. */
 struct PointerButtonEvent {
 	/** Stable producer device identity; NativeInputDevice denotes the native keyboard/mouse. */
 	InputDeviceId device = NativeInputDevice;
@@ -98,7 +124,7 @@ struct PointerButtonEvent {
 	/** Begin, Update, End or Cancel for the same contact/action lifetime. */
 	InputPhase phase = InputPhase::Update;
 };
-/** Scroll magnitude in native window input units. */
+/** @brief Scroll magnitude in native window input units. */
 struct ScrollInputEvent {
 	/** Stable producer device identity; NativeInputDevice denotes the native keyboard/mouse. */
 	InputDeviceId device = NativeInputDevice;
@@ -111,23 +137,23 @@ struct ScrollInputEvent {
 	/** Finite vertical scroll delta in native window input units. */
 	float y = 0.0f;
 };
-/** Observed host focus; losing focus cancels held contributions. */
+/** @brief Observed host focus; losing focus cancels held contributions. */
 struct FocusInputEvent {
 	/** Semantic target window; use a live routed destination. */
 	WindowId target = InvalidWindowId;
 	/** Observed native focus; loss of focus cancels held input when consumed. */
 	bool focused = true;
 };
-/** Device cancellation/disconnection; zero device clears all contributions on the target. */
+/** @brief Device cancellation/disconnection; zero device clears all contributions on the target. */
 struct DeviceResetEvent {
-	/** Device to cancel; zero cancels all device contributions on the target. */
+	/** Device to cancel. Zero cancels all devices and sources on the target. */
 	InputDeviceId device = 0;
 	/** Semantic target window; use a live routed destination. */
 	WindowId target = InvalidWindowId;
-	/** Independent producer identity within the device; preserve it across matching events. */
+	/** For a nonzero device, zero resets all its sources. Otherwise select one source. */
 	InputSourceId source = 0;
 };
-/** Connection notification; disconnection also cancels the device's held input. */
+/** @brief Connection notification; disconnection also cancels the device's held input. */
 struct DeviceConnectionEvent {
 	/** Stable producer device identity; NativeInputDevice denotes the native keyboard/mouse. */
 	InputDeviceId device = NativeInputDevice;
@@ -138,7 +164,7 @@ struct DeviceConnectionEvent {
 	/** Observed device connection; disconnection cancels its held input when consumed. */
 	bool connected = true;
 };
-/** Logical action with an explicit lifetime and optional analog magnitude. */
+/** @brief Logical action with an explicit lifetime and optional analog magnitude. */
 struct NavigationInputEvent {
 	/** Stable producer device identity; NativeInputDevice denotes the native keyboard/mouse. */
 	InputDeviceId device = NativeInputDevice;
@@ -153,7 +179,7 @@ struct NavigationInputEvent {
 	/** Finite analog magnitude associated with the logical action. */
 	float magnitude = 1.0f;
 };
-/** Ordered, allocation-free event value. Additional contacts remain visible in this stream. */
+/** @brief Ordered, allocation-free event value. Additional contacts remain visible in this stream. */
 using InputEvent =
 	std::variant<KeyEvent, TextInputEvent, PointerMoveEvent, PointerButtonEvent, ScrollInputEvent,
 				 FocusInputEvent, DeviceResetEvent, DeviceConnectionEvent, NavigationInputEvent>;

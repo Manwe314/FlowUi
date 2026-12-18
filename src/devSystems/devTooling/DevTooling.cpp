@@ -1,12 +1,12 @@
 #include "devSystems/devTooling/DevTooling.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
-#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 #include "devSystems/devMonitoringAndReporting/memory/DevContainerMemory.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
 #endif
-#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ThemeManager.hpp"
 
 namespace FlowUi::devSystems {
 
@@ -74,7 +74,7 @@ void DevTooling::commitAtSafePoint(
 	overrides_.commitAtSafePoint(themes, timing);
 }
 
-#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 void DevTooling::appendDevMemorySamples(MemorySampleSink& sink) const noexcept {
 	try {
 		DevContainerMemoryAccumulator memory{};

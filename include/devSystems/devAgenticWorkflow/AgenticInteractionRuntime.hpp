@@ -3,12 +3,12 @@
 /** @file
  * @brief Public AgenticInteractionRuntime declarations for optional development services.
  */
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_AGENTIC_WORKFLOW
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/AgenticCommands.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticInteraction.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticSnapshot.hpp"
-#include "FlowUi/Public/Core/managers/types/InputTypes.hpp"
+#include "FlowUi/Public/Core/Runtime/input/InputTypes.hpp"
 #include <memory>
 
 namespace FlowUi {
@@ -18,7 +18,11 @@ namespace FlowUi::devSystems::agentic {
 class AgenticWorkflowService;
 class AgenticInteractionTargetRegistry;
 class AgenticActionRegistry;
-/** Platform-thread executor owned by the App service; workers receive only sealed evidence. */
+/**
+ * @brief Executes interactions on the platform thread for AgenticWorkflowService.
+ * The application runtime owns the workflow service, which owns this executor. The executor borrows
+ * AppService and passes only sealed evidence to workers.
+ */
 class AgenticInteractionRuntime {
 public:
 	/**
@@ -32,34 +36,36 @@ public:
 	 * alive.
 	 */
 	~AgenticInteractionRuntime();
+	/** The running interaction and its execution lease have a single owner. */
 	AgenticInteractionRuntime(const AgenticInteractionRuntime&) = delete;
+	/** Copy assignment cannot replace an active executor. */
 	AgenticInteractionRuntime& operator=(const AgenticInteractionRuntime&) = delete;
-	/** Dispatch a validated live interaction/action operation on the platform thread. */
+	/** @brief Dispatch a validated live interaction/action operation on the platform thread. */
 	[[nodiscard]] Result<Json> command(const AgenticCommandRequest& request) noexcept;
-	/** C++ scenario entry; an owner job permits composition without taking a second capture lease.
+	/** @brief C++ scenario entry; an owner job permits composition without taking a second capture lease.
 	 */
 	[[nodiscard]] Result<AgenticJobId> start_plan(const Json& plan,
 												  std::string_view idempotency_key = {},
 												  std::string_view owner_job_id = {}) noexcept;
-	/** Owned execution result for nonblocking application/scenario completion checks. */
+	/** @brief Owned execution result for nonblocking application/scenario completion checks. */
 	[[nodiscard]] Result<AgenticInteractionResult>
 	query_result(std::string_view job_id) const noexcept;
-	/** Replace assessed input only for an executor-owned window, otherwise apply physical handoff.
+	/** @brief Replace assessed input only for an executor-owned window, otherwise apply physical handoff.
 	 */
 	[[nodiscard]] Status select_input(const EvidenceFrameKey& key, FrameInput& input,
 									  float ui_scale) noexcept;
-	/** Copy the completed layout's interaction/focus observations before its storage is reused. */
+	/** @brief Copy the completed layout's interaction/focus observations before its storage is reused. */
 	void observe_ui(const EvidenceFrameKey& key) noexcept;
-	/** Preserve cancellation/presentation outcome independently of input delivery. */
+	/** @brief Preserve cancellation/presentation outcome independently of input delivery. */
 	void observe_frame(const AgenticFrameRecord& frame) noexcept;
-	/** Advance acknowledged work without manufacturing application frames. */
+	/** @brief Advance acknowledged work without manufacturing application frames. */
 	void advance(std::uint64_t app_tick, std::uint64_t now_ns) noexcept;
-	/** Attach immutable bounded interaction artifacts to their owning capture before publication.
+	/** @brief Attach immutable bounded interaction artifacts to their owning capture before publication.
 	 */
 	[[nodiscard]] Status materialize(AgenticCaptureSnapshot& snapshot) noexcept;
-	/** A capture cutoff stops new input and waits only for bounded release observations. */
+	/** @brief A capture cutoff stops new input and waits only for bounded release observations. */
 	[[nodiscard]] bool ready_to_materialize(std::string_view capture_job_id) noexcept;
-	/** Stop execution and record unavailable release observations when no further frame can run. */
+	/** @brief Stop execution and record unavailable release observations when no further frame can run. */
 	void shutdown() noexcept;
 	/**
 	 * @brief Return whether this runtime has admitted execution work that remains active.

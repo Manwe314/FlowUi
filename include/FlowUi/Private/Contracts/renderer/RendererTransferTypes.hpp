@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Private/Core/providerSelection/renderer/RendererTypesSelection.hpp"
+#include "FlowUi/Private/Core/BootStrap/providerSelection/renderer/RendererTypesSelection.hpp"
 #include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
-#include "FlowUi/Public/Core/errorManagement/ErrorValue.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/ErrorValue.hpp"
 
 namespace FlowUi::detail::renderer {
 

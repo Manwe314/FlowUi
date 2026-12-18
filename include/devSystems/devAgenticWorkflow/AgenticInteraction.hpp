@@ -3,18 +3,22 @@
 /** @file
  * @brief Public AgenticInteraction declarations for optional development services.
  */
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_AGENTIC_WORKFLOW
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 
 #include "devSystems/devAgenticWorkflow/AgenticTypes.hpp"
-#include "FlowUi/Public/Core/managers/types/InputTypes.hpp"
+#include "FlowUi/Public/Core/Runtime/input/InputTypes.hpp"
 
 #include <optional>
 #include <span>
 
 namespace FlowUi::devSystems::agentic {
 
-/** Window-logical input state. Text and scroll are transient payloads of one selected frame. */
+/**
+ * @brief Window-logical input state.
+ *
+ * Text and scroll are transient payloads of one selected frame.
+ */
 struct AgenticInputSnapshot {
 	/**
 	 * @brief Owned Unicode scalar input payload; text is delivered once on the first selected
@@ -78,7 +82,11 @@ enum class AgenticTargetKind : std::uint8_t {
 	flow_debug, /**< Resolve an exact Flow debug name. */
 	custom_region /**< Resolve a revisioned application-declared region. */
 };
-/** Identity/region selector independent of widget types. Missing revisions mean latest layout. */
+/**
+ * @brief Identity/region selector independent of widget types.
+ *
+ * Missing revisions mean latest layout.
+ */
 struct AgenticInteractionTarget {
 	/** @brief Clay element name used by a name-based target selector. */
 	std::string clay_name;
@@ -116,7 +124,10 @@ struct AgenticInteractionTarget {
 	/** @brief Selector domain determining which identity fields are interpreted. */
 	AgenticTargetKind kind = AgenticTargetKind::coordinates;
 };
-/** Owned result of revisioned geometry resolution; membership does not prove exclusive routing. */
+/**
+ * @brief Owned geometry resolved for one target revision. Membership alone cannot establish
+ * exclusive routing.
+ */
 struct AgenticResolvedInteractionTarget {
 	/** @brief Application-supplied target label; persistence follows the content policy. */
 	std::string label;
@@ -239,7 +250,7 @@ operator|(AgenticInteractionExpectation first, AgenticInteractionExpectation sec
 	return (static_cast<std::uint32_t>(value) & static_cast<std::uint32_t>(expected)) != 0;
 }
 
-/** Finite mechanical click recipe; down and release always occupy distinct input frames. */
+/** @brief Click sequence with press and release in separate input frames. */
 struct AgenticClickRecipe {
 	/** @brief Released input frames emitted before the first click press. */
 	std::uint64_t prepare_up_frames = 1;
@@ -256,7 +267,9 @@ struct AgenticClickRecipe {
 	/** @brief FlowUi mouse button slot used by the operation. */
 	std::uint8_t button = 0;
 };
-/** Mechanical operation, optional geometry targets and independently checked observations. */
+/**
+ * @brief Mechanical operation, optional geometry targets and independently checked observations.
+ */
 struct AgenticInteractionStep {
 	/**
 	 * @brief Owned drag path points in window logical coordinates, following the resolved source
@@ -300,7 +313,11 @@ struct AgenticInteractionStep {
 	/** @brief Whether pressing requires a genuine completed hover observation first. */
 	bool require_hover_before_down = true;
 };
-/** Explicit bounded repeated state. Transients apply only to the first frame of a span. */
+/**
+ * @brief Explicit bounded repeated state.
+ *
+ * Transients apply only to the first frame of a span.
+ */
 struct AgenticInteractionSpan {
 	/**
 	 * @brief Complete held input state; transient text and scroll apply only to the first span
@@ -359,7 +376,11 @@ struct AgenticInteractionLimits {
 	/** @brief Maximum compiled workload duration, in nanoseconds. */
 	std::uint64_t maximum_duration_ns = 60'000'000'000ull;
 };
-/** Immutable source request. Raw spans must cover [0,frame_count) without gaps or overlaps. */
+/**
+ * @brief Immutable source request.
+ *
+ * Raw spans must cover [0,frame_count) without gaps or overlaps.
+ */
 struct AgenticInteractionPlan {
 	/** @brief Owned bounded complete-state input spans. */
 	std::vector<AgenticInteractionSpan> spans;
@@ -414,7 +435,7 @@ struct AgenticInteractionPlan {
 	/** @brief Whether genuine consumer observations are retained during execution. */
 	bool record_observations = true;
 };
-/** Advertised mechanics and observations are independent capabilities. */
+/** @brief Advertised mechanics and observations are independent capabilities. */
 struct AgenticInteractionCapabilities {
 	/**
 	 * @brief Hard admission and retention bounds; exceeding them returns an explicit failure.
@@ -441,8 +462,11 @@ struct AgenticInteractionCapabilities {
 	/** @brief Whether exact window-frame addressing is supported. */
 	bool exact_addresses = true;
 };
-/** Deterministic compiled workload. Relative offset zero is the first selected frame after
- * baseline. */
+/**
+ * @brief Deterministic compiled workload.
+ *
+ * Relative offset zero is the first selected frame after baseline.
+ */
 struct AgenticCompiledInteraction {
 	/** @brief Owned source plan from which this compiled workload was derived. */
 	AgenticInteractionPlan plan;
@@ -497,7 +521,7 @@ enum class AgenticInteractionVerdict : std::uint8_t {
 	failed, /**< A definite observed mismatch occurred. */
 	unavailable /**< Required facts could not be observed. */
 };
-/** One actual delivery, separate from layout observation and presentation. */
+/** @brief One actual delivery, separate from layout observation and presentation. */
 struct AgenticInteractionReceipt {
 	/** @brief Owned complete input state actually selected for the consumer frame. */
 	AgenticInputSnapshot effective_input;
@@ -549,7 +573,7 @@ struct AgenticInteractionReceipt {
 	 */
 	bool baseline = false;
 };
-/** Genuine completed consumer facts; never populated from requested expectations. */
+/** @brief Observed consumer state after processing the requested interaction. */
 struct AgenticInteractionObservation {
 	/** @brief Optional genuine application-provided target observation. */
 	std::optional<Json> target_observation;
@@ -710,33 +734,33 @@ struct AgenticInteractionResult {
 	bool handoff_complete = false;
 };
 
-/** Decode strict finite wire data; rejected unknown fields cannot silently change semantics. */
+/** @brief Decode strict finite wire data; rejected unknown fields cannot silently change semantics. */
 [[nodiscard]] Result<AgenticInteractionPlan> interaction_plan_from_json(const Json& input) noexcept;
-/** Validate, estimate and deterministically compile mechanical operations without App access. */
+/** @brief Validate, estimate and deterministically compile mechanical operations without application access. */
 [[nodiscard]] Result<AgenticCompiledInteraction>
 compile_interaction_plan(const AgenticInteractionPlan& plan,
 						 const AgenticInteractionCapabilities& capabilities = {}) noexcept;
-/** Semantic workload identity includes original text; relative run bindings and retry keys are
+/** @brief Semantic workload identity includes original text; relative run bindings and retry keys are
  * excluded. */
 [[nodiscard]] Result<std::string>
 interaction_plan_digest(const AgenticInteractionPlan& plan) noexcept;
-/** Return complete state at an offset; repeated spans clear first-frame text/scroll transients. */
+/** @brief Return complete state at an offset; repeated spans clear first-frame text/scroll transients. */
 [[nodiscard]] Result<AgenticInputSnapshot>
 interaction_input_at(const AgenticCompiledInteraction& plan, std::uint64_t offset) noexcept;
-/** Preserve real clock/loss counters and derive modifiers from FlowUi effective key slots.
+/** @brief Preserve real clock/loss counters and derive modifiers from FlowUi effective key slots.
  */
 [[nodiscard]] Result<FrameInput>
 materialize_interaction_input(const AgenticInputSnapshot& snapshot,
 							  const FrameInput& native_input) noexcept;
-/** Own an assessed native snapshot before asynchronous recording. */
+/** @brief Own an assessed native snapshot before asynchronous recording. */
 [[nodiscard]] Result<AgenticInputSnapshot>
 snapshot_interaction_input(const FrameInput& input) noexcept;
-/** Validate typed complete state, including sorted unique supported FlowUi key slots and Unicode.
+/** @brief Validate typed complete state, including sorted unique supported FlowUi key slots and Unicode.
  */
 [[nodiscard]] Status
 validate_interaction_input(const AgenticInputSnapshot& input,
 						   std::uint64_t maximum_text_codepoints = 16384) noexcept;
-/** Evaluate only facts actually present in a completed observation. */
+/** @brief Evaluate only facts actually present in a completed observation. */
 [[nodiscard]] AgenticInteractionExpectation
 observed_interaction_facts(const AgenticInteractionObservation& observation,
 						   std::uint64_t target_clay_id) noexcept;

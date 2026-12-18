@@ -1,7 +1,7 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/devInterface/Changes/Selector/DevChangesSelector.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devInterface/Changes/DevChangesUi.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevSelectorSearch.hpp"
 #include <array>
@@ -61,7 +61,7 @@ void summary(Context& context, DevChangesState& state, float panel_width) {
 			issues.layout.childAlignment.x = CLAY_ALIGN_X_RIGHT;
 			CLAY(FlowUi::ValueOrThrow(context.clayID("issue-count")), issues) {
 				const auto issue_count = counts.conflicts + counts.errors;
-				const bool compact = !FLOWUI_INCLUDE_ICON_MANAGER && panel_width < 250;
+				const bool compact = !FLOWUI_CONFIG_ICON_MANAGER && panel_width < 250;
 				const auto description =
 					compact ? issue_count ? "! " + std::to_string(issue_count) : "OK"
 							: std::to_string(issue_count) + " issues";
@@ -223,7 +223,7 @@ void DevChangesSelectorNode::buildElement(BuildContext& context) {
 		disclosure.layout.childAlignment.x = CLAY_ALIGN_X_CENTER;
 		CLAY(FlowUi::ValueOrThrow(context.clayID("disclosure")), disclosure) {
 			if (!parameters.leaf) {
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 				diagnostics_ui::icon(context, "disclosure-icon",
 									 parameters.expanded ? ui::Icon::Expanded : ui::Icon::Collapsed,
 									 interface_theme::kTextSecondary, 12);
@@ -245,7 +245,7 @@ void DevChangesSelectorNode::buildElement(BuildContext& context) {
 			error.layout.sizing.width = CLAY_SIZING_FIXED(18);
 			error.layout.childAlignment.x = CLAY_ALIGN_X_CENTER;
 			CLAY(FlowUi::ValueOrThrow(context.clayID("error")), error) {
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 				diagnostics_ui::icon(context, "error-icon", ui::Icon::Warning,
 									 interface_theme::kStatusRed, 12);
 #else

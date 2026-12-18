@@ -3,7 +3,7 @@
 #include <cstdint>
 
 #include "FlowUi/Private/Contracts/resources/common/Rgba8Image.hpp"
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
 namespace FlowUi::detail::icon {
 
@@ -13,7 +13,7 @@ struct IconDimensions {
 	float height = 0.0f;
 };
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 /** Owned backing that the provider may report during synchronous rasterization. */
 enum class IconRasterAllocation : uint8_t { Surface, Output };
 #endif
@@ -22,7 +22,7 @@ enum class IconRasterAllocation : uint8_t { Surface, Output };
 struct IconRasterRequest {
 	uint32_t width = 0;
 	uint32_t height = 0;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	/** Borrowed context and callback. Zero bytes closes provider-owned backing. */
 	void* allocationContext = nullptr;
 	void (*observeAllocation)(void*, IconRasterAllocation, uint64_t) noexcept = nullptr;

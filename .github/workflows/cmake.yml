@@ -1,0 +1,75 @@
+name: Check CMake configuration
+
+on:
+  push:
+    tags: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      eligible: ${{ steps.ancestry.outputs.eligible }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: ancestry
+        run: |
+          if git merge-base --is-ancestor HEAD origin/main; then
+            echo "eligible=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping a revision outside main"
+          fi
+
+  settings:
+    needs: release
+    if: needs.release.outputs.eligible == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check CMake options and diagnostics
+        run: cmake -P tests/CMake/Settings.cmake
+      - name: Check generated settings reference
+        run: cmake -Dcheck=ON -P cmake/FlowUiSettingsReference.cmake
+
+  benchmark:
+    needs: release
+    if: needs.release.outputs.eligible == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Check for the optional benchmark project
+        id: project
+        run: |
+          if test -f Benchmark/run.py; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install build dependencies
+        if: steps.project.outputs.available == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libvulkan-dev libglfw3-dev libfreetype-dev
+      - name: Verify the recording and CPU hosts
+        if: steps.project.outputs.available == 'true'
+        env:
+          FLOWUI_BENCH_ROOT: ${{ runner.temp }}/benchmarks
+        run: |
+          python3 -B Benchmark/run.py run --suite smoke --tests --no-plots --jobs 3 \
+            --output "$FLOWUI_BENCH_ROOT/smoke"
+      - name: Keep offline results
+        if: always() && steps.project.outputs.available == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-smoke
+          path: |
+            ${{ runner.temp }}/benchmarks/smoke
+            ${{ runner.temp }}/benchmarks/builds/*/*.log
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,8 +1,8 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Workbench/DevInspectWorkbench.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devInterface/Inspect/Workbench/DevThemeWorkbench.hpp"
 #include "devSystems/devInterface/Inspect/DevValueSummary.hpp"
 
@@ -29,9 +29,9 @@
 #include "devSystems/devMonitoringAndReporting/reporting/DevTimingReporting.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 #include "devSystems/devInterface/Inspect/Workbench/DevPreviewViewPortRendering.hpp"
-#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ViewPortManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 namespace {
@@ -262,7 +262,7 @@ PreviewSelection resolvePreviewSelection(const DevInspectContentParameters& para
 	result.snapshot = &FlowUi::ValueOrThrow(devUi(*params.app,
 		params.interfaceState->selectedWindowId)).get().devTreeSnapshot();
 
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	if (params.interfaceState->inspectSelectedNodeKind == kDevInterfaceClayNodeKind &&
 		params.interfaceState->inspectSelectedNodeKey != 0u) {
 		const uint64_t selectionKey = params.interfaceState->inspectSelectedNodeKey;
@@ -293,7 +293,7 @@ PreviewSelection resolvePreviewSelection(const DevInspectContentParameters& para
 	result.flow = &*found;
 	result.flowIndex = static_cast<tooling::DevFlowNodeIndex>(
 		std::distance(result.snapshot->flow.nodes.begin(), found));
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	if (found->clayRoot < result.snapshot->clay.nodes.size()) {
 		result.clay = &result.snapshot->clay.nodes[found->clayRoot];
 	}
@@ -301,7 +301,7 @@ PreviewSelection resolvePreviewSelection(const DevInspectContentParameters& para
 	return result;
 }
 
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 [[nodiscard]] bool selectsRawClay(const DevInspectContentParameters& parameters) noexcept {
 	return parameters.interfaceState &&
 		   parameters.interfaceState->inspectSelectedNodeKind == kDevInterfaceClayNodeKind &&
@@ -454,7 +454,7 @@ Clay_ElementDeclaration previewToolbarGroup() {
 }
 
 struct OverviewTelemetry {
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	const tooling::DevClayNode* clay = nullptr;
 #endif
 	std::string definition{};
@@ -590,7 +590,7 @@ uint32_t directFlowChildCount(
 	return count;
 }
 
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 uint32_t directClayChildCount(
 	const tooling::DevTreeSnapshot& snapshot,
 	const tooling::DevClayNode& node) noexcept {
@@ -723,7 +723,7 @@ OverviewTelemetry collectOverviewTelemetry(
 	telemetry.snapshot = selection.snapshot;
 	telemetry.flow = selection.flow;
 	telemetry.flowIndex = selection.flowIndex;
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	telemetry.clay = selection.clay;
 #endif
 	const tooling::DevFlowNode& flow = *selection.flow;
@@ -754,7 +754,7 @@ OverviewTelemetry collectOverviewTelemetry(
 	if (tooling::hasFlag(flow.flags, tooling::DevFlowNodeFlag::InternalDev)) {
 		activeFlags.emplace_back("Internal");
 	}
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	if (tooling::hasFlag(flow.flags, tooling::DevFlowNodeFlag::MissingClayRoot)) {
 		activeFlags.emplace_back("Missing Clay");
 	}
@@ -780,7 +780,7 @@ OverviewTelemetry collectOverviewTelemetry(
 			node.sourceFunction.length;
 	}
 	uint64_t structuralBytes = sizeof(tooling::DevFlowNode);
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	if (selection.clay) {
 		const tooling::DevClayNode& clay = *selection.clay;
 		telemetry.clayNode = "#" + formatCount(flow.clayRoot) + " / Clay " +
@@ -893,10 +893,7 @@ OverviewTelemetry collectOverviewTelemetry(
 	updateFrameStatistics(state, newestFrameNumber, currentFrameMs);
 	populateFrameStatistics(telemetry, state, currentFrameMs);
 
-#ifndef FLOWUI_DEV_TIMING_LEVEL
-#define FLOWUI_DEV_TIMING_LEVEL 2
-#endif
-	const uint32_t compiledLevel = FLOWUI_DEV_TIMING_LEVEL;
+	const uint32_t compiledLevel = FLOWUI_CONFIG_DEV_TIMING_LEVEL;
 	uint32_t activeLevel = compiledLevel;
 	if (parameters.app) {
 		const DevTimingConfig config = FlowUi::ValueOrThrow(devMonitoring(*parameters.app)).get().timing().config();
@@ -1112,7 +1109,7 @@ TreeIssueDescription describeTreeIssue(tooling::DevTreeDiagnosticCode code) noex
 				"The tree capture could not retain all diagnostic strings.",
 				"Increase the development capture string capacity.",
 				DevResolvedIssueSeverity::Warning};
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 		case tooling::DevTreeDiagnosticCode::FlowElementMissingClayRoot:
 			return {"MissingClayRoot",
 				"The Flow element did not emit a matching Clay root.",
@@ -1175,7 +1172,7 @@ bool diagnosticMatchesSelection(
 	const tooling::DevTreeDiagnostic& diagnostic,
 	tooling::DevFlowNodeIndex flowIndex) noexcept {
 	if (diagnostic.flow == flowIndex) return true;
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	if (flowIndex >= snapshot.flow.nodes.size()) return false;
 	const tooling::DevClayNodeIndex root = snapshot.flow.nodes[flowIndex].clayRoot;
 	if (root >= snapshot.clay.nodes.size() ||
@@ -1268,7 +1265,7 @@ DevChangeAndIssuePanelData queryChangeAndIssueData(
 			.severity = description.severity,
 		});
 	}
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	if (selection.clay) {
 		const tooling::DevClayNode& clay = *selection.clay;
 		const std::string target = "Clay #" + std::to_string(flow.clayRoot);
@@ -1461,7 +1458,7 @@ void drawIssueCard(
 
 DevPreview::Resources::Resources(AppService& app) {
 	viewportRenderer = std::make_shared<DevPreviewViewPortRenderer>();
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 	IconManager& icons = FlowUi::ValueOrThrow(app.icons()).get();
 	interface_icons::registerDevInterfaceIcons(icons);
 	auto resolve = [&icons](ResourceKey key) -> TextureRef {
@@ -1801,7 +1798,7 @@ void DevPreviewCanvas::onReleased(InteractionContext& context) {
 		std::hypot(input.mouseX - state->dragStartMouseX,
 			input.mouseY - state->dragStartMouseY) < 3.0f;
 	state->isDraggingPan = false;
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	if (!wasClick || state->activeTool != DevPreviewToolMode::PanInspect ||
 		selectsRawClay(context.params.inspect)) return;
 	const PreviewSelection selection = resolvePreviewSelection(context.params.inspect);
@@ -1933,7 +1930,7 @@ void drawPreviewLabel(
 	}
 }
 
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 void drawCapturedSubtree(
 	DevPreviewCanvas::BuildContext& context,
 	const PreviewSelection& selection,
@@ -2168,7 +2165,7 @@ void DevPreviewCanvas::buildElement(BuildContext& context) {
 			.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_GROW(0)};
 		image.image.imageData = imageData ? imageData : context.uiManager.imageData(TextureRef{});
 		CLAY(imageId, image) {}
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 		const PreviewSelection selection = resolvePreviewSelection(context.params.inspect);
 		if (selection.snapshot && selection.clay) {
 			drawPreviewSidecars(context, selection, *state, overlayIds);
@@ -2180,7 +2177,7 @@ void DevPreviewCanvas::buildElement(BuildContext& context) {
 
 void DevPreview::buildElement(BuildContext& context) {
 	DevPreviewState& state = context.state();
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	const PreviewSelection selection = resolvePreviewSelection(context.params);
 	const auto* inspect = context.params.interfaceState;
 	const WindowId sourceWindow = inspect ? inspect->selectedWindowId : InvalidWindowId;
@@ -2815,7 +2812,7 @@ void DevClaySubTree::buildElement(BuildContext& context) {
 	CLAY(context.clayID(), container) {
 		// Fallback returns must leave the Clay scope through its closing step.
 		[&]() {
-#if !FLOW_UI_DEV_CAPTURE_CLAY
+#if !FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 		Clay_ElementDeclaration fallback{};
 		fallback.layout.sizing = {
 			.width = CLAY_SIZING_GROW(0),
@@ -2826,7 +2823,7 @@ void DevClaySubTree::buildElement(BuildContext& context) {
 		CLAY(FlowUi::ValueOrThrow(context.clayID("fallback")), fallback) {
 			CLAY_TEXT(
 				context.uiManager.toClayString(
-					"Unavailable: compile with FLOW_UI_DEV_CAPTURE_CLAY=1 to enable Clay subtree inspection."),
+					"Unavailable: compile with FLOWUI_DEV_CAPTURE_CLAY=ON to enable Clay subtree inspection."),
 				CLAY_TEXT_CONFIG(textConfig(interface_theme::kTextMuted, 11)));
 		}
 #else
@@ -3194,7 +3191,7 @@ void DevInspectWorkbench::buildElement(BuildContext& context) {
 		constructed = tooling::hasFlag(
 			selected->flags, tooling::DevFlowNodeFlag::Constructed);
 		drawn = tooling::hasFlag(selected->flags, tooling::DevFlowNodeFlag::Drawn);
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 		directClayNodes = selected->directClayCount;
 #endif
 		for (const tooling::DevOverrideApply::Record& record :

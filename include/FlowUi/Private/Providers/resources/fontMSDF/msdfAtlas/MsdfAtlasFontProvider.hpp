@@ -1,6 +1,6 @@
 #pragma once
 #include "FlowUi/Private/Contracts/resources/fontMSDF/FontMSDFProvider.hpp"
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 namespace FlowUi::detail::font {
 /** Default CPU suite for Artery serialization and optional FreeType/MTSDF generation. */
 class MsdfAtlasFontProvider {
@@ -10,7 +10,7 @@ public:
 	static constexpr bool supportsEncoding = true;
 	/** Decode owned CPU metrics and top-down MSDF pixels. */
 	[[nodiscard]] Result<FontCpuAsset> loadBaked(std::span<const std::byte> bakedBytes) noexcept;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	/** Decode with a synchronous observer for PNG scratch and the independently owned atlas. */
 	[[nodiscard]] Result<FontCpuAsset> loadBakedObserved(
 		std::span<const std::byte> bakedBytes, DevFontMemoryObserver observer) noexcept;

@@ -1,6 +1,6 @@
 #include "devSystems/devAgenticWorkflow/AgenticInteraction.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/AgenticManifest.hpp"
 
 #include <algorithm>

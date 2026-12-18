@@ -1,9 +1,9 @@
 #pragma once
 
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 #include "FlowUi/Public/Contracts/input/InputEvents.hpp"
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -17,7 +17,7 @@ class InputService;
 
 namespace FlowUi {
 
-/** Bounded ingress for native/translator events. Emission is thread safe and never allocates.
+/** @brief Bounded ingress for native/translator events. Emission is thread safe and never allocates.
  * Worker producers must stop before their sink is destroyed. Emission errors distinguish invalid
  * input, an uninitialized sink and queue overflow. After overflow, the input engine cancels affected
  * held state before consuming subsequent input. Success means queue acceptance, not delivery.
@@ -26,7 +26,7 @@ class InputSink final {
 public:
 	/** Construct a detached sink; initialize before attaching producers. */
 	InputSink() noexcept = default;
-	/** Reserve bounded ingress storage before producers are attached. Zero capacity, repeated
+	/** @brief Reserve bounded ingress storage before producers are attached. Zero capacity, repeated
 	 * initialization and allocation failure return errors. Actual capacity may exceed the request.
 	 * @par Example
 	 * @code{.cpp}
@@ -51,7 +51,7 @@ public:
 	InputSink(const InputSink&) = delete;
 	/** Copy assignment is disabled; producers retain the original sink reference. */
 	InputSink& operator=(const InputSink&) = delete;
-	/** Queue a checked FlowUi key transition.
+	/** @brief Queue a checked FlowUi key transition.
 	 * @par Example
 	 * @code{.cpp}
 	 * const FlowUi::KeyEvent event{
@@ -70,7 +70,7 @@ public:
 			return invalid();
 		return emit(event);
 	}
-	/** Queue committed Unicode, rejecting surrogate/non-scalar values.
+	/** @brief Queue committed Unicode, rejecting surrogate/non-scalar values.
 	 * @par Example
 	 * @code{.cpp}
 	 * const FlowUi::TextInputEvent event{
@@ -88,7 +88,7 @@ public:
 			return invalid();
 		return emit(event);
 	}
-	/** Queue finite pointer coordinates in window space.
+	/** @brief Queue finite pointer coordinates in window space.
 	 * @par Example
 	 * @code{.cpp}
 	 * const FlowUi::PointerMoveEvent event{
@@ -109,7 +109,7 @@ public:
 			return invalid();
 		return emit(event);
 	}
-	/** Queue one of the five supported compatibility buttons.
+	/** @brief Queue one of the five supported compatibility buttons.
 	 * @par Example
 	 * @code{.cpp}
 	 * const FlowUi::PointerButtonEvent event{
@@ -132,7 +132,7 @@ public:
 			return invalid();
 		return emit(event);
 	}
-	/** Queue finite scroll deltas.
+	/** @brief Queue finite scroll deltas.
 	 * @par Example
 	 * @code{.cpp}
 	 * const FlowUi::ScrollInputEvent event{
@@ -150,7 +150,7 @@ public:
 			return invalid();
 		return emit(event);
 	}
-	/** Queue observed focus.
+	/** @brief Queue observed focus.
 	 * @par Example
 	 * @code{.cpp}
 	 * const FlowUi::FocusInputEvent event{
@@ -163,7 +163,7 @@ public:
 	 * @endcode
 	 */
 	[[nodiscard]] Status focus(const FocusInputEvent& event) noexcept { return emit(event); }
-	/** Cancel device/source contributions.
+	/** @brief Cancel device/source contributions.
 	 * @par Example
 	 * @code{.cpp}
 	 * const FlowUi::DeviceResetEvent event{
@@ -176,7 +176,7 @@ public:
 	 * @endcode
 	 */
 	[[nodiscard]] Status reset(const DeviceResetEvent& event) noexcept { return emit(event); }
-	/** Queue a device connection transition.
+	/** @brief Queue a device connection transition.
 	 * @par Example
 	 * @code{.cpp}
 	 * const FlowUi::DeviceConnectionEvent event{
@@ -192,7 +192,7 @@ public:
 	[[nodiscard]] Status connection(const DeviceConnectionEvent& event) noexcept {
 		return emit(event);
 	}
-	/** Queue a logical UI action, consumed through the compatibility navigation projection.
+	/** @brief Queue a logical UI action, consumed through the compatibility navigation projection.
 	 * @par Example
 	 * @code{.cpp}
 	 * const FlowUi::NavigationInputEvent event{
@@ -214,7 +214,7 @@ public:
 			return invalid();
 		return emit(event);
 	}
-	/** Maximum unread event count; fixed after initialization. */
+	/** @brief Maximum unread event count; fixed after initialization. */
 	[[nodiscard]] std::size_t capacity() const noexcept { return capacity_; }
 
 private:
@@ -260,7 +260,7 @@ private:
 		pending_.clear();
 		overflow_ = false;
 	}
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	struct DevStorage {
 		std::size_t events;
 		std::size_t capacity;

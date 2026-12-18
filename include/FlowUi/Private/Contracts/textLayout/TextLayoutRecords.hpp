@@ -5,7 +5,7 @@
 #include <string_view>
 #include <vector>
 
-#include "FlowUi/Public/Core/managers/types/FontTypes.hpp"
+#include "FlowUi/Public/Core/Service/managers/types/FontTypes.hpp"
 
 namespace FlowUi::detail::manager_storage { struct FontFrameView; }
 

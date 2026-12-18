@@ -1,18 +1,18 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
-#include "FlowUi/Public/Core/defaults/FlowUiTheme.hpp"
-#include "FlowUi/Public/Core/graphics/TextureRef.hpp"
+#include "FlowUi/Public/Core/Service/defaults/FlowUiTheme.hpp"
+#include "FlowUi/Public/Core/Service/graphics/TextureRef.hpp"
 #include "devSystems/devTooling/schema/DevSchemaDescriptor.hpp"
-#include "FlowUi/Public/Core/managers/types/ActionTypes.hpp"
+#include "FlowUi/Public/Core/Service/managers/types/ActionTypes.hpp"
 
 namespace FlowUi::devSystems::tooling {
 
-template <>
 /** @brief Built-in reflection adapter for ActionCall. */
+template <>
 struct DevTypeAdapter<ActionCall> {
 	/** @brief Enables this built-in specialization during schema discovery. */
 	static constexpr bool enabled = true;
@@ -26,8 +26,8 @@ struct DevTypeAdapter<ActionCall> {
 	}
 };
 
-template <>
 /** @brief Built-in reflection adapter for TextureFitMode. */
+template <>
 struct DevEnumAdapter<TextureFitMode> {
 	/** @brief Enables this built-in specialization during schema discovery. */
 	static constexpr bool enabled = true;
@@ -42,8 +42,8 @@ struct DevEnumAdapter<TextureFitMode> {
 	}
 };
 
-template <>
 /** @brief Built-in reflection adapter for TextureRef. */
+template <>
 struct DevTypeAdapter<TextureRef> {
 	/** @brief Enables this built-in specialization during schema discovery. */
 	static constexpr bool enabled = true;
@@ -65,8 +65,8 @@ struct DevTypeAdapter<TextureRef> {
 	}
 };
 
-template <>
 /** @brief Built-in reflection adapter for FlowUiTheme. */
+template <>
 struct DevTypeAdapter<FlowUiTheme> {
 	/** @brief Enables this built-in specialization during schema discovery. */
 	static constexpr bool enabled = true;

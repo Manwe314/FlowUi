@@ -1,9 +1,9 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Selector/DevInspectSelectorElements.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInspectSelection.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <algorithm>
 #include <cctype>
@@ -17,7 +17,7 @@
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 namespace {
@@ -275,7 +275,7 @@ void DevNode::onReleased(InteractionContext& context) {
 }
 
 DevNodeResources::DevNodeResources(AppService& app) {
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 	IconManager& icons = FlowUi::ValueOrThrow(app.icons()).get();
 	interface_icons::registerDevInterfaceIcons(icons);
 	if (FlowUi::ValueOrThrow(icons.contains(interface_icons::kTreeExpandedKey))) {
@@ -588,7 +588,7 @@ void DevInterfaceSelectorForest::buildElement(BuildContext& context) {
 				};
 				for (tooling::DevFlowNodeIndex root : snapshot.flow.roots) drawBranch(drawBranch, root);
 			}
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 			else {
 				const auto matches = [&](tooling::DevClayNodeIndex index) {
 					const tooling::DevClayNode& node = snapshot.clay.nodes[index];

@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <array>
 #include <cstddef>
@@ -16,7 +16,11 @@ namespace FlowUi::devSystems { class DevTimingRecorder; class MemorySampleSink; 
 
 namespace FlowUi::devSystems::tooling {
 
-/** @brief Owned layered element assignments and generation-bound application indices. Public record views are borrowed until the next mutation or schema rebind. */
+/**
+ * @brief Owns layered element assignments and lookup indices for the bound generation.
+ *
+ * Borrowed record views expire on mutation or schema rebinding.
+ */
 class DevOverrideApply {
 public:
 	/** @brief Owned assignment with generation-bound member operations; exposed by records(). */
@@ -52,7 +56,12 @@ public:
 		DevOverrideLayer layer,
 		DevOwnedValue value,
 		std::uint64_t transaction);
-	/** @brief Remove matching assignments after preparing persistence tombstones. Allocation failure leaves assignments unchanged; preserve_baked_assignment suppresses a tombstone. Rebuild compiled indices before applying retained assignments. */
+	/**
+	 * @brief Prepare persistence tombstones and remove matching assignments.
+	 *
+	 * Set preserve_baked_assignment to skip the tombstone. Allocation failure leaves assignments
+	 * unchanged. Call rebuildCompiled() before applying the retained assignments.
+	 */
 	void clear(
 		const DevElementOverrideTarget& target,
 		DevOverrideFieldKey field,
@@ -67,7 +76,12 @@ public:
 	/** @brief Rebuild definition/instance lookup indices after assignment changes. */
 	void rebuildCompiled();
 
-	/** @brief Apply resolved layers in precedence order to correctly typed draftParameters; window/instance select exact-instance assignments. The draft is borrowed only for this call. */
+	/**
+	 * @brief Apply resolved layers in precedence order to the borrowed parameter draft.
+	 *
+	 * The window and instance select exact-instance assignments. Pass correctly typed
+	 * draftParameters valid for this call.
+	 */
 	void apply(
 		FlowDefinitionID definition,
 		WindowId window,

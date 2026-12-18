@@ -1,6 +1,6 @@
 #include "FlowUi/Private/Providers/platform/browser/BrowserPlatformProviderService.hpp"
 
-#include "FlowUi/Private/Core/errorManagement/ErrorReporting.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ErrorReporting.hpp"
 #include <array>
 #include <emscripten/emscripten.h>
 #include <emscripten/threading.h>

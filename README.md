@@ -6,7 +6,9 @@ FlowUi is a C++23 Vulkan-first UI runtime built around:
 - Build-selected rendering with a default Vulkan provider
 - A typed element system for reusable UI components
 
-The core API lives under [include/FlowUi/Public](include/FlowUi/Public/), with IDs and handles grouped in [identificationTypes](include/FlowUi/Public/Core/identificationTypes/). Private declarations and template support live under [include/FlowUi/Private](include/FlowUi/Private/). Beneath each visibility boundary, `Core` holds application machinery, `Contracts` defines extension requirements, and `Providers` contains concrete implementations. Source files follow the same roles under [src/FlowUi/Public](src/FlowUi/Public/) and [src/FlowUi/Private](src/FlowUi/Private/); FSEL and developer systems retain their own roots. See the [repository layout](docs/internals/architecture.md) for the current navigation map. Include `<FlowUi.hpp>` for the application surface or `<FlowUi/Public/Core/application/Flow.hpp>` for complete authoring support.
+[Public headers](include/FlowUi/Public/) expose the API. [Private headers](include/FlowUi/Private/) hold implementation details and template support. Both trees separate `Core`, `Contracts` and `Providers`. Under `Core`, look in `BootStrap` for launch and configuration, `Runtime` for frame execution, `Service` for managers and [IDs](include/FlowUi/Public/Core/Service/identificationTypes/), and `UserInterface` for layout and elements. See the [repository layout](docs/internals/architecture.md#repository-layout) for the corresponding sources.
+
+Include `<FlowUi.hpp>` for the application surface or `<FlowUi/Public/Core/BootStrap/Flow.hpp>` for complete authoring support.
 
 ## Overview
 
@@ -54,7 +56,7 @@ FlowUi uses:
 The native package owns the loop. Supply the builder once and inspect the [launch outcome](docs/api/app.md) after retirement.
 
 ```cpp
-#include <FlowUi/Public/Core/application/Flow.hpp>
+#include <FlowUi/Public/Core/BootStrap/Flow.hpp>
 
 int main() {
     FlowUi::AppConfig config{};
@@ -73,7 +75,25 @@ int main() {
 }
 ```
 
-See the [multi-window example](example/main.cpp) for retained state and window requests. The shipped driver blocks until cleanup completes. Integrations that supply a callback driver must keep the host and borrowed application state alive through retirement.
+See the [multi-window example](example/main.cpp) for retained state and window requests. The native driver blocks until cleanup completes. With a callback driver, keep the host and borrowed application state alive through retirement.
+
+### Build a one-file application
+
+With `main.cpp` beside your `CMakeLists.txt` and a recursive checkout in `external/FlowUi`, use the following project.
+
+```cmake
+cmake_minimum_required(VERSION 3.25)
+project(Hello LANGUAGES CXX)
+
+add_subdirectory(external/FlowUi)
+add_executable(hello main.cpp)
+target_link_libraries(hello PRIVATE FlowUi::FlowUi)
+flowui_package_resources(hello)
+```
+
+For an installed native SDK, replace the `add_subdirectory` line with `find_package(FlowUi CONFIG REQUIRED)`. The target supplies the C++23 requirement, headers and link dependencies.
+
+For a browser build from source, activate Emscripten and run `emcmake cmake -S . -B build-web -G Ninja -DFLOWUI_BROWSER=ON`, then `cmake --build build-web --target hello`. Open `build-web/hello.html` in a WebGL 2 browser. See [CMake integration and provider selection](CMakeIntegration.md) for the browser defaults and custom SVG example.
 
 ### Package native resources
 
@@ -96,16 +116,13 @@ Start from a tagged release of FlowUi rather than an arbitrary commit:
 
 ### Build Options
 
-| Option | Default | Description |
-|---|---|---|
-| `FLOWUI_INSTALL` | `ON` | Enable install rules and CMake package export files. |
-| `FLOWUI_BUILD_FONT_BAKER` | `ON` | Build and optionally install the offline `flowui_font_baker` tool. |
-| `FLOWUI_ENABLE_RUNTIME_FONT_BAKING` | `OFF` | Link the runtime TTF-to-MSDF atlas generation dependencies and define `FLOWUI_RUNTIME_FONT_BAKING=1`. |
-| `FLOWUI_VIEWPORT_INTEROP` | `ON` | Expose the selected native viewport extension; common viewports remain available when disabled. |
-| `FLOWUI_INCLUDE_ICON_MANAGER` | `ON` | Build IconManager support and link PlutoSVG. |
-| `FLOW_UI_DEV_MODE` | `OFF` | Compile the modern `devSystems` schema, capture, overrides, catalogue, monitoring, and dedicated developer interface. |
-| `FLOWUI_GLFW_PROVIDER` | `auto` | Select the GLFW provider: `auto`, `system`, or `vendored`. |
+A native application needs no settings. To enable developer tools, put these lines before `add_subdirectory(external/FlowUi)` or configure with `-DFLOWUI_DEV_MODE=ON`.
 
-`FLOWUI_PUBLIC_VULKAN_INTEROP` remains a CMake compatibility alias; `FLOWUI_VIEWPORT_INTEROP` takes precedence when both are supplied. The generated package configuration is fixed for consumers. See [Renderer providers and semantic graphics](RendererProviderArchitecture.md) for whole-library provider selection.
+```cmake
+include(external/FlowUi/cmake/FlowUi.cmake)
+flowui_configure(DEV_MODE ON)
+```
 
-When the selected platform uses GLFW, `FLOWUI_GLFW_PROVIDER=auto` uses the vendored submodule when present, otherwise the system `glfw3` package.
+The standard elements (`FLOWUI_FSELI`), icon manager, baked UI changes and native viewport interop are enabled by default on desktop. Runtime font baking is opt-in. Tests, the offline font baker and SDK installation default to on only for native standalone builds. `FLOWUI_GLFW_SOURCE=AUTO` prefers a populated GLFW submodule and otherwise looks for a system package.
+
+See [all settings and defaults](docs/api/cmake-settings.md) and [CMake integration](CMakeIntegration.md) for provider selection, installed SDKs, browser builds and migration from earlier caches.

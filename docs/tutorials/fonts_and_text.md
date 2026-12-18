@@ -1,58 +1,53 @@
 # Fonts and Text
 
-This tutorial follows one app-level font loading story from `AppConfig` to `CLAY_TEXT`. The focus is only fonts and text: how font files become families, how variants are added, how resolution chooses a concrete `FontId`, and where the lower-level font resources can be inspected.
+Build a text panel with interface and monospace fonts. The first three chapters walk through fragments of the setup and builder callbacks. Chapter 4 covers diagnostics. The [complete program](#fonts-final-shape) uses only baked assets.
 
 ## Contents
 
-- [Chapter 1: The Example App](#chapter-1-the-example-app)
-  - [Starting With the Default Family](#starting-with-the-default-family)
-  - [Discovered Font Files](#discovered-font-files)
-  - [The Loading Plan](#the-loading-plan)
-- [Chapter 2: Create Families and Add Faces](#chapter-2-create-families-and-add-faces)
-  - [Create Empty Families](#create-empty-families)
-  - [Add Faces by Family Id](#add-faces-by-family-id)
-  - [Add Faces by Family Name](#add-faces-by-family-name)
-  - [Look Up Family Ids Later](#look-up-family-ids-later)
-- [Chapter 3: Resolve Fonts for Text](#chapter-3-resolve-fonts-for-text)
-  - [Resolve Existing Variants](#resolve-existing-variants)
-  - [Resolve Missing Weights](#resolve-missing-weights)
-  - [Resolve Missing Styles](#resolve-missing-styles)
-  - [Use the Resolved FontIds](#use-the-resolved-fontids)
-- [Chapter 4: Inspect Font Resources](#chapter-4-inspect-font-resources)
-  - [Get Font Data by Id](#get-font-data-by-id)
-  - [Get the Atlas Resource](#get-the-atlas-resource)
-- [Final Shape](#final-shape)
+- [Chapter 1: The Example App](#fonts-chapter-1-the-example-app)
+  - [Starting With the Default Family](#fonts-starting-with-the-default-family)
+  - [Discovered Font Files](#fonts-discovered-font-files)
+  - [The Loading Plan](#fonts-the-loading-plan)
+- [Chapter 2: Create Families and Add Faces](#fonts-chapter-2-create-families-and-add-faces)
+  - [Create Empty Families](#fonts-create-empty-families)
+  - [Add Faces by Family Id](#fonts-add-faces-by-family-id)
+  - [Add Faces by Family Name](#fonts-add-faces-by-family-name)
+  - [Look Up Family Ids Later](#fonts-look-up-family-ids-later)
+- [Chapter 3: Resolve Fonts for Text](#fonts-chapter-3-resolve-fonts-for-text)
+  - [Resolve Existing Variants](#fonts-resolve-existing-variants)
+  - [Resolve Missing Weights](#fonts-resolve-missing-weights)
+  - [Resolve Missing Styles](#fonts-resolve-missing-styles)
+  - [Use the Resolved FontIds](#fonts-use-the-resolved-fontids)
+- [Chapter 4: Inspect Font Resources](#fonts-chapter-4-inspect-font-resources)
+  - [Get Font Data by Id](#fonts-get-font-data-by-id)
+  - [Get the Atlas Resource](#fonts-get-the-atlas-resource)
+- [Final Shape](#fonts-final-shape)
+
+<a id="fonts-chapter-1-the-example-app"></a>
 
 ## Chapter 1: The Example App
 
+<a id="fonts-starting-with-the-default-family"></a>
+
 ### Starting With the Default Family
 
-Assume the app starts with a simple default family named `"Default"` in `AppConfig`. This is the family FlowUi attempts to load during `makeApplication()`, before the first frame.
+Before calling `FlowUi::run`, choose a key for the startup family. The default face uses `assets/fonts/Inter.arfont` in the startup configuration. The framework pack supplies it as `fonts/Inter.arfont`. FlowUi loads it before setup.
 
 ```cpp
 FlowUi::AppConfig config{};
 config.window.title = "Font Tutorial";
 config.ui.defaultFontFamilyKey = "Default";
-config.ui.defaultFontFamily = FlowUi::FontFamilyCreateInfo{
-    .faces = {
-        FlowUi::FontFaceCreateInfo{
-            .path = "assets/fonts/Inter-Regular.arfont",
-            .pixelSize = 18.0f,
-            .weight = 400,
-            .style = FlowUi::FontStyle::Normal,
-            .name = "Inter Regular",
-        },
-    },
-};
-
-FlowUi::App app = FlowUi::ValueOrThrow(FlowUi::makeApplication(config));
 ```
 
-The default family gives the app a safe baseline. Later families can be richer, but it is still useful to have `"Default"` as the fallback you can resolve when a custom family is unavailable.
+Keep this family available as the fallback when a theme omits a custom font. The setup callback receives `FlowUi::AppService& app` once. The frame builder receives `app` and the current `FlowUi::UiManager& ui` on each admitted frame.
+
+<a id="fonts-discovered-font-files"></a>
 
 ### Discovered Font Files
 
-Now imagine the app has a project font scanner. It returns font files and metadata collected from a theme folder. The list contains both baked `.arfont` files and `.ttf` files.
+For the additional families, supply your own baked files under `assets/fonts/`. Declare the project asset directory as shown in [Quick Start](docs/tutorials/quick_start.md). Development builds read it in place. With `flowui_package_resources(rainbow_app ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/assets")`, each project path starts at `fonts/`.
+
+A project font scanner can use the following record.
 
 ```cpp
 struct DiscoveredFontFace {
@@ -63,27 +58,25 @@ struct DiscoveredFontFace {
     float pixelSize = 18.0f;
     std::string name;
 };
-
-std::vector<DiscoveredFontFace> discoverProjectFonts();
 ```
 
 For this tutorial, assume it returned three variants for `"Interface"` and two variants for `"Mono"`.
 
 ```cpp
 std::vector<DiscoveredFontFace> discovered = {
-    {"assets/fonts/Inter-Regular.arfont", "Interface", 400, FlowUi::FontStyle::Normal, 18.0f, "Interface Regular"},
-    {"assets/fonts/Inter-SemiBold.arfont", "Interface", 600, FlowUi::FontStyle::Normal, 18.0f, "Interface Semibold"},
-    {"assets/fonts/Inter-Italic.ttf", "Interface", 400, FlowUi::FontStyle::Italic, 18.0f, "Interface Italic"},
-    {"assets/fonts/JetBrainsMono-Regular.arfont", "Mono", 400, FlowUi::FontStyle::Normal, 16.0f, "Mono Regular"},
-    {"assets/fonts/JetBrainsMono-Bold.ttf", "Mono", 700, FlowUi::FontStyle::Normal, 16.0f, "Mono Bold"},
+    {"fonts/Inter-Regular.arfont", "Interface", 400, FlowUi::FontStyle::Normal, 18.0f, "Interface Regular"},
+    {"fonts/Inter-SemiBold.arfont", "Interface", 600, FlowUi::FontStyle::Normal, 18.0f, "Interface Semibold"},
+    {"fonts/Inter-Italic.arfont", "Interface", 400, FlowUi::FontStyle::Italic, 18.0f, "Interface Italic"},
+    {"fonts/JetBrainsMono-Regular.arfont", "Mono", 400, FlowUi::FontStyle::Normal, 16.0f, "Mono Regular"},
+    {"fonts/JetBrainsMono-Bold.arfont", "Mono", 700, FlowUi::FontStyle::Normal, 16.0f, "Mono Bold"},
 };
 ```
 
-`.arfont` files are baked assets and are the normal path. `.ttf` files only work when FlowUi is built with runtime font baking enabled; otherwise they are not the recommended runtime dependency.
+Baked `.arfont` files retain their authored metrics. To load source files such as `.ttf` instead, configure FlowUi with `-DFLOWUI_RUNTIME_FONT_BAKING=ON`. Runtime baking defaults off.
+
+<a id="fonts-the-loading-plan"></a>
 
 ### The Loading Plan
-
-We will load the discovered fonts like this:
 
 - Keep `"Default"` from config as the basic fallback family.
 - Create `"Interface"` and `"Mono"` as extra families.
@@ -92,11 +85,15 @@ We will load the discovered fonts like this:
 - Resolve fonts into `Clay_TextElementConfig` values for actual text.
 - Briefly inspect `getFontById()` and `getAtlasResource()`.
 
+<a id="fonts-chapter-2-create-families-and-add-faces"></a>
+
 ## Chapter 2: Create Families and Add Faces
+
+<a id="fonts-create-empty-families"></a>
 
 ### Create Empty Families
 
-After creating the app, grab the app-owned `FlowUi::FontManager`.
+In setup, unwrap the app-owned `FlowUi::FontManager`. Borrow it again from `app.fonts()` when resolving faces in the frame builder.
 
 ```cpp
 FlowUi::FontManager& fonts = FlowUi::ValueOrThrow(app.fonts()).get();
@@ -115,6 +112,8 @@ FlowUi::FontFamilyId monoFamily = FlowUi::ValueOrThrow(fonts.createFamily("Mono"
 ```
 
 `createFamily()` can also load initial faces through `.faces`, but creating the family first makes it easier to demonstrate both `addFamilyFace()` overloads.
+
+<a id="fonts-add-faces-by-family-id"></a>
 
 ### Add Faces by Family Id
 
@@ -140,6 +139,8 @@ for (const DiscoveredFontFace& face : discovered) {
 
 The `FontFamilyId` overload is useful when setup code has already cached the family id. It avoids another lookup by name.
 
+<a id="fonts-add-faces-by-family-name"></a>
+
 ### Add Faces by Family Name
 
 For `"Mono"`, use the family-name overload.
@@ -162,7 +163,9 @@ for (const DiscoveredFontFace& face : discovered) {
 }
 ```
 
-Literal family names convert to `ResourceKey` at compile time. For a runtime spelling, use `ResourceKey::fromName(runtimeFamilyName)` and retain that key for repeated lookups.
+Literal family names convert to `ResourceKey` at compile time. For a runtime spelling, use `FlowUi::ResourceKey::fromName(face.family)`. Keep the spelling alive for as long as a development build can read the key’s borrowed name.
+
+<a id="fonts-look-up-family-ids-later"></a>
 
 ### Look Up Family Ids Later
 
@@ -181,9 +184,13 @@ if (cachedMonoFamily == std::numeric_limits<FlowUi::FontFamilyId>::max()) {
 }
 ```
 
-That makes `getFamilyId()` useful for optional theme fonts: check whether the family exists, then fall back to `"Default"` if it does not.
+This check lets a theme omit a font and still use `"Default"`.
+
+<a id="fonts-chapter-3-resolve-fonts-for-text"></a>
 
 ## Chapter 3: Resolve Fonts for Text
+
+<a id="fonts-resolve-existing-variants"></a>
 
 ### Resolve Existing Variants
 
@@ -208,6 +215,8 @@ FlowUi::FontId monoBold = FlowUi::ValueOrThrow(fonts.resolveFont(
 
 The first two calls use the `FontFamilyId` overload. The last call uses the family-name overload.
 
+<a id="fonts-resolve-missing-weights"></a>
+
 ### Resolve Missing Weights
 
 Resolution first filters faces by the requested style, then chooses the closest weight inside that style.
@@ -221,15 +230,17 @@ FlowUi::FontId interfaceRequested700 = FlowUi::ValueOrThrow(fonts.resolveFont(
     FlowUi::FontStyle::Normal));
 ```
 
-Because a normal `700` face does not exist, FlowUi picks the closest normal weight. In this example that is `600`, not `400`.
+Because a normal `700` face does not exist, FlowUi picks the closest normal weight. Here the nearest weight is `600`.
 
-This matters when designing font families: if you want missing bold requests to feel close to the target, load a semibold or bold face. If you only load `400 Normal`, every normal-weight request resolves to that face.
+Load a semibold or bold face to keep bold requests close to the target. If you only load `400 Normal`, every normal-weight request resolves to that face.
+
+<a id="fonts-resolve-missing-styles"></a>
 
 ### Resolve Missing Styles
 
 If no face matches the requested style, FlowUi falls back to the first face stored in the family.
 
-For predictable fallback behavior, add the family default first: `400 Normal`.
+For predictable fallback behavior, add `400 Normal` first.
 
 ```cpp
 FlowUi::FontId monoItalicRequest = FlowUi::ValueOrThrow(fonts.resolveFont(
@@ -245,6 +256,8 @@ If the family is missing or empty, resolution returns `0`.
 ```cpp
 FlowUi::FontId missing = FlowUi::ValueOrThrow(fonts.resolveFont("NotRegistered", 400, FlowUi::FontStyle::Normal));
 ```
+
+<a id="fonts-use-the-resolved-fontids"></a>
 
 ### Use the Resolved FontIds
 
@@ -272,7 +285,7 @@ codeText.fontSize = 16;
 codeText.textColor = FlowUi::Flow_Color("#d9e6ffff");
 ```
 
-Then use those configs in your UI construction code.
+Use these configs in the builder with the supplied `ui`.
 
 ```cpp
 Clay_ElementDeclaration panel{};
@@ -283,17 +296,21 @@ panel.layout.layoutDirection = CLAY_TOP_TO_BOTTOM;
 panel.backgroundColor = FlowUi::Flow_Color("#151922ff");
 panel.cornerRadius = CLAY_CORNER_RADIUS(8);
 
-CLAY(FlowUi::ValueOrThrow(app.ui()).get().toClaySID("typography/panel"), panel) {
-    CLAY_TEXT(FlowUi::ValueOrThrow(app.ui()).get().toClayString("Typography"), CLAY_TEXT_CONFIG(titleText));
-    CLAY_TEXT(FlowUi::ValueOrThrow(app.ui()).get().toClayString("Normal interface copy"), CLAY_TEXT_CONFIG(bodyText));
-    CLAY_TEXT(FlowUi::ValueOrThrow(app.ui()).get().toClayString("Italic note from the same family"), CLAY_TEXT_CONFIG(noteText));
-    CLAY_TEXT(FlowUi::ValueOrThrow(app.ui()).get().toClayString("Mono bold code label"), CLAY_TEXT_CONFIG(codeText));
+CLAY(ui.toClaySID("typography/panel"), panel) {
+    CLAY_TEXT(ui.toClayString("Typography"), CLAY_TEXT_CONFIG(titleText));
+    CLAY_TEXT(ui.toClayString("Normal interface copy"), CLAY_TEXT_CONFIG(bodyText));
+    CLAY_TEXT(ui.toClayString("Italic note from the same family"), CLAY_TEXT_CONFIG(noteText));
+    CLAY_TEXT(ui.toClayString("Mono bold code label"), CLAY_TEXT_CONFIG(codeText));
 }
 ```
 
-At this point, the normal app path is complete: load families, resolve font ids, draw text.
+The runtime finishes layout and submits the frame when the builder returns.
+
+<a id="fonts-chapter-4-inspect-font-resources"></a>
 
 ## Chapter 4: Inspect Font Resources
+
+<a id="fonts-get-font-data-by-id"></a>
 
 ### Get Font Data by Id
 
@@ -302,10 +319,7 @@ At this point, the normal app path is complete: load families, resolve font ids,
 ```cpp
 const FlowUi::Font::FontFaceData* face = fonts.getFontById(interfaceRegular);
 if (face) {
-    const std::string faceName = face->name;
-    const uint32_t atlasLayer = face->atlasLayer;
-    (void)faceName;
-    (void)atlasLayer;
+    std::cout << face->name << " on layer " << face->atlasLayer << std::endl;
 }
 ```
 
@@ -315,81 +329,121 @@ If you need the default baked variant, call `defaultVariant()`.
 const FlowUi::Font::FontVariantData* variant = face ? face->defaultVariant() : nullptr;
 ```
 
-The variant contains metrics, glyph data, Unicode lookup, and kerning pairs. For example:
+The variant exposes metrics, glyph data, Unicode lookup and kerning pairs. Compare the advance for A followed by V with its kerning key.
 
 ```cpp
 const float avKerning = variant ? variant->kerningAdvance(U'A', U'V') : 0.0f;
 const uint64_t avKey = FlowUi::Font::FontVariantData::kerningKey(U'A', U'V');
+std::cout << avKey << " has advance " << avKerning << std::endl;
 ```
 
 Most application UI code does not need this data. It is there when you need to inspect or extend text behavior.
 
+<a id="fonts-get-the-atlas-resource"></a>
+
 ### Get the Atlas Resource
 
-`getAtlasResource()` returns the Vulkan atlas array used by FlowUi text rendering.
+`getAtlasResource()` returns a checked, provider-independent snapshot. Use its dimensions, layer counts and binding revision for diagnostics.
 
 ```cpp
-const FlowUi::Font::AtlasArrayResource& atlas = FlowUi::ValueOrThrow(fonts.getAtlasResource());
+const FlowUi::Font::AtlasPublication atlas = FlowUi::ValueOrThrow(fonts.getAtlasResource());
+std::cout << atlas.width << " x " << atlas.height << ", "
+          << atlas.layersUsed << "/" << atlas.layersCapacity
+          << " layers, revision " << atlas.bindingRevision << std::endl;
 ```
 
-For a simple diagnostics line:
+Only Vulkan integrations need the native [atlas observer](include/FlowUi/Public/Providers/renderer/vulkan/FontAtlas.hpp). Here is a separate helper to place at file scope after including `Flow.hpp`. Check the result and allow for unpublished handles.
 
 ```cpp
-const std::string atlasLine =
-    "Atlas: " +
-    std::to_string(atlas.layersUsed) + "/" +
-    std::to_string(atlas.layersCapacity) +
-    " layers, revision " +
-    std::to_string(atlas.bindingRevision);
-```
+#if FLOWUI_CONFIG_RENDERER_VULKAN
+#include <FlowUi/Public/Providers/renderer/vulkan/FontAtlas.hpp>
+#include <optional>
 
-External renderer integration can inspect the image view and sampler:
+std::optional<VkDescriptorImageInfo> atlasDescriptor(const FlowUi::FontManager& fonts) {
+    const auto binding = FlowUi::vulkan::fontAtlasResource(fonts);
+    if (!binding) throw FlowUi::FlowUiException(binding.error());
+    if (!binding->view || !binding->sampler) return std::nullopt;
 
-```cpp
-if (atlas.view != VK_NULL_HANDLE && atlas.sampler != VK_NULL_HANDLE) {
-    VkDescriptorImageInfo imageInfo{};
-    imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    imageInfo.imageView = atlas.view;
-    imageInfo.sampler = atlas.sampler;
+    return VkDescriptorImageInfo{
+        .sampler = binding->sampler,
+        .imageView = binding->view,
+        .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    };
 }
+#endif
 ```
 
-FlowUi's own UI renderer already uses this atlas internally, so this is only for diagnostics and interop.
+FlowUi owns the atlas. Reacquire the view and sampler whenever `bindingRevision` changes, update dependent bindings and discard borrowed handles before the service retires. For a native viewport recording, use the [per-attempt sampling API](docs/tutorials/viewports_vulkan_interop.md).
+
+<a id="fonts-final-shape"></a>
 
 ## Final Shape
 
-The complete font story looks like this:
+Use these five project files from Chapter 1. This C++23 program creates both families with their faces in setup and resolves text styles inside the builder.
 
 ```cpp
-FlowUi::AppConfig config{};
-config.ui.defaultFontFamilyKey = "Default";
-config.ui.defaultFontFamily = FlowUi::FontFamilyCreateInfo{
-    .faces = {FlowUi::FontFaceCreateInfo{.path = "assets/fonts/Inter-Regular.arfont", .pixelSize = 18.0f, .weight = 400}},
-};
+#include <FlowUi/Public/Core/BootStrap/Flow.hpp>
 
-FlowUi::App app = FlowUi::ValueOrThrow(FlowUi::makeApplication(config));
-FlowUi::FontManager& fonts = FlowUi::ValueOrThrow(app.fonts()).get();
+#include <filesystem>
+#include <iostream>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
 
-FlowUi::FontFamilyId interfaceFamily = FlowUi::ValueOrThrow(fonts.createFamily("Interface", {.faces = {}}));
-FlowUi::FontFamilyId monoFamily = FlowUi::ValueOrThrow(fonts.createFamily("Mono", {.faces = {}}));
-(void)monoFamily;
+void registerFonts(FlowUi::AppService& app) {
+    auto& fonts = FlowUi::ValueOrThrow(app.fonts()).get();
+    const auto interfaceId = FlowUi::ValueOrThrow(fonts.createFamily("Interface", {.faces = {
+        {.path = "fonts/Inter-Regular.arfont"},
+        {.path = "fonts/Inter-SemiBold.arfont", .weight = 600},
+        {.path = "fonts/Inter-Italic.arfont", .style = FlowUi::FontStyle::Italic},
+    }}));
+    const auto monoId = FlowUi::ValueOrThrow(fonts.createFamily("Mono", {.faces = {
+        {.path = "fonts/JetBrainsMono-Regular.arfont"},
+        {.path = "fonts/JetBrainsMono-Bold.arfont", .weight = 700},
+    }}));
 
-(void)FlowUi::ValueOrThrow(fonts.addFamilyFace(interfaceFamily, FlowUi::FontFaceCreateInfo{.path = "assets/fonts/Inter-Regular.arfont", .pixelSize = 18.0f, .weight = 400, .style = FlowUi::FontStyle::Normal}));
-(void)FlowUi::ValueOrThrow(fonts.addFamilyFace(interfaceFamily, FlowUi::FontFaceCreateInfo{.path = "assets/fonts/Inter-SemiBold.arfont", .pixelSize = 18.0f, .weight = 600, .style = FlowUi::FontStyle::Normal}));
-(void)FlowUi::ValueOrThrow(fonts.addFamilyFace(interfaceFamily, FlowUi::FontFaceCreateInfo{.path = "assets/fonts/Inter-Italic.ttf", .pixelSize = 18.0f, .weight = 400, .style = FlowUi::FontStyle::Italic}));
+    const auto atlas = FlowUi::ValueOrThrow(fonts.getAtlasResource());
+    std::cout << "Family IDs " << interfaceId << ", " << monoId
+              << " and atlas layers used " << atlas.layersUsed << std::endl;
+}
 
-(void)FlowUi::ValueOrThrow(fonts.addFamilyFace("Mono", FlowUi::FontFaceCreateInfo{.path = "assets/fonts/JetBrainsMono-Regular.arfont", .pixelSize = 16.0f, .weight = 400}));
-(void)FlowUi::ValueOrThrow(fonts.addFamilyFace("Mono", FlowUi::FontFaceCreateInfo{.path = "assets/fonts/JetBrainsMono-Bold.ttf", .pixelSize = 16.0f, .weight = 700}));
+void drawText(FlowUi::AppService& app, FlowUi::UiManager& ui) {
+    auto& fonts = FlowUi::ValueOrThrow(app.fonts()).get();
+    const auto line = [&](FlowUi::ResourceKey family, uint32_t weight,
+                          FlowUi::FontStyle style, uint16_t size, std::string_view text) {
+        Clay_TextElementConfig label{};
+        label.fontId = FlowUi::ValueOrThrow(fonts.resolveFont(family, weight, style));
+        label.fontSize = size;
+        label.textColor = FlowUi::Flow_Color("#f5f7fbff");
+        CLAY_TEXT(ui.toClayString(text), CLAY_TEXT_CONFIG(label));
+    };
 
-FlowUi::FontId titleFont = FlowUi::ValueOrThrow(fonts.resolveFont("Interface", 700, FlowUi::FontStyle::Normal));
-FlowUi::FontId bodyFont = FlowUi::ValueOrThrow(fonts.resolveFont(interfaceFamily, 400, FlowUi::FontStyle::Normal));
-FlowUi::FontId noteFont = FlowUi::ValueOrThrow(fonts.resolveFont(interfaceFamily, 400, FlowUi::FontStyle::Italic));
-FlowUi::FontId codeFont = FlowUi::ValueOrThrow(fonts.resolveFont("Mono", 700, FlowUi::FontStyle::Normal));
+    Clay_ElementDeclaration panel{};
+    panel.layout.layoutDirection = CLAY_TOP_TO_BOTTOM;
+    panel.layout.padding = CLAY_PADDING_ALL(18);
+    panel.layout.childGap = 10;
+    panel.backgroundColor = FlowUi::Flow_Color("#151922ff");
+    CLAY(ui.toClaySID("typography/panel"), panel) {
+        line("Interface", 700, FlowUi::FontStyle::Normal, 28, "Typography");
+        line("Interface", 400, FlowUi::FontStyle::Normal, 18, "Normal interface copy");
+        line("Interface", 400, FlowUi::FontStyle::Italic, 16, "Italic note");
+        line("Mono", 700, FlowUi::FontStyle::Normal, 16, "Mono bold code label");
+    }
+}
 
-const FlowUi::Font::FontFaceData* face = fonts.getFontById(bodyFont);
-const FlowUi::Font::AtlasArrayResource& atlas = FlowUi::ValueOrThrow(fonts.getAtlasResource());
-(void)face;
-(void)atlas;
+int main() {
+    FlowUi::AppConfig config{};
+    config.window.title = "Font Tutorial";
+    config.ui.defaultFontFamilyKey = "Default";
+    const auto outcome = FlowUi::run(config, drawText, registerFonts);
+    if (std::holds_alternative<FlowUi::RunRejected>(outcome)) return 1;
+    if (const auto* completed = std::get_if<FlowUi::RunCompleted>(&outcome)) {
+        return completed->terminalStatus ? 0 : 1;
+    }
+    return 0;
+}
 ```
 
-The key mental model is simple: `FlowUi::FontManager` owns the loaded faces and atlas. Your app asks for fonts in family/weight/style terms, and `resolveFont()` returns the concrete `FontId` that Clay text rendering needs.
+Close the window to finish or check `app.requestStop()` to request a stop from code. On a callback-driven host, `RunAccepted` returns control to the host. Continue dispatch and keep any borrowed state alive through retirement. Acceptance alone says nothing about the eventual startup or shutdown result.

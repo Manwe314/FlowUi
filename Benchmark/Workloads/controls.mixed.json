@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "controls.mixed",
+  "revision": 1,
+  "hosts": ["native", "profile", "recording"],
+  "axis": {"name": "rows", "unit": "control rows", "quantum": 1},
+  "levels": [1, 4, 8, 16, 32, 64, 128],
+  "maximum": 128,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {"controls": 4},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "checks": ["row_bounds", "control_ids", "slider_values", "no_errors"],
+  "variants": ["stable", "changing", "rolling"]
+}

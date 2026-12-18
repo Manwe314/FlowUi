@@ -1,10 +1,10 @@
 #include "devSystems/devInterface/Performance/Workbench/DevTimelineViewport.hpp"
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
-#if FLOW_UI_DEV_MODE
-#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
-#include "FlowUi/Private/Core/text/TextLayoutService.hpp"
-#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
+#include "FlowUi/Private/Core/Service/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/UserInterface/text/TextLayoutService.hpp"
+#include "FlowUi/Public/Core/Service/managers/ViewPortManager.hpp"
 #include "devSystems/devInterface/CommonViewportDrawList.hpp"
 #include <algorithm>
 #include <bit>

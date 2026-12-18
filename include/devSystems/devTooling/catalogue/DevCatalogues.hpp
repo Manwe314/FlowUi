@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <cstdint>
 #include <span>
@@ -27,14 +27,21 @@ namespace FlowUi::devSystems::tooling {
 
 class DevSchemaRegistry;
 
-/** @brief Lazy, observation-only catalogues over borrowed app managers. Query spans and entry strings expire when their cache or source manager changes; retain texture leases only for displayed resources. */
+/**
+ * @brief Lazily reads catalogue data from borrowed application managers.
+ *
+ * Query spans and strings expire when their cache or source manager changes. Retain inspection
+ * leases for displayed textures.
+ */
 class DevCatalogues {
 public:
 	/** @brief Construct empty caches with no connected managers. */
 	DevCatalogues() = default;
 	/** @brief Release catalogue caches; connected managers remain caller-owned. */
 	~DevCatalogues() = default;
+	/** Each catalogue cache belongs to one set of connected managers. */
 	DevCatalogues(const DevCatalogues&) = delete;
+	/** Rebind the managers explicitly to invalidate dependent caches. */
 	DevCatalogues& operator=(const DevCatalogues&) = delete;
 
 	/** @brief Attach borrowed manager/registry pointers and invalidate dependent caches; dependencies must outlive subsequent queries. */
@@ -48,8 +55,13 @@ public:
 
 	/** @brief Borrow the lazily refreshed image catalogue; queryFailed(Images) distinguishes failure from an empty result. */
 	[[nodiscard]] std::span<const DevImageCatalogEntry> queryImages() noexcept;
-	/** Observe registered native lifetime units; an unavailable private allocation remains
-	 * explicitly unknown. */
+	/**
+	 * @brief Rebuild the native group catalogue and borrow its entries until the next query or
+	 * destruction.
+	 *
+	 * Use queryFailed(DevCatalogueQuery::NativeGroups) to distinguish failure from an empty
+	 * catalogue. Copy borrowed labels before storage changes.
+	 */
 	[[nodiscard]] std::span<const DevNativeGroupCatalogEntry> queryNativeGroups() noexcept;
 	/** @brief Borrow the lazily refreshed icon catalogue; queryFailed(Icons) distinguishes failure from an empty result. */
 	[[nodiscard]] std::span<const DevIconCatalogEntry> queryIcons() noexcept;
@@ -74,14 +86,14 @@ public:
 	[[nodiscard]] std::uint64_t iconRevision() const noexcept { return iconRevision_; }
 	/** @brief Return the source revision used by the current action cache. */
 	[[nodiscard]] std::uint64_t actionRevision() const noexcept { return actionRevision_; }
-	/** Distinguish a failed observation from a successfully observed empty collection. */
+	/** @brief Distinguish a failed observation from a successfully observed empty collection. */
 	[[nodiscard]] bool queryFailed(DevCatalogueQuery query) const noexcept {
 		return (failedQueries_ & (uint32_t{1} << static_cast<uint8_t>(query))) != 0;
 	}
 
 	/** @brief Retain the catalogue's current inspection texture bindings; an unavailable/empty texture set yields an empty lease. */
 	[[nodiscard]] DevCatalogLease acquireInspectionLease() noexcept;
-	/** Retain only the exact visible or focused texture set supplied by the interface. */
+	/** @brief Retain only the exact visible or focused texture set supplied by the interface. */
 	[[nodiscard]] DevCatalogLease acquireInspectionLease(std::span<const TextureHandle> textures) noexcept;
 	/** @brief Mark every observation cache stale; source application resources remain unchanged. */
 	void invalidateAllCaches() noexcept;

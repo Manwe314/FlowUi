@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,12 +9,17 @@
 #include <string_view>
 
 #include "FSEL/Theme.hpp"
+#include "FSEL/internal/PointerInteraction.hpp"
 #include "FSEL/internal/SliderMath.hpp"
-#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::FSEL {
 
-/** Axis along which the slider value changes. */
+/** @addtogroup flowui_fsel
+ * @{
+ */
+
+/** @brief Axis along which the slider value changes. */
 enum class SliderAxis {
 	/** Represent values or resizing along the horizontal axis. */
 	Horizontal,
@@ -22,7 +27,7 @@ enum class SliderAxis {
 	Vertical,
 };
 
-/** How an enabled pointer press starts a slider drag. */
+/** @brief How an enabled pointer press starts a slider drag. */
 enum class SliderPressBehavior {
 	/** Pressing anywhere moves the thumb to the pointer before dragging. */
 	JumpToPointer,
@@ -30,7 +35,7 @@ enum class SliderPressBehavior {
 	DragFromCurrent,
 };
 
-/** Bitmask of independently visible slider parts; combine values with operator|. */
+/** @brief Bitmask of independently visible slider parts; combine values with operator|. */
 enum class SliderVisualParts : uint8_t {
 	/** Hide track, fill and thumb. */
 	None = 0,
@@ -44,7 +49,7 @@ enum class SliderVisualParts : uint8_t {
 	All = Track | Fill | Thumb,
 };
 
-/** Combine visible slider parts into a single mask.
+/** @brief Combine visible slider parts into a single mask.
  * @par Example
  * @code{.cpp}
  * constexpr auto parts = FlowUi::FSEL::SliderVisualParts::Track |
@@ -58,7 +63,7 @@ enum class SliderVisualParts : uint8_t {
 		static_cast<uint8_t>(left) | static_cast<uint8_t>(right));
 }
 
-/** Return the visible slider parts shared by both masks.
+/** @brief Return the visible slider parts shared by both masks.
  * @par Example
  * @code{.cpp}
  * constexpr auto visible = FlowUi::FSEL::SliderVisualParts::All;
@@ -72,7 +77,7 @@ enum class SliderVisualParts : uint8_t {
 		static_cast<uint8_t>(left) & static_cast<uint8_t>(right));
 }
 
-/** Return whether parts contains any bit selected by part; None always returns false.
+/** @brief Return whether parts contains any bit selected by part; None always returns false.
  * @par Example
  * @code{.cpp}
  * constexpr auto parts = FlowUi::FSEL::SliderVisualParts::All;
@@ -86,7 +91,7 @@ enum class SliderVisualParts : uint8_t {
 	return (parts & part) != SliderVisualParts::None;
 }
 
-/** Optional appearance overrides for one interaction state; empty values inherit the active theme. */
+/** @brief Optional appearance overrides for one interaction state; empty values inherit the active theme. */
 struct SliderStateOverrides {
 	/** Track background color in Clay RGBA channels. Empty inherits the active theme. */
 	std::optional<Clay_Color> trackColor = std::nullopt;
@@ -103,24 +108,33 @@ struct SliderStateOverrides {
 };
 
 /**
- * Per-invocation Slider configuration. Borrowed models and text must remain valid through the
- * frame; empty visual overrides inherit the active FSELTheme.
+ * @brief Configure a slider that borrows a double through the current frame.
+ *
+ * Bounds are sorted. If either is nonfinite, the range defaults to [0, 1].
+ * The control clamps before snapping, preserving both endpoints. A disabled
+ * control or a missing drag sample ends the interaction without a commit.
  */
 struct SliderParameters {
-	/** Optional notification when an edit or drag transaction begins. */
+	/** Notify when an enabled press begins a drag, before any jump to the pointer. */
 	ActionCall onBegin{};
 	/** Optional notification after the bound value changes. */
 	ActionCall onChanged{};
-	/** Optional notification when the edit or drag transaction commits. */
+	/**
+	 * Notify on a sampled drag release, even outside the slider or with no
+	 * value change. Disablement or lost capture ends the drag without notification.
+	 */
 	ActionCall onCommit{};
-	/** Optional snapping interval. For example, 0.01 produces hundredths. */
+	/**
+	 * Snap to the nearest interval measured from the lower bound. Omitted,
+	 * nonpositive and nonfinite steps allow continuous adjustment.
+	 */
 	std::optional<double> roundingStep = std::nullopt;
 
 	/** Borrowed authoritative value. Null disables interaction. */
 	double* value = nullptr;
-	/** Lower bound of the native value range. */
+	/** First range endpoint. Either ordering is accepted. */
 	double minimum = 0.0;
-	/** Upper bound of the native value range. */
+	/** Second range endpoint. Equal endpoints hold the value fixed. */
 	double maximum = 1.0;
 	/** Appearance when enabled and idle. Empty colors inherit the theme. */
 	SliderStateOverrides idleOverrides{};
@@ -174,7 +188,7 @@ struct SliderParameters {
 	bool enabled = true;
 };
 
-/** Per-instance interaction state maintained by the element and retained by ElementManager. */
+/** @brief Per-instance interaction state maintained by the element and retained by ElementManager. */
 struct SliderState {
 	/** Whether a pointer drag is currently active. */
 	bool isDragging = false;
@@ -184,15 +198,15 @@ struct SliderState {
 	double valueAtPress = 0.0;
 };
 
-/** Build-only controlled slider with independently optional track, fill, and thumb. */
+/** @brief Build-only controlled slider with independently optional track, fill, and thumb. */
 struct Slider {
-	/** Per-invocation configuration copied into ElementBuilder. */
+	/** @brief Per-invocation configuration copied into ElementBuilder. */
 	using Parameters = SliderParameters;
-	/** Per-instance state owned and retained by ElementManager. */
+	/** @brief Per-instance state owned and retained by ElementManager. */
 	using State = SliderState;
-	/** Frame-scoped context supplied to the element build hooks. */
+	/** @brief Frame-scoped context supplied to the element build hooks. */
 	using BuildContext = ElementBuildContext<Slider>;
-	/** Frame-scoped context supplied to pointer and logic hooks. */
+	/** @brief Frame-scoped context supplied to pointer and logic hooks. */
 	using InteractionContext = ElementInteractionContext<Slider>;
 
 	/** Stable definition identity used for registration, state and semantic parts. */
@@ -201,8 +215,8 @@ struct Slider {
 	static constexpr std::string_view debugName = "FSEL Slider";
 
 	/**
-	 * ElementBuilder hover hook; requests the enabled control cursor. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Request the hover cursor when the slider is bound and enabled.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onHovered(InteractionContext& context) {
 		if (isEnabled(context.params)) {
@@ -211,8 +225,8 @@ struct Slider {
 	}
 
 	/**
-	 * ElementBuilder press hook; begins the enabled control interaction. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Capture the initial value and pointer, notify onBegin and optionally jump to the press.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onPressed(InteractionContext& context) {
 		auto& state = context.state();
@@ -222,9 +236,9 @@ struct Slider {
 		}
 
 		const detail::slider::Bounds bounds = resolveBounds(context.params);
-		const FrameInput& input = context.uiManager.getCurrentFrameInput();
 		state.isDragging = true;
-		state.pointerAtPress = pointerPosition(context.params.axis, input);
+		state.pointerAtPress =
+			pointerPosition(context.params.axis, detail::pointer::pressPosition(context));
 		state.valueAtPress = detail::slider::snapValue(
 			*context.params.value,
 			bounds,
@@ -232,13 +246,13 @@ struct Slider {
 
 		invokeIfBound(context, context.params.onBegin);
 		if (context.params.pressBehavior == SliderPressBehavior::JumpToPointer) {
-			updateFromPointer(context, bounds);
+			updateFromPointer(context, bounds, state.pointerAtPress);
 		}
 	}
 
 	/**
-	 * ElementBuilder logic hook; reconciles retained interaction state with the current input.
-	 * @param context Borrowed context valid for this callback only.
+	 * @brief Update the borrowed value from the drag sample and commit a sampled release.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void runLogic(InteractionContext& context) {
 		auto& state = context.state();
@@ -250,22 +264,29 @@ struct Slider {
 			return;
 		}
 
-		const FrameInput& input = context.uiManager.getCurrentFrameInput();
-		if (!input.mouseDown[0]) {
+		const auto sample = detail::pointer::dragSample(context);
+		if (!sample) {
+			state.isDragging = false;
+			return;
+		}
+		updateFromPointer(context, resolveBounds(context.params),
+						  pointerPosition(context.params.axis, sample->position));
+		if (sample->released) {
 			state.isDragging = false;
 			invokeIfBound(context, context.params.onCommit);
 			return;
 		}
 
 		requestCursor(context, true);
-		updateFromPointer(context, resolveBounds(context.params));
 	}
 
 	/**
-	 * ElementBuilder draw hook; emits this control and its children for the active frame. @param
-	 * context Borrowed context valid for this callback only.
+	 * @brief Draw the requested track, fill and thumb using the clamped value ratio.
+	 * @param context Build data borrowed for this callback.
 	 */
 	static void buildElement(BuildContext& context) {
+		if (!isEnabled(context.params))
+			context.uiManager.setPointerPolicy(context.id, detail::pointer::blocked);
 		const auto& theme = FlowUi::ValueOrThrow(context.uiManager.theme<FSELTheme>()).get().sliderTheme;
 		const Geometry geometry = resolveGeometry(context.params, theme);
 		const FSELSliderStateTheme appearance = resolveAppearance(context, theme);
@@ -375,13 +396,14 @@ private:
 		return params.inverted ? -direction : direction;
 	}
 
-	static float pointerPosition(SliderAxis axis, const FrameInput& input) {
-		return axis == SliderAxis::Horizontal ? input.mouseX : input.mouseY;
+	[[nodiscard]] static float pointerPosition(SliderAxis axis, Clay_Vector2 position) noexcept {
+		return axis == SliderAxis::Horizontal ? position.x : position.y;
 	}
 
 	static double pointerRatio(
 		InteractionContext& context,
-		const Geometry& geometry) {
+		const Geometry& geometry,
+		float pointer) {
 		const Clay_ElementData rootData = Clay_GetElementData(context.clayID());
 		if (!rootData.found) {
 			return detail::slider::normalizedRatio(
@@ -398,9 +420,6 @@ private:
 			: rootData.boundingBox.height;
 		const float thumbLength = std::min(geometry.thumbLength, actualLength);
 		const float travel = std::max(actualLength - thumbLength, 1.0f);
-		const float pointer = pointerPosition(
-			context.params.axis,
-			context.uiManager.getCurrentFrameInput());
 		return std::clamp(
 			static_cast<double>((pointer - origin - thumbLength * 0.5f) / travel),
 			0.0,
@@ -409,12 +428,13 @@ private:
 
 	static void updateFromPointer(
 		InteractionContext& context,
-		detail::slider::Bounds bounds) {
+		detail::slider::Bounds bounds,
+		float pointer) {
 		const auto& theme = FlowUi::ValueOrThrow(context.uiManager.theme<FSELTheme>()).get().sliderTheme;
 		const Geometry geometry = resolveGeometry(context.params, theme);
 		double ratio = 0.0;
 		if (context.params.pressBehavior == SliderPressBehavior::JumpToPointer) {
-			ratio = pointerRatio(context, geometry);
+			ratio = pointerRatio(context, geometry, pointer);
 			if (valueDirection(context.params) < 0.0) {
 				ratio = 1.0 - ratio;
 			}
@@ -429,9 +449,6 @@ private:
 			const double travel = std::max(
 				static_cast<double>(actualLength - geometry.thumbLength),
 				1.0);
-			const float pointer = pointerPosition(
-				context.params.axis,
-				context.uiManager.getCurrentFrameInput());
 			const double deltaRatio =
 				static_cast<double>(pointer - context.state().pointerAtPress) /
 				travel * valueDirection(context.params);
@@ -644,12 +661,11 @@ private:
 	}
 };
 
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a Slider. */
 inline constexpr Slider kSlider{};
 static_assert(validate_flow_element<Slider>());
 static_assert(DrawableFlowElement<Slider>);
+
+/** @} */
 
 } // namespace FlowUi::FSEL

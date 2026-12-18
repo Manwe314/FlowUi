@@ -8,12 +8,12 @@
  * @brief Public DevTooling declarations for optional development services.
  */
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include "devSystems/DevConfig.hpp"
-#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/WindowId.hpp"
 #include "devSystems/devTooling/bake/DevBakePipeline.hpp"
 #include "devSystems/devTooling/catalogue/DevCatalogues.hpp"
 #include "devSystems/devTooling/overlay/DevOverlayService.hpp"
@@ -28,7 +28,12 @@ namespace FlowUi::devSystems {
 class DevTimingRecorder;
 class MemorySampleSink;
 
-/** Development-only shell for live and offline developer-tool surfaces. */
+/**
+ * @brief Owns the developer schema, override, capture and inspection services.
+ *
+ * Borrow through devTooling() in a managed run. The owner stays at a stable address, and its
+ * services share its lifetime.
+ */
 class DevTooling {
 public:
 	/**
@@ -41,9 +46,13 @@ public:
 	 */
 	~DevTooling();
 
+	/** The tooling owner keeps its own schema, capture and override services. */
 	DevTooling(const DevTooling&) = delete;
+	/** Copy assignment would replace live tooling services. */
 	DevTooling& operator=(const DevTooling&) = delete;
+	/** The owner stays at a stable address for its internal service bindings. */
 	DevTooling(DevTooling&&) = delete;
+	/** Move assignment would invalidate borrowed service references. */
 	DevTooling& operator=(DevTooling&&) = delete;
 
 	/** @brief Borrow the schema registry; this owner controls its lifetime. */
@@ -81,12 +90,12 @@ public:
 	 */
 	[[nodiscard]] const tooling::DevCatalogues& catalogues() const noexcept { return catalogues_; }
 
-	/** Session-owned application-window inspection controller. */
+	/** @brief Session-owned application-window inspection controller. */
 	[[nodiscard]] tooling::DevInspectInteractionController& inspect_interaction() noexcept { return inspect_interaction_; }
 	/** @brief Borrow the session inspection controller without mutation. */
 	[[nodiscard]] const tooling::DevInspectInteractionController& inspect_interaction() const noexcept { return inspect_interaction_; }
 
-	/** Attachment surface for externally supplied overlays. */
+	/** @brief Attachment surface for externally supplied overlays. */
 	void setOverlaySelection(
 		WindowId window,
 		const tooling::DevOverlaySelectionSpec& selection) noexcept;
@@ -104,7 +113,7 @@ public:
 		WindowId window,
 		tooling::DevOverlaySelectionSpec& outSelection) const noexcept;
 
-	/** Persist the current bakeable live edits to the active .flowchanges manifest. */
+	/** @brief Persist the current bakeable live edits to the active .flowchanges manifest. */
 	tooling::DevCommandResult bakeActiveEdits() noexcept;
 	/** @brief Return owned manifest/compiled status; collection failures propagate. */
 	[[nodiscard]] tooling::DevBakeStatusSnapshot queryBakeStatus() const;
@@ -120,7 +129,7 @@ public:
 	void commitAtSafePoint(
 		ThemeManager& themes,
 		DevTimingRecorder* timing = nullptr) noexcept;
-#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	/**
 	 * @brief Append current tooling capacity samples to sink without consuming producer records.
 	 */

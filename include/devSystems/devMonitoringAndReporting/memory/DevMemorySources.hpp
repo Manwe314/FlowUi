@@ -2,9 +2,9 @@
 
 #include "devSystems/devMonitoringAndReporting/memory/DevMemoryTypes.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
-#include "FlowUi/Private/Core/memory/capacity/MemoryCapacityTargets.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/capacity/MemoryCapacityTargets.hpp"
 #include <utility>
 
 namespace FlowUi::devSystems::memory_sources {
@@ -68,7 +68,7 @@ inline constexpr auto kMemoryWorkbench = makeMemorySourceDescriptor(
 inline constexpr auto kDevTreeCapture = makeMemorySourceDescriptor(
 	"flowui.memory.development.tooling.tree_capture", MemoryDomain::ManagerCpu,
 	MemorySourceKind::Development, MemoryAccuracy::AllocatorRequested, kDevTooling.id);
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 /** Static source descriptor for agentic workflow CPU overhead. */
 inline constexpr auto kAgenticCpu = makeMemorySourceDescriptor(
 	"flowui.memory.development.agentic.cpu", MemoryDomain::ManagerCpu,
@@ -378,7 +378,7 @@ inline constexpr StaticMemorySourceDescriptor kAll[] = {
 	kGraphicsHeaps,
 };
 
-/** Physical parent for a diagnostic demand child; child bytes must not be added again. */
+/** @brief Physical parent for a diagnostic demand child; child bytes must not be added again. */
 [[nodiscard]] constexpr MemorySourceId
 initial_capacity_parent(const FlowUi::detail::InitialCapacityDefinition& definition) noexcept {
 	const auto key = definition.key;
@@ -410,7 +410,7 @@ initial_capacity_parent(const FlowUi::detail::InitialCapacityDefinition& definit
 }
 
 /**
- * Return owned built-in capacity target metadata, including compiled subsystem targets at memory level
+ * @brief Return owned built-in capacity target metadata, including compiled subsystem targets at memory level
  * two and above.
  */
 inline std::vector<MemoryTuningTargetDescriptor> tuningTargets() {
@@ -440,7 +440,7 @@ inline std::vector<MemoryTuningTargetDescriptor> tuningTargets() {
 	result.push_back({"storage.initialInstanceBytesPerFrame", kRendererFramePayload.tuningTarget,
 					  kRendererFramePayload.id, 256u, SIZE_MAX / 2ull, 256u, 1024ull * 1024ull,
 					  Metric::LogicalLiveBytes, Unit::Bytes, Policy::RestartRequired});
-#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	for (const auto& definition : FlowUi::detail::initial_capacity_definitions) {
 		if (!definition.storage_member.empty())
 			continue;

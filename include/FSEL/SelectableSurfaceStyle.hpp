@@ -7,7 +7,11 @@
 
 namespace FlowUi::FSEL {
 
-/** Optional appearance overrides for one interaction state; empty values inherit the active theme. */
+/** @addtogroup flowui_fsel
+ * @{
+ */
+
+/** @brief Optional appearance overrides for one interaction state; empty values inherit the active theme. */
 struct SelectableSurfaceStateOverrides {
 	/** Surface background color in Clay RGBA channels. Empty inherits the active theme. */
 	std::optional<Clay_Color> backgroundColor = std::nullopt;
@@ -15,7 +19,7 @@ struct SelectableSurfaceStateOverrides {
 	std::optional<Clay_Color> borderColor = std::nullopt;
 };
 
-/** Layout and appearance shared by selectable surface based elements. */
+/** @brief Layout and appearance shared by selectable surface based elements. */
 struct SelectableSurfaceStyle {
 	/** Clay width and height sizing rules for the root element. */
 	Clay_Sizing sizing = {
@@ -52,5 +56,7 @@ struct SelectableSurfaceStyle {
 	/** Appearance when selected and disabled. Empty colors inherit the theme. */
 	SelectableSurfaceStateOverrides selectedDisabledOverrides{};
 };
+
+/** @} */
 
 } // namespace FlowUi::FSEL

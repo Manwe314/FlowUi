@@ -6,7 +6,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 
 namespace FlowUi {
 

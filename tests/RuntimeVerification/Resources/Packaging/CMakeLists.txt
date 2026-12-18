@@ -9,9 +9,9 @@ foreach(case_id IN ITEMS N01 N02 N03 N04 N05 N06 N07 N08 N09 N10 N11 N12 N13 N14
        (case_id STREQUAL "N14" AND NOT APPLE))
         continue()
     endif()
-    add_test(NAME flowui.resources.${case_id}
+    flowui_register_case(ID flowui.resources.${case_id}
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/Packaging.py"
             "${case_id}" "${CMAKE_COMMAND}" "${CMAKE_CXX_COMPILER}"
-            "${PROJECT_SOURCE_DIR}/cmake" "${CMAKE_CURRENT_BINARY_DIR}" "${PROJECT_BINARY_DIR}/include")
-    set_tests_properties(flowui.resources.${case_id} PROPERTIES LABELS resource-manager TIMEOUT 90)
+            "${PROJECT_SOURCE_DIR}/cmake" "${CMAKE_CURRENT_BINARY_DIR}" "${PROJECT_BINARY_DIR}/include"
+        LABELS resources package TIMEOUT 90)
 endforeach()

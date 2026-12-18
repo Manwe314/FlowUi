@@ -1,6 +1,6 @@
 #include "devSystems/devMonitoringAndReporting/reporting/DevPerformanceExport.hpp"
-#if FLOW_UI_DEV_MODE
-#include "FlowUi/Private/Core/resources/discovery/ExecutableDirectory.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
+#include "FlowUi/Private/Core/Service/resources/discovery/ExecutableDirectory.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>

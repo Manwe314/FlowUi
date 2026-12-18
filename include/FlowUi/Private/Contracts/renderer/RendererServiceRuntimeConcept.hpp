@@ -5,10 +5,10 @@
 #include "FlowUi/Private/Contracts/renderer/RendererRuntimeTypes.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererTeardownTypes.hpp"
 #include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
-#include "FlowUi/Public/Core/configuration/RendererConfig.hpp"
-#include "FlowUi/Public/Core/configuration/ResourceConfig.hpp"
-#include "FlowUi/Public/Core/configuration/UiConfig.hpp"
-#include "FlowUi/Public/Core/configuration/WindowConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/RendererConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/ResourceConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/UiConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/WindowConfig.hpp"
 
 #include <concepts>
 #include <cstdint>
@@ -138,7 +138,7 @@ concept RendererWindowRuntimeConcept =
 			renderer.acquireFrame(window, windowId)
 		} noexcept -> std::same_as<Result<FrameAcquisition>>;
 		{ renderer.progress(window, budget) } noexcept -> std::same_as<Result<ProgressReport>>;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		{
 			renderer.drainWindow(window, windowId, std::declval<devSystems::DevGpuTiming*>())
 		} noexcept -> std::same_as<StepResult<Renderer::Manifest::mayDeferWindowDrain>>;

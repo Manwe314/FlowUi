@@ -1,11 +1,11 @@
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanAgenticFrameCapture.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/StorageFormatConversions.hpp"
 
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
-#include "FlowUi/Private/Core/managers/storage/ResourceKeyNormalization.hpp"
-#include "FlowUi/Private/Core/managers/viewports/ViewportManagerAccess.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/managers/storage/ResourceKeyNormalization.hpp"
+#include "FlowUi/Private/Core/Service/managers/viewports/ViewportManagerAccess.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Context.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/Vma.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/ViewportStorageController.hpp"
@@ -27,7 +27,8 @@ namespace {
 
 namespace storage = ::FlowUi::detail::storage;
 
-/** Sole mechanical owner; storage invokes destruction only after its accepted uses retire. */
+/** @brief Own the mapped staging allocation and buffer for a capture.
+ * After adoption, storage defers destruction until all accepted uses retire. */
 struct AgenticStagingGroup final {
 	VmaAllocator allocator{};
 	VmaAllocation allocation{};
@@ -162,6 +163,10 @@ std::atomic<bool> any_enabled{false};
 	return static_cast<std::uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
 }
 
+/** @brief Deliver recorded captures from a completed, non-quarantined slot.
+ * copy_duration_ns measures host invalidation and conversion to RGB. The GPU
+ * transfer and the wait for completion precede this interval.
+ */
 void finish_slot(VulkanContext& context, Device& device, Slot& slot,
 				 std::vector<Completion>& completions) noexcept {
 	for (auto& capture : slot.captures) {

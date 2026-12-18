@@ -2608,20 +2608,20 @@ INCLUDE_FILE_PATTERNS  =
 # recursively expanded use the := operator instead of the = operator.
 # This tag requires that the tag ENABLE_PREPROCESSING is set to YES.
 
-PREDEFINED             = FLOW_UI_DEV_MODE=1 \
-                         FLOW_UI_AGENTIC_WORKFLOW=1 \
-                         FLOW_UI_DEV_CAPTURE_CLAY=1 \
-                         FLOWUI_DEV_TIMING_LEVEL=3 \
-                         FLOWUI_DEV_MEMORY_LEVEL=4 \
-                         FLOWUI_DEV_ERROR_LEVEL=4 \
+PREDEFINED             = FLOWUI_CONFIG_DEV_MODE=1 \
+                         FLOWUI_CONFIG_AGENTIC_WORKFLOW=1 \
+                         FLOWUI_CONFIG_DEV_CAPTURE_CLAY=1 \
+                         FLOWUI_CONFIG_DEV_TIMING_LEVEL=3 \
+                         FLOWUI_CONFIG_DEV_MEMORY_LEVEL=4 \
+                         FLOWUI_CONFIG_DEV_ERROR_LEVEL=4 \
                          "FLOWUI_DEV_SCHEMA(...)=" \
                          "FLOWUI_DEV_FIELD(...)=" \
-                         FLOWUI_PUBLIC_VULKAN_INTEROP=1 \
-                         FLOWUI_INCLUDE_ICON_MANAGER=1 \
-                         FLOWUI_RUNTIME_FONT_BAKING=1 \
-                         FLOWUI_INTERNAL_VIEWPORT_MANAGER=1 \
-                         FLOWUI_SOURCE_DIR="." \
-                         FLOWUI_SHADER_OUTPUT_DIR="."
+                         FLOWUI_CONFIG_VIEWPORT_INTEROP=1 \
+                         FLOWUI_CONFIG_RENDERER_VULKAN=1 \
+                         FLOWUI_CONFIG_FSELI=1 \
+                         FLOWUI_CONFIG_ICON_MANAGER=1 \
+                         FLOWUI_CONFIG_RUNTIME_FONT_BAKING=1 \
+                         FLOWUI_INTERNAL_VIEWPORT_MANAGER=1
 
 # If the MACRO_EXPANSION and EXPAND_ONLY_PREDEF tags are set to YES then this
 # tag can be used to specify a list of macro names that should be expanded. The

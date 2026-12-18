@@ -1,11 +1,13 @@
 #pragma once
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_DEV_MODE
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/memory/DevMemoryTypes.hpp"
 #include <cstdint>
 
 namespace FlowUi::devSystems {
-/** Evidence strength from the retained operation stream, independent of error presentation. */
+/**
+ * @brief Evidence strength from the retained operation stream, independent of error presentation.
+ */
 enum class MemoryCorrelationMatch : uint8_t {
 	/** No retained evidence was captured for the query. */
 	NotCaptured,
@@ -20,7 +22,7 @@ enum class MemoryCorrelationMatch : uint8_t {
 	/** Relevant evidence has already left bounded retained history. */
 	Evicted
 };
-/** Owned scalar evidence; contains no references into mutable source tables or rings. */
+/** @brief Owned scalar evidence independent of mutable source tables and history rings. */
 struct MemoryCorrelationResult {
 	uint64_t event_sequence = 0, /**< Sequence of the matched retained event, or zero when absent. */
 		source = 0, /**< Stable memory source of the matched evidence. */
@@ -36,7 +38,11 @@ struct MemoryCorrelationResult {
 	bool event_capture_enabled = false, /**< Whether operation detail capture was enabled. */
 		incomplete = false; /**< Whether evidence limitations prevent complete attribution. */
 };
-/** One batched lookup. Results are overwritten coherently under the memory service lock. */
+/**
+ * @brief One batched lookup.
+ *
+ * Results are overwritten coherently under the memory service lock.
+ */
 struct MemoryCorrelationQuery {
 	/** Owned output replaced when the batch is evaluated. */
 	MemoryCorrelationResult result{};
@@ -47,12 +53,12 @@ struct MemoryCorrelationQuery {
 		submission = 0, /**< Optional GPU submission identity. */
 		timestamp_ns = 0; /**< Monotonic occurrence timestamp in nanoseconds. */
 };
-/** Actual candidates visited; no full payload snapshots are made by a correlation batch. */
+/** @brief Candidates visited during correlation without copying full payloads. */
 struct MemoryCorrelationWork {
 	uint64_t event_candidates = 0, /**< Actual retained operation candidates examined. */
 		source_checks = 0; /**< Actual source-index candidates examined. */
 };
-/** Progress of a bounded append into a caller's explicitly pinned event collection. */
+/** @brief Progress of a bounded append into a caller's explicitly pinned event collection. */
 struct MemoryEventRead {
 	uint64_t generation = 0, /**< History generation represented by destination/cursor. */
 		cursor = 0, /**< Last appended retained event sequence. */

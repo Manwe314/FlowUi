@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <filesystem>
 #include <vector>
@@ -15,29 +15,29 @@ namespace FlowUi::devSystems::tooling {
 class DevSchemaRegistry;
 class DevOverrideEngine;
 
-/** Resolve a current authored field, rejecting differing values within definition scope. */
+/** @brief Resolve a current authored field, rejecting differing values within definition scope. */
 [[nodiscard]] DevValueCaptureStatus query_authored_element_value(
 	const DevOverrideEngine& overrides, const tooling::DevSchemaGeneration& schema,
 	const DevElementOverrideTarget& target, const DevOverrideFieldKey& field,
 	DevOwnedValue& destination) noexcept;
-/** Resolve a saved element field path against the current authored observations. */
+/** @brief Resolve a saved element field path against the current authored observations. */
 [[nodiscard]] DevValueCaptureStatus query_authored_element_value(
 	const DevOverrideEngine& overrides, const tooling::DevSchemaGeneration& schema,
 	const DevBakeEntry& entry, WindowId window, DevOwnedValue& destination) noexcept;
 
-/** Serializable reflected value, shared by bake diffs and theme exports. */
+/** @brief Serializable reflected value, shared by bake diffs and theme exports. */
 struct DevSerializedValue {
 	/** @brief Owned reflected JSON representation. */
 	std::string json;
 	/** @brief Owned validated C++ initializer representation. */
 	std::string cpp;
 };
-/** Format a reflected value without making byte-level assumptions about its type. */
+/** @brief Format a reflected value without making byte-level assumptions about its type. */
 [[nodiscard]] std::optional<DevSerializedValue>
 serialize_dev_value(const tooling::DevSchemaGeneration& schema, tooling::DevTypeIndex type,
 					const void* value) noexcept;
 
-/** Runtime capture/coalescing side of the manifest-driven baking pipeline. */
+/** @brief Runtime capture/coalescing side of the manifest-driven baking pipeline. */
 class DevBakePipeline {
 public:
 	/** @brief Borrow the registry and override engine for the pipeline lifetime; no manifest is written by construction.
@@ -56,21 +56,21 @@ public:
 
 	/** @brief Capture currently bakeable live edits and persist their manifest; return an explicit command result. */
 	DevCommandResult bake() noexcept;
-	/** Build one owned review snapshot for all domains without changing live values or disk. */
+	/** @brief Build one owned review snapshot for all domains without changing live values or disk. */
 	[[nodiscard]] DevChangesReviewPlan
 	query_review(const DevChangesReviewRequest& request = {}) const noexcept;
-	/** Commit the reviewed revision once. A supplied current memory revision guards staged edits.
+	/** @brief Commit the reviewed revision once. A supplied current memory revision guards staged edits.
 	 */
 	[[nodiscard]] DevCommandResult
 	commit_review(const DevChangesReviewPlan& plan,
 				  std::uint64_t current_memory_revision = 0) noexcept;
-	/** Upsert selected capacities without requiring an element schema; review export does not
+	/** @brief Upsert selected capacities without requiring an element schema; review export does not
 	 * activate. */
 	[[nodiscard]] DevCommandResult
 	save_memory_capacities(const FlowUi::detail::MemoryCapacityManifest& selections,
 						   std::span<const std::string_view> removed = {},
 						   const std::filesystem::path& review_path = {}) noexcept;
-	/** Remove all memory settings while retaining element/theme entries. */
+	/** @brief Remove all memory settings while retaining element/theme entries. */
 	[[nodiscard]] DevCommandResult reset_memory_capacities() noexcept;
 	/** @brief Return an owned current eligibility/status snapshot; collection/allocation failures propagate. */
 	[[nodiscard]] DevBakeStatusSnapshot queryStatus() const;

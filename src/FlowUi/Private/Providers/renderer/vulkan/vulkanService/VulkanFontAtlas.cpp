@@ -1,11 +1,13 @@
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
-#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
-#include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/Service/managers/storage/StorageBinding.hpp"
 #include "FlowUi/Public/Providers/renderer/vulkan/FontAtlas.hpp"
-#include "FlowUi/Public/Core/managers/FontManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/FontManager.hpp"
 
 namespace FlowUi::detail::font {
-/** Selected native extension access; the common catalogue owns semantic publications only. */
+/** @brief Resolve borrowed Vulkan objects alongside the current atlas publication.
+ * Missing objects produce null handles. Storage retains ownership, so observers
+ * must reacquire the handles when the binding revision changes. */
 struct FontAtlasAccess {
 	[[nodiscard]] static Result<Font::AtlasArrayResource>
 	observe(const FontManager& manager) noexcept try {

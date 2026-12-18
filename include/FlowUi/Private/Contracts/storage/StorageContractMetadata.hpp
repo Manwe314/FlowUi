@@ -2,9 +2,9 @@
 
 #include <cstdint>
 
-#include "FlowUi/Private/Core/providerSelection/renderer/RendererTypesSelection.hpp"
+#include "FlowUi/Private/Core/BootStrap/providerSelection/renderer/RendererTypesSelection.hpp"
 #include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
 namespace FlowUi::detail::storage {
 
@@ -38,7 +38,7 @@ inline constexpr uint64_t requiredStorageCapabilities =
 	storageCapabilityMask(StorageCapability::AccountedTransfers) |
 	storageCapabilityMask(StorageCapability::CpuWriteProtocol) |
 	storageCapabilityMask(StorageCapability::NativeObjectGroups)
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	| storageCapabilityMask(StorageCapability::DevelopmentTelemetry)
 #endif
 	;

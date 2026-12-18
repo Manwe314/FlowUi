@@ -1,6 +1,6 @@
 #include "devSystems/devMonitoringAndReporting/timing/DevTiming.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <algorithm>
 #include <atomic>
@@ -20,7 +20,7 @@ namespace {
 using TimingClock = std::chrono::steady_clock;
 
 [[nodiscard]] constexpr CpuTimingLevel clampToCompiledCpuLevel(CpuTimingLevel requested) noexcept {
-	constexpr uint8_t compiledMaximum = static_cast<uint8_t>(FLOWUI_DEV_TIMING_LEVEL);
+	constexpr uint8_t compiledMaximum = static_cast<uint8_t>(FLOWUI_CONFIG_DEV_TIMING_LEVEL);
 	return static_cast<CpuTimingLevel>(
 		std::min(static_cast<uint8_t>(requested), compiledMaximum));
 }

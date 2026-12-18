@@ -2,94 +2,94 @@
 # Runtime-only headers remain library inputs and are not part of the installed surface.
 
 set(FLOWUI_PUBLIC_HEADERS
-    FlowUi/Public/Core/application/RendererDiagnostics.hpp
+    FlowUi/Public/Core/Service/RendererDiagnostics.hpp
     FlowUi/Public/Contracts/renderer/ViewportTypes.hpp
     FlowUi/Public/Contracts/application/AppCallbacks.hpp
-    FlowUi/Public/Core/application/AppService.hpp
-    FlowUi/Public/Core/application/Run.hpp
-    FlowUi/Public/Core/application/RunResult.hpp
-    FlowUi/Public/Core/application/ManagedElementWindows.hpp
-    FlowUi/Public/Core/graphics/Color.hpp
-    FlowUi/Public/Core/application/Flow.hpp
-    FlowUi/Public/Core/defaults/FlowUiTheme.hpp
+    FlowUi/Public/Core/Service/AppService.hpp
+    FlowUi/Public/Core/BootStrap/Run.hpp
+    FlowUi/Public/Core/BootStrap/RunResult.hpp
+    FlowUi/Public/Core/Service/windows/ManagedElementWindows.hpp
+    FlowUi/Public/Core/Service/graphics/Color.hpp
+    FlowUi/Public/Core/BootStrap/Flow.hpp
+    FlowUi/Public/Core/Service/defaults/FlowUiTheme.hpp
     FlowUi/Public/Contracts/renderer/GraphicsTypes.hpp
-    FlowUi/Public/Core/application/RendererBuildInfo.hpp
-    FlowUi/Public/Core/resources/Resources.hpp
-    FlowUi/Public/Core/graphics/TextureRef.hpp
-    FlowUi/Public/Core/defaults/FontDefaults.hpp
-    FlowUi/Public/Core/defaults/FselIcons.hpp
-    FlowUi/Public/Core/defaults/InputDefaults.hpp
-    FlowUi/Public/Core/defaults/ShortcutDefaults.hpp
-    FlowUi/Public/Core/defaults/TextureDefaults.hpp
-    FlowUi/Public/Core/configuration/AppConfig.hpp
-    FlowUi/Public/Core/configuration/ExecutionOptions.hpp
-    FlowUi/Public/Core/configuration/PlatformOptions.hpp
-    FlowUi/Public/Core/configuration/DevToolsConfig.hpp
-    FlowUi/Public/Core/configuration/IconManagerConfig.hpp
-    FlowUi/Public/Core/configuration/InputConfig.hpp
-    FlowUi/Public/Core/configuration/MemoryCapacityProfile.hpp
-    FlowUi/Public/Core/configuration/ResourceConfig.hpp
-    FlowUi/Public/Core/configuration/ShortcutManagerConfig.hpp
-    FlowUi/Public/Core/configuration/StorageConfig.hpp
-    FlowUi/Public/Core/configuration/UiConfig.hpp
-    FlowUi/Public/Core/configuration/RendererConfig.hpp
-    FlowUi/Public/Core/configuration/VulkanConfig.hpp
-    FlowUi/Public/Core/configuration/WindowConfig.hpp
-    FlowUi/Public/Core/elementSystem/ElementBuilder.hpp
+    FlowUi/Public/Core/BootStrap/RendererBuildInfo.hpp
+    FlowUi/Public/Core/Service/resources/Resources.hpp
+    FlowUi/Public/Core/Service/graphics/TextureRef.hpp
+    FlowUi/Public/Core/Service/defaults/FontDefaults.hpp
+    FlowUi/Public/Core/Service/defaults/FselIcons.hpp
+    FlowUi/Public/Core/Service/defaults/InputDefaults.hpp
+    FlowUi/Public/Core/Service/defaults/ShortcutDefaults.hpp
+    FlowUi/Public/Core/Service/defaults/TextureDefaults.hpp
+    FlowUi/Public/Core/BootStrap/configuration/AppConfig.hpp
+    FlowUi/Public/Core/BootStrap/configuration/ExecutionOptions.hpp
+    FlowUi/Public/Core/BootStrap/configuration/PlatformOptions.hpp
+    FlowUi/Public/Core/BootStrap/configuration/DevToolsConfig.hpp
+    FlowUi/Public/Core/BootStrap/configuration/IconManagerConfig.hpp
+    FlowUi/Public/Core/BootStrap/configuration/InputConfig.hpp
+    FlowUi/Public/Core/BootStrap/configuration/MemoryCapacityProfile.hpp
+    FlowUi/Public/Core/BootStrap/configuration/ResourceConfig.hpp
+    FlowUi/Public/Core/BootStrap/configuration/ShortcutManagerConfig.hpp
+    FlowUi/Public/Core/BootStrap/configuration/StorageConfig.hpp
+    FlowUi/Public/Core/BootStrap/configuration/UiConfig.hpp
+    FlowUi/Public/Core/BootStrap/configuration/RendererConfig.hpp
+    FlowUi/Public/Core/BootStrap/configuration/VulkanConfig.hpp
+    FlowUi/Public/Core/BootStrap/configuration/WindowConfig.hpp
+    FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp
     FlowUi/Public/Contracts/elementSystem/ElementConcepts.hpp
     FlowUi/Public/Contracts/elementSystem/ElementContexts.hpp
-    FlowUi/Public/Core/elementSystem/ElementSet.hpp
+    FlowUi/Public/Core/UserInterface/elementSystem/ElementSet.hpp
     FlowUi/Public/Contracts/elementSystem/ElementStatePolicy.hpp
     FlowUi/Public/Contracts/elementSystem/ElementTypes.hpp
     FlowUi/Public/Providers/elementSystem/standard/Button.hpp
-    FlowUi/Public/Core/errorManagement/Error.hpp
-    FlowUi/Public/Core/errorManagement/ErrorCodeTypes.hpp
-    FlowUi/Public/Core/errorManagement/ErrorCodes.hpp
-    FlowUi/Public/Core/errorManagement/ErrorEvents.hpp
-    FlowUi/Public/Core/errorManagement/ErrorPolicy.hpp
-    FlowUi/Public/Core/errorManagement/ErrorSites.hpp
-    FlowUi/Public/Core/errorManagement/ErrorTypes.hpp
-    FlowUi/Public/Core/errorManagement/ErrorValue.hpp
-    FlowUi/Public/Core/errorManagement/Exception.hpp
-    FlowUi/Public/Core/errorManagement/Result.hpp
-    FlowUi/Public/Core/identificationTypes/ElementID.hpp
-    FlowUi/Public/Core/identificationTypes/ElementIDTypes.hpp
-    FlowUi/Public/Core/identificationTypes/MemoryCapacityTargets.hpp
-    FlowUi/Public/Core/identificationTypes/ResourceKey.hpp
-    FlowUi/Public/Core/identificationTypes/TextureHandle.hpp
-    FlowUi/Public/Core/identificationTypes/ViewportId.hpp
-    FlowUi/Public/Core/identificationTypes/WindowId.hpp
+    FlowUi/Public/Core/Service/errorManagement/Error.hpp
+    FlowUi/Public/Core/Service/errorManagement/ErrorCodeTypes.hpp
+    FlowUi/Public/Core/Service/errorManagement/ErrorCodes.hpp
+    FlowUi/Public/Core/Service/errorManagement/ErrorEvents.hpp
+    FlowUi/Public/Core/Service/errorManagement/ErrorPolicy.hpp
+    FlowUi/Public/Core/Service/errorManagement/ErrorSites.hpp
+    FlowUi/Public/Core/Service/errorManagement/ErrorTypes.hpp
+    FlowUi/Public/Core/Service/errorManagement/ErrorValue.hpp
+    FlowUi/Public/Core/Service/errorManagement/Exception.hpp
+    FlowUi/Public/Core/Service/errorManagement/Result.hpp
+    FlowUi/Public/Core/Service/identificationTypes/ElementID.hpp
+    FlowUi/Public/Core/Service/identificationTypes/ElementIDTypes.hpp
+    FlowUi/Public/Core/Service/identificationTypes/MemoryCapacityTargets.hpp
+    FlowUi/Public/Core/Service/identificationTypes/ResourceKey.hpp
+    FlowUi/Public/Core/Service/identificationTypes/TextureHandle.hpp
+    FlowUi/Public/Core/Service/identificationTypes/ViewportId.hpp
+    FlowUi/Public/Core/Service/identificationTypes/WindowId.hpp
     FlowUi/Public/Contracts/input/Key.hpp
     FlowUi/Public/Contracts/input/InputEvents.hpp
     FlowUi/Public/Contracts/input/InputSink.hpp
     FlowUi/Public/Contracts/input/InputTranslatorConcept.hpp
     FlowUi/Public/Contracts/input/InputTranslatorContext.hpp
-    FlowUi/Public/Core/input/InputTranslatorPack.hpp
-    FlowUi/Public/Core/input/InputTranslation.hpp
-    FlowUi/Public/Core/managers/types/ActionTypes.hpp
-    FlowUi/Public/Core/managers/types/DevSnapshotTypes.hpp
-    FlowUi/Public/Core/managers/types/FontTypes.hpp
-    FlowUi/Public/Core/managers/types/InputFieldTypes.hpp
-    FlowUi/Public/Core/managers/types/InputTypes.hpp
-    FlowUi/Public/Core/managers/types/PopupTypes.hpp
-    FlowUi/Public/Core/managers/types/ShortcutTypes.hpp
-    FlowUi/Public/Core/managers/types/UiTypes.hpp
-    FlowUi/Public/Core/managers/types/WindowTypes.hpp
-    FlowUi/Public/Core/managers/types/WindowOperationTypes.hpp
-    FlowUi/Public/Core/managers/ActionManager.hpp
-    FlowUi/Public/Core/managers/ElementManager.hpp
-    FlowUi/Public/Core/managers/FontManager.hpp
-    FlowUi/Public/Core/managers/IconManager.hpp
-    FlowUi/Public/Core/managers/ImageManager.hpp
-    FlowUi/Public/Core/managers/InputFieldManager.hpp
-    FlowUi/Public/Core/managers/PopupManager.hpp
-    FlowUi/Public/Core/managers/ShortcutManager.hpp
-    FlowUi/Public/Core/managers/ThemeManager.hpp
-    FlowUi/Public/Core/managers/UiManager.hpp
-    FlowUi/Public/Core/managers/ViewPortManager.hpp
+    FlowUi/Public/Core/Runtime/input/InputTranslatorPack.hpp
+    FlowUi/Public/Core/Runtime/input/InputTranslation.hpp
+    FlowUi/Public/Core/Service/managers/types/ActionTypes.hpp
+    FlowUi/Public/Core/Service/windows/DevSnapshotTypes.hpp
+    FlowUi/Public/Core/Service/managers/types/FontTypes.hpp
+    FlowUi/Public/Core/UserInterface/inputFields/InputFieldTypes.hpp
+    FlowUi/Public/Core/Runtime/input/InputTypes.hpp
+    FlowUi/Public/Core/UserInterface/popups/PopupTypes.hpp
+    FlowUi/Public/Core/Service/managers/types/ShortcutTypes.hpp
+    FlowUi/Public/Core/UserInterface/UiTypes.hpp
+    FlowUi/Public/Core/Service/windows/WindowTypes.hpp
+    FlowUi/Public/Core/Service/windows/WindowOperationTypes.hpp
+    FlowUi/Public/Core/Service/managers/ActionManager.hpp
+    FlowUi/Public/Core/Service/managers/ElementManager.hpp
+    FlowUi/Public/Core/Service/managers/FontManager.hpp
+    FlowUi/Public/Core/Service/managers/IconManager.hpp
+    FlowUi/Public/Core/Service/managers/ImageManager.hpp
+    FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp
+    FlowUi/Public/Core/UserInterface/popups/PopupManager.hpp
+    FlowUi/Public/Core/Service/managers/ShortcutManager.hpp
+    FlowUi/Public/Core/Service/managers/ThemeManager.hpp
+    FlowUi/Public/Core/UserInterface/UiManager.hpp
+    FlowUi/Public/Core/Service/managers/ViewPortManager.hpp
 )
 
-if(NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
+if(NOT FLOWUI_CONFIG_PROVIDER_RENDERER_CUSTOM)
     list(APPEND FLOWUI_PUBLIC_HEADERS
         FlowUi/Public/Providers/renderer/vulkan/Configuration.hpp
         FlowUi/Public/Providers/renderer/vulkan/ExternalImage.hpp
@@ -99,10 +99,10 @@ if(NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
         FlowUi/Public/Contracts/renderer/NativeViewportResources.hpp)
 endif()
 
-if(NOT FLOWUI_CONFIG_CUSTOM_PLATFORM_PROVIDER)
+if(NOT FLOWUI_CONFIG_PROVIDER_PLATFORM_CUSTOM)
     list(APPEND FLOWUI_PUBLIC_HEADERS FlowUi/Public/Providers/platform/glfw/GlfwPlatformOptions.hpp)
 endif()
-if(NOT FLOWUI_SELECTED_EXECUTION_PUBLIC_HEADERS)
+if(NOT FLOWUI_PROVIDER_EXECUTION_PUBLIC_HEADERS)
     list(APPEND FLOWUI_PUBLIC_HEADERS FlowUi/Public/Providers/application/native/NativeExecutionOptions.hpp)
 endif()
 
@@ -110,8 +110,8 @@ set(FLOWUI_PRIVATE_SUPPORT_HEADERS
     FlowUi/Private/Contracts/application/RunAdmission.hpp
     FlowUi/Private/Contracts/application/RuntimeNotifier.hpp
     FlowUi/Private/Contracts/application/StepResult.hpp
-    FlowUi/Private/Core/managers/storage/ResourceKeyNormalization.hpp
-    FlowUi/Private/Core/managers/storage/ResourceKeyDiagnostics.hpp
+    FlowUi/Private/Core/Service/managers/storage/ResourceKeyNormalization.hpp
+    FlowUi/Private/Core/Service/managers/storage/ResourceKeyDiagnostics.hpp
     FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererReadback.hpp
     FlowUi/Private/Contracts/renderer/RendererReadbackConcept.hpp
     FlowUi/Private/Contracts/renderer/RendererWorkReports.hpp
@@ -119,41 +119,41 @@ set(FLOWUI_PRIVATE_SUPPORT_HEADERS
     FlowUi/Private/Contracts/renderer/RendererContractTypes.hpp
     FlowUi/Private/Contracts/renderer/RendererConfigurationValidation.hpp
     FlowUi/Private/Providers/renderer/vulkan/VulkanOptions.hpp
-    FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp
-    FlowUi/Private/Core/renderPreparation/CommonViewportCompiler.hpp
-    FlowUi/Private/Core/managers/viewports/NativeResourceAccessFactory.hpp
+    FlowUi/Private/Core/Service/managers/fonts/FontCatalogController.hpp
+    FlowUi/Private/Core/Runtime/renderPreparation/CommonViewportCompiler.hpp
+    FlowUi/Private/Core/Service/managers/viewports/NativeResourceAccessFactory.hpp
     FlowUi/Private/Contracts/renderer/RenderPacket.hpp
     FlowUi/Private/Contracts/renderer/RendererCompletionProof.hpp
     FlowUi/Private/Contracts/renderer/RendererDiagnosticConcept.hpp
     FlowUi/Private/Contracts/renderer/RendererManifestConcept.hpp
     FlowUi/Private/Contracts/renderer/RendererConcept.hpp
-    FlowUi/Private/Core/providerSelection/renderer/RendererNativeFwd.hpp
+    FlowUi/Private/Core/BootStrap/providerSelection/renderer/RendererNativeFwd.hpp
     FlowUi/Private/Contracts/renderer/RendererNativeGroupTypes.hpp
     FlowUi/Private/Contracts/renderer/RendererPlatformBridgeConcept.hpp
-    FlowUi/Private/Core/providerSelection/renderer/RendererPlatformBridgeSelection.hpp
+    FlowUi/Private/Core/BootStrap/providerSelection/renderer/RendererPlatformBridgeSelection.hpp
     FlowUi/Private/Contracts/renderer/RendererResourceAllocationConcept.hpp
-    FlowUi/Private/Core/providerSelection/renderer/RendererResourceOpsSelection.hpp
+    FlowUi/Private/Core/BootStrap/providerSelection/renderer/RendererResourceOpsSelection.hpp
     FlowUi/Private/Contracts/renderer/RendererRuntimeTypes.hpp
     FlowUi/Private/Contracts/renderer/RendererTeardownTypes.hpp
     FlowUi/Private/Contracts/renderer/RendererTeardownAuthority.hpp
     FlowUi/Private/Contracts/renderer/RendererServiceRuntimeConcept.hpp
-    FlowUi/Private/Core/providerSelection/renderer/RendererServiceSelection.hpp
+    FlowUi/Private/Core/BootStrap/providerSelection/renderer/RendererServiceSelection.hpp
     FlowUi/Private/Contracts/renderer/RendererServiceWorkConcept.hpp
     FlowUi/Private/Contracts/renderer/RendererStorageBridgeConcept.hpp
     FlowUi/Private/Contracts/renderer/RendererStorageTypes.hpp
     FlowUi/Private/Contracts/renderer/RendererTransferTypes.hpp
-    FlowUi/Private/Core/providerSelection/renderer/RendererTypesSelection.hpp
+    FlowUi/Private/Core/BootStrap/providerSelection/renderer/RendererTypesSelection.hpp
     FlowUi/Private/Contracts/renderer/RendererViewportConcept.hpp
     FlowUi/Private/Contracts/renderer/RendererViewportTypesConcept.hpp
-    FlowUi/Private/Core/providerSelection/renderer/RendererViewportSelection.hpp
-    FlowUi/Private/Core/providerSelection/renderer/RendererViewportTypesSelection.hpp
+    FlowUi/Private/Core/BootStrap/providerSelection/renderer/RendererViewportSelection.hpp
+    FlowUi/Private/Core/BootStrap/providerSelection/renderer/RendererViewportTypesSelection.hpp
     FlowUi/Private/Contracts/renderer/RetainedRenderPacket.hpp
-    FlowUi/Private/Core/renderPreparation/UiRenderCompiler.hpp
-    FlowUi/Private/Core/managers/viewports/ViewportManagerAccess.hpp
-    FlowUi/Private/Core/managers/viewports/ViewportRegistry.hpp
-    FlowUi/Private/Core/managers/viewports/ViewportFrameInput.hpp
-    FlowUi/Private/Core/input/InputQueue.hpp
-    FlowUi/Private/Core/input/InputState.hpp
+    FlowUi/Private/Core/Runtime/renderPreparation/UiRenderCompiler.hpp
+    FlowUi/Private/Core/Service/managers/viewports/ViewportManagerAccess.hpp
+    FlowUi/Private/Core/Service/managers/viewports/ViewportRegistry.hpp
+    FlowUi/Private/Core/Service/managers/viewports/ViewportFrameInput.hpp
+    FlowUi/Private/Core/Runtime/input/InputQueue.hpp
+    FlowUi/Private/Core/Runtime/input/InputState.hpp
     FlowUi/Private/Providers/renderer/vulkan/VulkanRendererFwd.hpp
     FlowUi/Private/Providers/renderer/vulkan/VulkanRendererTypes.hpp
     FlowUi/Private/Providers/renderer/vulkan/vulkanPlatformBridge/VulkanPlatformBridge.hpp
@@ -177,74 +177,74 @@ set(FLOWUI_PRIVATE_SUPPORT_HEADERS
     FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/VulkanViewportTypes.hpp
 
 
-    FlowUi/Private/Core/errorManagement/ApiBoundary.hpp
-    FlowUi/Private/Core/graphics/ColorParsing.hpp
-    FlowUi/Private/Core/errorManagement/ErrorReporting.hpp
-    FlowUi/Private/Core/errorManagement/ErrorSupport.hpp
-    FlowUi/Private/Core/identificationTypes/IdentityHash.hpp
-    FlowUi/Private/Core/errorManagement/ResultSupport.hpp
-    FlowUi/Private/Core/utility/TypeOperations.hpp
-    FlowUi/Private/Core/utility/EnumFlags.hpp
-    FlowUi/Private/Core/managers/actions/ActionBinding.hpp
-    FlowUi/Private/Core/managers/actions/UiActionBinding.hpp
-    FlowUi/Private/Core/managers/actions/UiActionRecipeSupport.hpp
-    FlowUi/Private/Core/elementSystem/ElementIdentity.hpp
-    FlowUi/Private/Core/elementSystem/ElementInstanceKey.hpp
-    FlowUi/Private/Core/elementSystem/ElementInvocation.hpp
-    FlowUi/Private/Core/elementSystem/ElementRegistration.hpp
-    FlowUi/Private/Core/elementSystem/ElementRegistrationSupport.hpp
+    FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp
+    FlowUi/Private/Core/Service/graphics/ColorParsing.hpp
+    FlowUi/Private/Core/Service/errorManagement/ErrorReporting.hpp
+    FlowUi/Private/Core/Service/errorManagement/ErrorSupport.hpp
+    FlowUi/Private/Core/Service/identificationTypes/IdentityHash.hpp
+    FlowUi/Private/Core/Service/errorManagement/ResultSupport.hpp
+    FlowUi/Private/Core/Service/utility/TypeOperations.hpp
+    FlowUi/Private/Core/Service/utility/EnumFlags.hpp
+    FlowUi/Private/Core/Service/managers/actions/ActionBinding.hpp
+    FlowUi/Private/Core/Service/managers/actions/UiActionBinding.hpp
+    FlowUi/Private/Core/Service/managers/actions/UiActionRecipeSupport.hpp
+    FlowUi/Private/Core/UserInterface/elementSystem/ElementIdentity.hpp
+    FlowUi/Private/Core/UserInterface/elementSystem/ElementInstanceKey.hpp
+    FlowUi/Private/Core/UserInterface/elementSystem/ElementInvocation.hpp
+    FlowUi/Private/Core/UserInterface/elementSystem/ElementRegistration.hpp
+    FlowUi/Private/Core/UserInterface/elementSystem/ElementRegistrationSupport.hpp
     FlowUi/Private/Contracts/elementSystem/ElementTraits.hpp
-    FlowUi/Private/Core/elementSystem/FlowUiElementBridge.hpp
-    FlowUi/Private/Core/layout/clay/ClayDevTreeBridge.hpp
-    FlowUi/Private/Core/managers/themes/ThemeStorageController.hpp
-    FlowUi/Private/Core/memory/AlignedRecord.hpp
+    FlowUi/Private/Core/UserInterface/elementSystem/FlowUiElementBridge.hpp
+    FlowUi/Private/Core/UserInterface/layout/clay/ClayDevTreeBridge.hpp
+    FlowUi/Private/Core/Service/managers/themes/ThemeStorageController.hpp
+    FlowUi/Private/Core/Runtime/memory/AlignedRecord.hpp
     FlowUi/Private/Providers/storage/flowStorage/FlowStorageSystem.hpp
     FlowUi/Private/Contracts/storage/StorageContractMetadata.hpp
     FlowUi/Private/Contracts/storage/StorageSystemConcept.hpp
     FlowUi/Private/Contracts/storage/StorageSystemValidation.hpp
-    FlowUi/Private/Core/providerSelection/storage/StorageSystemSelection.hpp
+    FlowUi/Private/Core/BootStrap/providerSelection/storage/StorageSystemSelection.hpp
     FlowUi/Private/Contracts/storage/StorageConfigurationValidation.hpp
-    FlowUi/Private/Core/memory/StorageCalculations.hpp
-    FlowUi/Private/Core/managers/storage/StorageBinding.hpp
-    FlowUi/Private/Core/managers/storage/StorageRecordAccess.hpp
-    FlowUi/Private/Core/memory/PersistentRecord.hpp
+    FlowUi/Private/Core/Runtime/memory/StorageCalculations.hpp
+    FlowUi/Private/Core/Service/managers/storage/StorageBinding.hpp
+    FlowUi/Private/Core/Service/managers/storage/StorageRecordAccess.hpp
+    FlowUi/Private/Core/Runtime/memory/PersistentRecord.hpp
     FlowUi/Private/Contracts/storage/StorageTypes.hpp
-    FlowUi/Private/Core/memory/capacity/InitialMemoryCapacity.hpp
-    FlowUi/Private/Core/memory/capacity/MemoryCapacityManifest.hpp
-    FlowUi/Private/Core/memory/capacity/MemoryCapacityProfile.hpp
-    FlowUi/Private/Core/memory/capacity/MemoryCapacityTargets.hpp
-    FlowUi/Private/Core/memory/capacity/MemoryDemandPeaks.hpp
+    FlowUi/Private/Core/Runtime/memory/capacity/InitialMemoryCapacity.hpp
+    FlowUi/Private/Core/Runtime/memory/capacity/MemoryCapacityManifest.hpp
+    FlowUi/Private/Core/Runtime/memory/capacity/MemoryCapacityProfile.hpp
+    FlowUi/Private/Core/Runtime/memory/capacity/MemoryCapacityTargets.hpp
+    FlowUi/Private/Core/Runtime/memory/capacity/MemoryDemandPeaks.hpp
     FlowUi/Private/Contracts/textLayout/TextProviderTypes.hpp
     FlowUi/Private/Contracts/textLayout/TextLayoutServiceConcept.hpp
-    FlowUi/Private/Core/providerSelection/textLayout/TextLayoutProviderSelection.hpp
-    FlowUi/Private/Core/text/TextLayoutValidation.hpp
+    FlowUi/Private/Core/BootStrap/providerSelection/textLayout/TextLayoutProviderSelection.hpp
+    FlowUi/Private/Core/UserInterface/text/TextLayoutValidation.hpp
     FlowUi/Private/Providers/textLayout/basic/BasicTextLayoutProvider.hpp
-    FlowUi/Private/Core/resources/color/ColorTextureConversions.hpp
+    FlowUi/Private/Core/Service/resources/color/ColorTextureConversions.hpp
     FlowUi/Private/Contracts/resources/common/Rgba8Image.hpp
     FlowUi/Private/Contracts/resources/fontMSDF/FontProviderTypes.hpp
     FlowUi/Private/Contracts/resources/fontMSDF/FontMSDFProvider.hpp
-    FlowUi/Private/Core/providerSelection/resources/fontMSDF/FontMSDFProviderSelection.hpp
+    FlowUi/Private/Core/BootStrap/providerSelection/resources/fontMSDF/FontMSDFProviderSelection.hpp
     FlowUi/Private/Contracts/resources/fontMSDF/FontCpuAssetValidation.hpp
     FlowUi/Private/Contracts/resources/fontMSDF/FontCpuBoundary.hpp
-    FlowUi/Private/Core/resources/fonts/FontBakeProfiles.hpp
+    FlowUi/Private/Core/Service/resources/fonts/FontBakeProfiles.hpp
     FlowUi/Private/Providers/resources/fontMSDF/msdfAtlas/MsdfAtlasFontProvider.hpp
     FlowUi/Private/Contracts/resources/iconRaster/IconProviderTypes.hpp
-    FlowUi/Private/Core/resources/icons/IconRasterCalculations.hpp
+    FlowUi/Private/Core/Service/resources/icons/IconRasterCalculations.hpp
     FlowUi/Private/Contracts/resources/iconRaster/IconRasterProvider.hpp
-    FlowUi/Private/Core/providerSelection/resources/iconRaster/IconRasterProviderSelection.hpp
+    FlowUi/Private/Core/BootStrap/providerSelection/resources/iconRaster/IconRasterProviderSelection.hpp
     FlowUi/Private/Providers/resources/iconRaster/plutoSvg/PlutoSvgIconRasterProvider.hpp
     FlowUi/Private/Providers/resources/iconRaster/plutoSvg/PlutoSvgPixelConversions.hpp
     FlowUi/Private/Contracts/textLayout/TextLayoutRecords.hpp
-    FlowUi/Private/Core/text/TextLayoutService.hpp
-    FlowUi/Private/Core/windows/ElementWindowRoot.hpp
+    FlowUi/Private/Core/UserInterface/text/TextLayoutService.hpp
+    FlowUi/Private/Core/UserInterface/elementSystem/ElementWindowRoot.hpp
     FlowUi/Private/Contracts/platform/PlatformTypes.hpp
     FlowUi/Private/Contracts/platform/PlatformRuntimeConcept.hpp
     FlowUi/Private/Contracts/platform/PlatformWindowConcept.hpp
     FlowUi/Private/Contracts/platform/PlatformInputConcept.hpp
     FlowUi/Private/Contracts/platform/EventBindingConcept.hpp
     FlowUi/Private/Contracts/platform/PlatformProviderServiceConcept.hpp
-    FlowUi/Private/Core/providerSelection/platform/PlatformProviderSelection.hpp
-    FlowUi/Private/Core/providerSelection/platform/PlatformProviderService.hpp
+    FlowUi/Private/Core/BootStrap/providerSelection/platform/PlatformProviderSelection.hpp
+    FlowUi/Private/Core/BootStrap/providerSelection/platform/PlatformProviderService.hpp
     FlowUi/Private/Providers/platform/glfw/GlfwPlatformProviderService.hpp
     FlowUi/Private/Providers/platform/glfw/GlfwRuntime.hpp
     FlowUi/Private/Providers/platform/glfw/GlfwWindow.hpp
@@ -252,13 +252,13 @@ set(FLOWUI_PRIVATE_SUPPORT_HEADERS
     FlowUi/Private/Providers/platform/glfw/GlfwEventBinding.hpp
 )
 
-if(NOT FLOWUI_CONFIG_CUSTOM_RENDERER)
+if(NOT FLOWUI_CONFIG_PROVIDER_RENDERER_CUSTOM)
     list(APPEND FLOWUI_PRIVATE_SUPPORT_HEADERS
         FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanNativeViewportUses.hpp)
 else()
     list(FILTER FLOWUI_PRIVATE_SUPPORT_HEADERS EXCLUDE REGEX "/Providers/renderer/vulkan/")
 endif()
-if(FLOWUI_CONFIG_CUSTOM_PLATFORM_PROVIDER)
+if(FLOWUI_CONFIG_PROVIDER_PLATFORM_CUSTOM)
     list(FILTER FLOWUI_PRIVATE_SUPPORT_HEADERS EXCLUDE REGEX "/Providers/platform/glfw/")
 endif()
 
@@ -268,38 +268,39 @@ set(FLOWUI_RUNTIME_ONLY_HEADERS
     FlowUi/Private/Contracts/application/ExecutionManifestConcept.hpp
     FlowUi/Private/Providers/application/native/NativeExecutionManifest.hpp
     FlowUi/Private/Contracts/application/RuntimeTurnTypes.hpp
-    FlowUi/Private/Core/application/AppRuntime.hpp
-    FlowUi/Private/Core/application/DevAppAccess.hpp
-    FlowUi/Private/Core/application/NativeAppAccess.hpp
-    FlowUi/Private/Core/application/OwnedLaunch.hpp
-    FlowUi/Private/Core/application/RunSessionAccess.hpp
-    FlowUi/Private/Core/providerSelection/application/OrchestratorSelection.hpp
+    FlowUi/Private/Core/Runtime/AppRuntime.hpp
+    FlowUi/Private/Core/Runtime/access/DevAppAccess.hpp
+    FlowUi/Private/Core/Runtime/access/NativeAppAccess.hpp
+    FlowUi/Private/Core/BootStrap/OwnedLaunch.hpp
+    FlowUi/Private/Core/BootStrap/RunSessionAccess.hpp
+    FlowUi/Private/Core/BootStrap/providerSelection/application/OrchestratorSelection.hpp
     FlowUi/Private/Providers/application/native/NativeOrchestrator.hpp
-    FlowUi/Private/Core/managers/actions/ActionManagerAccess.hpp
-    FlowUi/Private/Core/managers/actions/ActionManagerState.hpp
-    FlowUi/Private/Core/elementSystem/ElementStorageController.hpp
-    FlowUi/Private/Core/managers/inputFields/InputFieldKey.hpp
-    FlowUi/Private/Core/managers/inputFields/InputFieldManagerState.hpp
-    FlowUi/Private/Core/managers/inputFields/InputFieldRenderOverrides.hpp
-    FlowUi/Private/Core/input/InputService.hpp
-    FlowUi/Private/Core/providerSelection/input/TranslatorSelection.hpp
-    FlowUi/Private/Core/windows/WindowPlatformServices.hpp
-    FlowUi/Private/Core/managers/shortcuts/ShortcutManagerState.hpp
-    FlowUi/Private/Core/managers/ui/FlowScopeStack.hpp
-    FlowUi/Private/Core/managers/popups/PopupManagerState.hpp
-    FlowUi/Private/Core/managers/ui/UiManagerState.hpp
-    FlowUi/Private/Core/resources/discovery/ExecutableDirectory.hpp
-    FlowUi/Private/Core/managers/icons/IconCacheController.hpp
+    FlowUi/Private/Core/Service/managers/actions/ActionManagerAccess.hpp
+    FlowUi/Private/Core/Service/managers/actions/ActionManagerState.hpp
+    FlowUi/Private/Core/Service/managers/elements/ElementStorageController.hpp
+    FlowUi/Private/Core/UserInterface/inputFields/InputFieldKey.hpp
+    FlowUi/Private/Core/UserInterface/inputFields/InputFieldManagerState.hpp
+    FlowUi/Private/Core/UserInterface/inputFields/InputFieldRenderOverrides.hpp
+    FlowUi/Private/Core/Runtime/input/InputService.hpp
+    FlowUi/Private/Core/BootStrap/providerSelection/input/TranslatorSelection.hpp
+    FlowUi/Private/Core/Runtime/windows/WindowPlatformServices.hpp
+    FlowUi/Private/Core/Service/managers/shortcuts/ShortcutManagerState.hpp
+    FlowUi/Private/Core/UserInterface/FlowScopeStack.hpp
+    FlowUi/Private/Core/UserInterface/popups/PopupManagerState.hpp
+    FlowUi/Private/Core/UserInterface/UiManagerState.hpp
+    FlowUi/Private/Core/UserInterface/PointerInteraction.hpp
+    FlowUi/Private/Core/Service/resources/discovery/ExecutableDirectory.hpp
+    FlowUi/Private/Core/Service/managers/icons/IconCacheController.hpp
     FlowUi/Private/Contracts/resources/ResourceServiceConcept.hpp
-    FlowUi/Private/Core/providerSelection/resources/ResourceServiceSelection.hpp
+    FlowUi/Private/Core/BootStrap/providerSelection/resources/ResourceServiceSelection.hpp
     FlowUi/Private/Providers/resources/native/NativeResourceService.hpp
-    FlowUi/Private/Core/resources/discovery/ResourceDiscovery.hpp
-    FlowUi/Private/Core/managers/storage/ManagerStateAccess.hpp
-    FlowUi/Private/Core/text/TextAnalysis.hpp
-    FlowUi/Private/Core/text/TextLineBreaker.hpp
-    FlowUi/Private/Core/text/TextStorage.hpp
+    FlowUi/Private/Core/Service/resources/discovery/ResourceDiscovery.hpp
+    FlowUi/Private/Core/Service/managers/storage/ManagerStateAccess.hpp
+    FlowUi/Private/Core/UserInterface/text/TextAnalysis.hpp
+    FlowUi/Private/Core/UserInterface/text/TextLineBreaker.hpp
+    FlowUi/Private/Core/UserInterface/text/TextStorage.hpp
 )
 
 
-list(APPEND FLOWUI_RUNTIME_ONLY_HEADERS FlowUi/Private/Core/managers/icons/IconManagerAccess.hpp)
+list(APPEND FLOWUI_RUNTIME_ONLY_HEADERS FlowUi/Private/Core/Service/managers/icons/IconManagerAccess.hpp)
 

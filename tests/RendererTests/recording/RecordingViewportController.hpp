@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Private/Core/managers/viewports/ViewportRegistry.hpp"
-#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
-#include "FlowUi/Private/Core/memory/StorageCalculations.hpp"
+#include "FlowUi/Private/Core/Service/managers/viewports/ViewportRegistry.hpp"
+#include "FlowUi/Private/Core/Service/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/StorageCalculations.hpp"
 #include "RecordingViewportTypes.hpp"
 #if defined(FLOWUI_TEST_CPU_NATIVE_VIEWPORT)
 #include "CpuNativeViewport.hpp"
@@ -25,7 +25,7 @@ public:
 	~RecordingViewportController() noexcept {
 		for (auto& [key, record] : records) {
 			destroyEncoder(record);
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 			discard_dev_capture(record.pending_capture);
 			discard_dev_capture(record.published_capture);
 #endif
@@ -37,7 +37,7 @@ public:
 				generation.targets.textures.clear();
 			discardUnpublished(std::move(generation.targets));
 		}
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		for (auto& capture : retired_dev_captures) {
 			capture.texture = {};
 			discard_dev_capture(capture);
@@ -206,7 +206,7 @@ public:
 			encoder->preparedClipIntervals += packet.clipIntervals.size();
 		}
 	}
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	/** The trace renderer advertises no successful raster capture for any image format. */
 	[[nodiscard]] bool supports_dev_capture(detail::storage::PixelFormat) const noexcept {
 		return false;

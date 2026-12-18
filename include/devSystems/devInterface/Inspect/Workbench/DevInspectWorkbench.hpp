@@ -9,16 +9,16 @@
 #include <string_view>
 #include <vector>
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include "devSystems/DevAppIntegration.hpp"
 #include "devSystems/devInterface/Inspect/DevInspectContentParameters.hpp"
 #include "devSystems/devTooling/overlay/DevOverlayTypes.hpp"
 #include "devSystems/devTooling/override/DevOverrideTypes.hpp"
 #include "FlowUi/Public/Contracts/renderer/GraphicsTypes.hpp"
-#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::devSystems { class DevPreviewViewPortRenderer; }
 
@@ -119,12 +119,12 @@ struct PreviewSelection {
 	const tooling::DevTreeSnapshot* snapshot = nullptr;
 	const tooling::DevFlowNode* flow = nullptr;
 	tooling::DevFlowNodeIndex flowIndex = tooling::InvalidFlowNode;
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	const tooling::DevClayNode* clay = nullptr;
 #endif
 
 	[[nodiscard]] explicit operator bool() const noexcept {
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 		return snapshot && flow && clay;
 #else
 		return false;

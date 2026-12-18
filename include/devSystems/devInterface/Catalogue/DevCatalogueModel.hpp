@@ -1,10 +1,10 @@
 #pragma once
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_DEV_MODE
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devInterface/Inspect/DevThemeEditorModel.hpp"
 #include "devSystems/devTooling/catalogue/DevCatalogLease.hpp"
 #include "devSystems/devTooling/catalogue/DevCatalogTypes.hpp"
-#include "FlowUi/Public/Core/managers/ShortcutManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ShortcutManager.hpp"
 #include <array>
 #include <cstdint>
 #include <string>

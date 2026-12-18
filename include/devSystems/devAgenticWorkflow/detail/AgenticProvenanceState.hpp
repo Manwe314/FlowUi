@@ -2,7 +2,7 @@
 
 #include "devSystems/devAgenticWorkflow/AgenticProvenance.hpp"
 
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 namespace FlowUi::devSystems::agentic::detail {
 /** Run-owned identity of the loaded executable, never a cache of mutable resource files. */
 struct AgenticBinaryIdentity {

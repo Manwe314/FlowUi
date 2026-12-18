@@ -1,6 +1,6 @@
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanGpuMemoryProbe.hpp"
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 1
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Context.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/Vma.hpp"
 #include <array>
@@ -66,7 +66,7 @@ Status VulkanGpuMemoryProbe::sample(const DevMemoryConfig& config, uint64_t nowN
 	vkGetPhysicalDeviceMemoryProperties(context_.phys, &properties);
 	std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
 	vmaGetHeapBudgets(context_.allocator, budgets.data());
-#if FLOWUI_DEV_MEMORY_LEVEL >= 4
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 4
 	const bool detailedStatistics = detailed && config.level >= MemoryMonitoringLevel::DeepAllocations;
 	VmaTotalStatistics detailedStats{};
 	if (detailedStatistics)
@@ -78,7 +78,7 @@ Status VulkanGpuMemoryProbe::sample(const DevMemoryConfig& config, uint64_t nowN
 	candidate_.heaps.reserve(properties.memoryHeapCount);
 	for (uint32_t heapIndex = 0; heapIndex < properties.memoryHeapCount; ++heapIndex) {
 		const auto& statistics =
-#if FLOWUI_DEV_MEMORY_LEVEL >= 4
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 4
 			detailedStatistics ? detailedStats.memoryHeap[heapIndex].statistics :
 #endif
 			budgets[heapIndex].statistics;

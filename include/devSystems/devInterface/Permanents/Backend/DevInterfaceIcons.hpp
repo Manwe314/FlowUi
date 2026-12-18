@@ -1,15 +1,15 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #pragma once
 
 #include <string_view>
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#include "FlowUi/Public/Core/identificationTypes/ResourceKey.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/ResourceKey.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
-#if FLOWUI_INCLUDE_ICON_MANAGER
-#include "FlowUi/Public/Core/managers/IconManager.hpp"
+#if FLOWUI_CONFIG_ICON_MANAGER
+#include "FlowUi/Public/Core/Service/managers/IconManager.hpp"
 #endif
 
 namespace FlowUi::devSystems::interface_icons {
@@ -358,7 +358,7 @@ inline constexpr std::string_view kCaptureSvg = R"svg(
 </svg>
 )svg";
 
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 inline void registerDevInterfaceIcons(IconManager& icons) {
 	if (!FlowUi::ValueOrThrow(icons.contains(kErrorReporterKey))) {
 		(void)icons.registerSvg(kErrorReporterKey, kErrorReporterSvg);

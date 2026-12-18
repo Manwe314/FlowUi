@@ -1,6 +1,6 @@
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Swapchain.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanAgenticFrameCapture.hpp"
-#include "FlowUi/Public/Core/errorManagement/Error.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Error.hpp"
 #include "VulkanCpuTiming.hpp"
 
 #include <algorithm>
@@ -181,7 +181,7 @@ void Swapchain::create(const FlowUi::WindowConfig& windowConfig,
 	createInfo.imageExtent = chosenExtent;
 	createInfo.imageArrayLayers = 1;
 	createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	if (FlowUi::devSystems::agentic::frame_capture::requested(vk) &&
 		(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0u) {
 		createInfo.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
@@ -322,7 +322,7 @@ void SwapchainGeneration::create(const FlowUi::WindowConfig& windowConfig,
 }
 
 VkResult SwapchainGeneration::waitForPresentCompletion(VulkanContext& vk
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 	, FlowUi::devSystems::DevTimingRecorder* recorder, FlowUi::WindowId window
 #endif
 ) noexcept {

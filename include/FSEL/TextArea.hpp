@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 #include <limits>
 #include <optional>
@@ -11,9 +11,15 @@
 
 namespace FlowUi::FSEL {
 
+/** @addtogroup flowui_fsel
+ * @{
+ */
+
 /**
- * Per-invocation TextArea configuration. Borrowed models and text must remain valid through the
- * frame; empty visual overrides inherit the active FSELTheme.
+ * @brief Configure a TextArea invocation.
+ *
+ * Keep borrowed models and text alive through the frame. Unset appearance
+ * overrides inherit the active FSELTheme.
  */
 struct TextAreaParameters {
 	/** Optional edit, commit, submit and focus notifications. */
@@ -27,7 +33,7 @@ struct TextAreaParameters {
 	 * through the frame.
 	 */
 	std::string* value = nullptr;
-	/** Maximum UTF-8 byte length accepted by the editor buffer. */
+	/** UTF-8 byte limit on edits. Initialization does not truncate the starting text. */
 	size_t maxBytes = std::numeric_limits<size_t>::max();
 
 	/** Appearance when enabled and idle. Empty colors inherit the theme. */
@@ -67,7 +73,7 @@ struct TextAreaParameters {
 	 * theme.
 	 */
 	std::optional<Clay_Padding> padding = std::nullopt;
-	/** Text font size in layout pixels. Empty inherits the active theme. */
+	/** Text font size in points. Empty inherits the active theme. */
 	std::optional<uint16_t> fontSize = std::nullopt;
 	/** Additional spacing between glyphs in layout pixels. Empty inherits the active theme. */
 	std::optional<uint16_t> letterSpacing = std::nullopt;
@@ -89,18 +95,18 @@ struct TextAreaParameters {
 	bool softWrap = true;
 };
 
-/** Retained interaction state used by this standard element. */
+/** @brief Retained interaction state used by this standard element. */
 using TextAreaState = detail::text_field::State;
 
-/** Multiline, virtualized editor backed entirely by InputFieldManager. */
+/** @brief Multiline, virtualized editor backed entirely by InputFieldManager. */
 struct TextArea {
-	/** Per-invocation configuration copied into ElementBuilder. */
+	/** @brief Per-invocation configuration copied into ElementBuilder. */
 	using Parameters = TextAreaParameters;
-	/** Per-instance state owned and retained by ElementManager. */
+	/** @brief Per-instance state owned and retained by ElementManager. */
 	using State = TextAreaState;
-	/** Frame-scoped context supplied to the element build hooks. */
+	/** @brief Frame-scoped context supplied to the element build hooks. */
 	using BuildContext = ElementBuildContext<TextArea>;
-	/** Frame-scoped context supplied to pointer and logic hooks. */
+	/** @brief Frame-scoped context supplied to pointer and logic hooks. */
 	using InteractionContext = ElementInteractionContext<TextArea>;
 
 	/** Stable definition identity used for registration, state and semantic parts. */
@@ -108,8 +114,10 @@ struct TextArea {
 		DefinitionID("FSEL.text-area");
 	/** Human-readable element name used by development tools. */
 	static constexpr std::string_view debugName = "FSEL TextArea";
+	/** Content handles selection. The frame consumes hover and blocks presses on padding. */
+	static constexpr PointerPolicy pointerPolicy = detail::pointer::fieldFrame;
 
-	/** Definition-time semantic parts used to address child surfaces and interaction targets. */
+	/** @brief Definition-time semantic parts used to address child surfaces and interaction targets. */
 	struct Parts {
 		/** Semantic identity of the content part relative to its owner instance. */
 		static constexpr FlowElementPart content = Part("content");
@@ -120,8 +128,8 @@ struct TextArea {
 	};
 
 	/**
-	 * ElementBuilder hover hook; requests the enabled control cursor. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Request the editor cursor when the field is enabled and bound.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onHovered(InteractionContext& context) {
 		if (!context.params.enabled || context.params.value == nullptr) {
@@ -135,8 +143,8 @@ struct TextArea {
 	}
 
 	/**
-	 * ElementBuilder draw hook; emits this control and its children for the active frame. @param
-	 * context Borrowed context valid for this callback only.
+	 * @brief Synchronize the string, draw visible lines and dispatch pending editor actions.
+	 * @param context Build data borrowed for this callback.
 	 */
 	static void buildElement(BuildContext& context) {
 		const FSELTextFieldTheme& theme =
@@ -256,13 +264,12 @@ struct TextArea {
 	}
 };
 
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a TextArea. */
 inline constexpr TextArea kTextArea{};
 static_assert(validate_flow_element<TextArea>());
 static_assert(DrawableFlowElement<TextArea>);
 static_assert(!ConstructibleFlowElement<TextArea>);
+
+/** @} */
 
 } // namespace FlowUi::FSEL

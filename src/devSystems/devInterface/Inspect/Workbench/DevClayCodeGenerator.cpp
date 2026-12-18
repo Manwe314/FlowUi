@@ -1,12 +1,12 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Workbench/DevClayCodeGenerator.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceIcons.hpp"
 namespace FlowUi::devSystems::interface_elements {
 DevClayCodeGeneratorResources::DevClayCodeGeneratorResources([[maybe_unused]] AppService& app) {
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 	auto& icons = FlowUi::ValueOrThrow(app.icons()).get();
 	interface_icons::registerDevInterfaceIcons(icons);
 	if (FlowUi::ValueOrThrow(icons.contains(interface_icons::kCopyKey)))
@@ -16,7 +16,7 @@ DevClayCodeGeneratorResources::DevClayCodeGeneratorResources([[maybe_unused]] Ap
 } // namespace FlowUi::devSystems::interface_elements
 #endif
 
-#if FLOW_UI_DEV_MODE && FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 
 #include <cstdio>
 #include <string>
@@ -26,7 +26,7 @@ DevClayCodeGeneratorResources::DevClayCodeGeneratorResources([[maybe_unused]] Ap
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevActionButton.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 namespace {
@@ -392,10 +392,10 @@ void DevClayCodeGenerator::buildElement(BuildContext& context) {
 
 } // namespace FlowUi::devSystems::interface_elements
 
-#elif FLOW_UI_DEV_MODE
+#elif FLOWUI_CONFIG_DEV_MODE
 
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 
@@ -405,7 +405,7 @@ void DevClayCodeGenerator::buildElement(BuildContext& context) {
 	panel.layout.padding = CLAY_PADDING_ALL(12);
 	panel.backgroundColor = interface_theme::kDepth1Panel;
 	CLAY(context.clayID(), panel) {
-		CLAY_TEXT(CLAY_STRING("Clay code generation requires FLOW_UI_DEV_CAPTURE_CLAY=ON."),
+		CLAY_TEXT(CLAY_STRING("Clay code generation requires FLOWUI_DEV_CAPTURE_CLAY=ON."),
 				  CLAY_TEXT_CONFIG({
 					  .textColor = interface_theme::kTextMuted,
 					  .fontSize = 12,

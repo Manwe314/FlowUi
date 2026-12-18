@@ -1,8 +1,8 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Selector/DevInspectSelector.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include "devSystems/devInterface/Inspect/Selector/DevThemeSelector.hpp"
 #include <algorithm>
@@ -13,7 +13,7 @@
 #include "devSystems/devInterface/Inspect/Selector/DevInspectSelectorElements.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 namespace {
@@ -86,7 +86,7 @@ SelectorBuildData selectorBuildData(
 		snapshot = &FlowUi::ValueOrThrow(devUi(*app, state.selectedWindowId)).get().devTreeSnapshot();
 		data.generation = snapshot->generation;
 		data.flowNodeCount = static_cast<uint32_t>(snapshot->flow.nodes.size());
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 		data.clayNodeCount = static_cast<uint32_t>(snapshot->clay.nodes.size());
 		data.clayNodeCountKnown = snapshot->generation != 0u;
 #endif
@@ -100,7 +100,7 @@ SelectorBuildData selectorBuildData(
 	if (!selectedDefinitionExists) {
 		state.inspectDefinitionFilter = kDevInterfaceAllDefinitions;
 	}
-#if !FLOW_UI_DEV_CAPTURE_CLAY
+#if !FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	if (state.inspectForest == kDevInterfaceClayForest)
 		state.inspectForest = kDevInterfaceFlowForest;
 #else
@@ -152,7 +152,7 @@ void DevInspectSelector::buildElement(BuildContext& context) {
 				.selectedForest = state ? &state->inspectForest : nullptr,
 				.selectedDefinition = state ? &state->inspectDefinitionFilter : nullptr,
 				.definitionOptions = data.definitionOptions,
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 				.clayForestAvailable = true,
 #else
 				.clayForestAvailable = false,

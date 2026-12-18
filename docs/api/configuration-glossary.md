@@ -2,7 +2,7 @@
 
 This reference lists startup and operation configuration, their defaults, units, and build conditions. Core types live in `FlowUi`; development types retain their `FlowUi::devSystems` namespaces and headers under `include/devSystems`.
 
-Include [AppConfig.hpp](include/FlowUi/Public/Core/configuration/AppConfig.hpp) to configure startup, and [Run.hpp](include/FlowUi/Public/Core/application/Run.hpp) for `run()`. Startup copies the configuration; editing the caller's original struct does not reconfigure the running application. Use explicit runtime APIs, such as `AppService::setWindowInputConfig()`, for supported live changes.
+Include [AppConfig.hpp](include/FlowUi/Public/Core/BootStrap/configuration/AppConfig.hpp) to configure startup, and [Run.hpp](include/FlowUi/Public/Core/BootStrap/Run.hpp) for `run()`. Startup copies the configuration; editing the caller's original struct does not reconfigure the running application. Use explicit runtime APIs, such as `AppService::setWindowInputConfig()`, for supported live changes.
 
 - [Startup configuration](#flowui_config_startup)
 - [Capacity settings and precedence](#flowui_config_capacity)
@@ -41,7 +41,7 @@ Use the exact case-sensitive keys in the [capacity catalog](#flowui_config_capac
 
 `MemoryCapacityProfile::metadata` describes the evidence behind a profile and does not change allocations. Aggregate manager demand is retained separately in `devSystems::MemoryCapacityPreview::managers` for profiling; it is not part of startup configuration.
 
-Development capture controls require `FLOW_UI_DEV_MODE`. Agentic controls additionally require `AGENTIC_WORKFLOW`, which generates `FLOW_UI_AGENTIC_WORKFLOW`. Icon settings require icon support. Settings for an omitted subsystem do not enable it.
+Development capture controls require `FLOWUI_DEV_MODE`. Agentic controls additionally require `FLOWUI_AGENTIC_WORKFLOW`, which generates `FLOWUI_CONFIG_AGENTIC_WORKFLOW`. Icon settings require icon support. Settings for an omitted subsystem do not enable it.
 
 ## Startup configuration {#flowui_config_startup}
 
@@ -49,12 +49,12 @@ Defaults below are declaration defaults unless an effective app default is expli
 
 ### AppConfig
 
-[Declaration](include/FlowUi/Public/Core/configuration/AppConfig.hpp).
+[Declaration](include/FlowUi/Public/Core/BootStrap/configuration/AppConfig.hpp).
 
 | Member | Default | Meaning |
 |---|---|---|
 | `execution` | `{}` | Selected scheduling options, empty for the built-in blocking driver. |
-| `platform` | `{}` | Host target binding options, empty for GLFW. |
+| `platform` | `{}` | Empty for GLFW. In the browser, [BrowserPlatformOptions::canvasSelector](include/FlowUi/Public/Providers/platform/browser/BrowserPlatformOptions.hpp) defaults to `#canvas`. |
 | `resources` | `{}` | Resource search roots and discovery switches. |
 | `stopOnMainWindowClose` | `true` | Stop the whole run when the main window closes. |
 | `window` | `{}` | Main native window and input defaults. |
@@ -69,21 +69,23 @@ Defaults below are declaration defaults unless an effective app default is expli
 
 ### ResourceConfig
 
-[Declaration](include/FlowUi/Public/Core/configuration/ResourceConfig.hpp) and [native discovery](src/FlowUi/Private/Providers/resources/native/NativeResourceService.cpp).
+[Declaration](include/FlowUi/Public/Core/BootStrap/configuration/ResourceConfig.hpp) and [native discovery](src/FlowUi/Private/Providers/resources/native/NativeResourceService.cpp).
 
 | Member | Default | Meaning |
 |---|---|---|
 | `roots` | empty | Ordered framework overrides, searched before the packaged shaders and font. Relative directories are fixed at startup for a run. |
-| `executable_directory` | empty | Override the directory for deployment records and platform lookup, retaining the executable's filename and skipping module lookup. |
-| `use_platform_defaults` | `true` | Read the executable's deployment record. In its absence, probe environment, executable, module and system locations. |
-| `use_build_directory` | `true` | Append the build-tree pack when no deployment record was selected. Independent of `use_platform_defaults`. |
-| `applicationRoot` | unset | Optional absolute directory for relative application files. Overrides the record's `assets` entry. The selected directory must exist and be accessible during startup. |
+| `executable_directory` | empty | On native platforms, override the directory for deployment records and platform lookup, retaining the executable's filename and skipping module lookup. |
+| `use_platform_defaults` | `true` | Native builds read the deployment record or probe environment, executable, module and system locations. Browser builds use the virtual filesystem. |
+| `use_build_directory` | `true` | On native platforms, append the build-tree pack when no deployment record was selected. Independent of `use_platform_defaults`. |
+| `applicationRoot` | unset | Optional absolute directory for relative application files. Overrides the native record's `assets` entry or browser `/assets` default. The selected directory must exist and be accessible during startup. |
 
 The [native packaging helper](docs/portability.md) writes a per-executable `.flowui-roots` record for custom layouts. A present record must be valid and supply an accessible `flowui` directory. It ends automatic discovery, including `FLOWUI_RESOURCE_ROOT` and build-tree fallback. Disable both switches to use only explicit configuration. Without an application root, relative file registrations keep working-directory semantics. Absolute filenames bypass either root. See [ResourceRoot](docs/api/resources.md) for lexical resolution and project directories.
 
+[Browser discovery](include/FlowUi/Private/Providers/resources/browser/BrowserResourceService.hpp) ignores `executable_directory` and `use_build_directory`. With `use_platform_defaults` enabled, it appends `/flowui` after explicit framework roots and uses `/assets` when that directory exists and `applicationRoot` is unset.
+
 ### WindowConfig and WindowConfigOverrides
 
-[Declaration](include/FlowUi/Public/Core/configuration/WindowConfig.hpp); [backend](include/FlowUi/Private/Providers/platform/glfw/GlfwWindow.hpp).
+[Declaration](include/FlowUi/Public/Core/BootStrap/configuration/WindowConfig.hpp); [backend](include/FlowUi/Private/Providers/platform/glfw/GlfwWindow.hpp).
 
 | Member | Default | Meaning |
 |---|---|---|
@@ -97,11 +99,11 @@ The [native packaging helper](docs/portability.md) writes a per-executable `.flo
 | `highDPI` | `true` | Request supported high-DPI backend behavior. |
 | `input` | `{}` | Initial native input modes. |
 
-[`WindowConfigOverrides`](include/FlowUi/Public/Core/configuration/WindowConfig.hpp) has exactly the same nine member names and meanings, each wrapped in `std::optional`, all initially absent. An absent title uses the main-window title followed by ` - Window N`. Its `input` replaces the whole input configuration; it is not a recursive partial override.
+[`WindowConfigOverrides`](include/FlowUi/Public/Core/BootStrap/configuration/WindowConfig.hpp) has exactly the same nine member names and meanings, each wrapped in `std::optional`, all initially absent. An absent title uses the main-window title followed by ` - Window N`. Its `input` replaces the whole input configuration; it is not a recursive partial override.
 
 ### WindowInputConfig
 
-[Declaration](include/FlowUi/Public/Core/configuration/InputConfig.hpp); [consumer](include/FlowUi/Private/Providers/platform/glfw/GlfwWindow.hpp).
+[Declaration](include/FlowUi/Public/Core/BootStrap/configuration/InputConfig.hpp); [consumer](include/FlowUi/Private/Providers/platform/glfw/GlfwWindow.hpp).
 
 | Member | Default | Meaning |
 |---|---|---|
@@ -113,7 +115,7 @@ The [native packaging helper](docs/portability.md) writes a per-executable `.flo
 
 ### RendererConfig
 
-[Declaration](include/FlowUi/Public/Core/configuration/RendererConfig.hpp). `VulkanConfig` remains a source type alias; `AppConfig` uses the single `renderer` member. Native startup requirements use [Vulkan options](include/FlowUi/Public/Providers/renderer/vulkan/Configuration.hpp).
+[Declaration](include/FlowUi/Public/Core/BootStrap/configuration/RendererConfig.hpp). `VulkanConfig` remains a source type alias; `AppConfig` uses the single `renderer` member. Native startup requirements use [Vulkan options](include/FlowUi/Public/Providers/renderer/vulkan/Configuration.hpp).
 
 | Member | Default | Meaning |
 |---|---|---|
@@ -128,7 +130,7 @@ Rendering uses sample count one; there is no MSAA setting to configure.
 
 ### UiConfig
 
-[Declaration](include/FlowUi/Public/Core/configuration/UiConfig.hpp); [initialization](src/FlowUi/Private/Core/managers/ui/UiManagerState.cpp); [layout/input scaling](src/FlowUi/Private/Core/application/AppRuntime.cpp).
+[Declaration](include/FlowUi/Public/Core/BootStrap/configuration/UiConfig.hpp); [initialization](src/FlowUi/Private/Core/UserInterface/UiManagerState.cpp); [layout/input scaling](src/FlowUi/Private/Core/Runtime/AppRuntime.cpp).
 
 | Member | Default | Meaning |
 |---|---|---|
@@ -146,7 +148,7 @@ Rendering uses sample count one; there is no MSAA setting to configure.
 
 ### FontFamilyCreateInfo and FontFaceCreateInfo
 
-[Declarations](include/FlowUi/Public/Core/managers/types/FontTypes.hpp). These public resource descriptions are also reusable with FontManager APIs.
+[Declarations](include/FlowUi/Public/Core/Service/managers/types/FontTypes.hpp). These public resource descriptions are also reusable with FontManager APIs.
 
 | Type.member | Default | Meaning |
 |---|---|---|
@@ -156,11 +158,11 @@ Rendering uses sample count one; there is no MSAA setting to configure.
 | `FontFaceCreateInfo.weight` | `400` | Weight used for face selection. |
 | `FontFaceCreateInfo.style` | `Normal` | Normal/italic face selection. |
 | `FontFaceCreateInfo.name` | empty | Optional face name. |
-| `FontFaceCreateInfo.baked_data` | empty | Borrowed in-memory `.arfont` bytes; nonempty data overrides `path` and is consumed synchronously during registration. Keep configured bytes alive through app initialization. |
+| `FontFaceCreateInfo.baked_data` | empty | Nonempty `.arfont` bytes override `path`. Direct registration borrows them through the call. For startup faces, `run()` snapshots the bytes before it returns, even if initialization happens later. |
 
 ### InputManagerConfig
 
-[Declaration](include/FlowUi/Public/Core/configuration/InputConfig.hpp); [appearance mapping](src/FlowUi/Public/Core/managers/InputFieldManager.cpp).
+[Declaration](include/FlowUi/Public/Core/BootStrap/configuration/InputConfig.hpp); [appearance mapping](src/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.cpp).
 
 | Member | Default | Meaning |
 |---|---|---|
@@ -175,7 +177,7 @@ Field-local overlay styles can override these defaults.
 
 ### ShortcutManagerConfig and default shortcut families
 
-[Declarations](include/FlowUi/Public/Core/configuration/ShortcutManagerConfig.hpp); [registration consumer](src/FlowUi/Public/Core/managers/ShortcutManager.cpp).
+[Declarations](include/FlowUi/Public/Core/BootStrap/configuration/ShortcutManagerConfig.hpp); [registration consumer](src/FlowUi/Public/Core/Service/managers/ShortcutManager.cpp).
 
 | Type.member | Default | Meaning |
 |---|---|---|
@@ -200,12 +202,12 @@ Window defaults use Cmd+W/Cmd+M on macOS and native desktop handling without ext
 close/minimize chords on Windows/Linux. Fullscreen uses Ctrl+Cmd+F on macOS or
 F11 elsewhere. Enabled replacement chords require exact modifiers and Press;
 duplicate window chords are rejected. Automatic undo/redo requests and their
-configuration member have been removed; see the
-[shortcut migration and usage guide](docs/api/shortcut_manager.md).
+configuration member have been removed. Bind application undo and redo with the
+[shortcut manager](docs/api/shortcut_manager.md).
 
 ### IconManagerConfig
 
-[Declaration](include/FlowUi/Public/Core/configuration/IconManagerConfig.hpp); [cache consumer](src/FlowUi/Private/Core/managers/icons/IconCacheController.cpp).
+[Declaration](include/FlowUi/Public/Core/BootStrap/configuration/IconManagerConfig.hpp); [cache consumer](src/FlowUi/Private/Core/Service/managers/icons/IconCacheController.cpp).
 
 | Member | Default | Meaning |
 |---|---|---|
@@ -216,7 +218,7 @@ configuration member have been removed; see the
 
 ### MemoryCapacityProfile and MemoryCapacitySetting
 
-[Declarations](include/FlowUi/Public/Core/configuration/MemoryCapacityProfile.hpp).
+[Declarations](include/FlowUi/Public/Core/BootStrap/configuration/MemoryCapacityProfile.hpp).
 
 | Type.member | Default | Meaning |
 |---|---|---|
@@ -230,13 +232,13 @@ configuration member have been removed; see the
 
 ### StorageMemoryCapacities
 
-[Declaration](include/FlowUi/Public/Core/configuration/StorageConfig.hpp). Every member defaults to zero, meaning preserve the effective default. Values are bytes.
+[Declaration](include/FlowUi/Public/Core/BootStrap/configuration/StorageConfig.hpp). Every member defaults to zero, meaning preserve the effective default. Values are bytes.
 
 | Member | Effective app default | Meaning |
 |---|---|---|
 | `initialPersistentCpuBytes` | `4 MiB` | Initial persistent CPU arena backing. |
 | `initialStringBytes` | `1 MiB` | Initial interned-string storage. |
-| `transientBytesPerFramePerWindow` | `1 MiB` | Temporary storage per window/frame slot; the actual UI frame allocation budget. |
+| `transientBytesPerFramePerWindow` | `1 MiB` | Initial temporary storage reserve per window and frame slot. Runtime growth depends on storage policy and budget. |
 | `transientBytesPerWorker` | `1 MiB` | Temporary storage for each worker arena. |
 | `initialDecodeScratchBytes` | `8 MiB` | Initial decode scratch backing. |
 | `initialUploadStagingBytes` | `16 MiB` | Initial upload staging backing. |
@@ -244,7 +246,7 @@ configuration member have been removed; see the
 
 ### MemoryCapacityProfileMetadata
 
-[Declaration](include/FlowUi/Public/Core/configuration/MemoryCapacityProfile.hpp). These members do not tune runtime allocations.
+[Declaration](include/FlowUi/Public/Core/BootStrap/configuration/MemoryCapacityProfile.hpp). These members do not tune runtime allocations.
 
 | Member | Default | Meaning |
 |---|---|---|
@@ -259,7 +261,7 @@ configuration member have been removed; see the
 
 ### ErrorContract, ErrorPolicy, ErrorObserverConfig, ErrorSink
 
-[Declarations](include/FlowUi/Public/Core/errorManagement/ErrorPolicy.hpp). Contract defaults construct both its `policy` and `observer` blocks. Recovery choices affect the app lifetime; the observer reports outcomes rather than choosing recovery.
+[Declarations](include/FlowUi/Public/Core/Service/errorManagement/ErrorPolicy.hpp). Contract defaults construct both its `policy` and `observer` blocks. Recovery choices affect the app lifetime; the observer reports outcomes rather than choosing recovery.
 
 | Type.member | Default | Meaning |
 |---|---|---|
@@ -285,7 +287,7 @@ configuration member have been removed; see the
 
 ### DevToolsConfig and DevShortcutChord
 
-[Declarations](include/FlowUi/Public/Core/configuration/DevToolsConfig.hpp). Monitoring/tooling exist only in development builds.
+[Declarations](include/FlowUi/Public/Core/BootStrap/configuration/DevToolsConfig.hpp). Monitoring/tooling exist only in development builds.
 
 | Type.member | Default | Meaning |
 |---|---|---|
@@ -330,7 +332,7 @@ Declarations in this subsection live in [DevConfig.hpp](include/devSystems/DevCo
 | `.detailedGpuStatsEverySamples` | `0` | Detailed GPU statistics cadence in samples; zero leaves periodic detailed sampling off. |
 | `.gpuMemory` | `true` | Enable GPU-memory probing. |
 | `.processMemory` | `true` | Enable process-memory probing. |
-| `.detailedVmaStatistics` | `false` | Enable detailed allocator statistics where supported. |
+| `.detailedGpuStatistics` | `false` | Request detail on every GPU sample where supported, independently of `detailedGpuStatsEverySamples`. |
 | `MemoryReportingConfig.eventByteCapacity` | `16 MiB` | Retained memory-event storage budget. |
 | `.consumeWarningThresholdNs` | `2,000,000` | Reporting-consumption warning threshold. |
 | `.segmentCapacity` | `100,000` | Retained memory segments. |
@@ -437,39 +439,20 @@ Unset optional enablement is different from false. Compiling support does not it
 
 ## Build-time settings outside AppConfig {#flowui_config_build}
 
-These change the compiled library or package and cannot be replaced with runtime booleans. Configure them through [CMakeLists.txt](CMakeLists.txt); consume the generated build configuration consistently with the linked library.
+Use the [generated CMake settings reference](docs/api/cmake-settings.md) for the complete list of names, accepted values and defaults. Set preferences before `add_subdirectory(external/FlowUi)` or while building an SDK. See [Quick Start](docs/tutorials/quick_start.md) for a consumer project and [portability](docs/portability.md) for native and browser deployment.
 
-| CMake setting | Default | Meaning |
-|---|---|---|
-| `FLOW_UI_DEV_MODE` | `OFF` | Compile developer systems and APIs. |
-| `FLOW_UI_DEV_CAPTURE_CLAY` | follows dev mode | Compile post-layout Clay forest capture; requires development mode. |
-| `FLOWUI_DEV_TIMING_LEVEL` | `2` | Maximum compiled CPU timing detail, 0–3. |
-| `FLOWUI_DEV_MEMORY_LEVEL` | `2` | Maximum compiled memory detail, 0–4. |
-| `FLOWUI_DEV_ERROR_LEVEL` | `2` | Maximum compiled error detail, 0–4. |
-| `AGENTIC_WORKFLOW` | `OFF` | Compile agentic services/tools; requires development mode. Generates `FLOW_UI_AGENTIC_WORKFLOW`. |
-| `FLOWUI_INCLUDE_ICON_MANAGER` | `ON` | Include SVG icon support. |
-| `FLOWUI_VIEWPORT_INTEROP` | `ON` | Permit the selected renderer to expose its native viewport extension if it implements one. Common viewports remain available in either setting. |
-| `FLOWUI_PUBLIC_VULKAN_INTEROP` | alias | Compatibility CMake spelling; the canonical option takes precedence. |
-| `FLOWUI_RENDERER_MANIFEST_HEADER` / `FLOWUI_RENDERER_MANIFEST_TYPE` | empty / empty | Coherent whole-library renderer selection; empty selects Vulkan. |
-| `FLOWUI_RENDERER_SERVICE_HEADER`, `FLOWUI_RENDERER_RESOURCE_OPS_HEADER`, `FLOWUI_RENDERER_FORWARD_HEADER`, `FLOWUI_RENDERER_PLATFORM_BRIDGE_HEADER` | empty | Required complete role/header selection for a custom manifest. |
-| `FLOWUI_ENABLE_RUNTIME_FONT_BAKING` | `OFF` | Include runtime TTF-to-MSDF generation. |
-| `FLOWUI_BUILD_FONT_BAKER` | `ON` | Build offline font baker tool. |
-| `FLOWUI_EXECUTION_MANIFEST_HEADER` / `FLOWUI_EXECUTION_MANIFEST_TYPE` | empty | Select the [execution package](docs/api/config.md#execution-and-platform-packages). Unset selects native blocking execution. |
-| `FLOWUI_EXECUTION_OPTIONS_HEADER` / `FLOWUI_EXECUTION_OPTIONS_TYPE` | empty | Installed scheduling options for a selected custom driver. |
-| `FLOWUI_EXECUTION_MODE` / `FLOWUI_EXECUTION_OPTIONS_REVISION` | empty | Registered execution mode and option ABI revision. |
-| `FLOWUI_PLATFORM_OPTIONS_HEADER` / `FLOWUI_PLATFORM_OPTIONS_TYPE` / `FLOWUI_PLATFORM_OPTIONS_REVISION` | empty | Custom platform's installed binding options and revision. |
-| `FLOWUI_PLATFORM_PROVIDER_HEADER` / `FLOWUI_PLATFORM_PROVIDER_TYPE` | empty / empty | Source-build custom complete provider selection; both must be set together, otherwise GLFW is selected. |
-| `FLOWUI_ADDITIONAL_TRANSLATORS_HEADER` / `FLOWUI_ADDITIONAL_TRANSLATORS_TYPE` | empty / empty | Source-build additional input pack selection; both must be set together. Native input remains active. |
-| `COMPILE_FSELI` | `ON` | Include standard elements through the public Flow header; development builds force effective FSEL support on. |
-| `FLOW_UI_ENABLE_BAKED_CHANGES` | `ON` | Enable automatic baked-change compilation. |
-| `FLOWUI_GLFW_PROVIDER` | `auto` | Choose auto/system/vendored GLFW. |
-| `FLOWUI_RESOURCE_SUBDIRECTORY` | `flowui` | Framework pack subdirectory reserved inside a declared application asset tree. |
-| `FLOWUI_INSTALL_RESOURCE_DIRECTORY` | platform-derived | SDK pack destination under the bindir on Windows or datadir elsewhere. Application installation uses [per-target options](docs/portability.md). |
-| `FLOWUI_INSTALL` | `ON` | Enable install rules. |
-| `FLOWUI_BUILD_TESTS` | top-level `ON`, dependency `OFF` | Build test targets. |
-| `FLOWUI_REQUIRE_VULKAN_TEST_DEVICE` | `OFF` | Fail rather than skip device-dependent storage tests when no suitable device exists. |
+| Decision | Source-build call |
+|---|---|
+| Application features | `flowui_configure(DEV_MODE ON FSELI ON)` |
+| Tools, instrumentation and deployment | `flowui_configure_advanced(DEV_MEMORY_LEVEL 0 INSTALL ON)` |
+| Provider choice and dependencies | `flowui_configure_providers(...)` with a block per selected domain |
+| [Per-executable assets](docs/portability.md) | `flowui_package_resources(app ASSETS assets)` after linking |
 
-Renderer package sources, targets, dependencies and installation follow the [provider architecture guide](RendererProviderArchitecture.md). Per-target resource-copy, baking, and agentic integration helper arguments live in [FlowUiResources.cmake](cmake/FlowUiResources.cmake), [FlowUiBaking.cmake](cmake/FlowUiBaking.cmake), and [FlowUiAgentic.cmake](cmake/FlowUiAgentic.cmake). They are build integration inputs rather than additional runtime configuration structs.
+Include [FlowUi.cmake](cmake/FlowUi.cmake) for the three configuration functions. When several sources supply a value, a normal variable wins over the cache, then a function preference, then the default. For example, `-DFLOWUI_DEV_MODE=OFF` overrides `flowui_configure(DEV_MODE ON)`. Developer mode requires `FLOWUI_FSELI=ON`. A standalone native build enables the offline font tool, SDK installation and tests. An embedded project or browser build defaults all three to off.
+
+`FLOWUI_BROWSER=ON` selects the Emscripten bundle. Configuration rejects `FLOWUI_INSTALL=ON`, `FLOWUI_VIEWPORT_INTEROP=ON` and `BUILD_SHARED_LIBS=ON`. To build the [browser smoke consumer](tests/RuntimeVerification/CMakeLists.txt), explicitly set `FLOWUI_BUILD_TESTS=ON`. Registration of `flowui.runtime.browser` also requires a Python interpreter.
+
+Source and installed targets both publish resolved feature values as `FLOWUI_CONFIG_*` properties. C++ reads the same facts from generated headers. Check `#if FLOWUI_CONFIG_RUNTIME_FONT_BAKING` to distinguish a value of one from zero. Installed SDKs have fixed features and providers.
 
 ## Additional operation-level settings {#flowui_config_operations}
 
@@ -479,11 +462,11 @@ These belong to their operation or element rather than `AppConfig`. Supply them 
 
 `AppService::requestWindow` reserves an identity. A close request can cancel construction or initiate retirement of a live window.
 
-[`WindowOperationCapabilities`](include/FlowUi/Public/Core/managers/types/WindowOperationTypes.hpp) is returned by `AppService::windowOperationCapabilities()`. It reports backend support rather than requesting operations. Its `close_window`, `minimize`, `maximize_restore` and `toggle_fullscreen` fields all default to false; check the returned `Result` before reading them. [App](docs/api/app.md) includes the checked call and operation examples.
+[`WindowOperationCapabilities`](include/FlowUi/Public/Core/Service/windows/WindowOperationTypes.hpp) is returned by `AppService::windowOperationCapabilities()`. It reports backend support rather than requesting operations. Its `close_window`, `minimize`, `maximize_restore` and `toggle_fullscreen` fields all default to false; check the returned `Result` before reading them. [App](docs/api/app.md) includes the checked call and operation examples.
 
 ### FieldConfig and element state policy
 
-[`FieldConfig`](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp) is already public and supplied with each field request.
+[`FieldConfig`](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldTypes.hpp) is already public and supplied with each field request.
 
 | Member | Default | Meaning |
 |---|---|---|
@@ -494,13 +477,13 @@ These belong to their operation or element rather than `AppConfig`. Supply them 
 | `softWrap` | `false` | Wrap multiline hard lines into visual slices. |
 | `allowArrowNavigation` | `true` | Let the manager handle caret arrow navigation. |
 
-[`TextLayoutDescriptor`](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp) supplies `fontId` (0, font), `fontSize` (14), `letterSpacing` (0), `viewportWidth` and `viewportHeight` (0, available region), `tabWidth` (4), and `floatingZIndex` (0, generated line layering). Field requests may supply an optional `InputFieldOverlayStyle`; its visual defaults replace the global caret/selection style for that field.
+[`TextLayoutDescriptor`](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldTypes.hpp) supplies `fontId` (0, font), `fontSize` (14), `letterSpacing` (0), `viewportWidth` and `viewportHeight` (0, available region), `tabWidth` (4), and `floatingZIndex` (0, generated line layering). Field requests may supply an optional `InputFieldOverlayStyle`; its visual defaults replace the global caret/selection style for that field.
 
 [`ElementStatePolicy`](include/FlowUi/Public/Contracts/elementSystem/ElementStatePolicy.hpp) has `retention` (`Transient`, or `WindowLifetime`) and `graceFrames` (5 absent committed frames). Transient state expires on the next absent committed frame after its grace period; window-lifetime policy ignores the grace period. This is definition-level configuration and is correctly public.
 
 ### Popup configuration
 
-[Declarations](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp). All are already public.
+[Declarations](include/FlowUi/Public/Core/UserInterface/popups/PopupTypes.hpp). All are already public.
 
 | Type.member | Default | Meaning |
 |---|---|---|
@@ -526,7 +509,7 @@ These belong to their operation or element rather than `AppConfig`. Supply them 
 
 ### PerformanceCaptureSettings
 
-[Declaration](include/devSystems/devMonitoringAndReporting/reporting/DevPerformanceCapture.hpp); accepted by the [public App capture API](include/FlowUi/Public/Core/application/App.hpp). Namespace: `FlowUi::devSystems`.
+[`PerformanceCaptureSettings`](include/devSystems/devMonitoringAndReporting/reporting/DevPerformanceCapture.hpp) belongs to `FlowUi::devSystems` and is accepted by [`request_dev_performance_capture`](include/devSystems/DevApplication.hpp#L45).
 
 | Member | Default | Meaning |
 |---|---|---|
@@ -588,7 +571,7 @@ These belong to their operation or element rather than `AppConfig`. Supply them 
 
 ### Other authoring values and internal UI settings
 
-Public style/resource descriptions are intentionally separate: [FlowUiTheme](include/FlowUi/Public/Core/defaults/FlowUiTheme.hpp), [TextureRef](include/FlowUi/Public/Core/graphics/TextureRef.hpp), [viewport API and descriptions](include/FlowUi/Public/Core/managers/ViewPortManager.hpp), and [FSEL](include/FSEL). They configure particular elements/resources rather than library startup. Theme fields, texture descriptions, FSEL parameters, and Clay layouts are documented by their authoring APIs.
+Public style/resource descriptions are intentionally separate: [FlowUiTheme](include/FlowUi/Public/Core/Service/defaults/FlowUiTheme.hpp), [TextureRef](include/FlowUi/Public/Core/Service/graphics/TextureRef.hpp), [viewport API and descriptions](include/FlowUi/Public/Core/Service/managers/ViewPortManager.hpp), and [FSEL](include/FSEL). They configure particular elements/resources rather than library startup. Theme fields, texture descriptions, FSEL parameters, and Clay layouts are documented by their authoring APIs.
 
 Developer-panel-only settings can remain internal. Examples are [`MemoryPlannerSettings`](include/devSystems/devInterface/Memory/Analysis/DevMemoryPlanner.hpp), which holds reserve/percentile/margin/growth-factor choices for a what-if calculation, and [`MemoryHistoryLaneSettings`](include/devSystems/devInterface/Memory/Workbench/DevMemoryWorkbenchData.hpp), which holds panel source/scope/metric selections and resolved UI bookkeeping. They are not missing AppConfig members. Likewise [`DevFieldOptions`](include/devSystems/devTooling/schema/DevSchemaDescriptor.hpp) and [`DevRolePolicy`](include/devSystems/devTooling/schema/DevSchemaTypes.hpp) configure schema authoring, not startup.
 
@@ -609,7 +592,7 @@ Developer-panel-only settings can remain internal. Examples are [`MemoryPlannerS
 
 ## Internal assembly types
 
-[StorageConfig and WindowStorageDesc](include/FlowUi/Private/Contracts/storage/StorageTypes.hpp) assemble resolved capacities, budgets, frame arenas, and descriptor limits. [AppWindowConfig](include/FlowUi/Private/Core/application/AppRuntime.hpp) combines selected platform, renderer and UI state for a window. These remain implementation types; configure the supported startup and operation values described above.
+[StorageConfig and WindowStorageDesc](include/FlowUi/Private/Contracts/storage/StorageTypes.hpp) assemble resolved capacities, budgets, frame arenas, and descriptor limits. [AppWindowConfig](include/FlowUi/Private/Core/Runtime/AppRuntime.hpp) combines selected platform, renderer and UI state for a window. These remain implementation types; configure the supported startup and operation values described above.
 
 ## Documentation and output locations
 
@@ -617,7 +600,7 @@ Developer-panel-only settings can remain internal. Examples are [`MemoryPlannerS
 
 ## Registered capacity keys {#flowui_config_capacity_keys}
 
-Pass these exact keys to `makeMemoryCapacityTargetId()`. Defaults and alignment follow the [capacity registry](include/FlowUi/Private/Core/memory/capacity/MemoryCapacityTargets.hpp). The accepted maximum constrains the startup hint; it is not a command to allocate that maximum or a runtime growth ceiling. Zero selects the listed default, which can itself mean no explicit reserve.
+Pass these exact keys to `makeMemoryCapacityTargetId()`. Defaults and alignment follow the [capacity registry](include/FlowUi/Private/Core/Runtime/memory/capacity/MemoryCapacityTargets.hpp). The accepted maximum constrains the startup hint; it is not a command to allocate that maximum or a runtime growth ceiling. Zero selects the listed default, which can itself mean no explicit reserve.
 
 `SIZE_MAX` follows the target architecture; `UINT32_MAX` is the 32-bit unsigned maximum. Scope identifies the owner or context. Entries exclude invalid-handle table sentinels. Feature-specific owners only consume their capacities when the corresponding subsystem is built.
 

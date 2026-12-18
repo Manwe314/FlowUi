@@ -1,14 +1,16 @@
 # Resource and default helpers
 
-Include [Resources.hpp](include/FlowUi/Public/Core/resources/Resources.hpp) for path utilities or [Flow.hpp](include/FlowUi/Public/Core/application/Flow.hpp) for application access. The filesystem helpers return `Result<T>` and are `[[nodiscard]]` and `noexcept`. Check success before accessing the value as shown in [result handling](docs/api/result_handling.md). Returned paths, strings and byte vectors own their storage. In the icon examples, `icons` refers to an existing icon manager.
+Include [Resources.hpp](include/FlowUi/Public/Core/Service/resources/Resources.hpp) for path utilities or [Flow.hpp](include/FlowUi/Public/Core/BootStrap/Flow.hpp) for application access. The filesystem helpers return `Result<T>` and are `[[nodiscard]]` and `noexcept`. Check success before accessing the value as shown in [result handling](docs/api/result_handling.md). Returned paths, strings and byte vectors own their storage. In the icon examples, `icons` refers to an existing icon manager.
 
 ## Public API
 
 ### Application assets
 
-Declare your asset directory with [`flowui_package_resources(app ASSETS …)`](docs/portability.md) or an absolute `AppConfig::resources.applicationRoot`. Image, SVG and explicit font registrations already resolve relative names from this directory. Without a declaration, they use the working directory. Absolute filenames always go directly to the file APIs.
+Declare your asset directory with [`flowui_package_resources(app ASSETS …)`](docs/portability.md) or an absolute `AppConfig::resources.applicationRoot`. Image, SVG and explicit font registrations already resolve relative names from this directory. Without an application root, they use the working directory. Absolute filenames always go directly to the file APIs.
 
-Use [`AppService::resources() const`](include/FlowUi/Public/Core/application/AppService.hpp) for other application files. Its checked `ManagerAccess<const ResourceRoot>` borrows the root on the owner thread during setup or UI building. A ready application without a declared root returns `ResourceNotFound` at `AppAccessResources`. Access outside the allowed lifetime or on another thread can return `AppUnavailable` or `WrongThread`. Copy the root to retain it beyond the borrow.
+On native builds, the packaging helper can record the application directory beside the executable. [Browser packaging](cmake/FlowUiBrowser.cmake) embeds application files under `/assets` and framework files under `/flowui`. With `use_platform_defaults` enabled, [browser discovery](include/FlowUi/Private/Providers/resources/browser/BrowserResourceService.hpp) selects `/assets` if it exists and `applicationRoot` is unset. Pass names relative to that directory, such as `palettes/night.json`.
+
+Use [`AppService::resources() const`](include/FlowUi/Public/Core/Service/AppService.hpp) for other application files. Its checked `ManagerAccess<const ResourceRoot>` borrows the root on the owner thread during setup or UI building. A ready application without a declared root returns `ResourceNotFound` at `AppAccessResources`. Access outside the allowed lifetime or on another thread can return `AppUnavailable` or `WrongThread`. Copy the root to retain it beyond the borrow.
 
 ```cpp
 [[nodiscard]] FlowUi::Result<std::vector<unsigned char>>
@@ -61,7 +63,7 @@ if (!result)
 std::filesystem::path path = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/resources/Resources.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/resources/Resources.hpp).
 
 ### **path_to_utf8**
 
@@ -79,13 +81,13 @@ if (!result)
 std::string utf8 = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/resources/Resources.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/resources/Resources.hpp).
 
 ### **locate_resource**
 
 #### `Result<std::filesystem::path> locate_resource(const std::filesystem::path& name, const ResourceConfig& config = {}) noexcept`
 
-Checks an absolute file directly or searches a relative name in the framework roots. Explicit `roots` come first. With platform discovery enabled, a deployment record supplies the last framework directory. In its absence, enabled platform and build locations follow the explicit roots. A relative name cannot escape its root via parent traversal. The function checks for a regular file without reading its contents or changing the configuration. Application asset lookup uses `app.resources()` separately. See [native discovery](docs/portability.md) for precedence and failure behavior.
+Checks an absolute file directly or searches a relative name in the framework roots. Explicit `roots` come first. On native builds with platform discovery enabled, a deployment record supplies the last framework directory. In its absence, enabled platform and build locations follow the explicit roots. In a browser, platform defaults append `/flowui` after explicit roots. Browser discovery ignores executable and build directory settings. A relative name cannot escape its root via parent traversal. The function checks for a regular file without reading its contents or changing the configuration. Application asset lookup uses `app.resources()` separately. See [native discovery](docs/portability.md) for precedence and failure behavior.
 
 **Example:**
 
@@ -101,7 +103,7 @@ if (!result)
 std::filesystem::path path = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/resources/Resources.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/resources/Resources.hpp).
 
 ### **read_file_bytes**
 
@@ -119,7 +121,7 @@ if (!result)
 std::vector<unsigned char> bytes = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/resources/Resources.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/resources/Resources.hpp).
 
 ### **missing_font**
 
@@ -136,7 +138,7 @@ if (!result)
 FlowUi::FontFaceCreateInfo face = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/defaults/FontDefaults.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/defaults/FontDefaults.hpp).
 
 ### **text_shortcuts**
 
@@ -154,7 +156,7 @@ if (!result)
 FlowUi::defaults::TextShortcutDefaults plan = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/defaults/ShortcutDefaults.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/defaults/ShortcutDefaults.hpp).
 
 ### **input_field_overlay_style**
 
@@ -171,7 +173,7 @@ FlowUi::InputFieldOverlayStyle style =
     FlowUi::defaults::input_field_overlay_style(configuration);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/defaults/InputDefaults.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/defaults/InputDefaults.hpp).
 
 ### **missing_texture**
 
@@ -186,21 +188,21 @@ const FlowUi::defaults::TexturePixels pixels = FlowUi::defaults::missing_texture
 const auto bytes = pixels.bytes; // Static, borrowed RGBA8 storage.
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/defaults/TextureDefaults.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/defaults/TextureDefaults.hpp).
 
 ### **registerStandardIcons**
 
 #### `void FSEL::standard_icons::registerStandardIcons(IconManager& icons) noexcept`
 
-`FSEL::standard_icons::registerStandardIcons(IconManager&) noexcept` is available with `FLOWUI_INCLUDE_ICON_MANAGER`. It returns `void`, preserves existing semantic keys, and ignores registration failures. Controls use their documented fallback if artwork is unavailable; there is no success result to inspect.
+`FSEL::standard_icons::registerStandardIcons(IconManager&) noexcept` is available with `FLOWUI_ICON_MANAGER`. It returns `void`, preserves existing semantic keys, and ignores registration failures. Controls use their documented fallback if artwork is unavailable; there is no success result to inspect.
 
 **Example:**
 
 ```cpp
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 FlowUi::FSEL::standard_icons::registerStandardIcons(icons);
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/defaults/FselIcons.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/defaults/FselIcons.hpp).
 

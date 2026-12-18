@@ -1,8 +1,8 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/devInterface/Diagnostics/Inspector/DevDiagnosticsInspector.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <algorithm>
 #include <array>
@@ -13,7 +13,7 @@
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsModel.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceIcons.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 namespace {
@@ -165,7 +165,7 @@ void property(Context& context, uint64_t key, std::string_view label, std::strin
 	const float panel_width =
 		panel.found ? panel.boundingBox.width : context.params.interfaceState->inspectorWidth;
 	const float inner_width = std::max(80.0f, panel_width - 24);
-	constexpr float copy_width = FLOWUI_INCLUDE_ICON_MANAGER ? 22.0f : 44.0f;
+	constexpr float copy_width = FLOWUI_CONFIG_ICON_MANAGER ? 22.0f : 44.0f;
 	const float data_width = std::max(8.0f, inner_width - copy_width - 8);
 	const float content_width = narrow ? data_width : data_width * .58f;
 	auto declaration = row(8);
@@ -219,7 +219,7 @@ void disclosure(Context& context, uint64_t key, std::string_view label, bool& ex
 		header ? interface_theme::kDepth2Ink : interface_theme::kDepth3Elevated;
 	parameters.idleOverrides.labelColor = interface_theme::kTextCanvas;
 	parameters.hoveredOverrides.backgroundColor = interface_theme::kHoverSurface;
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 	if (context.params.app) {
 		auto& icons = FlowUi::ValueOrThrow(context.params.app->icons()).get();
 		interface_icons::registerDevInterfaceIcons(icons);
@@ -929,7 +929,7 @@ void DevDiagnosticsCopy::buildElement(BuildContext& context) {
 								  : context.params.compact ? Clay_Color{}
 														   : interface_theme::kDepth3Elevated;
 	CLAY(context.clayID(), declaration) {
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 		auto icon = context.params.icon;
 		icon.tintEnabled = true;
 		Clay_ElementDeclaration image{};

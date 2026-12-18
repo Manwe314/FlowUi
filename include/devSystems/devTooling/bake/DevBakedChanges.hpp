@@ -1,15 +1,15 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#include "FlowUi/Public/Core/configuration/MemoryCapacityProfile.hpp"
-#if FLOW_UI_DEV_MODE
+#include "FlowUi/Public/Core/BootStrap/configuration/MemoryCapacityProfile.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devTooling/bake/DevBakedChangesMetadata.hpp"
 #endif
 #include <span>
 #include <string_view>
 
-#if FLOW_UI_DEV_MODE && (!FLOW_UI_HAS_BAKED_CHANGES || !__has_include("FlowUi/Private/Core/application/baking/BakedChanges.hpp"))
+#if FLOWUI_CONFIG_DEV_MODE && (!FLOWUI_CONFIG_BAKED_CHANGES || !__has_include("FlowUi/Private/Core/BootStrap/baking/BakedChanges.hpp"))
 namespace FlowUi::baked {
 /* Exact manifest revision compiled into this executable, or zero without baked changes. */
 [[nodiscard]] constexpr std::uint64_t compiled_manifest_digest() noexcept {
@@ -26,7 +26,7 @@ namespace FlowUi::baked {
 } // namespace FlowUi::baked
 #endif
 
-#if !FLOW_UI_HAS_BAKED_CHANGES || !__has_include("FlowUi/Private/Core/application/baking/BakedChanges.hpp")
+#if !FLOWUI_CONFIG_BAKED_CHANGES || !__has_include("FlowUi/Private/Core/BootStrap/baking/BakedChanges.hpp")
 namespace FlowUi::baked {
 /* No compiled capacity payload in this build. */
 [[nodiscard]] constexpr bool has_baked_memory_capacity() noexcept {
@@ -39,20 +39,20 @@ baked_memory_capacity_settings() noexcept {
 } // namespace FlowUi::baked
 #endif
 
-#if FLOW_UI_HAS_BAKED_CHANGES
+#if FLOWUI_CONFIG_BAKED_CHANGES
 
 #include <memory>
 #include <string_view>
 #include <type_traits>
 
-#include "FlowUi/Private/Core/utility/TypeOperations.hpp"
-#include "FlowUi/Public/Core/identificationTypes/ResourceKey.hpp"
+#include "FlowUi/Private/Core/Service/utility/TypeOperations.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/ResourceKey.hpp"
 
-#if __has_include("FlowUi/Private/Core/application/baking/BakedChanges.hpp")
-#include "FlowUi/Private/Core/application/baking/BakedChanges.hpp"
+#if __has_include("FlowUi/Private/Core/BootStrap/baking/BakedChanges.hpp")
+#include "FlowUi/Private/Core/BootStrap/baking/BakedChanges.hpp"
 #else
-#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
-#include "FlowUi/Private/Core/elementSystem/ElementInstanceKey.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/ElementID.hpp"
+#include "FlowUi/Private/Core/UserInterface/elementSystem/ElementInstanceKey.hpp"
 
 namespace FlowUi::baked {
 

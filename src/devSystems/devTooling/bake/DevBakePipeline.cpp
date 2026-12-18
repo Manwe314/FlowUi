@@ -1,6 +1,6 @@
 #include "devSystems/devTooling/bake/DevBakePipeline.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <algorithm>
 #include <cctype>
@@ -23,7 +23,7 @@
 #include "devSystems/devTooling/bake/DevBakeInternals.hpp"
 #include "devSystems/devTooling/override/DevOverrideEngine.hpp"
 #include "devSystems/devTooling/schema/DevSchemaRegistry.hpp"
-#include "FlowUi/Public/Core/managers/types/ActionTypes.hpp"
+#include "FlowUi/Public/Core/Service/managers/types/ActionTypes.hpp"
 
 namespace FlowUi::devSystems::tooling {
 namespace {

@@ -25,7 +25,7 @@ struct RecordingUiEncoder {
 	uint64_t preparedPrimitives = 0;
 	uint64_t preparedClipIntervals = 0;
 	WindowId windowId = InvalidWindowId;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	void appendDevMemorySamples(devSystems::MemorySampleSink& sink,
 								const RecordingViewportPreparedFrame* prepared) const noexcept;
 #endif

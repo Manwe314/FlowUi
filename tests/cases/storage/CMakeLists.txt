@@ -1,0 +1,10 @@
+find_package(Threads REQUIRED)
+add_executable(flowui_storage_recording Recording.cpp)
+target_compile_features(flowui_storage_recording PRIVATE cxx_std_23)
+target_link_libraries(flowui_storage_recording PRIVATE FlowUi::FlowUi Threads::Threads)
+target_include_directories(flowui_storage_recording PRIVATE "${FLOWUI_TEST_ROOT}")
+if(RESOURCE_TEST_DEFER_PREPARATION)
+    target_include_directories(flowui_storage_recording PRIVATE "${FLOWUI_TEST_ROOT}/cases/resources")
+endif()
+flowui_register_case(ID flowui.storage.recording TARGET flowui_storage_recording
+    LABELS storage recording lifecycle concurrency REQUIRES recording TIMEOUT 40)

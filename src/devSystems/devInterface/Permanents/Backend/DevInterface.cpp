@@ -1,19 +1,19 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterface.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <algorithm>
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #include "devSystems/devMonitoringAndReporting/reporting/DevPerformanceCapture.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTiming.hpp"
 
-#include "FlowUi/Private/Core/application/DevAppAccess.hpp"
-#include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
-#include "FlowUi/Public/Core/application/ManagedElementWindows.hpp"
-#include "FlowUi/Public/Core/managers/ShortcutManager.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Private/Core/Runtime/access/DevAppAccess.hpp"
+#include "FlowUi/Private/Core/Service/managers/storage/StorageBinding.hpp"
+#include "FlowUi/Public/Core/Service/windows/ManagedElementWindows.hpp"
+#include "FlowUi/Public/Core/Service/managers/ShortcutManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInspectSelection.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevInterface.hpp"
 
@@ -22,7 +22,7 @@ using ::FlowUi::detail::DevAppAccess;
 
 DevInterface::DevInterface() noexcept = default;
 DevInterface::~DevInterface() = default;
-#if FLOW_UI_AGENTIC_WORKFLOW && FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 bool DevInterface::store_memory_capture(interface_elements::MemoryDataset&& dataset) noexcept try {
 	if (!enabled_ || !session_)
 		return false;

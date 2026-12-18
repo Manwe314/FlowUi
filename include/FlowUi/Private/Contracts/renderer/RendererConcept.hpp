@@ -27,7 +27,7 @@ concept RendererServiceConcept =
 /** A provider may opt in to a checked native extension within the selected package. */
 template <typename Renderer>
 concept RendererNativeExtensionConcept =
-#if FLOWUI_VIEWPORT_INTEROP
+#if FLOWUI_CONFIG_VIEWPORT_INTEROP
 	(!Renderer::Manifest::nativeViewportAvailable) ||
 	(requires { typename Renderer::NativeViewportApi; } &&
 	 NativeViewportApiConcept<typename Renderer::NativeViewportApi, Renderer>);

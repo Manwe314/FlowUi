@@ -1,8 +1,8 @@
 #pragma once
 #include "devSystems/devInterface/Memory/Analysis/DevMemoryPlanner.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "FSEL/ComboBox.hpp"
-#include "FlowUi/Private/Core/memory/capacity/MemoryCapacityManifest.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/capacity/MemoryCapacityManifest.hpp"
 namespace FlowUi::devSystems::interface_elements {
 /* Immutable window-owned dataset, bounded independently of reporting's live ring. */
 struct MemoryDataset {
@@ -12,7 +12,7 @@ struct MemoryDataset {
 	uint64_t identity = 0, begin_ns = 0, end_ns = 0;
 	uint32_t sample_every_ticks = 1;
 	bool snapshot = false, complete = false;
-#if FLOW_UI_AGENTIC_WORKFLOW && FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 	bool agentic_capture = false;
 #endif
 };

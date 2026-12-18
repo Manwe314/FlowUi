@@ -1,5 +1,5 @@
 #include "devSystems/devMonitoringAndReporting/timing/DevGpuTiming.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/timing/DevTiming.hpp"
 namespace FlowUi::devSystems {
 DevGpuTiming::DevGpuTiming(DevTiming& timing) noexcept {

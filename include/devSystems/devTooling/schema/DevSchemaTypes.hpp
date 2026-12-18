@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <cstddef>
 #include <cstdint>
@@ -11,7 +11,7 @@
 #include <string_view>
 #include <vector>
 
-#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/ElementID.hpp"
 
 namespace FlowUi::devSystems::tooling {
 
@@ -345,8 +345,10 @@ struct DevEnumShape {
 };
 
 /**
- * Type-safe access to a declared member. The C++ member pointer remains encoded
- * in the template that owns these functions; it is never serialized into bytes.
+ * @brief Type-safe access to a declared member.
+ *
+ * The template encodes the C++ member pointer, so the operations never serialize that pointer as
+ * bytes.
  */
 struct DevFieldOps {
 	/** @brief Borrow a declared member from a correctly typed const owner; null owner yields null. */
@@ -362,8 +364,9 @@ struct DevFieldOps {
 };
 
 /**
- * Type-erased entry points whose bodies remain fully typed template
- * instantiations. `destination` must satisfy the published size/alignment.
+ * @brief Type-erased entry points whose bodies remain fully typed template instantiations.
+ *
+ * `destination` must satisfy the published size/alignment.
  */
 struct DevTypeOps {
 	/** @brief Reflected identity of the exact C++ type operated on. */
@@ -600,7 +603,12 @@ struct DevSchemaGeneration {
 	[[nodiscard]] std::span<const DevFieldSchema> fieldsOf(DevTypeIndex typeIndex) const noexcept;
 };
 
-/** @brief Copyable shared ownership of an immutable schema generation. Retain this handle while borrowing any generation-local indices, arrays, strings, or metadata pointers. */
+/**
+ * @brief Share ownership of an immutable schema generation.
+ *
+ * Retain a copy of the handle while using generation-local indices, arrays, strings or metadata
+ * pointers.
+ */
 class DevSchemaView {
 public:
 	/** @brief Construct an empty generation handle. */

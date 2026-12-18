@@ -1,6 +1,6 @@
 #pragma once
-#include "FlowUi/Private/Core/memory/capacity/MemoryCapacityManifest.hpp"
-#include "FlowUi/Private/Core/identificationTypes/IdentityHash.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/capacity/MemoryCapacityManifest.hpp"
+#include "FlowUi/Private/Core/Service/identificationTypes/IdentityHash.hpp"
 #include <optional>
 
 #include <cstdint>

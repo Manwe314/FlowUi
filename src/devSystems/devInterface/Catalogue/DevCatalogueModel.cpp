@@ -1,12 +1,12 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Catalogue/DevCatalogueModel.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceState.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Public/Core/managers/IconManager.hpp"
-#include "FlowUi/Public/Core/managers/ShortcutManager.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/IconManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ShortcutManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -433,7 +433,7 @@ void collect(AppService& app, DevInterfaceState& interface_state) {
 			if (previous.domain == domain)
 				assets.emplace_back(previous);
 	}
-#if !FLOWUI_INCLUDE_ICON_MANAGER
+#if !FLOWUI_CONFIG_ICON_MANAGER
 	state.domain_status[domain_index(Domain::Icons)] = "Icon manager is disabled in this build";
 #endif
 	std::ranges::sort(assets, [](const auto& left, const auto& right) {
@@ -464,7 +464,7 @@ void collect(AppService& app, DevInterfaceState& interface_state) {
 }
 
 void service_icon_command(AppService& app, DevCatalogueState& state) {
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 	if (state.pending == DevCatalogueCommand::RasterizeIcon) {
 		const auto found =
 			std::ranges::find(state.assets, state.pending_identity, &DevCatalogueAsset::identity);

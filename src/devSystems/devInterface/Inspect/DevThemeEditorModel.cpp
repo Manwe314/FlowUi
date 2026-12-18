@@ -1,10 +1,10 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/DevThemeEditorModel.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devInterface/Inspect/DevInspectContentParameters.hpp"
 #include "devSystems/devInterface/Inspect/DevThemeEditorData.hpp"
-#include "FlowUi/Public/Core/managers/types/InputFieldTypes.hpp"
+#include "FlowUi/Public/Core/UserInterface/inputFields/InputFieldTypes.hpp"
 #include <array>
 #include <cmath>
 #include <cstdio>

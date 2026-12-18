@@ -1,6 +1,6 @@
 #include "devSystems/devTooling/bake/DevChangesReview.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <algorithm>
 #include <charconv>
@@ -15,7 +15,7 @@
 #include "devSystems/devTooling/bake/DevBakeValidation.hpp"
 #include "devSystems/devTooling/bake/DevBakedChanges.hpp"
 #include "devSystems/devTooling/schema/DevSchemaRegistry.hpp"
-#include "FlowUi/Public/Core/managers/types/ActionTypes.hpp"
+#include "FlowUi/Public/Core/Service/managers/types/ActionTypes.hpp"
 
 namespace FlowUi::devSystems::tooling {
 
@@ -1070,7 +1070,7 @@ DevBakePipeline::query_review(const DevChangesReviewRequest& request) const noex
 				plan.candidate.memoryCapacity ? 2 : disk.manifestVersion;
 			if (schema)
 				plan.candidate.schemaFingerprint = schema->fingerprint;
-			plan.candidate.buildFingerprint = FLOWUI_BAKE_BUILD_FINGERPRINT;
+			plan.candidate.buildFingerprint = FLOWUI_CONFIG_BAKE_BUILD_FINGERPRINT;
 			if (plan.candidate.createdTimestamp.empty())
 				plan.candidate.createdTimestamp = bake_detail::utc_timestamp();
 		}

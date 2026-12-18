@@ -1,10 +1,10 @@
 #include "FlowUi/Private/Providers/storage/flowStorage/FlowStorageSystem.hpp"
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
-#include "FlowUi/Private/Core/memory/StorageCalculations.hpp"
-#include "FlowUi/Private/Core/memory/capacity/InitialMemoryCapacity.hpp"
-#include "FlowUi/Private/Core/memory/capacity/MemoryDemandPeaks.hpp"
-#include "FlowUi/Public/Core/configuration/RendererConfig.hpp"
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/StorageCalculations.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/capacity/InitialMemoryCapacity.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/capacity/MemoryDemandPeaks.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/RendererConfig.hpp"
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
 #endif
 
@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -27,8 +28,8 @@
 #include <utility>
 #include <vector>
 
-#include "FlowUi/Private/Core/providerSelection/renderer/RendererResourceOpsSelection.hpp"
-#include "FlowUi/Private/Core/memory/AlignedRecord.hpp"
+#include "FlowUi/Private/Core/BootStrap/providerSelection/renderer/RendererResourceOpsSelection.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/AlignedRecord.hpp"
 
 namespace FlowUi::detail::storage {
 namespace {
@@ -53,6 +54,23 @@ thread_local const void* activeBufferCommitRegistry = nullptr;
 		::FlowUi::detail::terminateForFatalError(error);
 	}
 	throw FlowUiException(error);
+}
+
+void reportColorBindingCapacity(WindowId window, uint32_t usableSlots, uint32_t denied) noexcept {
+	char message[192]{};
+	std::snprintf(
+		message, sizeof(message),
+		"%u ordinary texture slot%s in use. Showing the default texture for %u request%s. "
+		"Remove unused images with removeImage().",
+		static_cast<unsigned>(usableSlots), usableSlots == 1u ? "" : "s",
+		static_cast<unsigned>(denied), denied == 1u ? "" : "s");
+	::FlowUi::detail::reportErrorEvent({
+		.error = makeError(ErrorCode::StorageCapacityExceeded,
+						   ErrorSite::ResourceColorBindingCapacity, window, denied),
+		.nativeMessage = message,
+		.kind = ErrorEventKind::Resolved,
+		.resolution = ErrorResolution::UsedFallback,
+	});
 }
 
 uint64_t nextCapacity(uint64_t current, uint64_t required, float factor) {
@@ -165,7 +183,7 @@ public:
 					const size_t padding = offset - page.offset;
 					page.offset = offset + bytes;
 					currentPage_ = attempt;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 					liveBytes_ += bytes;
 					highWaterBytes_ = std::max(highWaterBytes_, liveBytes_);
 					paddingBytes_ += padding;
@@ -185,7 +203,7 @@ public:
 		const uint64_t required = checkedAdd(bytes, alignment);
 		const size_t capacity = checkedSize(nextCapacity(base, required, growthFactor_));
 		addPage(capacity, std::max(alignment, alignof(std::max_align_t)));
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 			++growthCount_;
 #endif
 			return allocate(bytes, alignment);
@@ -196,7 +214,7 @@ public:
 			page.offset = 0;
 			}
 			currentPage_ = 0;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 			cumulativeLogicalReleasedBytes_ += liveBytes_;
 			++logicalReleaseCount_;
 			++resetCount_;
@@ -209,7 +227,7 @@ public:
 
 	void trimOverflow() {
 		if (pages_.size() > 1) {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 			uint64_t releasedBytes = 0;
 			for (size_t index = 1; index < pages_.size(); ++index) {
 				releasedBytes += pages_[index].capacity;
@@ -241,84 +259,84 @@ public:
 		return result;
 	}
 	[[nodiscard]] uint64_t highWater() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return highWaterBytes_;
 #else
 		return 0;
 #endif
 	}
 	[[nodiscard]] uint64_t liveBytes() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return liveBytes_;
 #else
 		return 0;
 #endif
 	}
 	[[nodiscard]] uint64_t paddingBytes() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return paddingBytes_;
 #else
 		return 0;
 #endif
 	}
 	[[nodiscard]] uint64_t allocationCount() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return currentAllocationCount_;
 #else
 		return 0;
 #endif
 	}
 	[[nodiscard]] uint64_t cumulativeAllocationCount() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return cumulativeAllocationCount_;
 #else
 		return 0;
 #endif
 	}
 	[[nodiscard]] uint64_t logicalReleaseCount() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return logicalReleaseCount_;
 #else
 		return 0;
 #endif
 	}
 	[[nodiscard]] uint64_t physicalReleaseCount() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return physicalReleaseCount_;
 #else
 		return 0;
 #endif
 	}
 	[[nodiscard]] uint64_t resetCount() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return resetCount_;
 #else
 		return 0;
 #endif
 	}
 	[[nodiscard]] uint64_t cumulativeAllocatedBytes() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return cumulativeAllocatedBytes_;
 #else
 		return 0;
 #endif
 	}
 	[[nodiscard]] uint64_t cumulativeLogicalReleasedBytes() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return cumulativeLogicalReleasedBytes_;
 #else
 		return 0;
 #endif
 	}
 	[[nodiscard]] uint64_t cumulativePhysicalReleasedBytes() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return cumulativePhysicalReleasedBytes_;
 #else
 		return 0;
 #endif
 	}
 	[[nodiscard]] uint64_t mutationSequence() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return mutationSequence_;
 #else
 		return 0;
@@ -330,7 +348,7 @@ public:
 				   : static_cast<uint32_t>(pages_.size());
 	}
 	[[nodiscard]] uint64_t growthCount() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return growthCount_;
 #else
 		return 0;
@@ -357,7 +375,7 @@ private:
 		page.capacity = capacity;
 		page.alignment = alignment;
 		pages_.push_back(std::move(page));
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		++backingAllocationCount_;
 		++mutationSequence_;
 #endif
@@ -366,7 +384,7 @@ private:
 	const ::FlowUi::detail::MemoryDemandControl* demand_control_ = nullptr;
 	std::vector<Page> pages_;
 	size_t currentPage_ = 0;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	uint64_t liveBytes_ = 0;
 	uint64_t highWaterBytes_ = 0;
 	uint64_t growthCount_ = 0;
@@ -388,7 +406,7 @@ private:
 
 class PersistentPool {
 public:
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 4
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 4
 	void bindAllocationObserver(const StorageDevMemoryObserver& observer,
 								devSystems::MemorySourceId source) noexcept {
 		allocationObserver_ = &observer;
@@ -440,7 +458,7 @@ public:
 				++nextId_;
 				++slab.activeAllocations;
 				liveBytes_ += bytes;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 				peakLiveBytes_ = std::max(peakLiveBytes_, liveBytes_);
 				const size_t classIndex = static_cast<size_t>(tag.memoryClass);
 				classLiveBytes_[classIndex] += bytes;
@@ -452,7 +470,7 @@ public:
 				cumulativeAllocatedBytes_ += bytes;
 				++mutationSequence_;
 #endif
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 4
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 4
 				if (observesAllocationLifetimes()) {
 					inserted->second.lifetimeObserved = true;
 					recordAllocationLifetime(id, inserted->second, devSystems::MemoryOperation::LogicalAllocate);
@@ -467,7 +485,7 @@ public:
 		const uint64_t required = checkedAdd(bytes, alignment);
 		addSlab(checkedSize(nextCapacity(base, required, growthFactor_)),
 			std::max(alignment, alignof(std::max_align_t)));
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		++growthCount_;
 #endif
 		return allocate(bytes, alignment, tag);
@@ -494,7 +512,7 @@ public:
 			slab.free.size());
 		merge(slab.free);
 		liveBytes_ -= std::min<uint64_t>(liveBytes_, allocation.size);
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		const size_t classIndex = static_cast<size_t>(allocation.tag.memoryClass);
 		classLiveBytes_[classIndex] -= std::min<uint64_t>(
 			classLiveBytes_[classIndex], allocation.size);
@@ -508,7 +526,7 @@ public:
 			capacity_demand_, FlowUi::detail::InitialCapacityTarget::allocator_pool_allocations,
 			allocations_.size());
 		allocations_.erase(it);
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 4
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 4
 		if (allocation.lifetimeObserved && observesAllocationLifetimes())
 			recordAllocationLifetime(block.id, allocation, devSystems::MemoryOperation::LogicalRelease);
 #endif
@@ -521,7 +539,7 @@ public:
 	}
 	[[nodiscard]] uint64_t liveBytes() const noexcept { return liveBytes_; }
 	[[nodiscard]] uint64_t peakLiveBytes() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return peakLiveBytes_;
 #else
 		return 0;
@@ -545,7 +563,7 @@ public:
 	[[nodiscard]] uint32_t slabCount() const noexcept { return static_cast<uint32_t>(slabs_.size()); }
 	[[nodiscard]] MemoryClassStats classStats(MemoryClass memoryClass) const noexcept {
 		MemoryClassStats result{};
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		const size_t index = static_cast<size_t>(memoryClass);
 		result.liveBytes = classLiveBytes_[index];
 		result.peakLiveBytes = classPeakLiveBytes_[index];
@@ -560,63 +578,63 @@ public:
 		return result;
 	}
 	[[nodiscard]] uint64_t allocationOps() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return allocationOps_;
 #else
 		return 0;
 #endif
 	}
 	[[nodiscard]] uint64_t logicalReleaseOps() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return logicalReleaseOps_;
 #else
 		return 0;
 #endif
 	}
 	[[nodiscard]] uint64_t physicalReleaseOps() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return physicalReleaseOps_;
 #else
 		return 0;
 #endif
 	}
 	[[nodiscard]] uint64_t cumulativeAllocatedBytes() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return cumulativeAllocatedBytes_;
 #else
 		return 0;
 #endif
 	}
 	[[nodiscard]] uint64_t cumulativeLogicalReleasedBytes() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return cumulativeLogicalReleasedBytes_;
 #else
 		return 0;
 #endif
 	}
 	[[nodiscard]] uint64_t cumulativePhysicalReleasedBytes() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return cumulativePhysicalReleasedBytes_;
 #else
 		return 0;
 #endif
 	}
 	[[nodiscard]] uint64_t mutationSequence() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return mutationSequence_;
 #else
 		return 0;
 #endif
 	}
 	[[nodiscard]] uint64_t growthCount() const noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return growthCount_;
 #else
 		return 0;
 #endif
 	}
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	void append_capacity_demands(std::vector<StorageCapacityDemand>& output) const {
 		const auto append = [&](FlowUi::detail::InitialCapacityTarget target, uint64_t entries,
 								uint64_t capacity) {
@@ -649,12 +667,12 @@ private:
 		size_t offset = 0;
 		size_t size = 0;
 		AllocationTag tag{};
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 4
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 4
 		bool lifetimeObserved = false;
 #endif
 	};
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 4
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 4
 	[[nodiscard]] bool observesAllocationLifetimes() const noexcept {
 		const auto* observer = allocationObserver_;
 		return observer && observer->state && observer->record && observer->accepts &&
@@ -692,7 +710,7 @@ private:
 		::FlowUi::detail::reserve_initial_capacity(slab.free, free_block_hint_);
 		slab.free.push_back({0, capacity});
 		slabs_.push_back(std::move(slab));
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		++backingAllocationOps_;
 		++mutationSequence_;
 #endif
@@ -700,12 +718,12 @@ private:
 
 public:
 	void clear() noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		for (const Slab& slab : slabs_) cumulativePhysicalReleasedBytes_ += slab.capacity;
 		physicalReleaseOps_ += slabs_.size();
 #endif
 		slabs_.clear();
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 4
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 4
 		if (observesAllocationLifetimes()) {
 			for (const auto& [id, allocation] : allocations_)
 				if (allocation.lifetimeObserved)
@@ -718,7 +736,7 @@ public:
 		allocations_.clear();
 		nextId_ = 1;
 		liveBytes_ = 0;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		peakLiveBytes_ = 0;
 		growthCount_ = 0;
 		classLiveBytes_.fill(0);
@@ -759,13 +777,13 @@ private:
 	::FlowUi::detail::MemoryDemandPeaks capacity_demand_;
 	std::vector<Slab> slabs_;
 	std::unordered_map<AllocationId, Allocation> allocations_;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 4
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 4
 	const StorageDevMemoryObserver* allocationObserver_ = nullptr;
 	devSystems::MemorySourceId allocationSource_ = 0u;
 #endif
 	AllocationId nextId_ = 1;
 	uint64_t liveBytes_ = 0;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	uint64_t peakLiveBytes_ = 0;
 	uint64_t growthCount_ = 0;
 	std::array<uint64_t, static_cast<size_t>(MemoryClass::Count)> classLiveBytes_{};
@@ -803,7 +821,7 @@ struct SubmissionAdmissionState {
 	const void* registryOwner = nullptr;
 	const void* payloadIdentity = nullptr;
 	uint64_t leaseId = 0;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	std::shared_ptr<ReadLeaseState> validation{};
 #endif
 	std::atomic<SubmissionAdmissionDisposition> disposition{
@@ -841,7 +859,7 @@ struct FlowStorageSystem::Impl {
 	explicit Impl(renderer::ActiveResourceOps& operations) : resourceOps(operations) {}
 
 	struct BlobRecord {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #endif
 		MemoryBlock memory{};
 		SubmissionSerial lastUse = 0;
@@ -1004,11 +1022,14 @@ struct FlowStorageSystem::Impl {
 		RendererBindingHandle preparedBindingDestination{};
 		size_t bindingRetirementCapacity = 0;
 		uint64_t bindingPlanId = 0;
+		uint64_t slotReturnSerial = 0;
+		uint32_t capacityFallbackCount = 0;
+		uint32_t unacknowledgedWrites = 0;
 		uint32_t currentBindingBatch = 0;
 	};
 	struct FrameState {
 		::FlowUi::detail::MemoryDemandPeaks capacity_demand{};
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #endif
 		LinearArena transient;
 		LinearArena decode;
@@ -1023,7 +1044,7 @@ struct FlowStorageSystem::Impl {
 		std::vector<UseEpochMarker> usedBindingDestinationEpochs;
 		std::vector<PendingBufferWrite> pendingBufferWrites;
 		std::vector<BindingPlanState> bindingPlans;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		std::shared_ptr<ReadLeaseState> leaseValidation{};
 		std::shared_ptr<ArenaLeaseState> arenaValidation{};
 #endif
@@ -1043,9 +1064,11 @@ struct FlowStorageSystem::Impl {
 		std::vector<std::unique_ptr<FrameState>> frames;
 		std::vector<BindingHotRecord> bindingsByTextureIndex;
 		std::vector<uint32_t> freeDescriptorIndices;
+		uint64_t slotReturnSerial = 1;
+		uint64_t reportedSlotReturnSerial = 0;
 		uint32_t nextDescriptorIndex = 1;
 		uint32_t bindingRevision = 0;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		uint32_t liveBindings = 0;
 		uint32_t retiredBindings = 0;
 #endif
@@ -1054,10 +1077,10 @@ struct FlowStorageSystem::Impl {
 		SubmissionSerial retireAfter = 0;
 		uint64_t managerRevision = 1;
 	};
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #endif
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	StorageStats telemetry{};
 #endif
 
@@ -1129,7 +1152,7 @@ struct FlowStorageSystem::Impl {
 	std::atomic_bool acceptancePending{false};
 	std::atomic_bool admissionProtocolFailed{false};
 	bool joiningAcceptedAdmissions = false;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	template <typename T>
 	[[nodiscard]] static uint64_t vectorCapacityBytes(const std::vector<T>& values) noexcept {
 		return static_cast<uint64_t>(values.capacity()) * sizeof(T);
@@ -1618,7 +1641,7 @@ struct FlowStorageSystem::Impl {
 		if (!lease) storageError(ErrorCode::StorageFrameProtocolViolation, ErrorSite::StorageValidateFrame);
 		FrameState& frame = requireFrame(lease.frame);
 		if (!frame.sealed || frame.leaseId != lease.leaseId) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageValidateFrame);
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		if (!lease.valid() || frame.leaseValidation != lease.validation) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageValidateFrame);
 #endif
 		return frame;
@@ -1628,7 +1651,7 @@ struct FlowStorageSystem::Impl {
 		if (!lease) storageError(ErrorCode::StorageFrameProtocolViolation, ErrorSite::StorageValidateFrame);
 		const FrameState& frame = requireFrame(lease.frame);
 		if (!frame.sealed || frame.leaseId != lease.leaseId) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageValidateFrame);
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		if (!lease.valid() || frame.leaseValidation != lease.validation) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageValidateFrame);
 #endif
 		return frame;
@@ -1636,7 +1659,7 @@ struct FlowStorageSystem::Impl {
 
 	[[nodiscard]] SubmissionAdmissionState*
 	acquireAdmission(SubmissionToken token, uint64_t leaseId, const void* payloadIdentity = nullptr
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 					 ,
 					 std::shared_ptr<ReadLeaseState> validation = {}
 #endif
@@ -1658,7 +1681,7 @@ struct FlowStorageSystem::Impl {
 		cell->registryOwner = this;
 		cell->leaseId = leaseId;
 		cell->payloadIdentity = payloadIdentity;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		cell->validation = std::move(validation);
 #endif
 		cell->disposition.store(SubmissionAdmissionDisposition::Reserved,
@@ -1698,7 +1721,7 @@ struct FlowStorageSystem::Impl {
 			return unexpectedError(
 				makeError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteSubmission));
 		}
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		if (cell->validation)
 			cell->validation->valid.store(false, std::memory_order_release);
 #endif
@@ -1796,7 +1819,7 @@ struct FlowStorageSystem::Impl {
 			frame.sealed = false;
 		}
 		record.state = SubmissionState::Accepted;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		telemetry.currentSubmissionSerial = token.serial;
 #endif
 	}
@@ -1853,7 +1876,7 @@ struct FlowStorageSystem::Impl {
 	}
 
 	static void invalidateLease(FrameState& frame) noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		if (frame.leaseValidation) frame.leaseValidation->valid.store(false, std::memory_order_release);
 		frame.leaseValidation.reset();
 #endif
@@ -1861,7 +1884,7 @@ struct FlowStorageSystem::Impl {
 	}
 
 	static void invalidateArena(FrameState& frame) noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		if (frame.arenaValidation) frame.arenaValidation->valid.store(false, std::memory_order_release);
 		frame.arenaValidation.reset();
 #else
@@ -1884,7 +1907,7 @@ struct FlowStorageSystem::Impl {
 			   nativeGroups[handle.index].generation == handle.generation &&
 			   nativeGroups[handle.index].state != ResourceState::Invalid;
 	}
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 	void recordGpuLifetime(devSystems::MemorySourceId source, uint64_t lifetime,
 						   devSystems::MemoryOperation operation, uint64_t bytes, WindowId window,
 						   SubmissionSerial lastUse) const noexcept {
@@ -1941,7 +1964,7 @@ struct FlowStorageSystem::Impl {
 			enqueueRetirement(RetirementKind::RendererObject, handle.packed(), record.lastUse,
 							  record.nativeAllocation.allocatedBytes);
 			record.state = ResourceState::Retiring;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 			recordNativeGroupLifetime(record, devSystems::MemoryOperation::GpuRetire);
 #endif
 		}
@@ -2057,13 +2080,13 @@ struct FlowStorageSystem::Impl {
 	}
 
 	void noteInvalidHandle() noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		++telemetry.invalidHandleCount;
 #endif
 	}
 
 	void updateGpuPeak() noexcept {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		telemetry.gpuPeakBytes = std::max(
 			telemetry.gpuPeakBytes,
 			gpuLiveBytes + gpuRetiredBytes);
@@ -2078,7 +2101,7 @@ struct FlowStorageSystem::Impl {
 		});
 		gpuLiveBytes -= std::min(gpuLiveBytes, bytes);
 		gpuRetiredBytes += bytes;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		if (bytes != 0u) ++telemetry.gpuRetireCount;
 #endif
 		updateGpuPeak();
@@ -2094,6 +2117,8 @@ struct FlowStorageSystem::Impl {
 
 	void releasePreparedBindingDependencies(BindingPlanState& plan) noexcept {
 		plan.preparedBindingDestination = {};
+		plan.capacityFallbackCount = 0;
+		plan.unacknowledgedWrites = 0;
 		if (plan.bindingRetirementCapacity == 0)
 			return;
 		reservedRetirementCapacity -= plan.bindingRetirementCapacity;
@@ -2471,11 +2496,11 @@ struct FlowStorageSystem::Impl {
 		const bool hit = binding.textureGeneration == texture.generation &&
 			binding.textureRevision == hot.revision && binding.descriptorIndex != 0;
 		if (hit) {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 			++telemetry.bindingCacheHits;
 #endif
 		} else {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 			++telemetry.bindingCacheMisses;
 #endif
 			if (binding.descriptorIndex == 0) {
@@ -2488,7 +2513,7 @@ struct FlowStorageSystem::Impl {
 					}
 					binding.descriptorIndex = window.nextDescriptorIndex++;
 				}
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 				++window.liveBindings;
 #endif
 			}
@@ -2540,7 +2565,7 @@ struct FlowStorageSystem::Impl {
 		enqueueRetirement(RetirementKind::Buffer, handle.packed(), record.lastUse, record.allocationBytes);
 		record.referenceCount = 0;
 		record.state = ResourceState::Retiring;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 		recordGpuLifetime(devSystems::memory_sources::kStorageBufferLifetimes.id, handle.packed(),
 						  devSystems::MemoryOperation::GpuRetire, record.allocationBytes,
 						  record.desc.window, record.lastUse);
@@ -2556,7 +2581,7 @@ struct FlowStorageSystem::Impl {
 		enqueueRetirement(RetirementKind::Image, handle.packed(), record.lastUse, record.byteSize);
 		record.referenceCount = 0;
 		record.state = ResourceState::Retiring;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 		recordGpuLifetime(devSystems::memory_sources::kStorageImageLifetimes.id, handle.packed(),
 						  devSystems::MemoryOperation::GpuRetire, record.byteSize,
 						  record.desc.window, record.lastUse);
@@ -2600,7 +2625,7 @@ struct FlowStorageSystem::Impl {
 			if (window->bindingsByTextureIndex.size() > handle.index) {
 				const BindingHotRecord& binding = window->bindingsByTextureIndex[handle.index];
 				if (binding.textureGeneration == handle.generation && binding.descriptorIndex != 0) {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 					++window->retiredBindings;
 #endif
 				}
@@ -2658,7 +2683,7 @@ struct FlowStorageSystem::Impl {
 			if (handle.index >= buffers.size()) break;
 			BufferRecord& record = buffers[handle.index];
 			if (record.generation != handle.generation) break;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 			const WindowId window = record.desc.window;
 #endif
 			auto native = std::move(record.native);
@@ -2667,7 +2692,7 @@ struct FlowStorageSystem::Impl {
 			lock.unlock();
 			resourceOps.destroy(native);
 			lock.lock();
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 			recordGpuLifetime(devSystems::memory_sources::kStorageBufferLifetimes.id, handle.packed(),
 							  devSystems::MemoryOperation::GpuDestroy, retired.byteSize, window,
 							  request.retireAfter);
@@ -2679,7 +2704,7 @@ struct FlowStorageSystem::Impl {
 			if (handle.index >= images.size()) break;
 			ImageRecord& record = images[handle.index];
 			if (record.generation != handle.generation) break;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 			const WindowId window = record.desc.window;
 #endif
 			auto native = std::move(record.native);
@@ -2688,7 +2713,7 @@ struct FlowStorageSystem::Impl {
 			lock.unlock();
 			resourceOps.destroy(native);
 			lock.lock();
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 			recordGpuLifetime(devSystems::memory_sources::kStorageImageLifetimes.id, handle.packed(),
 							  devSystems::MemoryOperation::GpuDestroy, retired.byteSize, window,
 							  request.retireAfter);
@@ -2750,7 +2775,8 @@ struct FlowStorageSystem::Impl {
 					BindingHotRecord& binding = window->bindingsByTextureIndex[handle.index];
 					if (binding.descriptorIndex != 0) {
 						window->freeDescriptorIndices.push_back(binding.descriptorIndex);
-#if FLOW_UI_DEV_MODE
+						++window->slotReturnSerial;
+#if FLOWUI_CONFIG_DEV_MODE
 					if (window->liveBindings > 0) --window->liveBindings;
 					if (window->retiredBindings > 0) --window->retiredBindings;
 #endif
@@ -2780,7 +2806,7 @@ struct FlowStorageSystem::Impl {
 		}
 		}
 		gpuRetiredBytes -= std::min(gpuRetiredBytes, retired.byteSize);
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		if (retired.byteSize != 0u) {
 			++telemetry.gpuDestroyCount;
 			telemetry.cumulativeGpuDestroyedBytes += retired.byteSize;
@@ -2916,18 +2942,18 @@ void FlowStorageSystem::initialize(const StorageConfig& config) {
 	}
 
 	impl_->config = config;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 4
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 4
 	impl_->persistentPool.bindAllocationObserver(impl_->config.devMemoryObserver,
 		devSystems::memory_sources::kStoragePersistentAllocationLifetimes.id);
 	impl_->stringPool.bindAllocationObserver(impl_->config.devMemoryObserver,
 		devSystems::memory_sources::kStorageStringAllocationLifetimes.id);
 #endif
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	impl_->capacity_demand.bind(config.memory_demand_control);
 #endif
 	impl_->config.expectedWorkerCount = std::max(1u, config.expectedWorkerCount);
 	const ::FlowUi::detail::MemoryDemandControl* demand_control = nullptr;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	demand_control = config.memory_demand_control;
 #endif
 	impl_->persistentPool.initialize(checkedSize(config.initialPersistentCpuBytes),
@@ -3016,7 +3042,7 @@ void FlowStorageSystem::initialize(const StorageConfig& config) {
 
 	impl_->cpuSoftBudgetBytes = config.cpuSoftBudgetBytes;
 	impl_->gpuSoftBudgetBytes = config.gpuSoftBudgetBytes;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	impl_->telemetry.cpuSoftBudgetBytes = config.cpuSoftBudgetBytes;
 	impl_->telemetry.gpuSoftBudgetBytes = config.gpuSoftBudgetBytes;
 #endif
@@ -3184,7 +3210,7 @@ void FlowStorageSystem::shutdownAuthorized() noexcept {
 			  });
 	auto quarantinedUploads = std::move(impl_->quarantinedUploads);
 	auto pendingTransferJobs = std::move(impl_->pendingTransferJobs);
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	for (const auto& job : pendingTransferJobs)
 		if (job->terminallyResolved && job->allocation.allocatedBytes) {
 			++impl_->telemetry.gpuDestroyCount;
@@ -3201,7 +3227,7 @@ void FlowStorageSystem::shutdownAuthorized() noexcept {
 	for (auto& group : nativeGroups) {
 		if (group.memory && group.destroy) {
 			group.destroy(group.memory.data);
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 			impl_->recordNativeGroupLifetime(group, devSystems::MemoryOperation::GpuDestroy);
 #endif
 		}
@@ -3215,7 +3241,7 @@ void FlowStorageSystem::shutdownAuthorized() noexcept {
 	for (std::size_t index = 0; index < buffers.size(); ++index) {
 		auto& buffer = buffers[index];
 		impl_->resourceOps.destroy(buffer.native);
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 		if (buffer.state != ResourceState::Invalid) {
 			const BufferHandle handle{static_cast<uint32_t>(index), buffer.generation};
 			impl_->recordGpuLifetime(devSystems::memory_sources::kStorageBufferLifetimes.id,
@@ -3227,7 +3253,7 @@ void FlowStorageSystem::shutdownAuthorized() noexcept {
 	for (std::size_t index = 0; index < images.size(); ++index) {
 		auto& image = images[index];
 		impl_->resourceOps.destroy(image.native);
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 		if (image.state != ResourceState::Invalid) {
 			const ImageHandle handle{static_cast<uint32_t>(index), image.generation};
 			impl_->recordGpuLifetime(devSystems::memory_sources::kStorageImageLifetimes.id,
@@ -3337,7 +3363,7 @@ void FlowStorageSystem::shutdownAuthorized() noexcept {
 	impl_->completedWatermark = 0;
 	impl_->reservedRetirementCapacity = 0;
 	impl_->submissionAdmissionStopped = false;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	impl_->telemetry = {};
 	impl_->memorySnapshotSequence = 0u;
 	impl_->memorySnapshotSignature = 0u;
@@ -3349,7 +3375,7 @@ void FlowStorageSystem::shutdownAuthorized() noexcept {
 	impl_->terminalDisposalInProgress = false;
 }
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 const ::FlowUi::detail::MemoryDemandControl*
 FlowStorageSystem::memory_demand_control() const noexcept {
 	return impl_->config.memory_demand_control;
@@ -3400,7 +3426,7 @@ void FlowStorageSystem::registerWindow(WindowId id, const WindowStorageDesc& des
 		window->bindingsByTextureIndex[impl_->fallbackTexture.index] = impl_->fallbackBinding;
 	}
 	const ::FlowUi::detail::MemoryDemandControl* demand_control = nullptr;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	demand_control = impl_->config.memory_demand_control;
 #endif
 	const size_t accountingSlotCount =
@@ -3411,7 +3437,7 @@ void FlowStorageSystem::registerWindow(WindowId id, const WindowStorageDesc& des
 	};
 	for (size_t slot = 0; slot < accountingSlotCount; ++slot) {
 		auto frame = std::make_unique<Impl::FrameState>();
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 		frame->capacity_demand.bind(impl_->config.memory_demand_control);
 #endif
 		frame->transient.initialize(checkedSize(desc.transientBytesPerFrame),
@@ -3464,7 +3490,7 @@ void FlowStorageSystem::registerWindow(WindowId id, const WindowStorageDesc& des
 		impl_->windows.erase(registered);
 		throw;
 	}
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	impl_->telemetry.windowCount = static_cast<uint32_t>(impl_->windows.size());
 #endif
 }
@@ -3493,7 +3519,7 @@ void FlowStorageSystem::unregisterWindow(WindowId id, SubmissionSerial lastUse) 
 		it->second->closing = true;
 		it->second->retireAfter = lastUse;
 	}
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	impl_->telemetry.windowCount = static_cast<uint32_t>(impl_->windows.size());
 #endif
 }
@@ -3518,7 +3544,7 @@ FrameToken FlowStorageSystem::beginScopedFrame(WindowId id, const FrameStorageDe
 	if (frame.inFlightSerial != 0) {
 		storageError(ErrorCode::StorageFrameProtocolViolation, ErrorSite::StorageBeginFrame);
 	}
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	auto arenaValidation = std::make_shared<ArenaLeaseState>();
 #endif
 	frame.transient.reset();
@@ -3544,7 +3570,7 @@ FrameToken FlowStorageSystem::beginScopedFrame(WindowId id, const FrameStorageDe
 	// preparedBindingBatches markers persist alongside the applied revisions.
 	frame.active = true;
 	frame.sealed = false;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	frame.arenaValidation = std::move(arenaValidation);
 #endif
 	return FrameToken{
@@ -3584,7 +3610,7 @@ FrameReadLease FlowStorageSystem::sealScopedFrame(const FrameToken& frame) {
 	if (impl_->nextReadLeaseId == 0 || impl_->nextReadLeaseId == std::numeric_limits<uint64_t>::max()) {
 		storageError(ErrorCode::StorageGenerationExhausted, ErrorSite::StorageSealFrame);
 	}
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	auto leaseValidation = std::make_shared<ReadLeaseState>();
 #endif
 	Impl::invalidateArena(state);
@@ -3593,7 +3619,7 @@ FrameReadLease FlowStorageSystem::sealScopedFrame(const FrameToken& frame) {
 	FrameReadLease lease{.frame = frame, .leaseId = state.leaseId};
 	lease.frame.managerSharedRevision = impl_->sharedManagerRevision;
 	lease.frame.managerWindowRevision = window.managerRevision;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	state.leaseValidation = std::move(leaseValidation);
 	lease.validation = state.leaseValidation;
 #endif
@@ -3667,7 +3693,7 @@ ArenaView FlowStorageSystem::frameArena(const FrameToken& frame, MemoryClass mem
 	else if (memoryClass == MemoryClass::UploadStaging) arena = &state.upload;
 	else storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageBeginFrame);
 	ArenaView view{.context = arena, .allocateFunction = &LinearArena::arenaAllocate, .epoch = frame.epoch};
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	view.validation = state.arenaValidation;
 #endif
 	return view;
@@ -3682,7 +3708,7 @@ ArenaView FlowStorageSystem::workerArena(const FrameToken& frame, uint32_t worke
 		.allocateFunction = &LinearArena::arenaAllocate,
 		.epoch = frame.epoch,
 	};
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	view.validation = state.arenaValidation;
 #endif
 	return view;
@@ -4267,7 +4293,7 @@ BlobHandle FlowStorageSystem::createBlob(std::span<const std::byte> bytes, Strin
 	record.generation = generation;
 	record.state = ResourceState::Ready;
 	record.referenceCount = 1;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	record.debugName = debugName;
 #else
 	(void)debugName;
@@ -4340,13 +4366,13 @@ BufferHandle FlowStorageSystem::createBuffer(const BufferDesc& desc) {
 	}
 	record.state = ResourceState::Ready;
 	impl_->gpuLiveBytes += record.allocationBytes;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	++impl_->telemetry.gpuCreateCount;
 	impl_->telemetry.cumulativeGpuCreatedBytes += record.allocationBytes;
 #endif
 	impl_->updateGpuPeak();
 	const BufferHandle handle{index, record.generation};
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 	impl_->recordGpuLifetime(devSystems::memory_sources::kStorageBufferLifetimes.id, handle.packed(),
 							 devSystems::MemoryOperation::GpuCreate, record.allocationBytes,
 							 record.desc.window, record.lastUse);
@@ -4403,13 +4429,13 @@ ImageHandle FlowStorageSystem::createImage(const ImageDesc& desc) {
 		storageError(ErrorCode::StorageBudgetExceeded, ErrorSite::ResourceCreateImage);
 	}
 	impl_->gpuLiveBytes += record.byteSize;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	++impl_->telemetry.gpuCreateCount;
 	impl_->telemetry.cumulativeGpuCreatedBytes += record.byteSize;
 #endif
 	impl_->updateGpuPeak();
 	const ImageHandle handle{index, record.generation};
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 	impl_->recordGpuLifetime(devSystems::memory_sources::kStorageImageLifetimes.id, handle.packed(),
 							 devSystems::MemoryOperation::GpuCreate, record.byteSize,
 							 record.desc.window, record.lastUse);
@@ -4812,7 +4838,7 @@ bool FlowStorageSystem::textureRetirementComplete(TextureHandle texture) const n
 	return !impl_->validTexture(texture);
 }
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 DevTextureMetadata FlowStorageSystem::devTextureMetadata(TextureHandle texture) const noexcept {
 	std::scoped_lock lock(impl_->mutex);
 	if (!impl_->validTexture(texture)) return {};
@@ -4936,12 +4962,17 @@ FlowStorageSystem::prepareTextureBindings(const FrameToken& frame,
 		storageError(ErrorCode::ResourceHandleInvalid, ErrorSite::ResourcePrepareTextureBindings);
 	if (targetBundle)
 		impl_->addUse(state, ResourceKind::RendererBinding, targetBundle.packed());
-	if (!impl_->fallbackTexture) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourcePrepareTextureBindings);
+	if (!impl_->fallbackTexture || !impl_->fallbackBinding.nativeImageView ||
+		!impl_->fallbackBinding.nativeSampler ||
+		window.nextDescriptorIndex > window.desc.maxTextureBindings)
+		storageError(ErrorCode::StoragePublicationFailed,
+					 ErrorSite::ResourcePrepareTextureBindings);
 	if (textures.size() >= std::numeric_limits<size_t>::max() ||
 		textures.size() + 1u > std::numeric_limits<size_t>::max() / sizeof(DescriptorWriteRecord)) {
 		storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourcePrepareTextureBindings);
 	}
-	const size_t maximumWrites = textures.size() + 1u;
+	const size_t maximumWrites =
+		std::min<size_t>(textures.size() + 1u, window.desc.maxTextureBindings);
 	auto* writes = static_cast<DescriptorWriteRecord*>(state.transient.allocate(
 		maximumWrites * sizeof(DescriptorWriteRecord), alignof(DescriptorWriteRecord)));
 	if (maximumWrites > 0 && !writes) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourcePrepareTextureBindings);
@@ -4953,6 +4984,10 @@ FlowStorageSystem::prepareTextureBindings(const FrameToken& frame,
 		if (!seen) storageError(ErrorCode::StoragePublicationFailed, ErrorSite::ResourcePrepareTextureBindings);
 		std::fill_n(seen, impl_->textureHot.size(), 0u);
 	}
+	const auto assigned = [&window](TextureHandle texture) noexcept {
+		return texture.index < window.bindingsByTextureIndex.size() &&
+			   window.bindingsByTextureIndex[texture.index].descriptorIndex != 0;
+	};
 	uint32_t requiredNewBindings = 0;
 	for (TextureHandle texture : textures) {
 		if (!impl_->usableTexture(texture) || texture == impl_->fallbackTexture) continue;
@@ -4961,14 +4996,20 @@ FlowStorageSystem::prepareTextureBindings(const FrameToken& frame,
 		}
 		if (seen[texture.index] != 0u) continue;
 		seen[texture.index] = texture.generation;
-		const bool alreadyAssigned = texture.index < window.bindingsByTextureIndex.size() &&
-			window.bindingsByTextureIndex[texture.index].descriptorIndex != 0;
-		if (!alreadyAssigned) ++requiredNewBindings;
+		if (!assigned(texture))
+			++requiredNewBindings;
 	}
-	const uint64_t reusable = window.freeDescriptorIndices.size();
-	const uint64_t unassigned = requiredNewBindings > reusable ? requiredNewBindings - reusable : 0u;
-	if (static_cast<uint64_t>(window.nextDescriptorIndex) + unassigned > window.desc.maxTextureBindings) {
-		storageError(ErrorCode::StorageCapacityExceeded, ErrorSite::ResourcePrepareTextureBindings);
+	uint64_t remaining = checkedAdd(window.freeDescriptorIndices.size(),
+									window.desc.maxTextureBindings - window.nextDescriptorIndex);
+	std::span<TextureHandle> capacityFallbacks;
+	if (requiredNewBindings > remaining) {
+		const size_t denied = checkedSize(requiredNewBindings - remaining);
+		auto* handles = static_cast<TextureHandle*>(state.transient.allocate(
+			checkedSize(checkedMultiply(denied, sizeof(TextureHandle))), alignof(TextureHandle)));
+		if (!handles)
+			storageError(ErrorCode::StoragePublicationFailed,
+						 ErrorSite::ResourcePrepareTextureBindings);
+		capacityFallbacks = {handles, denied};
 	}
 
 	if (plan.currentBindingBatch == std::numeric_limits<uint32_t>::max()) {
@@ -5016,7 +5057,21 @@ FlowStorageSystem::prepareTextureBindings(const FrameToken& frame,
 					  .nativeSampler = impl_->fallbackBinding.nativeSampler,
 				  });
 	impl_->addUse(state, ResourceKind::TextureView, impl_->fallbackTexture.packed());
+	// Preserve every live assignment. Only first uses of unassigned colors compete for space.
+	size_t fallbackCount = 0;
 	for (TextureHandle texture : textures) {
+		if (impl_->usableTexture(texture) && texture != impl_->fallbackTexture) {
+			if (seen[texture.index] == 0u)
+				continue;
+			seen[texture.index] = 0u;
+			if (!assigned(texture)) {
+				if (remaining == 0u) {
+					capacityFallbacks[fallbackCount++] = texture;
+					continue;
+				}
+				--remaining;
+			}
+		}
 		appendIfDirty(texture, impl_->resolve(window, state, frame, texture));
 	}
 	if (targetBundle && writeCount != 0) {
@@ -5041,9 +5096,15 @@ FlowStorageSystem::prepareTextureBindings(const FrameToken& frame,
 			plan.preparedBindingDependencies[write.descriptorIndex] = dependencies;
 		}
 	}
+	if (fallbackCount != 0u && window.reportedSlotReturnSerial != window.slotReturnSerial) {
+		plan.slotReturnSerial = window.slotReturnSerial;
+		plan.capacityFallbackCount = static_cast<uint32_t>(fallbackCount);
+		plan.unacknowledgedWrites = static_cast<uint32_t>(writeCount);
+	}
 	return PreparedTextureBindings{
 		.dirtyBindings = std::span<const DescriptorWriteRecord>(writes, writeCount),
 		.bindingsByTextureIndex = window.bindingsByTextureIndex,
+		.capacityFallbacks = capacityFallbacks,
 		.planId = plan.bindingPlanId,
 		.domainIdentity = impl_->domainIdentity,
 		.targetBundle = targetBundle,
@@ -5054,23 +5115,30 @@ FlowStorageSystem::prepareTextureBindings(const FrameToken& frame,
 
 void FlowStorageSystem::acknowledgeTextureBindings(
 	const FrameToken& frame, std::span<const DescriptorWriteRecord> appliedBindings) {
-	std::scoped_lock lock(impl_->mutex);
-	acknowledgeTextureBindings(frame, appliedBindings,
-							   impl_->requireWindow(frame.window).activeBindingDestination);
+	acknowledgeTextureBindingsImpl(frame, appliedBindings, std::nullopt);
 }
 
 void FlowStorageSystem::acknowledgeTextureBindings(
 	const FrameToken& frame, std::span<const DescriptorWriteRecord> appliedBindings,
 	RendererBindingHandle targetBundle) {
-	std::scoped_lock lock(impl_->mutex);
+	acknowledgeTextureBindingsImpl(frame, appliedBindings, targetBundle);
+}
+
+void FlowStorageSystem::acknowledgeTextureBindingsImpl(
+	const FrameToken& frame, std::span<const DescriptorWriteRecord> appliedBindings,
+	std::optional<RendererBindingHandle> target) {
+	std::unique_lock lock(impl_->mutex);
 	Impl::FrameState& state = impl_->requireFrame(frame, false);
-	const Impl::WindowState& window = impl_->requireWindow(frame.window);
-	if (appliedBindings.empty())
-		return;
+	Impl::WindowState& window = impl_->requireWindow(frame.window);
+	const auto targetBundle = target.value_or(window.activeBindingDestination);
 	auto foundPlan = std::find_if(state.bindingPlans.begin(), state.bindingPlans.end(),
 								  [targetBundle](const auto& candidate) noexcept {
 									  return candidate.bundle == targetBundle;
 								  });
+	// A full, already applied table can need a fallback without any dirty writes.
+	if (appliedBindings.empty() &&
+		(foundPlan == state.bindingPlans.end() || foundPlan->capacityFallbackCount == 0u))
+		return;
 	if (foundPlan == state.bindingPlans.end())
 		storageError(ErrorCode::StoragePublicationFailed,
 					 ErrorSite::ResourcePublishTextureBindings);
@@ -5153,7 +5221,18 @@ void FlowStorageSystem::acknowledgeTextureBindings(
 				impl_->releaseSamplerReference(previous.sampler, 0);
 			}
 		}
-		plan.appliedBindingRevisions[applied.descriptorIndex] = applied.bindingRevision;
+		auto& revision = plan.appliedBindingRevisions[applied.descriptorIndex];
+		if (plan.unacknowledgedWrites && revision != applied.bindingRevision)
+			--plan.unacknowledgedWrites;
+		revision = applied.bindingRevision;
+	}
+	if (plan.capacityFallbackCount && plan.unacknowledgedWrites == 0u &&
+		plan.slotReturnSerial > window.reportedSlotReturnSerial) {
+		window.reportedSlotReturnSerial = plan.slotReturnSerial;
+		const auto denied = std::exchange(plan.capacityFallbackCount, 0u);
+		const auto usableSlots = window.desc.maxTextureBindings - 1u;
+		lock.unlock();
+		reportColorBindingCapacity(frame.window, usableSlots, denied);
 	}
 }
 
@@ -5285,7 +5364,7 @@ StorageReadView FlowStorageSystem::readView(const FrameReadLease& lease) const {
 		.samplers = impl_->samplerHot,
 		.epoch = lease.frame.epoch,
 	};
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	view.validation = lease.validation;
 #endif
 	return view;
@@ -5299,14 +5378,14 @@ WindowBindingView FlowStorageSystem::windowBindingView(const FrameReadLease& lea
 		.bindingsByTextureIndex = window.bindingsByTextureIndex,
 		.epoch = lease.frame.epoch,
 	};
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	view.validation = lease.validation;
 #endif
 	return view;
 }
 
 WindowStorageSnapshot FlowStorageSystem::windowSnapshot(WindowId id) const {
-#if !FLOW_UI_DEV_MODE
+#if !FLOWUI_CONFIG_DEV_MODE
 	(void)id;
 	return {};
 #else
@@ -5431,7 +5510,7 @@ UploadTicket FlowStorageSystem::enqueueUpload(const UploadRequest& request) {
 	});
 	if (request.destination == UploadDestination::Image)
 		impl_->refreshTexturesForImage(request.destinationImage);
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	impl_->telemetry.queuedUploadBytes += request.byteCount;
 #endif
 	return ticket;
@@ -5474,7 +5553,7 @@ void FlowStorageSystem::flushUploads() {
 				if (impl_->activeTransfer) {
 					const uint64_t bytes = impl_->activeTransfer->allocation.allocatedBytes;
 					impl_->gpuLiveBytes -= std::min(impl_->gpuLiveBytes, bytes);
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 					if (bytes != 0) {
 						++impl_->telemetry.gpuDestroyCount;
 						impl_->telemetry.cumulativeGpuDestroyedBytes += bytes;
@@ -5509,7 +5588,7 @@ void FlowStorageSystem::flushUploads() {
 				impl_->gpuLiveBytes += allocation.allocatedBytes;
 				impl_->activeTransfer = Impl::TransferAllocationRecord{upload.ticket, allocation};
 				impl_->updateGpuPeak();
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 				if (allocation.allocatedBytes != 0) {
 					++impl_->telemetry.gpuCreateCount;
 					impl_->telemetry.cumulativeGpuCreatedBytes += allocation.allocatedBytes;
@@ -5575,7 +5654,7 @@ void FlowStorageSystem::flushUploads() {
 				record->state = Impl::SubmissionState::Completed;
 				impl_->advanceCompletionWatermark();
 				impl_->uploadStates[upload.ticket.value] = ResourceState::Ready;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 				impl_->telemetry.currentSubmissionSerial = token.serial;
 				impl_->telemetry.completedSubmissionSerial = impl_->completedWatermark;
 				impl_->telemetry.queuedUploadBytes -=
@@ -5603,7 +5682,7 @@ void FlowStorageSystem::flushUploads() {
 					}
 				}
 				impl_->uploadStates[upload.ticket.value] = ResourceState::Failed;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 				impl_->telemetry.queuedUploadBytes -=
 					std::min(impl_->telemetry.queuedUploadBytes, upload.request.byteCount);
 #endif
@@ -5665,7 +5744,7 @@ FlowStorageSystem::reserveSubmission(const FrameReadLease& lease) noexcept {
 			.scope = lease.frame.scope,
 		};
 		auto* admission = impl_->acquireAdmission(token, lease.leaseId, nullptr
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 												  ,
 												  frame.leaseValidation
 #endif
@@ -5780,7 +5859,7 @@ void FlowStorageSystem::noteCompleted(CompletionProof proof) {
 			storageError(ErrorCode::StoragePublicationFailed, ErrorSite::StorageNoteCompletion);
 		record->state = Impl::SubmissionState::Completed;
 		impl_->advanceCompletionWatermark();
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		impl_->telemetry.completedSubmissionSerial = impl_->completedWatermark;
 #endif
 		return;
@@ -5813,7 +5892,7 @@ void FlowStorageSystem::noteCompleted(CompletionProof proof) {
 		FlowUi::detail::InitialCapacityTarget::storage_completed_submissions,
 		impl_->submissions.size());
 	impl_->advanceCompletionWatermark();
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	impl_->telemetry.completedSubmissionSerial = impl_->completedWatermark;
 #endif
 	for (auto window = impl_->windows.begin(); window != impl_->windows.end();) {
@@ -5827,7 +5906,7 @@ void FlowStorageSystem::noteCompleted(CompletionProof proof) {
 		else
 			++window;
 	}
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	impl_->telemetry.windowCount = static_cast<uint32_t>(impl_->windows.size());
 #endif
 }
@@ -5983,12 +6062,12 @@ void FlowStorageSystem::collect() {
 			lock.unlock();
 			group.destroy(group.memory.data);
 			lock.lock();
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 			impl_->recordNativeGroupLifetime(group, devSystems::MemoryOperation::GpuDestroy);
 #endif
 			impl_->gpuRetiredBytes -=
 				std::min(impl_->gpuRetiredBytes, group.nativeAllocation.allocatedBytes);
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 			if (group.nativeAllocation.allocatedBytes != 0) {
 				++impl_->telemetry.gpuDestroyCount;
 				impl_->telemetry.cumulativeGpuDestroyedBytes +=
@@ -6025,7 +6104,7 @@ void FlowStorageSystem::trim(uint64_t targetBytes) {
 }
 
 StorageStats FlowStorageSystem::stats() const {
-#if !FLOW_UI_DEV_MODE
+#if !FLOWUI_CONFIG_DEV_MODE
 	return {};
 #else
 	std::scoped_lock lock(impl_->mutex);
@@ -6116,7 +6195,7 @@ StorageStats FlowStorageSystem::stats() const {
 }
 
 ResourceStats FlowStorageSystem::resourceStats(ResourceKind kind) const {
-#if !FLOW_UI_DEV_MODE
+#if !FLOWUI_CONFIG_DEV_MODE
 	return ResourceStats{.kind = kind};
 #else
 	std::scoped_lock lock(impl_->mutex);
@@ -6223,7 +6302,7 @@ ResourceStats FlowStorageSystem::resourceStats(ResourceKind kind) const {
 #endif
 }
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 void FlowStorageSystem::appendMemorySnapshot(
 	const StorageMemorySnapshotRequest& request,
 	StorageMemorySnapshot& destination) const {
@@ -6234,7 +6313,7 @@ void FlowStorageSystem::appendMemorySnapshot(
 	destination.windows.clear();
 	destination.allocators.clear();
 	destination.capacity_demands.clear();
-#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	const auto append_demand = [&](FlowUi::detail::InitialCapacityTarget target,
 								   const auto& container, uint64_t sentinel = 0) {
 		uint64_t capacity = container.size(),
@@ -6653,7 +6732,7 @@ void FlowStorageSystem::setBudget(uint64_t cpuBytes, uint64_t gpuBytes) {
 	}
 	impl_->cpuSoftBudgetBytes = cpuBytes;
 	impl_->gpuSoftBudgetBytes = gpuBytes;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	impl_->telemetry.cpuSoftBudgetBytes = cpuBytes;
 	impl_->telemetry.gpuSoftBudgetBytes = gpuBytes;
 #endif
@@ -6870,11 +6949,11 @@ FlowStorageSystem::adoptNativeGroupErased(const NativeObjectGroupDesc& desc) noe
 		++impl_->reservedRetirementCapacity;
 		impl_->gpuLiveBytes += desc.nativeAllocation.allocatedBytes;
 		impl_->updateGpuPeak();
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 		impl_->recordNativeGroupLifetime(
 			impl_->nativeGroups[index], devSystems::MemoryOperation::GpuCreate);
 #endif
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		if (desc.nativeAllocation.allocatedBytes != 0) {
 			++impl_->telemetry.gpuCreateCount;
 			impl_->telemetry.cumulativeGpuCreatedBytes += desc.nativeAllocation.allocatedBytes;
@@ -7037,7 +7116,7 @@ FlowStorageSystem::prepareUpload() noexcept {
 		impl_->reservedRetirementCapacity += 2;
 		impl_->gpuLiveBytes += candidate->allocation.allocatedBytes;
 		impl_->updateGpuPeak();
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		if (candidate->allocation.allocatedBytes) {
 			++impl_->telemetry.gpuCreateCount;
 			impl_->telemetry.cumulativeGpuCreatedBytes += candidate->allocation.allocatedBytes;
@@ -7073,7 +7152,7 @@ FlowStorageSystem::prepareUpload() noexcept {
 			releaseBlob(upload.request.source, 0);
 			if (upload.request.releaseSourceWhenComplete)
 				releaseBlob(upload.request.source, 0);
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 			impl_->telemetry.queuedUploadBytes -=
 				std::min(impl_->telemetry.queuedUploadBytes, upload.request.byteCount);
 #endif
@@ -7191,7 +7270,7 @@ Status FlowStorageSystem::finishUpload(SubmissionToken token, bool completed) no
 		releaseBlob(upload.request.source, token.serial);
 	if (!retainNativePayload)
 		impl_->gpuLiveBytes -= std::min(impl_->gpuLiveBytes, job.allocation.allocatedBytes);
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	impl_->telemetry.queuedUploadBytes -=
 		std::min(impl_->telemetry.queuedUploadBytes, upload.request.byteCount);
 	if (completed)
@@ -7202,7 +7281,7 @@ Status FlowStorageSystem::finishUpload(SubmissionToken token, bool completed) no
 	}
 #endif
 	impl_->advanceCompletionWatermark();
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	impl_->telemetry.completedSubmissionSerial = impl_->completedWatermark;
 #endif
 	lock.unlock();

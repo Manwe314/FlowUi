@@ -1,9 +1,9 @@
 #pragma once
 
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 #include "FlowUi/Private/Contracts/platform/PlatformProviderServiceConcept.hpp"
 #include "RecordingLifecycleTrace.hpp"
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 #include "devSystems/devMonitoringAndReporting/memory/DevContainerMemory.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
 #endif
@@ -480,6 +480,12 @@ public:
 	[[nodiscard]] Status queueInputForTest(InputEvent event) noexcept {
 		return input_.queue(std::move(event));
 	}
+	/** Model an external hide or show, independent of the renderer's drawable extent. */
+	[[nodiscard]] Status setVisibleForTest(bool visible) noexcept {
+		return window_.setVisible(visible);
+	}
+	/** Restore native focus and visibility without injecting a separate focus event. */
+	[[nodiscard]] Status restoreForTest() noexcept { return window_.requestFocus(); }
 	/** Update the drawable and window extents observed by normal frame refresh. */
 	[[nodiscard]] Status resizeForTest(LogicalExtent2D logical, PixelExtent drawable,
 									  Point2D scale) noexcept {
@@ -532,7 +538,7 @@ public:
 	[[nodiscard]] Status pollEvents() noexcept { return runtime_.pollEvents(); }
 	void shutdown() noexcept { runtime_.shutdown(); }
 	[[nodiscard]] bool ready() const noexcept { return runtime_.ready(); }
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	/** Report actual retained CPU host runtime backing. */
 	void appendDevDomainMemorySamples(devSystems::MemorySampleSink& sink) const noexcept {
 		devSystems::DevContainerMemoryAccumulator memory{};

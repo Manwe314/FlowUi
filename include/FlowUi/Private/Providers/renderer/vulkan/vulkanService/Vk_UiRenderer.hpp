@@ -14,16 +14,16 @@
 #include <vulkan/vulkan.h>
 
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Context.hpp"
-#include "FlowUi/Private/Core/providerSelection/storage/StorageSystemSelection.hpp"
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#include "FlowUi/Public/Core/configuration/ResourceConfig.hpp"
-#include "FlowUi/Public/Core/configuration/UiConfig.hpp"
-#include "FlowUi/Public/Core/configuration/VulkanConfig.hpp"
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
-#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
+#include "FlowUi/Private/Core/BootStrap/providerSelection/storage/StorageSystemSelection.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/ResourceConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/UiConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/VulkanConfig.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/WindowId.hpp"
 
 namespace FlowUi {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 namespace devSystems {
 class DevTimingRecorder;
 class MemorySampleSink;
@@ -64,7 +64,7 @@ void destroySharedUiByteResources(FlowUi::detail::storage::ActiveStorageSystem& 
 								  SharedUiByteResources& resources) noexcept;
 
 struct VulkanUiRenderer {
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	void appendDevMemorySamples(FlowUi::devSystems::MemorySampleSink& sink,
 								const PreparedUiFrame* prepared = nullptr) const noexcept;
 #endif
@@ -227,7 +227,7 @@ struct VulkanUiRenderer {
 				 const FlowUi::detail::storage::FrameToken& frame,
 				 const FlowUi::detail::render::PacketTarget& expectedTarget,
 				 FlowUi::detail::render::RenderInput input
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 				 ,
 				 FlowUi::devSystems::DevTimingRecorder* timingRecorder = nullptr
 #endif
@@ -236,14 +236,14 @@ struct VulkanUiRenderer {
 	void recordPreparedFrame(VulkanContext& vk, VkCommandBuffer cmd, VkExtent2D extent,
 							 VkImageView targetView, uint32_t frameIndex,
 							 const PreparedUiFrame& prepared
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 							 ,
 							 FlowUi::devSystems::DevTimingRecorder* timingRecorder = nullptr,
 							 FlowUi::devSystems::GpuTimingCommandContext* gpuTiming = nullptr
 #endif
 	);
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	[[nodiscard]] VkFormat devReplayTargetFormat() const noexcept;
 	[[nodiscard]] VkDescriptorSetLayout devReplayGlobalsLayout() const noexcept;
 	void recordExternalReplay(VkCommandBuffer commandBuffer, VkExtent2D targetExtent,

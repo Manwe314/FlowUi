@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "layout.width",
+  "revision": 1,
+  "hosts": ["native", "profile", "recording"],
+  "axis": {"name": "children", "unit": "adjacent children", "quantum": 1},
+  "levels": [16, 64, 100, 256, 512, 1000, 2048, 4096],
+  "maximum": 4096,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {"pitch": 16},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "checks": ["inserted_children", "clip_range", "no_errors"]
+}

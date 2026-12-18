@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>FlowUi</title>
+  <style>
+    html, body, canvas { margin: 0; width: 100%; height: 100%; display: block; }
+    canvas { touch-action: none; }
+    #error { position: absolute; inset: 1rem; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <canvas id="canvas" tabindex="0"></canvas>
+  <pre id="error" hidden></pre>
+  <script>
+    function showError(reason) {
+      const error = document.getElementById('error');
+      error.textContent = String(reason);
+      error.hidden = false;
+    }
+    var Module = {
+      canvas: document.getElementById('canvas'),
+      onAbort: showError,
+      postRun() {
+        Module.flowUiRetired?.then(({code, site}) => {
+          if (code) showError('FlowUi stopped with code ' + code + ' at site ' + site);
+        });
+      },
+      onExit(code) {
+        if (code) showError('FlowUi exited with code ' + code);
+      }
+    };
+  </script>
+  {{{ SCRIPT }}}
+</body>
+</html>

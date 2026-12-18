@@ -1,11 +1,11 @@
 #pragma once
 
-#include "FlowUi/Private/Core/errorManagement/ErrorReporting.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ErrorReporting.hpp"
 #include "FlowUi/Private/Contracts/platform/PlatformTypes.hpp"
-#include "FlowUi/Public/Core/errorManagement/ErrorCodeTypes.hpp"
-#include "FlowUi/Public/Core/errorManagement/ErrorEvents.hpp"
-#include "FlowUi/Public/Core/errorManagement/ErrorSites.hpp"
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/ErrorCodeTypes.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/ErrorEvents.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/ErrorSites.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
 #ifndef GLFW_INCLUDE_NONE
 #define GLFW_INCLUDE_NONE
 #endif

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "FlowUi/Private/Providers/renderer/vulkan/VulkanOptions.hpp"
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
 
 namespace FlowUi::detail::renderer {
 

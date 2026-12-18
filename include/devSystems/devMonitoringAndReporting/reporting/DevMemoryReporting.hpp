@@ -1,8 +1,8 @@
 #pragma once
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 #include "devSystems/devMonitoringAndReporting/reporting/DevMemoryCorrelation.hpp"
-#if FLOW_UI_DEV_MODE
-#include "FlowUi/Private/Core/memory/capacity/MemoryCapacityProfile.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
+#include "FlowUi/Private/Core/Runtime/memory/capacity/MemoryCapacityProfile.hpp"
 #include "devSystems/devMonitoringAndReporting/memory/DevMemoryTypes.hpp"
 #include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
 #include <array>
@@ -19,14 +19,14 @@
 namespace FlowUi::devSystems {
 class DevMemory;
 class DevMemoryReporting;
-/** Monotonic retained segment identity. */
+/** @brief Monotonic retained segment identity. */
 using MemorySampleSequence = uint64_t;
-/** Monotonic retained operation identity. */
+/** @brief Monotonic retained operation identity. */
 using MemoryEventSequence = uint64_t;
-/** Capture registration identity; zero marks an unsuccessful capture request. */
+/** @brief Capture registration identity; zero marks an unsuccessful capture request. */
 using MemoryCaptureId = uint64_t;
 
-/** Metric selected from a retained memory sample for weighted statistics. */
+/** @brief Metric selected from a retained memory sample for weighted statistics. */
 enum class MemoryStatisticMetric : uint8_t {
 	LogicalLiveBytes = 0, /**< Logical live payload bytes. */
 	BackingAllocatedBytes, /**< Allocated backing bytes. */
@@ -36,13 +36,18 @@ enum class MemoryStatisticMetric : uint8_t {
 	CapacityCount, /**< Reserved entry capacity. */
 	PeakLogicalBytes, /**< Peak logical live byte demand. */
 };
-/** Weight observations by represented application ticks, monotonic elapsed time, or retained epochs. */
+/**
+ * @brief Weight observations by represented application ticks, monotonic elapsed time, or retained
+ * epochs.
+ */
 enum class MemoryWeighting : uint8_t {
 	AppTicks = 0, /**< Weight by represented application ticks. */
 	ElapsedTime, /**< Weight by elapsed monotonic nanoseconds. */
 	Epochs /**< Weight retained observation epochs equally. */
 };
-/** Bit flags carrying retention loss, unsupported sampling, overlap, or analysis limitations. */
+/**
+ * @brief Bit flags carrying retention loss, unsupported sampling, overlap, or analysis limitations.
+ */
 enum class MemoryReportFlag : uint32_t {
 	None = 0u, /**< No report qualifiers. */
 	SegmentHistoryOverwritten = 1u << 0u, /**< Older segment history has been overwritten. */
@@ -60,21 +65,21 @@ enum class MemoryReportFlag : uint32_t {
 	MonitorOverheadExceeded = 1u << 12u, /**< Instrumentation overhead exceeded configured limits. */
 	HistoryPaused = 1u << 13u, /**< A history pause interrupted retained evidence. */
 };
-/** Combine independent report-quality flag bits. */
+/** @brief Combine independent report-quality flag bits. */
 [[nodiscard]] constexpr MemoryReportFlag operator|(MemoryReportFlag a, MemoryReportFlag b) noexcept {
 	return static_cast<MemoryReportFlag>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
 }
-/** Accumulate report-quality flags into a and return a. */
+/** @brief Accumulate report-quality flags into a and return a. */
 constexpr MemoryReportFlag& operator|=(MemoryReportFlag& a, MemoryReportFlag b) noexcept { return a = a | b; }
 
-/** Source identity plus outer window scope; zero window denotes an app-wide source. */
+/** @brief Source identity and window scope. A zero window selects application-wide measurements. */
 struct MemorySourceKey {
 	MemorySourceId source = 0u; /**< Stable source identity. */
 	WindowId window = InvalidWindowId; /**< Owning window, or zero for app-wide measurements. */
-	/** Compare both the source identity and outer window scope. */
+	/** @brief Compare both the source identity and outer window scope. */
 	friend bool operator==(const MemorySourceKey&, const MemorySourceKey&) = default;
 };
-/** One second of live, tick-weighted demand independent of retained history. */
+/** @brief One second of live, tick-weighted demand independent of retained history. */
 struct MemoryLiveBucket {
 	long double active_sum = 0; /**< Sum of active demand values in this one-second bucket. */
 	uint64_t second = UINT64_MAX, /**< Monotonic second represented by this bucket; UINT64_MAX marks an unused bucket. */
@@ -82,14 +87,17 @@ struct MemoryLiveBucket {
 		minimum = UINT64_MAX, /**< Minimum observed/requested metric value, in the selected metric units. */
 		maximum = 0; /**< Maximum observed/requested metric value, in the selected metric units. */
 };
-/** Bounded 60-second live demand summary; no history-ring dependence. */
+/** @brief Live demand over the last 60 seconds, independent of history retention. */
 struct MemoryLiveStatistics {
 	long double mean = 0; /**< Weighted arithmetic mean in the selected metric units. */
 	uint64_t minimum = 0, /**< Minimum observed/requested metric value, in the selected metric units. */
 		maximum = 0, /**< Maximum observed/requested metric value, in the selected metric units. */
 		count = 0; /**< Number of contributing measurements. */
 };
-/** Current measurements, session peaks, churn, and bounded live-demand buckets for one source. */
+/**
+ * @brief Current measurements, session peaks, churn, and bounded live-demand buckets for one
+ * source.
+ */
 struct MemoryCurrentSource {
 	std::array<MemoryLiveBucket, 60> live_buckets{}; /**< Bounded one-second buckets for the last 60 seconds of live demand. */
 	uint64_t measured_at_ns = 0; /**< Monotonic nanosecond timestamp of the latest live measurement. */
@@ -104,8 +112,9 @@ struct MemoryCurrentSource {
 	AppTickId lastSampledTick = 0u; /**< Most recent application tick observed for the source. */
 };
 /**
- * One retained half-open interval during which source values remain constant. Timestamps use monotonic
- * nanoseconds.
+ * @brief One retained half-open interval during which source values remain constant.
+ *
+ * Timestamps use monotonic nanoseconds.
  */
 struct MemorySampleSegment {
 	MemorySampleSequence sequence = 0u; /**< Monotonic identity assigned when the record is retained. */
@@ -116,12 +125,12 @@ struct MemorySampleSegment {
 	uint64_t endNs = 0u; /**< Exclusive monotonic interval timestamp in nanoseconds. */
 	MemoryValueSample value{}; /**< Measured metric value or source sample for this record. */
 };
-/** Owned operation record with a monotonic retained-event sequence. */
+/** @brief Owned operation record with a monotonic retained-event sequence. */
 struct RetainedMemoryEvent {
 	MemoryEventSequence sequence = 0u; /**< Monotonic identity assigned when the record is retained. */
 	MemoryOperationRecord operation{}; /**< Owned producer operation evidence. */
 };
-/** Bounded history-ring occupancy and overwrite quality counters. */
+/** @brief Bounded history-ring occupancy and overwrite quality counters. */
 struct MemoryRetentionStatus {
 	uint64_t retainedCount = 0u, /**< Number of records still present in the bounded ring. */
 		capacity = 0u, /**< Maximum number of retained records. */
@@ -132,8 +141,9 @@ struct MemoryRetentionStatus {
 	bool hasRetained = false; /**< Whether any valid history records remain. */
 };
 /**
- * Owned capture metadata and half-open measurement boundaries. A completed capture may still be
- * incomplete due to lost history.
+ * @brief Owned capture metadata and half-open measurement boundaries.
+ *
+ * A completed capture may still be incomplete due to lost history.
  */
 struct MemoryCaptureInfo {
 	MemoryCaptureId id = 0u; /**< Capture identity; zero is invalid. */
@@ -151,14 +161,14 @@ struct MemoryCaptureInfo {
 	bool active = false, /**< Whether the capture is still collecting evidence. */
 		complete = false; /**< Whether the ended capture retains complete required evidence. */
 };
-/** Requested percentile fraction in [0,1] and its weighted metric value. */
+/** @brief Requested percentile fraction in [0,1] and its weighted metric value. */
 struct MemoryPercentile {
 	double percentile = 0.0; /**< Percentile fraction in [0,1], such as 0.95 for the 95th percentile. */
 	uint64_t value = 0u; /**< Measured metric value or source sample for this record. */
 };
 /**
- * Select source, metric, interval/capture, weighting, and percentile fractions for a retained-history
- * calculation.
+ * @brief Select source, metric, interval/capture, weighting, and percentile fractions for a
+ * retained-history calculation.
  */
 struct MemoryStatisticsQuery {
 	MemorySourceId source = 0u; /**< Stable source identity. */
@@ -167,11 +177,10 @@ struct MemoryStatisticsQuery {
 	MemoryWeighting weighting = MemoryWeighting::AppTicks; /**< How each retained observation contributes weight. */
 	std::optional<MemoryCaptureId> capture{}; /**< Optional capture identity; absent selects available history. */
 	std::vector<double> percentiles{0.50, 0.90, 0.95, 0.99}; /**< Requested fractions or computed percentile/value pairs. */
-	/** Optional time clipping; use ElapsedTime or Epochs weighting. */
-	std::optional<uint64_t> begin_ns{}, /**< Inclusive monotonic interval/capture start in nanoseconds. */
-		end_ns{}; /**< Exclusive monotonic interval/capture end in nanoseconds. */
+	std::optional<uint64_t> begin_ns{}, /**< Optional inclusive start in monotonic nanoseconds for ElapsedTime or Epochs weighting. */
+		end_ns{}; /**< Optional exclusive end in monotonic nanoseconds for ElapsedTime or Epochs weighting. */
 };
-/** Owned weighted statistics and evidence-quality flags for one query. */
+/** @brief Owned weighted statistics and evidence-quality flags for one query. */
 struct MemoryStatistics {
 	long double mean = 0.0; /**< Weighted arithmetic mean in the selected metric units. */
 	std::vector<MemoryPercentile> percentiles{}; /**< Requested fractions or computed percentile/value pairs. */
@@ -185,24 +194,27 @@ struct MemoryStatistics {
 	MemoryReportFlag flags = MemoryReportFlag::None; /**< Completeness, overlap, and analysis-quality flags. */
 };
 /**
- * Choose percentile startup capacity with normal growth or one growth step sufficient for the observed
- * maximum.
+ * @brief Choose percentile startup capacity with normal growth or one growth step sufficient for
+ * the observed maximum.
  */
 enum class CapacityGrowthPolicy : uint8_t {
 	PercentileInitialNormalGrowth = 0, /**< Start at percentile demand and simulate normal repeated growth. */
 	PercentileInitialOneGrowthCoversMaximum, /**< Choose an initial reserve whose first growth step covers the observed maximum. */
 };
-/** Capture and percentile policy used to preview startup reserves without mutating runtime capacities. */
+/**
+ * @brief Capture and percentile policy used to preview startup reserves without mutating runtime
+ * capacities.
+ */
 struct CapacityProfileRequest {
 	MemoryCaptureId capture = 0u; /**< Optional capture identity; absent selects available history. */
 	double percentile = 0.95; /**< Percentile fraction in [0,1], such as 0.95 for the 95th percentile. */
 	uint64_t safetyMargin = 0u; /**< Additional capacity in each target's units after percentile selection. */
 	float growthFactor = 1.5f; /**< Storage growth multiplier used for preview; must be finite and greater than one. */
-	CapacityGrowthPolicy growthPolicy = CapacityGrowthPolicy::PercentileInitialNormalGrowth; /**< How startup reserves and a later growth step cover observed demand. */
+	CapacityGrowthPolicy growthPolicy = CapacityGrowthPolicy::PercentileInitialNormalGrowth; /**< Reserve and growth policy for observed demand. */
 };
 /**
- * One target recommendation with measured demand, proposed capacity, predicted coverage, and growth
- * simulation.
+ * @brief One target recommendation with measured demand, proposed capacity, predicted coverage, and
+ * growth simulation.
  */
 struct MemoryCapacityRecommendation {
 	MemoryTuningTargetDescriptor target{}; /**< Owned capacity target metadata. */
@@ -216,9 +228,10 @@ struct MemoryCapacityRecommendation {
 	MemoryReportFlag flags = MemoryReportFlag::None; /**< Completeness, overlap, and analysis-quality flags. */
 };
 /**
- * Aggregate manager demand recorded by profiling tools. These summaries do not reserve individual
- * runtime containers; use MemoryCapacityPreview::profile settings for startup targets. Values are
- * target-specific counts or byte sizes.
+ * @brief Aggregate manager demand in counts or bytes according to each target.
+ *
+ * Use MemoryCapacityPreview::profile to configure startup reserves. These observations leave
+ * individual container capacities unchanged.
  */
 struct ManagerMemoryCapacities {
 	uint64_t elements = 0u, /**< Element manager aggregate demand. */
@@ -238,7 +251,7 @@ struct ManagerMemoryCapacities {
 		renderer = 0u; /**< Renderer aggregate demand. */
 };
 
-/** Owned proposed profile and per-target evidence; previewing does not apply or bake the recommendations. */
+/** @brief Proposed profile and per-target evidence for review before application or baking. */
 struct MemoryCapacityPreview {
 	MemoryCapacityProfile profile{}; /**< Owned startup profile proposed by the preview. */
 	ManagerMemoryCapacities managers{}; /**< Aggregate demand summaries; do not configure allocations. */
@@ -246,7 +259,7 @@ struct MemoryCapacityPreview {
 	MemoryReportFlag flags = MemoryReportFlag::None; /**< Completeness, overlap, and analysis-quality flags. */
 	uint64_t predictedStartupBytes = 0u; /**< Estimated startup bytes where target units permit a byte estimate. */
 };
-/** Observed memory and sampling-time cost of the memory reporting service. */
+/** @brief Observed memory and sampling-time cost of the memory reporting service. */
 struct MemoryOverheadSnapshot {
 	uint64_t retainedCapacityBytes = 0u, /**< Allocated byte capacity of retained histories. */
 		currentTableEstimatedBytes = 0u, /**< Estimated backing bytes of the live source table. */
@@ -256,7 +269,7 @@ struct MemoryOverheadSnapshot {
 		processProbeDurationNs = 0u, /**< Latest process sampling duration in nanoseconds. */
 		gpuProbeDurationNs = 0u; /**< Latest GPU sampling duration in nanoseconds. */
 };
-/** Copied retention, quality, publication-generation, freeze, and sampling status. */
+/** @brief Copied retention, quality, publication-generation, freeze, and sampling status. */
 struct MemoryReportingStatus {
 	MemoryRetentionStatus segments{}, /**< Segment-ring retention state. */
 		events{}; /**< Operation-ring retention state. */
@@ -284,7 +297,10 @@ struct MemoryReportingStatus {
 	bool hasStorageSnapshot = false; /**< Whether a valid storage checkpoint has been captured. */
 };
 
-/** Run-owned active demand maxima; independent of history and owner destruction. */
+/**
+ * @brief Maximum active demand during this run, retained across history resets and source
+ * destruction.
+ */
 struct MemoryCapacityHighWater {
 	uint64_t active_bytes = 0, /**< Highest run-owned active byte demand. */
 		active_entries = 0, /**< Highest run-owned active entry demand. */
@@ -293,7 +309,7 @@ struct MemoryCapacityHighWater {
 	uint64_t revision = 0; /**< Revision of the corresponding live or high-water evidence. */
 	uint16_t valid_fields = 0; /**< Availability bits identifying measured high-water fields. */
 };
-/** Coherent live inputs; deliberately contains no retained history copy. */
+/** @brief A coherent copy of the live inputs, excluding retained history. */
 struct MemoryLiveRead {
 	/** Per-target run-owned active demand maxima in registered target order. */
 	std::array<MemoryCapacityHighWater,
@@ -308,23 +324,28 @@ struct MemoryLiveRead {
 	std::optional<MemoryEnvironmentSnapshot> environment{}; /**< Optional owned process/GPU checkpoint. */
 	MemoryReportingStatus status{}; /**< Coherent reporting status sampled with the live inputs. */
 };
-/** Move-only request that pauses application-wide retention while live reporting continues.
- * The reporting service must outlive its handles. */
+/**
+ * @brief Move-only request that pauses application-wide retention while live reporting continues.
+ *
+ * The reporting service must outlive its handles.
+ */
 class MemoryHistoryFreeze {
 public:
 	/** Construct an inactive history-pause handle. */
 	MemoryHistoryFreeze() noexcept = default;
-	/** Release this handle's pause request. */
+	/** @brief Release this handle's pause request. */
 	~MemoryHistoryFreeze();
-	/** Transfer a pause request; other becomes inactive. */
+	/** @brief Transfer a pause request; other becomes inactive. */
 	MemoryHistoryFreeze(MemoryHistoryFreeze&& other) noexcept;
-	/** Release any current pause and transfer the request from other. */
+	/** @brief Release any current pause and transfer the request from other. */
 	MemoryHistoryFreeze& operator=(MemoryHistoryFreeze&& other) noexcept;
+	/** Acquire another pause through freeze_history() for an independent handle. */
 	MemoryHistoryFreeze(const MemoryHistoryFreeze&) = delete;
+	/** A pause can be transferred by move but cannot be copied. */
 	MemoryHistoryFreeze& operator=(const MemoryHistoryFreeze&) = delete;
-	/** Release the pause request once; safe on an inactive handle. */
+	/** @brief Release the pause request once; safe on an inactive handle. */
 	void reset() noexcept;
-	/** Return whether this handle currently owns a pause request. */
+	/** @brief Return whether this handle currently owns a pause request. */
 	[[nodiscard]] explicit operator bool() const noexcept { return reporting_ != nullptr; }
 
 private:
@@ -333,104 +354,113 @@ private:
 	DevMemoryReporting* reporting_ = nullptr;
 };
 /**
- * Owns bounded memory history and coherent live snapshots. The borrowed DevMemory service must outlive
- * this reporting service; callbacks execute synchronously and must obey their documented reentry
- * restrictions.
+ * @brief Owns bounded memory history and coherent live snapshots.
+ *
+ * Keep the borrowed DevMemory service alive through destruction. Callbacks run synchronously and
+ * must obey the reentry rules of the individual operations.
  */
 class DevMemoryReporting {
 public:
-	/** Create bounded reporting histories attached to borrowed memory. */
+	/** @brief Create bounded reporting histories attached to borrowed memory. */
 	explicit DevMemoryReporting(DevMemory& memory, MemoryReportingConfig config = {});
-	/** Destroy retained history; all MemoryHistoryFreeze handles must already be released. */
+	/** @brief Destroy retained history; all MemoryHistoryFreeze handles must already be released. */
 	~DevMemoryReporting();
+	/** Each service owns its history and tracks its own pause requests. */
 	DevMemoryReporting(const DevMemoryReporting&) = delete;
+	/** A live history cannot be replaced by copying another service. */
 	DevMemoryReporting& operator=(const DevMemoryReporting&) = delete;
 	/**
-	 * Apply normalized retention controls. Returns false while history is frozen; changing capacities
+	 * @brief Apply normalized retention controls. Returns false while history is frozen; changing capacities
 	 * resets affected rings and marks captures incomplete.
 	 */
 	[[nodiscard]] bool setConfig(const MemoryReportingConfig& config);
-	/** Acquire a counted history pause; does not stop live measurements. */
+	/**
+	 * @brief Pause retained history without stopping live measurements.
+	 * @return A move-only handle for this pause. Release all handles before destroying the service.
+	 */
 	[[nodiscard]] MemoryHistoryFreeze freeze_history() noexcept;
-	/** Scoped chronological traversal. Visitor must not reenter reporting or retain references. */
+	/** @brief Scoped chronological traversal. Visitor must not reenter reporting or retain references. */
 	void visit_history(const std::function<void(const MemorySampleSegment&)>& visitor) const;
-	/** One coherent no-copy view. Spans are chronological and valid only during callback.
+	/** @brief One coherent no-copy view. Spans are chronological and valid only during callback.
 	 * Frozen reads hold a transient pause request rather than blocking live publication. */
 	void read_history(const std::function<void(std::span<const MemorySampleSegment>,
 											   std::span<const MemorySampleSegment>,
 											   const MemoryReportingStatus&)>& visitor);
-	/** Traverse a stable sequence prefix in bounded locked slices. Caller clips mutable tails
+	/** @brief Traverse a stable sequence prefix in bounded locked slices. Caller clips mutable tails
 	 * to snapshot.last_consumed_ns. False means reset/eviction prevented a complete read. */
 	[[nodiscard]] bool
 	visit_history_chunks(const MemoryReportingStatus& snapshot,
 						 const std::function<void(std::span<const MemorySampleSegment>)>& visitor,
 						 size_t maximum_records = 2048);
-	/** Copy all current live inputs coherently under the service lock; no retained history is copied. */
+	/**
+	 * @brief Copy coherent live inputs under the reporting lock. The copy excludes retained
+	 * history.
+	 */
 	[[nodiscard]] MemoryLiveRead read_live() const;
-	/** Current 60-second tick-weighted active demand; continues while frozen. */
+	/** @brief Current 60-second tick-weighted active demand; continues while frozen. */
 	[[nodiscard]] std::optional<MemoryLiveStatistics> live_statistics(MemorySourceKey key) const;
-	/** Copy normalized reporting configuration. */
+	/** @brief Copy normalized reporting configuration. */
 	[[nodiscard]] MemoryReportingConfig config() const;
-	/** Capture resolved startup hints before owners are created. */
+	/** @brief Capture resolved startup hints before owners are created. */
 	void set_capacity_baseline(const MemoryCapacityProfile& profile);
 	/**
-	 * Drain producer events and publish source/checkpoint samples for appTick; failures increment
+	 * @brief Drain producer events and publish source/checkpoint samples for appTick; failures increment
 	 * quality counters instead of escaping.
 	 */
 	void consume(AppTickId appTick) noexcept;
-	/** Request a process/GPU checkpoint on the next consume pass. */
+	/** @brief Request a process/GPU checkpoint on the next consume pass. */
 	void requestEnvironmentCheckpoint() noexcept;
 	/**
-	 * Copy name and begin a capture at the next tick, excluding warmUpTicks from measurements; returns
+	 * @brief Copy name and begin a capture at the next tick, excluding warmUpTicks from measurements; returns
 	 * zero while history is frozen.
 	 */
 	[[nodiscard]] MemoryCaptureId beginCapture(std::string_view name, uint64_t warmUpTicks = 0u);
 	/**
-	 * End an active capture and assess retained-evidence completeness; false means the ID is unknown
+	 * @brief End an active capture and assess retained-evidence completeness; false means the ID is unknown
 	 * or already ended.
 	 */
 	[[nodiscard]] bool endCapture(MemoryCaptureId capture) noexcept;
-	/** Copy all capture metadata without extending retained-ring history. */
+	/** @brief Copy all capture metadata without extending retained-ring history. */
 	[[nodiscard]] std::vector<MemoryCaptureInfo> captureSnapshot() const;
-	/** Copy current reporting and retention quality state. */
+	/** @brief Copy current reporting and retention quality state. */
 	[[nodiscard]] MemoryReportingStatus status() const noexcept;
-	/** Copy registered source metadata into owned storage. */
+	/** @brief Copy registered source metadata into owned storage. */
 	[[nodiscard]] std::vector<MemorySourceDescriptor> descriptorSnapshot() const;
-	/** Copy registered capacity target metadata into owned storage. */
+	/** @brief Copy registered capacity target metadata into owned storage. */
 	[[nodiscard]] std::vector<MemoryTuningTargetDescriptor> tuningTargetSnapshot() const;
-	/** Resolve a batch against indexed retained events and live checkpoint metadata without copies.
+	/** @brief Resolve a batch against indexed retained events and live checkpoint metadata without copies.
 	 */
 	[[nodiscard]] MemoryCorrelationWork
 	correlate_errors(std::span<MemoryCorrelationQuery> queries) const noexcept;
-	/** Append only events newer than cursor. Use UINT64_MAX generation for the initial read.
+	/** @brief Append only events newer than cursor. Use UINT64_MAX generation for the initial read.
 	 * A reset never mixes generations in destination.
 	 * The caller owns destination; maximum_events bounds its total retained size. */
 	[[nodiscard]] MemoryEventRead
 	append_event_range(uint64_t generation, uint64_t cursor, AppTickId first_tick,
 					   AppTickId last_tick, size_t maximum_events, std::vector<RetainedMemoryEvent>& destination) const;
-	/** Sum current source backing values without allocating or copying source payloads. */
+	/** @brief Sum current source backing values without allocating or copying source payloads. */
 	[[nodiscard]] uint64_t current_backing_bytes() const noexcept;
-	/** Copy live source measurements and session peaks. */
+	/** @brief Copy live source measurements and session peaks. */
 	[[nodiscard]] std::vector<MemoryCurrentSource> currentSourceSnapshot() const;
-	/** Copy currently retained segments in chronological order. */
+	/** @brief Copy currently retained segments in chronological order. */
 	[[nodiscard]] std::vector<MemorySampleSegment> segmentSnapshot() const;
-	/** Copy currently retained operation events in chronological order. */
+	/** @brief Copy currently retained operation events in chronological order. */
 	[[nodiscard]] std::vector<RetainedMemoryEvent> eventSnapshot() const;
 	/**
-	 * Compute owned weighted statistics from retained evidence; nullopt means no usable observations.
+	 * @brief Compute owned weighted statistics from retained evidence; nullopt means no usable observations.
 	 * Inspect flags for incomplete coverage.
 	 */
 	[[nodiscard]] std::optional<MemoryStatistics> statistics(const MemoryStatisticsQuery& query) const;
 	/**
-	 * Calculate proposed initial capacities and growth coverage without applying changes. Inspect
+	 * @brief Calculate proposed initial capacities and growth coverage without applying changes. Inspect
 	 * flags and recommendation evidence before using the profile.
 	 */
 	[[nodiscard]] MemoryCapacityPreview previewCapacityProfile(const CapacityProfileRequest& request) const;
-	/** Copy the most recent storage checkpoint, or nullopt before one is available. */
+	/** @brief Copy the most recent storage checkpoint, or nullopt before one is available. */
 	[[nodiscard]] std::optional<::FlowUi::detail::storage::StorageMemorySnapshot> storageSnapshot() const;
-	/** Copy the current manager probe samples. */
+	/** @brief Copy the current manager probe samples. */
 	[[nodiscard]] std::vector<MemoryValueSample> managerSamples() const;
-	/** Copy the most recent process/GPU checkpoint, or nullopt when unavailable. */
+	/** @brief Copy the most recent process/GPU checkpoint, or nullopt when unavailable. */
 	[[nodiscard]] std::optional<MemoryEnvironmentSnapshot> environmentSnapshot() const;
 private:
 	friend class MemoryHistoryFreeze;

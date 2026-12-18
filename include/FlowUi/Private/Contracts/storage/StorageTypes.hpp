@@ -1,6 +1,6 @@
 #pragma once
-#include "FlowUi/Private/Core/utility/EnumFlags.hpp"
-#include "FlowUi/Private/Core/memory/capacity/MemoryDemandPeaks.hpp"
+#include "FlowUi/Private/Core/Service/utility/EnumFlags.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/capacity/MemoryDemandPeaks.hpp"
 
 #include <algorithm>
 #include <array>
@@ -16,16 +16,16 @@
 #include <utility>
 #include <vector>
 
-#include "FlowUi/Private/Core/memory/capacity/MemoryCapacityProfile.hpp"
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/capacity/MemoryCapacityProfile.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 #include "FlowUi/Public/Contracts/renderer/GraphicsTypes.hpp"
-#include "FlowUi/Public/Core/identificationTypes/TextureHandle.hpp"
-#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/TextureHandle.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/WindowId.hpp"
 
 namespace FlowUi::detail::renderer {
 class CompletionProofAuthority;
 }
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 namespace FlowUi::devSystems {
 struct MemoryOperationRecord;
 }
@@ -411,7 +411,7 @@ struct MemoryBlock {
 	[[nodiscard]] constexpr explicit operator bool() const noexcept { return data != nullptr; }
 };
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 struct ArenaLeaseState {
 	std::atomic<bool> valid{true};
 };
@@ -423,12 +423,12 @@ struct ArenaView {
 	void* context = nullptr;
 	AllocateFunction allocateFunction = nullptr;
 	FrameEpoch epoch = 0;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	std::shared_ptr<const ArenaLeaseState> validation{};
 #endif
 
 	[[nodiscard]] void* allocate(size_t bytes, size_t alignment = alignof(std::max_align_t)) const {
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		if (!validation || !validation->valid.load(std::memory_order_acquire)) return nullptr;
 #endif
 		return allocateFunction ? allocateFunction(context, bytes, alignment) : nullptr;
@@ -465,7 +465,7 @@ struct FrameToken {
 	}
 };
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 struct ReadLeaseState {
 	std::atomic<bool> valid{true};
 };
@@ -474,7 +474,7 @@ struct ReadLeaseState {
 struct FrameReadLease {
 	FrameToken frame{};
 	uint64_t leaseId = 0;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	std::shared_ptr<const ReadLeaseState> validation{};
 #endif
 
@@ -484,7 +484,7 @@ struct FrameReadLease {
 
 	[[nodiscard]] bool valid() const noexcept {
 		if (!static_cast<bool>(*this)) return false;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		return validation && validation->valid.load(std::memory_order_acquire);
 #else
 		return true;
@@ -532,7 +532,7 @@ private:
 	SubmissionToken submission_{};
 };
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 /** Borrowed telemetry bridge. Callbacks copy data synchronously and never reenter storage. */
 struct StorageDevMemoryObserver {
 	void* state = nullptr;
@@ -611,11 +611,11 @@ enum class BufferWriteMode : uint8_t {
  * counts reserve tables, while initial byte sizes initialize their backing pools and buffers.
  */
 struct StorageConfig {
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	/** Borrowed demand recorder control; available with development memory level two or higher. */
 	const ::FlowUi::detail::MemoryDemandControl* memory_demand_control = nullptr;
 #endif
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 3
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 3
 	/** Borrowed recorder outliving the registry, including terminal native resource release. */
 	StorageDevMemoryObserver devMemoryObserver{};
 #endif
@@ -906,7 +906,7 @@ struct TextureMetadata {
 	PixelFormat format = PixelFormat::Undefined;
 };
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 struct DevTextureMetadata {
 	ResourceKey key{};
 	uint64_t gpuMemoryBytes = 0;
@@ -996,7 +996,7 @@ struct ResourceStats {
 	uint32_t retiring = 0;
 };
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 enum class StorageMemoryDetail : uint8_t {
 	Summary = 0,
@@ -1109,14 +1109,25 @@ struct NativePublishResult {
 	bool ownershipTransferred = false;
 };
 
+/** @brief Declare a logical dependency for submission and retirement tracking.
+ * Use useOf() with a storage or texture handle for an unqualified reference.
+ * For a registered native group, pass its typed handle to useOf() so all
+ * three nonzero ownership qualifiers travel with the renderer object.
+ */
 struct ResourceUse {
+	/** Resource class of the packed handle. Invalid is the unset sentinel. */
 	ResourceKind kind = ResourceKind::Invalid;
+	/** Slot and generation encoded by the matching handle's packed() operation. */
 	uint64_t packedHandle = 0;
+	/** Registry that adopted a native group, zero for an unqualified use. */
 	uint64_t storageDomainIdentity = 0;
+	/** Native group's graphics domain, zero for an unqualified use. */
 	uint64_t graphicsDomainIdentity = 0;
+	/** Device generation at group adoption, zero for an unqualified use. */
 	uint64_t deviceEpoch = 0;
 };
 
+/** Preserve the resource kind and packed identity of a typed storage handle. */
 template <ResourceKind Kind>
 [[nodiscard]] constexpr ResourceUse useOf(Handle<Kind> handle) noexcept {
 	return ResourceUse{Kind, handle.packed()};

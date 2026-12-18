@@ -4,14 +4,14 @@
  * @brief Checked developer operations on a managed application.
  */
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include <functional>
 #include <vector>
 
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
-#include "FlowUi/Public/Core/managers/types/DevSnapshotTypes.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/Service/windows/DevSnapshotTypes.hpp"
 #include "devSystems/DevAppIntegration.hpp"
 
 namespace FlowUi {
@@ -19,7 +19,7 @@ class AppService;
 class UiManager;
 
 namespace devSystems {
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 namespace agentic {
 class AgenticWorkflowService;
 }
@@ -64,10 +64,18 @@ devMonitoring(const AppService& app) noexcept;
 [[nodiscard]] Result<std::reference_wrapper<const DevTooling>>
 devTooling(const AppService& app) noexcept;
 
-/** @brief Borrow the live window UI manager for development observation and replay. */
+/**
+ * @brief Borrow a live window’s UI manager for developer observation and replay.
+ *
+ * Use the UI manager supplied by the builder for ordinary UI construction.
+ * @return A reference tied to the window’s lifetime or a checked lookup error.
+ */
 [[nodiscard]] Result<std::reference_wrapper<UiManager>> devUi(AppService& app,
 															  WindowId window) noexcept;
-/** @brief Borrow the immutable live window UI manager for development observation. */
+/**
+ * @brief Borrow a live window’s UI manager for read-only observation.
+ * @return A reference valid until window retirement or a checked lookup error.
+ */
 [[nodiscard]] Result<std::reference_wrapper<const UiManager>> devUi(const AppService& app,
 																	WindowId window) noexcept;
 
@@ -77,7 +85,12 @@ devTooling(const AppService& app) noexcept;
 [[nodiscard]] Result<std::vector<DevViewportInfo>> devViewportSnapshot(const AppService& app,
 																	   WindowId window) noexcept;
 
-/** @brief Request an immutable copy on the viewport's next natural render. */
+/**
+ * @brief Request an immutable copy on the viewport’s next natural render.
+ *
+ * Acceptance records the request. The viewport can remain pending until it renders. Inspect
+ * devViewportSnapshot() before retaining a completed texture.
+ */
 [[nodiscard]] Status request_dev_viewport_capture(AppService& app, WindowId window,
 												  ResourceKey key) noexcept;
 /** @brief Release an observation cache while preserving its source producer. */

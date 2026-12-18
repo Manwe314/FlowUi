@@ -2,26 +2,23 @@
 
 ## Introduction
 
-FlowUi managers are compact subsystem objects owned by the main `FlowUi::App`. They are "singleton-like" within one app instance: there is one action manager, one font manager, one image manager, one viewport manager, and so on for that running application. A `UiManager` remains window-specific and owns its input-field, shortcut, and popup services. Users do not create, initialize, destroy, or synchronize these managers manually. `App` owns them, wires them to the window, Vulkan context, renderer, texture registry, and frame lifecycle, then exposes checked borrowed references through accessors such as `app.ui()`, `app.actions()`, `app.fonts()`, `app.images()`, and `app.viewPorts()`.
+The managed runtime owns FlowUi's managers. During ready setup and window builds, `AppService& app` gives checked access to shared services and to managers tied to a specific window. For UI construction use the `UiManager& ui` supplied to the window builder.
 
 ## TL;DR
 
-Managers exist because Clay is a layout library, not a full desktop application runtime. FlowUi adds subsystems for text, textures, icons, input fields, shortcuts, popup behavior, viewports, frame-local UI services, and rendering support so users can start writing application code sooner.
-
-You normally access a manager by reference and pass that reference around:
+Include `<FlowUi/Public/Core/BootStrap/Flow.hpp>` for the manager APIs. The following excerpts use `ValueOrThrow` inside setup or a builder so failures reach the managed callback boundary.
 
 ```cpp
-FlowUi::UiManager& ui = FlowUi::ValueOrThrow(app.ui()).get();
-FlowUi::ActionManager& actions = FlowUi::ValueOrThrow(app.actions()).get();
-FlowUi::FontManager& fonts = FlowUi::ValueOrThrow(app.fonts()).get();
-FlowUi::ImageManager& images = FlowUi::ValueOrThrow(app.images()).get();
+auto& actions = FlowUi::ValueOrThrow(app.actions()).get();
+auto& fonts = FlowUi::ValueOrThrow(app.fonts()).get();
+auto& images = FlowUi::ValueOrThrow(app.images()).get();
 ```
 
-The manager object carries the relevant internal logic and lifetime rules for its subsystem. User code asks it to do useful work; `App` handles ownership and frame integration.
+Each getter returns a checked reference wrapper. `ValueOrThrow` checks the result and `get()` borrows the manager. For explicit propagation from a callback returning `Status`, see [result handling](docs/api/result_handling.md).
 
 ## Why Managers Exist
 
-Clay gives FlowUi a fast immediate-mode layout engine. That solves layout, but a desktop UI runtime needs more than layout:
+Clay handles immediate-mode layout. Each manager coordinates a related set of operations and its associated lifetime rules.
 
 - text needs fonts, glyph metrics, atlas textures, and measurement
 - images need file loading, GPU upload, texture slots, and retirement rules
@@ -29,39 +26,41 @@ Clay gives FlowUi a fast immediate-mode layout engine. That solves layout, but a
 - input fields need text state, focus, caret, selection, and edit operations
 - shortcuts need keyboard chord registration and dispatch
 - popups need stable placement, measurement, stacking, overflow correction, and dismissal
-- viewports need offscreen render targets and Vulkan callback integration
+- viewports need offscreen output, dependency scheduling and optional native recording
 - UI construction needs frame-local string storage, texture storage, input snapshots, and Clay context ownership
 
-Managers group those responsibilities into named subsystems. This avoids one giant global API and keeps each kind of lifetime in the place that understands it. Font resources live in the font manager. Editable text state lives in the input field manager. Shortcut registrations live in the shortcut manager. Viewport images and command resources live in the viewport manager.
-
-The result is a runtime that stays explicit but does not force every user application to rebuild the same infrastructure before drawing a useful app.
+For example, the input-field manager remembers text and selection while the UI builder describes the field again. The font manager supplies metrics to lay out the text, and storage retains its atlas during rendering.
 
 ## Ownership Model
 
-Managers are owned by `FlowUi::App`. They are initialized during `makeApplication()` and destroyed during `App` cleanup. Most of them depend on internal runtime objects that user code should not own directly: the Vulkan device, allocator, renderer, texture registry, frame count, window clipboard bridge, cursor bridge, and font manager connection.
+The [service contract](include/FlowUi/Public/Core/Service/AppService.hpp) distinguishes three useful scopes. Obtain these references on the owner thread.
 
-This is why the public API returns references:
+| Scope | How to borrow | Lifetime |
+| --- | --- | --- |
+| Shared application services | `app.actions()`, `app.elements()`, `app.fonts()`, `app.images()`, `app.themes()` and optional `app.icons()` | The managed runtime owns these managers. Use them while the service is ready. |
+| Persistent window services | `app.shortcuts(window)` and `app.viewPorts(window)` | A live window is required. References expire on window retirement. |
+| Active window build | `ui`, `ui.inputFields()`, `ui.popups()` and `ui.shortcuts()` | Use the supplied UI during its build. Persistent editing and registration state belongs to this window. Frame-local strings and image pointers expire with the frame. |
+
+Use `app.mainWindowId()` for main-window setup and `ui.windowId()` in a builder. A newly requested window ID is a reservation. Wait for `app.hasWindow(id)` before accessing that window's services. A checked accessor can fail even when the ID is valid, for example on the wrong thread.
+
+Pass borrowed managers to synchronous drawing helpers. This helper expects a previously registered logo.
 
 ```cpp
-FlowUi::UiManager& ui = FlowUi::ValueOrThrow(app.ui()).get();
-FlowUi::ImageManager& images = FlowUi::ValueOrThrow(app.images()).get();
-```
-
-Those references are convenient handles into app-owned subsystems. They can be passed into helper functions:
-
-```cpp
-void drawToolbar(FlowUi::UiManager& ui, FlowUi::ImageManager& images) {
-    FlowUi::TextureRef logo = FlowUi::ValueOrThrow(images.getTexture("toolbar/logo"));
-    (void)logo;
-    ui.createElement(kToolbar, "toolbar").draw();
+void drawLogo(FlowUi::UiManager& ui, FlowUi::ImageManager& images) {
+    Clay_ElementDeclaration logo{};
+    logo.layout.sizing = {CLAY_SIZING_FIXED(48), CLAY_SIZING_FIXED(48)};
+    logo.image.imageData = ui.imageData(FlowUi::ValueOrThrow(images.getTexture("toolbar/logo")));
+    CLAY(ui.toClaySID("toolbar/logo"), logo) {}
 }
 ```
 
-The references should not outlive the `App` that owns them. They are not independent services. They are parts of one running FlowUi application.
-
 ## ActionManager
 
-`ActionManager` is app-owned and exposed through every `UiManager`. Its `appActions()` surface stores semantic bindings in `StorageSystem`; the application still owns every pointer or `reference_wrapper` supplied as a resource. Its `uiActions()` surface creates allocation-free transient calls from stateless recipes and local lvalues. See the [Action Manager API](docs/api/action_manager.md) for lifetime rules and examples.
+`ActionManager` is shared across windows. Use `app.actions()` during setup or `ui.actions()` in a builder. `appActions()` retains semantic bindings. Keep every pointer or reference-wrapper target alive through unregistration and any active invocation. `uiActions()` creates transient calls from stateless recipes and local lvalues. Use `ui.invoke(call)` or `context.invoke(call)` to preserve dispatch attribution. See the [Action Manager API](docs/api/action_manager.md).
+
+## ElementManager
+
+`app.elements()` supplies the shared manager for typed definitions and their immutable resources. State belongs to a particular window and instance. Use the element context inside a hook. For external queries and state retirement, see the [element system](docs/concepts/element_system.md).
 
 ## UiManager
 
@@ -69,34 +68,27 @@ The references should not outlive the `App` that owns them. They are not indepen
 
 It owns the Clay context, frame-local string arenas, frame-local texture reference storage, current and previous frame input snapshots, previous/current interaction snapshots, cursor requests, clipboard accessors, and the input-field, shortcut, and popup managers. It also bridges font resolution by forwarding requests to the connected `FlowUi::FontManager`.
 
-Common use cases:
+For example, a window builder can call `drawLogo(ui, images)` and emit a frame-local label using a `std::string_view dynamicLabel`.
 
 ```cpp
-FlowUi::UiManager& ui = FlowUi::ValueOrThrow(app.ui()).get();
-
-ui.createElement(kButton, "toolbar/save")
-    .setParameters(ButtonParams{.label = "Save"})
-    .draw();
+drawLogo(ui, images);
+Clay_TextElementConfig text{};
+text.fontSize = 16;
+text.textColor = {255, 255, 255, 255};
+CLAY_TEXT(ui.toClayString(dynamicLabel), CLAY_TEXT_CONFIG(text));
 ```
 
-```cpp
-Clay_String label = ui.toClayString(dynamicLabel);
-Clay_ElementId rootId = ui.toClaySID("settings/root");
-FlowUi::TextureRef* texture = ui.imageData(FlowUi::ValueOrThrow(images.getTexture("avatar")));
-```
-
-`UiManager` is frame-sensitive. Functions like `toClayString()` and `imageData()` use frame-local arena memory, so their returned pointers are only valid for the current frame. Storage independently retains each resolved logical GPU texture through submission.
+`toClayString()` and `imageData(TextureRef)` use frame-local storage and can throw. The typed viewport overloads of `imageData` return `Result<TextureRef*>`. In each case keep staged data within this frame. Storage independently retains resolved graphics resources for accepted work.
 
 ## FlowUi::FontManager
 
-`FlowUi::FontManager` owns loaded font faces, logical font families, font resolution, and the Vulkan font atlas array used by text rendering.
+`FlowUi::FontManager` owns faces, families, font resolution and the provider-independent atlas publication. Supply the family key separately from its face list. The file examples on this page assume an [application root](docs/api/resources.md) containing `fonts/`, `images/` and `icons/`.
 
-The common workflow is:
+Register a family once in setup. Baked `.arfont` files use their authored metrics. Direct registration consumes borrowed `baked_data` during the call, while `run()` snapshots startup face bytes before returning.
 
 ```cpp
-FlowUi::FontFamilyId body = FlowUi::ValueOrThrow(fonts.createFamily({
-    .name = "Body",
-    .faces = {{.path = "assets/fonts/Inter.arfont", .pixelSize = 18.0f}},
+FlowUi::FontFamilyId body = FlowUi::ValueOrThrow(fonts.createFamily("Body", {
+    .faces = {{.path = "fonts/Inter.arfont", .weight = 400}}
 }));
 
 FlowUi::FontId bodyFont = FlowUi::ValueOrThrow(fonts.resolveFont(body, 400, FlowUi::FontStyle::Normal));
@@ -104,45 +96,48 @@ FlowUi::FontId bodyFont = FlowUi::ValueOrThrow(fonts.resolveFont(body, 400, Flow
 
 Users generally think in terms of families, weights, and styles. The renderer needs a concrete `FontId`. `FlowUi::FontManager` bridges that gap and keeps the loaded font data and atlas resources alive.
 
-It also supports adding more faces to a family:
+To add a heavier face, register it under the same key.
 
 ```cpp
-(void)FlowUi::ValueOrThrow(fonts.addFamilyFace("Body", {.path = "assets/fonts/Inter-Bold.arfont", .weight = 700}));
+const auto bold = FlowUi::ValueOrThrow(
+    fonts.addFamilyFace("Body", {.path = "fonts/Inter-Bold.arfont", .weight = 700}));
 ```
 
-This lets UI code ask for "Body, weight 700" without caring which exact baked face was loaded internally.
+During a build, `ui.resolveFont("Body", 700, FlowUi::FontStyle::Normal)` returns the concrete ID directly. Reacquire atlas bindings when their revision changes. See the [font manager](docs/api/font_manager.md).
 
 ## ImageManager
 
 `ImageManager` loads image files and exposes them as `TextureRef` values for UI drawing.
 
-Typical usage:
+Register the asset once, then look up its current publication when needed.
 
 ```cpp
-(void)FlowUi::ValueOrThrow(images.registerImage("profile/avatar", "assets/avatar.png"));
+(void)FlowUi::ValueOrThrow(images.registerImage("profile/avatar", "images/avatar.png"));
 FlowUi::TextureRef avatar = FlowUi::ValueOrThrow(images.getTexture("profile/avatar"));
 ```
 
-Internally, the image manager decodes the file, uploads it as a Vulkan texture, registers it with the UI texture registry, and gives user code a compact texture reference. The returned `TextureRef` can then be passed through an element params struct or stored into Clay image data with `UiManager::imageData()`.
+Lookup alone does not establish upload completion. `getTexture()` can also succeed with an unavailable reference for a missing key. The configured missing-image policy determines fallback or skipping. A required viewport image has stricter [preparation rules](docs/api/viewport_manager.md).
 
-The image manager also owns replacement and removal behavior:
+Removal invalidates future lookup without prematurely reclaiming resources held by accepted work.
 
 ```cpp
 (void)FlowUi::ValueOrThrow(images.removeImage("profile/avatar"));
 ```
 
-That matters because GPU resources cannot always be destroyed immediately while frames are still in flight. The manager hides those frame-safe lifetime details from user code.
+A successful `removeImage()` returns false for an absent image. Check the result before inspecting that boolean.
 
 ## IconManager
 
 `IconManager` is the SVG icon subsystem. It is available when FlowUi is built with icon manager support enabled.
 
-Typical usage:
+Guard the accessor itself because packages without icon support omit it.
 
 ```cpp
+#if FLOWUI_CONFIG_ICON_MANAGER
 auto& icons = FlowUi::ValueOrThrow(app.icons()).get();
-(void)FlowUi::ValueOrThrow(icons.registerFromFile("toolbar/save", "assets/icons/save.svg"));
+(void)FlowUi::ValueOrThrow(icons.registerFromFile("toolbar/save", "icons/save.svg"));
 FlowUi::TextureRef saveIcon = FlowUi::ValueOrThrow(icons.textureRef("toolbar/save"));
+#endif
 ```
 
 SVG icons are different from normal images because the useful raster size depends on where the icon is drawn. FlowUi stores the SVG document under a key, then during frame preparation it rasterizes and caches atlas variants sized for the rendered UI area.
@@ -151,17 +146,19 @@ This means app code can work with stable icon keys and texture refs while the ma
 
 ## InputFieldManager
 
-`InputFieldManager` owns editable text field state. It is reached through `UiManager`:
+`InputFieldManager` keeps editable field state for one window. Borrow it directly during the build.
 
 ```cpp
-FlowUi::InputFieldManager& inputFields = FlowUi::ValueOrThrow(app.ui()).get().inputFields();
+FlowUi::InputFieldManager& inputFields = ui.inputFields();
 ```
 
 Clay can lay out text and boxes, but editable input needs persistent text, focus, carets, selections, pointer hit testing, keyboard edits, key repeat, copy/paste support, and caret/selection rendering. `InputFieldManager` owns that behavior so custom input elements can be written as reusable visual wrappers instead of full text editor implementations.
 
-Typical custom element code requests a field every frame:
+In a custom editor with `params.initialText`, resolve the IDs for its text and content nodes before requesting the field. Emit the corresponding Clay nodes with these same IDs.
 
 ```cpp
+const auto textId = FlowUi::ValueOrThrow(context.clayID("text"));
+const auto contentId = FlowUi::ValueOrThrow(context.clayID("content"));
 FlowUi::FieldQueryResult field = context.uiManager.inputFields().requestField(context.id, {
     .initialText = context.params.initialText,
     .textElementId = textId,
@@ -169,27 +166,28 @@ FlowUi::FieldQueryResult field = context.uiManager.inputFields().requestField(co
 });
 ```
 
-Interaction callbacks can request focus:
+The press hook can request focus.
 
 ```cpp
 context.uiManager.inputFields().requestCaret(context.id, FlowUi::CaretRequestKind::SetPrimary);
 ```
 
-The field's text lives in the manager, not in the element's params. That lets the element be rebuilt every frame while the user's edited text persists.
+The manager applies `initialText` on creation. Later builds see the edited value. Copy any text that must outlive the borrowed field snapshot.
 
 ## ShortcutManager
 
-`ShortcutManager` owns keyboard shortcut registration and dispatch. It is also reached through `UiManager`:
+During a build, read the current window's shortcut registrations directly.
 
 ```cpp
-FlowUi::ShortcutManager& shortcuts = FlowUi::ValueOrThrow(app.ui()).get().shortcuts();
+FlowUi::ShortcutManager& shortcuts = ui.shortcuts();
 ```
 
-Shortcuts are registered as chords with a scope, priority, and callback:
+Register once during setup, using a FlowUi key code. The example assumes `saveDocument()` is a free function that can run throughout the registration. Any captured references must stay live until removal and the end of active invocations.
 
 ```cpp
+auto& shortcuts = FlowUi::ValueOrThrow(app.shortcuts(app.mainWindowId())).get();
 FlowUi::ShortcutId saveShortcut = FlowUi::ValueOrThrow(shortcuts.registerShortcut(
-    {.key = GLFW_KEY_S, .ctrl = true},
+    "editor/save", {.key = FlowUi::keyCode(FlowUi::Key::S), .ctrl = true},
     FlowUi::ShortcutScope::Global,
     100,
     [](FlowUi::ShortcutContext&) {
@@ -200,36 +198,33 @@ FlowUi::ShortcutId saveShortcut = FlowUi::ValueOrThrow(shortcuts.registerShortcu
 
 Each frame, the shortcut manager compares current and previous `FrameInput`, detects press/release/down transitions, checks scope, orders callbacks by priority, and stops dispatch when a callback returns `true`.
 
-Scopes let local behavior handle a chord before global fallback behavior. For example, a focused input field can handle copy/paste while the app still has global shortcuts elsewhere.
+`FocusedInput` runs first, followed by `FocusedElement` and `Global`. Names are unique within the window. `findShortcut("editor/save")` returns a checked ID, with zero meaning absence. See the [Shortcut Manager API](docs/api/shortcut_manager.md).
 
 ## PopupManager
 
-`PopupManager` is the window-scoped behavior service for floating popup roots. It is reached through `UiManager`:
+Use the builder's UI to reach the popup manager for its window.
 
 ```cpp
-FlowUi::PopupManager& popups = FlowUi::ValueOrThrow(app.ui()).get().popups();
+FlowUi::PopupManager& popups = ui.popups();
 ```
 
-Custom elements submit a stable popup identity and `PopupRequest` each visible frame. The manager resolves parent, element, pointer, position, or viewport anchors; translates the requested nine-point attachment into Clay floating configuration; corrects viewport overflow once a size is known; assigns a z-index from the chosen popup layer; and reports automatic outside-press or Escape dismissal. Outside presses can be ignored, can dismiss while blocking only the popup anchor, or can dismiss while consuming the complete pointer gesture.
+Submit a stable popup identity and `PopupRequest` each visible frame. The manager supports parent, element, pointer, position and viewport anchors. It maps nine-point attachment to Clay, corrects overflow once size is known, assigns layers and reports outside-press or Escape dismissal. A policy can ignore outside presses, suppress just the anchor, or consume the entire gesture.
 
-The manager does not prescribe visual styling, content, modal backdrops, focus trapping, or application-owned open state. `FlowUi::FSEL::kPopupSurface` is one convenience element built on this general service. See the [Popup Manager API](docs/api/popup_manager.md) for the request contract, first-frame measurement behavior, and custom-element example.
+Application code supplies appearance, children, open state and any focus trapping or backdrop. With standard elements enabled, `FlowUi::FSEL::kPopupSurface` is a convenience wrapper. See the [Popup Manager API](docs/api/popup_manager.md).
 
 ## ViewPortManager
 
 `ViewPortManager` owns window-local offscreen producers and their managed texture outputs. Common callbacks are available for every selected renderer, including builds with native interop disabled.
 
-Typical usage:
+For a preview with rounded corners, fix both logical and pixel dimensions so the callback has uniform scale. Include `<array>` and register once during setup.
 
 ```cpp
-#include <array>
-
-auto result = app.viewPorts();
-if (!result) {
-    throw FlowUi::FlowUiException(result.error());
-}
-auto& viewPorts = result->get();
-const auto created = viewPorts.create(
-    "preview", FlowUi::ViewPortCreateInfo{.logicalExtent = {256, 192}},
+auto& viewports = FlowUi::ValueOrThrow(app.viewPorts(app.mainWindowId())).get();
+const auto created = viewports.create(
+    "preview", FlowUi::ViewPortCreateInfo{
+        .logicalExtent = {256, 192},
+        .pixelExtent = {256, 192},
+        .sizingPolicy = FlowUi::ViewportSizingPolicy::FixedPixels},
     [](FlowUi::CommonViewportContext& context) noexcept -> FlowUi::Status {
         const std::array<FlowUi::ViewportCommand, 1> commands{
             FlowUi::ViewportRectangle{.bounds = {16, 16, 160, 96},
@@ -242,90 +237,64 @@ if (!created) {
 }
 ```
 
-Reacquire the output each UI frame and pass it through `UiManager::imageData()`:
+In the corresponding builder, reacquire the output and stage it with `UiManager::imageData()`.
 
 ```cpp
-auto texture = viewPorts.getTexture("preview");
-if (!texture) {
-    throw FlowUi::FlowUiException(texture.error());
-}
-const FlowUi::TextureRef previewTexture = *texture;
+auto& viewports = FlowUi::ValueOrThrow(app.viewPorts(ui.windowId())).get();
+Clay_ElementDeclaration preview{};
+preview.layout.sizing = {CLAY_SIZING_FIXED(256), CLAY_SIZING_FIXED(192)};
+preview.image.imageData = ui.imageData(FlowUi::ValueOrThrow(viewports.getTexture("preview")));
+CLAY(ui.toClaySID("preview/image"), preview) {}
 ```
 
-The shared manager plans output demand and declared producer dependencies, freezes camera/metrics snapshots, copies commands and retains exact managed resources. Callback failure cancels the unsubmitted frame and restores any staged target replacement. A pending asynchronous asset returns `FrameNotReady` so the frame can retry after normal event-pump progress. Explicit production tickets schedule hidden jobs; observation alone does not.
+The viewport manager plans demand and dependencies, freezes camera and output metrics, copies commands and retains required resources. A failed callback cancels unsubmitted work and rolls back staged target replacements. Explicit production tickets can schedule hidden jobs. Observation alone schedules nothing.
 
-Native authoring uses the selected explicit extension. Vulkan provides InPass and SeparatePass contexts while FlowUi owns submission, registered asset lifetimes and layout/completion accounting. See the [viewport API](docs/api/viewport_manager.md) and [provider guide](RendererProviderArchitecture.md).
+Vulkan adds `InPass` and `SeparatePass` recording scopes. FlowUi owns submission and tracks registered assets. Application-owned objects must stay alive through retirement. See the [viewport API](docs/api/viewport_manager.md) and [renderer provider contract](docs/internals/renderer_provider_contract.md).
 
 ## FlowUi::ThemeManager
 
-`ThemeManager` owns registrable theme structs, theme variant mapping, active variant dispatch, and atomic staged theme mutations.
-
-Typical usage:
+Register variants of an application-defined theme once in setup. This example uses a shared `AppTheme` type with a `Clay_Color brandAccent` field, plus two instances named `darkTheme` and `lightTheme`.
 
 ```cpp
 auto& themes = FlowUi::ValueOrThrow(app.themes()).get();
-(void)FlowUi::ValueOrThrow(themes.registerTheme<AppTheme>("dark", darkTheme, true));
-(void)FlowUi::ValueOrThrow(themes.registerTheme<AppTheme>("light", lightTheme, false));
-
-// In UI element code:
-const auto& theme = FlowUi::ValueOrThrow(context.uiManager.theme<AppTheme>()).get();
+FlowUi::ValueOrThrow(themes.registerTheme<AppTheme>("dark", darkTheme, true));
+FlowUi::ValueOrThrow(themes.registerTheme<AppTheme>("light", lightTheme, false));
 ```
 
-Staged theme mutations take effect at frame boundaries (`app.pollEvents()` / `beginFrame()`):
+A builder can borrow the active value with `FlowUi::ValueOrThrow(ui.theme<AppTheme>()).get()`. Reacquire it after a registry mutation or variant replacement. The borrow ends at manager teardown. Use theme access on the owner thread.
+
+Stage a mutation on the checked manager when the application requests a change.
 
 ```cpp
-(void)FlowUi::ValueOrThrow(themes.updateActiveTheme<AppTheme>([](AppTheme& t) {
-    t.brandAccent = Flow_Color("#ff0055ff");
+FlowUi::ValueOrThrow(themes.updateActiveTheme<AppTheme>([](AppTheme& theme) {
+    theme.brandAccent = FlowUi::Flow_Color("#ff0055ff");
 }));
 ```
 
-`ThemeManager` integrates persistent storage (`FlowStorageSystem`) with lock-free reading, allowing immediate-mode elements to query design tokens safely and efficiently.
+[Runtime maintenance](src/FlowUi/Private/Core/Runtime/AppRuntime.cpp) publishes staged changes outside active layout construction. A successful staging call can precede the first build that sees the new value. See the [theme manager](docs/api/theme_manager.md) for mutation and failure rules.
 
 ## Logical Textures and Renderer-Side Management
 
 Image, icon, and viewport managers all return the same logical `TextureRef` type.
 
-Managers do not hand Clay raw Vulkan handles or renderer-local slots. A `TextureRef` carries a generational app-level handle, UV coordinates, source size, fit mode, and tint behavior. Filtering comes from the logical texture's sampler. Before direct instance emission, storage resolves the handle to the current window/frame descriptor index.
+A `TextureRef` carries a logical identity, source dimensions, UV coordinates, fit and tint settings. It owns no GPU memory. The selected renderer resolves the current bindings during preparation.
 
-This lets different resource systems share one rendering path:
+Three managers use this path.
 
 - `ImageManager` registers standalone image textures.
 - `IconManager` registers atlas-backed SVG raster variants.
 - `ViewPortManager` registers per-frame viewport images.
 
-User code only needs to pass `TextureRef` values through UI code.
+Stage the current reference with the window's `UiManager` each frame.
 
 ## How Managers Work Together During a Frame
 
-Managers are not isolated utilities; they are wired into the frame lifecycle.
+The following phases are internal. See [Frame Lifecycle](docs/concepts/frame_lifecycle.md) for admission, cancellation and retirement.
 
-During `beginFrame()`:
-
-- texture slots retired on this frame bucket can be reclaimed
-- image and viewport managers start frame-specific cleanup/tracking
-- `UiManager` resets frame arenas and begins Clay layout
-- input fields and shortcuts receive current and previous input
-
-During UI construction:
-
-- user code asks managers for ids, texture refs, font ids, field state, or shortcut behavior
-- Flow elements pass those values through params and callbacks
-- Clay nodes are emitted with frame-local strings and texture pointers
-
-During `endFrame()`:
-
-- Clay produces render commands
-- input fields compute caret and selection overrides
-- icons resolve requested SVG sizes into cached atlas textures
-- viewports inspect UI usage to prepare render target sizes
-
-During `drawFrame()`:
-
-- viewports record offscreen passes
-- the renderer consumes font atlas data, texture refs, and input-field overrides
-- manager-owned resources are used without user code manually binding them
-
-The point is that managers are not just containers. They are subsystems that know when their data should be updated, prepared, retired, or consumed.
+1. **Admission and input.** The renderer chooses the resource slot. The runtime resets frame arenas, starts viewport tracking, updates window input, processes popup suppression, shortcuts and field edits, and starts Clay layout.
+2. **Construction.** The builder emits Flow elements and Clay nodes. It borrows frame strings and image pointers, and requests persistent state by identity.
+3. **Preparation.** Clay finalizes layout. Fields produce caret and selection overrides. Icons resolve raster sizes, viewport producers follow dependency order, and Core compiles semantic packets.
+4. **Submission and retirement.** The renderer prepares bindings, records offscreen work and UI, and submits the frame. Storage retains resources until exact completion or authorized terminal release. Seeing a frame slot again is insufficient proof of completion.
 
 ## What to Read Next
 

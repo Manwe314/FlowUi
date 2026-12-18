@@ -1,7 +1,7 @@
 #include "FlowUi/Private/Providers/renderer/webgl/WebGlRendererService.hpp"
 
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
-#include "FlowUi/Private/Core/memory/StorageCalculations.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/StorageCalculations.hpp"
 
 #include <algorithm>
 #include <cstring>

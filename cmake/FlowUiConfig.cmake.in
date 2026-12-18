@@ -12,42 +12,61 @@ endif()
 include(CMakeFindDependencyMacro)
 set(_flowui_package_prefix "${PACKAGE_PREFIX_DIR}")
 
-@FLOWUI_EXECUTION_PACKAGE_REQUIREMENTS@
-@FLOWUI_RENDERER_PACKAGE_REQUIREMENTS@
-@FLOWUI_PLATFORM_PACKAGE_REQUIREMENTS@
-@FLOWUI_STORAGE_PACKAGE_REQUIREMENTS@
-@FLOWUI_CONTENT_PACKAGE_REQUIREMENTS@
-if(@FLOW_UI_AGENTIC_WORKFLOW_VALUE@)
+foreach(_flowui_package IN ITEMS @_flowui_packages@)
+    find_dependency(${_flowui_package})
+endforeach()
+foreach(_flowui_dependency IN ITEMS @_flowui_required_targets@)
+    if(NOT TARGET "${_flowui_dependency}")
+        set(FlowUi_FOUND FALSE)
+        set(FlowUi_NOT_FOUND_MESSAGE "FlowUi provider packages must supply target ${_flowui_dependency}. Check the adapter's TARGETS and PACKAGES.")
+        return()
+    endif()
+endforeach()
+if(@FLOWUI_CONFIG_AGENTIC_WORKFLOW@)
     find_dependency(Threads)
 endif()
-if(@FLOWUI_NEEDS_DEFAULT_ICON@)
+if(@_flowui_stock_icons@)
     find_dependency(plutosvg)
 endif()
 set(FlowUi_FontBaking_FOUND @FLOWUI_CONFIG_DEFAULT_FONT_BAKING@)
-if(@FLOWUI_CONFIG_DEFAULT_FONT_BAKING@ AND (@FLOWUI_ENABLE_RUNTIME_FONT_BAKING@ OR "FontBaking" IN_LIST FlowUi_FIND_COMPONENTS))
+if(@FLOWUI_CONFIG_DEFAULT_FONT_BAKING@ AND (@FLOWUI_CONFIG_RUNTIME_FONT_BAKING@ OR "FontBaking" IN_LIST FlowUi_FIND_COMPONENTS))
+    find_dependency(Threads)
     find_dependency(msdf-atlas-gen CONFIG)
 endif()
 
 set(FlowUi_RESOURCE_KEY_FORMAT_VERSION 1)
 
-set(FLOWUI_PUBLIC_VULKAN_INTEROP @FLOWUI_PUBLIC_VULKAN_INTEROP_VALUE@)
-set(FLOWUI_VIEWPORT_INTEROP @FLOWUI_VIEWPORT_INTEROP_VALUE@)
-set(FLOWUI_INCLUDE_ICON_MANAGER @FLOWUI_INCLUDE_ICON_MANAGER_VALUE@)
-set(FLOW_UI_AGENTIC_WORKFLOW @FLOW_UI_AGENTIC_WORKFLOW_VALUE@)
-
 include("${CMAKE_CURRENT_LIST_DIR}/FlowUiTargets.cmake")
-if(@FLOWUI_CONFIG_DEFAULT_FONT_BAKING@ AND NOT @FLOWUI_ENABLE_RUNTIME_FONT_BAKING@ AND "FontBaking" IN_LIST FlowUi_FIND_COMPONENTS)
+# Check the relocated SDK and the actual adapter packages, without falling
+# back to a header from another installation or the producer's checkout.
+set(_flowui_include_roots "")
+foreach(_flowui_dependency IN ITEMS FlowUi::FlowUi @_flowui_required_targets@)
+    get_target_property(_flowui_includes "${_flowui_dependency}" INTERFACE_INCLUDE_DIRECTORIES)
+    if(_flowui_includes)
+        list(APPEND _flowui_include_roots ${_flowui_includes})
+    endif()
+endforeach()
+foreach(_flowui_header IN ITEMS @_flowui_required_headers@)
+    unset(_flowui_installed_header)
+    find_file(_flowui_installed_header NAMES "${_flowui_header}" PATHS ${_flowui_include_roots}
+        NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH NO_CACHE)
+    if(NOT _flowui_installed_header)
+        set(FlowUi_FOUND FALSE)
+        set(FlowUi_NOT_FOUND_MESSAGE "Missing FlowUi adapter header ${_flowui_header}. Install its package or add it to the provider's public headers.")
+        return()
+    endif()
+endforeach()
+if(@FLOWUI_CONFIG_DEFAULT_FONT_BAKING@ AND NOT @FLOWUI_CONFIG_RUNTIME_FONT_BAKING@ AND "FontBaking" IN_LIST FlowUi_FIND_COMPONENTS)
     include("${CMAKE_CURRENT_LIST_DIR}/FlowUiFontBakingTargets.cmake")
 endif()
 set(PACKAGE_PREFIX_DIR "${_flowui_package_prefix}")
-set(FLOWUI_RESOURCE_SUBDIRECTORY "@FLOWUI_RESOURCE_SUBDIRECTORY@")
 set_property(TARGET FlowUi::FlowUi PROPERTY FLOWUI_RESOURCE_KEY_FORMAT_VERSION 1)
 set_and_check(_flowui_pack "@PACKAGE_FLOWUI_INSTALL_RESOURCE_DIRECTORY@")
 set_and_check(_flowui_inventory "${_flowui_pack}.flowui-files")
 file(STRINGS "${_flowui_inventory}" _flowui_files ENCODING UTF-8)
 set_target_properties(FlowUi::FlowUi PROPERTIES
     FLOWUI_RESOURCE_DIRECTORY "${_flowui_pack}"
-    FLOWUI_RESOURCE_SUBDIRECTORY "${FLOWUI_RESOURCE_SUBDIRECTORY}"
+    FLOWUI_RESOURCE_SUBDIRECTORY "@FLOWUI_RESOURCE_SUBDIRECTORY@"
     FLOWUI_RESOURCE_INVENTORY "${_flowui_inventory}"
     FLOWUI_RESOURCE_FILES "${_flowui_files}")
 include("${CMAKE_CURRENT_LIST_DIR}/FlowUiResources.cmake")

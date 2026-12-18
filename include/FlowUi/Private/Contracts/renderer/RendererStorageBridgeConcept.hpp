@@ -78,7 +78,7 @@ concept RendererStorageBridgeConcept =
 		{
 			observed.allocationFacts(transfer)
 		} noexcept -> std::same_as<typename GraphicsTypes::AllocationFacts>;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		{ observed.memoryProperties() } noexcept;
 		requires requires(const decltype(observed.memoryProperties())& properties, size_t index) {
 			requires std::same_as<decltype(properties.memoryTypeCount), uint32_t>;

@@ -1,6 +1,6 @@
 # Input translation API
 
-Include [InputTranslation.hpp](include/FlowUi/Public/Core/input/InputTranslation.hpp) to author optional device translators. Native keyboard and mouse remain enabled. Events contain semantic window IDs and no backend handles. App owns the sink passed to a translator; it is already initialized. A standalone sink must be initialized before producers attach. Stop all worker producers before the sink is destroyed.
+Include [InputTranslation.hpp](include/FlowUi/Public/Core/Runtime/input/InputTranslation.hpp) to author optional device translators. Native keyboard and mouse remain enabled. Events contain semantic window IDs and no backend handles. The runtime owns and initializes the sink passed to a translator. A standalone sink must be initialized before producers attach. Stop all worker producers before the sink is destroyed.
 
 ## Public API
 
@@ -60,7 +60,7 @@ if (!status)
 
 #### `[[nodiscard]] Status pointerMove(const PointerMoveEvent& event) noexcept`
 
-Coordinates are finite values in window space; App converts to layout coordinates once. Pointer kind must be supported.
+Supply finite coordinates in window space. The runtime converts them to layout coordinates once. Pointer kind must be supported.
 
 The caller supplies an initialized sink and a live target window. Device 42 represents an application translator and is distinct from `NativeInputDevice` (1).
 
@@ -213,7 +213,9 @@ The default constructor is `noexcept`; copying is deleted. The destructor calls 
 | `translators() noexcept` | Mutable `std::tuple<Translators...>&` for pre-initialization configuration. |
 | `translators() const noexcept` | Borrowed const tuple reference. |
 
-Direct consumers of a failed poll must reject/cancel the partial tick, reset affected targets and resynchronize external device state before reuse. App already cancels routed state and clears translated queues in its polling boundary. Reset/shutdown do not undo external SDK side effects. Do not replace or independently shut down tuple elements behind the pack's bookkeeping. App uses the source-build translator pack selected by `FLOWUI_ADDITIONAL_TRANSLATORS_HEADER` and `FLOWUI_ADDITIONAL_TRANSLATORS_TYPE`; see [build settings](docs/api/configuration-glossary.md#flowui_config_build).
+After a failed poll, direct consumers must cancel the partial tick, reset affected targets and resynchronize external devices before reuse. The managed runtime already cancels routed state and clears translated queues. Reset and shutdown cannot undo external SDK side effects. Keep tuple elements in place and use the pack to shut them down.
+
+A custom translator pack is selected at build time. The generated `FLOWUI_CONFIG_PROVIDER_TRANSLATORS_HEADER` and `FLOWUI_CONFIG_PROVIDER_TRANSLATORS_TYPE` macros identify that pack when `FLOWUI_CONFIG_PROVIDER_TRANSLATORS_CUSTOM` is enabled. See [build settings](docs/api/configuration-glossary.md#flowui_config_build) and the [deterministic footpad translator](example/input/DeterministicFootpad.hpp).
 
 Here `context` is the current polling context and `window` is a live routing target. The empty pack demonstrates lifecycle calls without a device SDK:
 
@@ -252,4 +254,6 @@ static_assert(enterKey && *enterKey == FlowUi::Key::Enter);
 static_assert(FlowUi::keySlot(FlowUi::Key::Enter).has_value());
 ```
 
-[InputEvents.hpp](include/FlowUi/Public/Contracts/input/InputEvents.hpp) defines `InputEvent`, the variant of the nine event structs above. `InputDeviceId`, `InputSourceId` and `InputContactId` preserve independent device, producer and touch/pen contact identities. Keep an identity stable across the matching press, update, release and cancel events.
+[InputEvents.hpp](include/FlowUi/Public/Contracts/input/InputEvents.hpp) defines `InputEvent`, the variant of the nine event structs above. Reserve `NativeInputDevice` (1) for the platform keyboard and mouse. Assign each additional device a distinct nonzero `InputDeviceId`. Keep its device, producer (`InputSourceId`) and touch or pen contact (`InputContactId`) identities stable across the corresponding press, updates, release and cancellation.
+
+A `DeviceResetEvent` with device zero clears contributions from **all** devices on the target window. For a nonzero device, source zero resets every source on that device. A specific source limits cancellation to that producer.

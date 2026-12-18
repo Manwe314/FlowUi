@@ -1,7 +1,7 @@
 #pragma once
 
 #include "FlowUi/Private/Contracts/application/StepResult.hpp"
-#include "FlowUi/Public/Core/resources/Resources.hpp"
+#include "FlowUi/Public/Core/Service/resources/Resources.hpp"
 
 namespace FlowUi::detail {
 

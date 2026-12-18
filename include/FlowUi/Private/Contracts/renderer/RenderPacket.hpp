@@ -1,9 +1,9 @@
 #pragma once
 
 #include "FlowUi/Public/Contracts/renderer/GraphicsTypes.hpp"
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
-#include "FlowUi/Public/Core/identificationTypes/TextureHandle.hpp"
-#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/TextureHandle.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/WindowId.hpp"
 
 #include <array>
 #include <cstddef>

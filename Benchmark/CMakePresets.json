@@ -1,0 +1,44 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {"major": 3, "minor": 25, "patch": 0},
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/../.flowui/agentic/verification/benchmarks/builds/${presetName}",
+      "cacheVariables": {"BENCH_TESTS": "ON"}
+    },
+    {"name": "recording", "inherits": "base", "cacheVariables": {"BENCH_PROFILE_NAME": "recording"}},
+    {"name": "micro", "inherits": "base", "cacheVariables": {"BENCH_PROFILE_NAME": "micro"}},
+    {"name": "browser", "inherits": "base", "cacheVariables": {"BENCH_PROFILE_NAME": "browser"}},
+    {"name": "native", "inherits": "base", "cacheVariables": {"BENCH_PROFILE_NAME": "native-immediate"}},
+    {"name": "profile-balanced", "inherits": "base", "cacheVariables": {"BENCH_PROFILE_NAME": "profile-balanced"}},
+    {"name": "profile-deep", "inherits": "base", "cacheVariables": {"BENCH_PROFILE_NAME": "profile-deep"}},
+    {"name": "profile-tools", "inherits": "base", "cacheVariables": {"BENCH_PROFILE_NAME": "profile-tools"}},
+    {"name": "symbols", "inherits": "base", "cacheVariables": {"BENCH_PROFILE_NAME": "symbols"}},
+    {"name": "debug", "inherits": "base", "cacheVariables": {"BENCH_PROFILE_NAME": "debug"}}
+  ],
+  "buildPresets": [
+    {"name": "recording", "configurePreset": "recording"},
+    {"name": "micro", "configurePreset": "micro"},
+    {"name": "browser", "configurePreset": "browser"},
+    {"name": "native", "configurePreset": "native"},
+    {"name": "profile-balanced", "configurePreset": "profile-balanced"},
+    {"name": "profile-deep", "configurePreset": "profile-deep"},
+    {"name": "profile-tools", "configurePreset": "profile-tools"},
+    {"name": "symbols", "configurePreset": "symbols"},
+    {"name": "debug", "configurePreset": "debug"}
+  ],
+  "testPresets": [
+    {"name": "recording", "configurePreset": "recording", "output": {"outputOnFailure": true}},
+    {"name": "micro", "configurePreset": "micro", "output": {"outputOnFailure": true}},
+    {"name": "browser", "configurePreset": "browser", "output": {"outputOnFailure": true}},
+    {"name": "native", "configurePreset": "native", "output": {"outputOnFailure": true}},
+    {"name": "profile-balanced", "configurePreset": "profile-balanced", "output": {"outputOnFailure": true}},
+    {"name": "profile-deep", "configurePreset": "profile-deep", "output": {"outputOnFailure": true}},
+    {"name": "profile-tools", "configurePreset": "profile-tools", "output": {"outputOnFailure": true}},
+    {"name": "symbols", "configurePreset": "symbols", "output": {"outputOnFailure": true}},
+    {"name": "debug", "configurePreset": "debug", "output": {"outputOnFailure": true}}
+  ]
+}

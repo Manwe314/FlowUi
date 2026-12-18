@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "image.capacity",
+  "revision": 1,
+  "hosts": ["native"],
+  "axis": {"name": "requests", "unit": "descriptor requests", "quantum": 1},
+  "levels": [254, 255, 256],
+  "maximum": 256,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {"side": 128, "pool": 256},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "checks": ["distinct_slots", "expected_rejection", "retirement_before_recovery", "no_errors"]
+}

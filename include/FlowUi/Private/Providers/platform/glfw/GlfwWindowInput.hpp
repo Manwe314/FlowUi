@@ -127,6 +127,7 @@ public:
 		}
 		window_ = nullptr;
 		sink_ = nullptr;
+		pointerSampleInBatch_ = false;
 		keysDown_.fill(false);
 		buttonsDown_.fill(false);
 		currentCursor_ = CursorType::Default;
@@ -242,34 +243,28 @@ public:
 		if (!sink_)
 			return unexpectedError(
 				makeError(ErrorCode::ObjectNotInitialized, ErrorSite::WindowPollInput));
-		double pointerX = 0.0;
-		double pointerY = 0.0;
 		auto* native = window_->native();
-		glfwGetCursorPos(native, &pointerX, &pointerY);
-		emit(
-			sink_->pointerMove({.device = 1u,
-								.target = target_,
-								.x = static_cast<float>(pointerX),
-								.y = static_cast<float>(pointerY),
-								.inside = glfwGetWindowAttrib(native, GLFW_HOVERED) == GLFW_TRUE}));
 		const bool focused = window_->isFocused();
 		if (focused != focused_)
 			focus(focused);
+		samplePointer(native);
 		if (focused) {
 			for (int button = 0; button < static_cast<int>(buttonsDown_.size()); ++button)
 				pointerButton(button, glfwGetMouseButton(native, button) == GLFW_PRESS);
 		}
+		pointerSampleInBatch_ = false;
 		return GlfwRuntime::nativeResult(ErrorSite::WindowPollInput);
 	}
 	/** Cancel this native source's held contributions. */
 	void reset() noexcept {
+		pointerSampleInBatch_ = false;
 		keysDown_.fill(false);
 		buttonsDown_.fill(false);
 		if (sink_)
 			emit(sink_->reset({.device = 1u, .target = target_}));
 	}
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	/** Number of cached native cursor owners; their backing is opaque. */
 	[[nodiscard]] std::size_t devNativeCursorCount() const noexcept {
 		std::size_t count = 0u;
@@ -291,6 +286,22 @@ private:
 		if (!status)
 			reportErrorEvent(
 				ErrorEventView{.error = status.error(), .kind = ErrorEventKind::Reported});
+	}
+	void pointerMove(GLFWwindow* native, double pointerX, double pointerY) noexcept {
+		emit(
+			sink_->pointerMove({.device = NativeInputDevice,
+								.target = target_,
+								.x = static_cast<float>(pointerX),
+								.y = static_cast<float>(pointerY),
+								.inside = glfwGetWindowAttrib(native, GLFW_HOVERED) == GLFW_TRUE}));
+		pointerSampleInBatch_ = true;
+	}
+	// A mouse edge can be the first event after binding or restoring the host.
+	void samplePointer(GLFWwindow* native) noexcept {
+		double pointerX = 0.0;
+		double pointerY = 0.0;
+		glfwGetCursorPos(native, &pointerX, &pointerY);
+		pointerMove(native, pointerX, pointerY);
 	}
 	void key(int nativeKey, bool pressed, std::uint8_t modifierBits) noexcept {
 		const auto semanticKey = keyFromCode(nativeKey);
@@ -335,5 +346,6 @@ private:
 	WindowId target_ = InvalidWindowId;
 	CursorType currentCursor_ = CursorType::Default;
 	bool focused_ = true;
+	bool pointerSampleInBatch_ = false;
 };
 } // namespace FlowUi::detail::platform

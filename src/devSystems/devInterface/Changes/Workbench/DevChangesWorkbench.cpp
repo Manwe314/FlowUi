@@ -1,9 +1,9 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/devInterface/Changes/Workbench/DevChangesWorkbench.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devInterface/Changes/DevChangesUi.hpp"
-#include "FlowUi/Private/Core/memory/capacity/MemoryCapacityTargets.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/capacity/MemoryCapacityTargets.hpp"
 #include <cmath>
 
 namespace FlowUi::devSystems::interface_elements {

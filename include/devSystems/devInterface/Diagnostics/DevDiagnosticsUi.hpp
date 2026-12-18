@@ -1,17 +1,17 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include "FSEL/ComboBox.hpp"
 #include "FSEL/NumberInput.hpp"
 #include "FSEL/internal/SelectableSurfaceBehavior.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsIcons.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 #include <algorithm>
 #include <string>
 
@@ -110,7 +110,7 @@ template <class Context, class Identity>
 void icon_with_identity(Context& context, const Identity& identity,
 						diagnostics_icons::Icon semantic,
 						Clay_Color color = interface_theme::kTextSecondary, float size = 14) {
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 	auto texture = context.resources().texture(semantic);
 	if (!texture.handle)
 		return;
@@ -323,7 +323,7 @@ struct Control {
 										  ? diagnostics_icons::Icon::Copy
 										  : parameters.icon;
 				bool has_icon = false;
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 				has_icon = static_cast<bool>(context.resources().texture(semantic).handle);
 #endif
 				const bool icon_only = parameters.icon_only || !parameters.clipboard_text.empty();

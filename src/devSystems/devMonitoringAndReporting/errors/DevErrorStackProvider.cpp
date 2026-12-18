@@ -1,6 +1,6 @@
 #include "devSystems/devMonitoringAndReporting/errors/DevErrorStackProvider.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include <algorithm>
 
 #if defined(_WIN32)

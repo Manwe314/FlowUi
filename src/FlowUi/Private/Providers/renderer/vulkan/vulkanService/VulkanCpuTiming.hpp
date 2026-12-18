@@ -1,9 +1,9 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 #include <vulkan/vulkan.h>
 
 namespace FlowUi::detail::renderer {

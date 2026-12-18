@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <cstdint>
 #include <string>
@@ -10,12 +10,12 @@
 #include <vector>
 
 #include "devSystems/DevConfig.hpp"
-#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/WindowId.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingTypes.hpp"
 
 namespace FlowUi::devSystems {
 
-/** Accounting domain; process and heap measurements may overlap subsystem totals. */
+/** @brief Memory accounting domain. Process and heap measurements can overlap subsystem totals. */
 enum class MemoryDomain : uint8_t {
 	StorageCpu = 0, /**< FlowUi CPU storage. */
 	ManagerCpu,		/**< Manager-owned CPU allocations. */
@@ -25,7 +25,7 @@ enum class MemoryDomain : uint8_t {
 	GraphicsHeap,	/**< Selected graphics heap usage and budget. */
 };
 
-/** Accounting interpretation of a byte quantity. */
+/** @brief Accounting interpretation of a byte quantity. */
 enum class MemoryDisposition : uint8_t {
 	LogicalLive = 0, /**< Bytes currently required by live logical objects. */
 	Reusable, /**< Allocated bytes available for reuse. */
@@ -36,7 +36,7 @@ enum class MemoryDisposition : uint8_t {
 	ExternalEstimate, /**< Estimated bytes owned outside FlowUi storage. */
 };
 
-/** Owner category used to organize memory sources. */
+/** @brief Owner category used to organize memory sources. */
 enum class MemorySourceKind : uint8_t {
 	Allocator = 0, /**< Storage allocator or pool. */
 	Arena, /**< Resettable arena. */
@@ -48,7 +48,7 @@ enum class MemorySourceKind : uint8_t {
 	Development, /**< Developer instrumentation or tooling overhead. */
 };
 
-/** Accuracy of the source accounting method. */
+/** @brief Accuracy of the source accounting method. */
 enum class MemoryAccuracy : uint8_t {
 	Exact = 0, /**< Exact logical/accounted quantity. */
 	AllocatorRequested, /**< Allocator-requested size; physical backing may differ. */
@@ -56,7 +56,7 @@ enum class MemoryAccuracy : uint8_t {
 	Unavailable, /**< The quantity could not be measured. */
 };
 
-/** Logical or backing-memory transition recorded by a producer. */
+/** @brief Logical or backing-memory transition recorded by a producer. */
 enum class MemoryOperation : uint8_t {
 	LogicalAllocate = 0, /**< Acquire logical live storage. */
 	LogicalRelease, /**< Release logical storage for reuse or retirement. */
@@ -74,7 +74,7 @@ enum class MemoryOperation : uint8_t {
 	ExternalRelease, /**< Stop tracking externally owned bytes. */
 };
 
-/** Bit flags qualifying measurement completeness, accuracy, overlap, and aggregation. */
+/** @brief Bit flags qualifying measurement completeness, accuracy, overlap, and aggregation. */
 enum class MemorySampleFlag : uint16_t {
 	None = 0, /**< No qualifiers. */
 	Estimate = 1u << 0u, /**< One or more values are estimates. */
@@ -86,7 +86,7 @@ enum class MemorySampleFlag : uint16_t {
 	TuningAggregate = 1u << 6u, /**< Diagnostic capacity demand that must not be added as independent backing. */
 };
 
-/** Combine independent measurement qualifier bits. */
+/** @brief Combine independent measurement qualifier bits. */
 [[nodiscard]] constexpr MemorySampleFlag operator|(
 	MemorySampleFlag left,
 	MemorySampleFlag right) noexcept {
@@ -94,14 +94,14 @@ enum class MemorySampleFlag : uint16_t {
 		static_cast<uint16_t>(left) | static_cast<uint16_t>(right));
 }
 
-/** Stable memory-source identity; zero means no source. */
+/** @brief Stable memory-source identity; zero means no source. */
 using MemorySourceId = uint64_t;
-/** Optional identity correlating acquire/release events for one resource lifetime. */
+/** @brief Optional identity correlating acquire/release events for one resource lifetime. */
 using MemoryLifetimeId = uint64_t;
-/** Stable configurable capacity target identity. */
+/** @brief Stable configurable capacity target identity. */
 using MemoryTuningTargetId = uint64_t;
 
-/** Measured demand used to recommend a target capacity. */
+/** @brief Measured demand used to recommend a target capacity. */
 enum class MemoryTuningMetric : uint8_t {
 	LogicalLiveBytes = 0, /**< Current live payload bytes. */
 	BackingAllocatedBytes, /**< Current allocated backing bytes. */
@@ -110,7 +110,7 @@ enum class MemoryTuningMetric : uint8_t {
 	CapacityCount, /**< Reserved entry capacity. */
 };
 
-/** Unit for a configurable capacity target. */
+/** @brief Unit for a configurable capacity target. */
 enum class MemoryCapacityUnit : uint8_t {
 	Bytes = 0, /**< Byte count. */
 	Entries, /**< Container entry count. */
@@ -118,7 +118,7 @@ enum class MemoryCapacityUnit : uint8_t {
 	Pages, /**< Atlas/storage page count. */
 };
 
-/** Earliest safe application point for a recommended capacity change. */
+/** @brief Earliest safe application point for a recommended capacity change. */
 enum class MemoryApplyPolicy : uint8_t {
 	LiveSafe = 0, /**< May be applied while the application runs. */
 	RebuildRequired, /**< Requires rebuilding affected resources. */
@@ -126,8 +126,9 @@ enum class MemoryApplyPolicy : uint8_t {
 };
 
 /**
- * Owned source metadata copied from a registration; parentage and tuningTarget support grouping
- * without adding child bytes twice.
+ * @brief Owned copy of registered source metadata.
+ *
+ * Use parentage and tuningTarget to group measurements without counting child bytes twice.
  */
 struct MemorySourceDescriptor {
 	/** Owned source name. */
@@ -149,7 +150,8 @@ struct MemorySourceDescriptor {
 };
 
 /**
- * Allocation-free source registration descriptor with a borrowed static name.
+ * @brief Allocation-free source registration descriptor with a borrowed static name.
+ *
  * DevMemory::registerSource() copies the name before returning.
  */
 struct StaticMemorySourceDescriptor {
@@ -172,8 +174,8 @@ struct StaticMemorySourceDescriptor {
 };
 
 /**
- * Owned mapping from measured source demand to a configurable capacity, including units, validation
- * bounds, and when changes can apply.
+ * @brief Owned mapping from measured source demand to a configurable capacity, including units,
+ * validation bounds, and when changes can apply.
  */
 struct MemoryTuningTargetDescriptor {
 	/** Owned configuration key associated with this capacity target. */
@@ -198,7 +200,11 @@ struct MemoryTuningTargetDescriptor {
 	MemoryApplyPolicy applyPolicy = MemoryApplyPolicy::RestartRequired;
 };
 
-/** Declared sampled metrics. Unpopulated fields must not be treated as measured zero. */
+/**
+ * @brief Declared sampled metrics.
+ *
+ * Unpopulated fields must not be treated as measured zero.
+ */
 enum class MemoryValueField : uint16_t {
 	LogicalLive = 1u, /**< logicalLiveBytes is measured. */
 	Backing = 2u, /**< backingAllocatedBytes is measured. */
@@ -209,8 +215,10 @@ enum class MemoryValueField : uint16_t {
 	Capacity = 64u, /**< capacityCount is measured. */
 };
 /**
- * Measured source values for one window or app-wide scope. value_fields distinguishes unavailable
- * metrics from measured zeros; flags qualify accuracy and overlap.
+ * @brief Measured source values for one window or the whole application.
+ *
+ * Check value_fields to distinguish unavailable metrics from measured zeros. Flags describe
+ * accuracy and overlap.
  */
 struct MemoryValueSample {
 	/** Source whose measurements or operation this record describes. */
@@ -250,8 +258,10 @@ struct MemoryValueSample {
 };
 
 /**
- * Allocation-free memory operation evidence. Numeric source/lifetime and frame identities support
- * correlation without retaining owner pointers.
+ * @brief Allocation-free memory operation evidence.
+ *
+ * Numeric source/lifetime and frame identities support correlation without retaining owner
+ * pointers.
  */
 struct MemoryOperationRecord {
 	/** Source whose measurements or operation this record describes. */
@@ -282,7 +292,7 @@ struct MemoryOperationRecord {
 	uint32_t debugName = 0u;
 };
 
-/** Availability bitmask for platform-dependent process metrics. */
+/** @brief Availability bitmask for platform-dependent process metrics. */
 enum class ProcessMemoryFieldBit : uint32_t {
 	VirtualBytes = 1u << 0u, /**< virtualBytes is available. */
 	ResidentBytes = 1u << 1u, /**< residentBytes is available. */
@@ -293,8 +303,9 @@ enum class ProcessMemoryFieldBit : uint32_t {
 };
 
 /**
- * Process memory counters with a capture timestamp. Read availableFields before interpreting a metric;
- * absent metrics are not measured zeros.
+ * @brief Process memory counters and the time of collection.
+ *
+ * Check availableFields before interpreting a metric. Missing values carry no measurement.
  */
 struct ProcessMemorySnapshot {
 	/** Monotonic timestamp of this sample in nanoseconds. */
@@ -319,7 +330,7 @@ struct ProcessMemorySnapshot {
 	MemoryAccuracy accuracy = MemoryAccuracy::Unavailable;
 };
 
-/** Heuristic interpretation of a graphics allocation heap. */
+/** @brief Heuristic interpretation of a graphics allocation heap. */
 enum class GpuHeapClass : uint8_t {
 	DedicatedLike = 0, /**< Device-local heap resembling dedicated VRAM. */
 	SharedLike, /**< Shared/unified device and host physical memory. */
@@ -327,12 +338,20 @@ enum class GpuHeapClass : uint8_t {
 	Unknown, /**< No reliable heap classification. */
 };
 
-/** Semantic heap properties reported by a selected graphics allocation provider. */
-enum class GpuHeapProperty : uint8_t { None = 0, DeviceLocal = 1u << 0u, MultiInstance = 1u << 1u };
+/**
+ * @brief Independent heap property bits reported by the allocation provider.
+ * Combine or test their underlying byte masks. A heap may have both properties.
+ */
+enum class GpuHeapProperty : uint8_t {
+	None = 0, /**< No property bits reported. */
+	DeviceLocal = 1u << 0u, /**< Memory local to the graphics device. */
+	MultiInstance = 1u << 1u /**< A separate heap instance exists per physical device in the group. */
+};
 
 /**
- * Provider accounting for one graphics memory heap. Heap classification and overlap flags prevent
- * summing shared physical memory twice.
+ * @brief Provider accounting for one graphics memory heap.
+ *
+ * Heap classification and overlap flags prevent summing shared physical memory twice.
  */
 struct GpuHeapMemorySample {
 	/** Selected provider memory heap index. */
@@ -360,8 +379,9 @@ struct GpuHeapMemorySample {
 };
 
 /**
- * Owned GPU heap sample collected without waiting for GPU completion. available distinguishes
- * unsupported sampling from an empty measured result.
+ * @brief Owned GPU heap sample collected without waiting for GPU completion.
+ *
+ * available distinguishes unsupported sampling from an empty measured result.
  */
 struct GpuMemorySnapshot {
 	/** Monotonic timestamp of this sample in nanoseconds. */
@@ -381,8 +401,10 @@ struct GpuMemorySnapshot {
 };
 
 /**
- * Owned process/GPU sample and the residual between process residency and safely attributable FlowUi
- * CPU bytes. The residual is an estimate, not a leak measurement.
+ * @brief Process and GPU samples with an estimate of unattributed resident bytes.
+ *
+ * The residual compares residency with safely attributable FlowUi CPU storage. Other allocations
+ * can contribute to it, so it cannot establish a leak.
  */
 struct MemoryEnvironmentSnapshot {
 	/** Process-memory counters and their availability. */
@@ -399,10 +421,7 @@ struct MemoryEnvironmentSnapshot {
 	MemorySampleFlag residualFlags = MemorySampleFlag::Estimate;
 };
 
-/**
- * Cumulative producer and source-registration quality counters; missing detail must remain visible in
- * reports.
- */
+/** @brief Cumulative recording, suppression, loss and source registration counters. */
 struct MemoryQualitySnapshot {
 	/** Cumulative successfully recorded producer operations. */
 	uint64_t recordedOperations = 0u;
@@ -412,7 +431,10 @@ struct MemoryQualitySnapshot {
 	uint64_t droppedOperations = 0u;
 	/** Cumulative conflicting registrations of one source identity. */
 	uint64_t sourceCollisions = 0u;
-	/** Cumulative references to unregistered sources. */
+	/**
+	 * Reserved counter. The recorder does not track unknown sources, so zero gives no evidence that
+	 * every source resolved.
+	 */
 	uint64_t unknownSources = 0u;
 };
 
@@ -432,7 +454,7 @@ inline constexpr uint64_t kHashPrime = 1099511628211ull;
 } // namespace detail::dev_memory
 
 /**
- * Hash exact stable-name bytes into a nonzero source identity at compile time; this does not register
+ * @brief Hash exact stable-name bytes into a nonzero source identity at compile time; this does not register
  * the source.
  */
 [[nodiscard]] consteval MemorySourceId makeMemorySourceId(std::string_view stableName) {
@@ -440,7 +462,7 @@ inline constexpr uint64_t kHashPrime = 1099511628211ull;
 	return hash == 0u ? 1u : hash;
 }
 
-/** Construct a static registration descriptor and hash stableName at compile time. The name is borrowed and must outlive descriptor use.
+/** @brief Construct a static registration descriptor and hash stableName at compile time. The name is borrowed and must outlive descriptor use.
  * @param stableName Stable, case-sensitive source name.
  * @param domain Accounting domain.
  * @param kind Source owner category.

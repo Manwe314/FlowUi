@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <cstddef>
 
@@ -11,18 +11,22 @@
 namespace FlowUi::devSystems {
 
 /**
- * Synchronous bounded destination for memory probe samples. A false append result means the sample
- * could not be retained.
+ * @brief Synchronous bounded destination for memory probe samples.
+ *
+ * A false append result means the sample could not be retained.
  */
 class MemorySampleSink {
 public:
 	/** Destroy a polymorphic sink. */
 	virtual ~MemorySampleSink() = default;
-	/** Copy one sample into the destination; return false if unavailable or full. */
+	/** @brief Copy one sample into the destination; return false if unavailable or full. */
 	virtual bool append(const MemoryValueSample& sample) noexcept = 0;
 };
 
-/** Borrowed sample destination and temporal/detail context for one synchronous probe invocation. */
+/**
+ * @brief Borrowed sample destination and temporal/detail context for one synchronous probe
+ * invocation.
+ */
 struct MemoryProbeContext {
 	/** Current application tick. */
 	AppTickId appTick = 0u;
@@ -35,14 +39,15 @@ struct MemoryProbeContext {
 };
 
 /**
- * Nonthrowing source sampler; the first argument is the registered borrowed owner. Append samples
+ * @brief Nonthrowing source sampler; the first argument is the registered borrowed owner. Append samples
  * through context.sink without retaining context.
  */
 using MemoryProbeFunction = void (*)(const void*, MemoryProbeContext&) noexcept;
 
 /**
- * Borrowed probe registration. Unregister before destroying owner; source must identify the
- * corresponding registered descriptor.
+ * @brief Borrowed probe registration for a registered source descriptor.
+ *
+ * Unregister the probe before destroying its owner.
  */
 struct RegisteredMemoryProbe {
 	/** Registered source identity. */

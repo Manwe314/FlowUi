@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <array>
 #include <cstdint>
@@ -10,16 +10,16 @@
 #include <string_view>
 #include <vector>
 
-#include "FlowUi/Public/Core/errorManagement/Error.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Error.hpp"
 
 namespace FlowUi::devSystems {
 
 struct DevErrorOccurrence;
 
-/** Stable identity of one static diagnostic advice rule. */
+/** @brief Stable identity of one static diagnostic advice rule. */
 using DevErrorAdviceId = uint64_t;
 
-/** Subsystem category used to organize diagnostic guidance. */
+/** @brief Subsystem category used to organize diagnostic guidance. */
 enum class DevErrorAdviceCategory : uint8_t {
 	/** Capacity guidance or supporting evidence. */
 	Capacity = 0u,
@@ -41,7 +41,7 @@ enum class DevErrorAdviceCategory : uint8_t {
 	CaptureQuality,
 };
 
-/** Strength of the evidence supporting a diagnostic suggestion. */
+/** @brief Strength of the evidence supporting a diagnostic suggestion. */
 enum class DevErrorAdviceConfidence : uint8_t {
 	/** Captured evidence establishes the suggestion directly. */
 	Certain = 0u,
@@ -53,7 +53,7 @@ enum class DevErrorAdviceConfidence : uint8_t {
 	InsufficientEvidence,
 };
 
-/** Evidence condition that must hold for an advice descriptor to apply. */
+/** @brief Evidence condition that must hold for an advice descriptor to apply. */
 enum class DevErrorAdvicePredicate : uint8_t {
 	/** Apply without an additional evidence predicate. */
 	Always = 0u,
@@ -73,7 +73,7 @@ enum class DevErrorAdvicePredicate : uint8_t {
 	CaptureIncomplete,
 };
 
-/** Kind of captured fact supporting an advice result. */
+/** @brief Kind of captured fact supporting an advice result. */
 enum class DevErrorAdviceEvidenceKind : uint8_t {
 	/** Group by error code and site. */
 	Contract = 0u,
@@ -99,7 +99,7 @@ enum class DevErrorAdviceEvidenceKind : uint8_t {
 	CaptureQuality,
 };
 
-/** Compact reference to one fact used to justify guidance. */
+/** @brief Compact reference to one fact used to justify guidance. */
 struct DevErrorAdviceEvidenceRef {
 	/** Semantic kind of this record or reference. */
 	DevErrorAdviceEvidenceKind kind = DevErrorAdviceEvidenceKind::Contract;
@@ -109,7 +109,10 @@ struct DevErrorAdviceEvidenceRef {
 	uint64_t secondary = 0u;
 };
 
-/** Static advice rule with borrowed immutable prose, matching contract and evidence predicate. */
+/**
+ * @brief Static advice rule with borrowed immutable prose, matching contract and evidence
+ * predicate.
+ */
 struct DevErrorAdviceDescriptor {
 	/** Stable identity of this retained entity; zero means unassigned. */
 	DevErrorAdviceId id = 0u;
@@ -139,7 +142,7 @@ struct DevErrorAdviceDescriptor {
 	std::string_view limitation{};
 };
 
-/** Inclusive error-code range intentionally lacking advice, with a borrowed rationale. */
+/** @brief Inclusive error-code range intentionally lacking advice, with a borrowed rationale. */
 struct DevErrorNoGuidanceAnnotation {
 	/** First error code in the inclusive intentionally unguided range. */
 	ErrorCode first = ErrorCode::None;
@@ -153,8 +156,9 @@ struct DevErrorNoGuidanceAnnotation {
 inline constexpr size_t kDevErrorAdviceEvidenceCapacity = 8u;
 
 /**
- * Evaluated guidance with bounded evidence references. Prose views refer to the catalogue or an
- * owning investigation.
+ * @brief Evaluated guidance with bounded evidence references.
+ *
+ * Prose views refer to the catalogue or an owning investigation.
  */
 struct DevErrorAdviceResult {
 	/** Bounded numeric evidence supporting this record or advice result. */
@@ -185,15 +189,15 @@ struct DevErrorAdviceResult {
 	uint8_t evidenceCount = 0u;
 };
 
-/** Static human-facing catalogue. All advice prose is defined in its .cpp file. */
+/** @brief Static human-facing catalogue. All advice prose is defined in its .cpp file. */
 [[nodiscard]] std::span<const DevErrorAdviceDescriptor> devErrorAdviceCatalogue() noexcept;
+/** @brief Borrow static inclusive error-code ranges that intentionally have no guidance. */
 [[nodiscard]] std::span<const DevErrorNoGuidanceAnnotation>
-/** Borrow static inclusive error-code ranges that intentionally have no guidance. */
 devErrorNoGuidanceAnnotations() noexcept;
-/** Return whether the catalogue or an explicit no-guidance annotation covers the error code. */
+/** @brief Return whether the catalogue or an explicit no-guidance annotation covers the error code. */
 [[nodiscard]] bool devErrorAdviceCatalogueCovers(ErrorCode code) noexcept;
 
-/** Pure evaluation over one immutable occurrence; never calls managers or mutates App state. */
+/** @brief Evaluate an occurrence without manager calls or changes to application state. */
 [[nodiscard]] std::vector<DevErrorAdviceResult> evaluateDevErrorAdvice(
 	const DevErrorOccurrence& occurrence,
 	uint32_t maximumResults);

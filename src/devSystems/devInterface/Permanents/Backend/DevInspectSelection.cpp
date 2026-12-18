@@ -1,11 +1,11 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInspectSelection.hpp"
-#if FLOW_UI_DEV_MODE
-#include "FlowUi/Public/Core/application/AppService.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
+#include "FlowUi/Public/Core/Service/AppService.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 #include "devSystems/devInterface/Inspect/Selector/DevInspectSelectorElements.hpp"
 #include <algorithm>
 #include <cctype>
@@ -99,7 +99,7 @@ void apply_inspect_selection(AppService& app, DevInterfaceState& state, uint64_t
 		}
 	} else if (node_kind == kDevInterfaceClayNodeKind && node_key &&
 			   app.hasWindow(state.selectedWindowId)) {
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 		const auto& snapshot = FlowUi::ValueOrThrow(devUi(app, state.selectedWindowId)).get().devTreeSnapshot();
 		for (uint32_t nodeIndex = 0; nodeIndex < snapshot.clay.nodes.size(); ++nodeIndex) {
 			const auto& node = snapshot.clay.nodes[nodeIndex];

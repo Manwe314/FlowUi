@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 
-#include <FlowUi/Public/Core/application/Flow.hpp>
+#include <FlowUi/Public/Core/BootStrap/Flow.hpp>
 #include <devSystems/devTooling/schema/DevSchemaDescriptor.hpp>
 
 /** Parameters for a reusable, inspectable stateful element. */

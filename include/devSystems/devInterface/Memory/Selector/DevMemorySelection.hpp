@@ -1,7 +1,7 @@
 #pragma once
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_DEV_MODE
-#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
+#include "FlowUi/Public/Core/Service/identificationTypes/WindowId.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -82,7 +82,7 @@ enum class DevMemoryNodeId : uint64_t {
 	RenderCompilerResourceIndex,
 	VulkanInstanceDescriptors,
 	VulkanSampledDescriptors,
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	AgenticCpu,
 	AgenticReadback,
 #endif
@@ -187,7 +187,7 @@ inline constexpr auto memory_selector_nodes = std::to_array<DevMemoryNodeDescrip
 	 false},
 	{"Replay Publications", DevMemoryNodeId::ReplayPublications, DevMemoryNodeId::DevelopmentOverhead,
 	 true},
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	{"Agentic CPU Data", DevMemoryNodeId::AgenticCpu, DevMemoryNodeId::DevelopmentOverhead, true},
 	{"Agentic Readback Pressure", DevMemoryNodeId::AgenticReadback,
 	 DevMemoryNodeId::DevelopmentOverhead, true},

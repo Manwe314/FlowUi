@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -12,7 +12,11 @@
 
 namespace FlowUi::FSEL {
 
-/** Optional appearance overrides for one interaction state; empty values inherit the active theme. */
+/** @addtogroup flowui_fsel
+ * @{
+ */
+
+/** @brief Optional appearance overrides for one interaction state; empty values inherit the active theme. */
 struct CheckboxStateOverrides {
 	/** Surface background color in Clay RGBA channels. Empty inherits the active theme. */
 	std::optional<Clay_Color> backgroundColor = std::nullopt;
@@ -22,7 +26,7 @@ struct CheckboxStateOverrides {
 	std::optional<Clay_Color> iconColor = std::nullopt;
 };
 
-/** Per-interaction-state overrides for one boolean value. */
+/** @brief Per-interaction-state overrides for one boolean value. */
 struct CheckboxValueOverrides {
 	/** Appearance when enabled and idle. */
 	CheckboxStateOverrides idle{};
@@ -34,10 +38,7 @@ struct CheckboxValueOverrides {
 	CheckboxStateOverrides disabled{};
 };
 
-/**
- * Per-invocation Checkbox configuration. Borrowed models and text must remain valid through the
- * frame; empty visual overrides inherit the active FSELTheme.
- */
+/** @brief Supply the displayed value, toggle action and optional per-state appearance. */
 struct CheckboxParameters {
 	/** Action invoked on a completed click; the application updates the boolean value. */
 	ActionCall onToggle{};
@@ -72,18 +73,18 @@ struct CheckboxParameters {
 	bool tintIcon = true;
 };
 
-/** Retained interaction state used by this standard element. */
+/** @brief Retained interaction state used by this standard element. */
 using CheckboxState = detail::boolean_control::State;
 
-/** Build-only boolean checkbox with optional per-value overlay icons. */
+/** @brief Build-only boolean checkbox with optional per-value overlay icons. */
 struct Checkbox {
-	/** Per-invocation configuration copied into ElementBuilder. */
+	/** @brief Per-invocation configuration copied into ElementBuilder. */
 	using Parameters = CheckboxParameters;
-	/** Per-instance state owned and retained by ElementManager. */
+	/** @brief Per-instance state owned and retained by ElementManager. */
 	using State = CheckboxState;
-	/** Frame-scoped context supplied to the element build hooks. */
+	/** @brief Frame-scoped context supplied to the element build hooks. */
 	using BuildContext = ElementBuildContext<Checkbox>;
-	/** Frame-scoped context supplied to pointer and logic hooks. */
+	/** @brief Frame-scoped context supplied to pointer and logic hooks. */
 	using InteractionContext = ElementInteractionContext<Checkbox>;
 
 	/** Stable definition identity used for registration, state and semantic parts. */
@@ -93,8 +94,8 @@ struct Checkbox {
 	static constexpr std::string_view debugName = "FSEL Checkbox";
 
 	/**
-	 * ElementBuilder hover hook; requests the enabled control cursor. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Request the hover cursor when the toggle action is available.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onHovered(InteractionContext& context) {
 		if (!detail::boolean_control::isEnabled(
@@ -110,32 +111,32 @@ struct Checkbox {
 	}
 
 	/**
-	 * ElementBuilder press hook; begins the enabled control interaction. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Arm the enabled control for a subsequent toggle.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onPressed(InteractionContext& context) {
 		detail::boolean_control::onPressed(context, context.params.onToggle);
 	}
 
 	/**
-	 * ElementBuilder release hook; completes or cancels the pending interaction. @param context
-	 * Borrowed context valid for this callback only.
+	 * @brief Invoke onToggle on an armed release while the control is still enabled.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onReleased(InteractionContext& context) {
 		detail::boolean_control::onReleased(context, context.params.onToggle);
 	}
 
 	/**
-	 * ElementBuilder logic hook; reconciles retained interaction state with the current input.
-	 * @param context Borrowed context valid for this callback only.
+	 * @brief Disarm the control if it loses the gesture or its action becomes unavailable.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void runLogic(InteractionContext& context) {
 		detail::boolean_control::runLogic(context, context.params.onToggle);
 	}
 
 	/**
-	 * ElementBuilder draw hook; emits this control and its children for the active frame. @param
-	 * context Borrowed context valid for this callback only.
+	 * @brief Draw the checkbox and optional value icon using the current interaction state.
+	 * @param context Build data borrowed for this callback.
 	 */
 	static void buildElement(BuildContext& context) {
 		const auto& theme = FlowUi::ValueOrThrow(context.uiManager.theme<FSELTheme>()).get().checkboxTheme;
@@ -226,12 +227,11 @@ private:
 	}
 };
 
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a Checkbox. */
 inline constexpr Checkbox kCheckbox{};
 static_assert(validate_flow_element<Checkbox>());
 static_assert(DrawableFlowElement<Checkbox>);
+
+/** @} */
 
 } // namespace FlowUi::FSEL

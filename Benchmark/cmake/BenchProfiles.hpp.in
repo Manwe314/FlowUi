@@ -1,0 +1,18 @@
+#pragma once
+
+#include <string_view>
+
+namespace bench {
+/** Runtime settings of one profile compatible with this binary. */
+struct Profile {
+    std::string_view name;
+    std::string_view presentMode;
+    unsigned frameSlots;
+    bool validation;
+    bool debugUtilities;
+};
+
+/** A default presentation mode leaves all renderer settings untouched. */
+inline constexpr Profile profiles[] = {
+@profileRows@};
+} // namespace bench

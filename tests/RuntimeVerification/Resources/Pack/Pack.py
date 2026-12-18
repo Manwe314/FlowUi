@@ -52,11 +52,13 @@ def exercise(directory):
         run("--build", build, "--target", "first_app", "second_app", "--parallel", 2)
         expected = {font: fixture_font.read_bytes()}
         expected.update({"shaders/" + name: data for name, data in shaders.items()})
-        assert contents(pack) == expected
-        assert (base / "inventory.txt").read_text().splitlines() == sorted(expected)
+        if not (contents(pack) == expected):
+            raise AssertionError('contents(pack) == expected')
+        if not ((base / 'inventory.txt').read_text().splitlines() == sorted(expected)):
+            raise AssertionError("(base / 'inventory.txt').read_text().splitlines() == sorted(expected)")
         header = (build / "include/FlowUi/Private/ResourceInventory.hpp").read_text()
-        assert [line.strip().strip(",").strip('"') for line in header.splitlines()
-                if line.strip().startswith('"')] == sorted(expected)
+        if not ([line.strip().strip(',').strip('"') for line in header.splitlines() if line.strip().startswith('"')] == sorted(expected)):
+            raise AssertionError('[line.strip().strip(\',\').strip(\'"\') for line in header.splitlines() if line.strip().startswith(\'"\')] == sorted(expected)')
 
     if case == "K05":
         arguments = "SHADER_DIRECTORY;module source;SHADER_TARGET;producer;SHADER_OUTPUTS;"
@@ -69,7 +71,8 @@ def exercise(directory):
             (arguments + "../escape", "outside SHADER_DIRECTORY"),
         ):
             configure("Invalid", f"-Dinvalid_arguments={invalid}", error=diagnostic)
-        assert not pack.exists()
+        if not (not pack.exists()):
+            raise AssertionError('not pack.exists()')
         return
 
     if case == "K04":
@@ -95,7 +98,8 @@ def exercise(directory):
         original = (pack / font).stat().st_mtime_ns
         shader.write_bytes(b"updated")
         verify({"first": b"updated"})
-        assert (pack / font).stat().st_mtime_ns == original
+        if not ((pack / font).stat().st_mtime_ns == original):
+            raise AssertionError('(pack / font).stat().st_mtime_ns == original')
         fixture_font.write_bytes(b"updated font")
         verify({"first": b"updated"})
         shader.rename(inputs / "new")
@@ -107,7 +111,8 @@ def exercise(directory):
                    base / "inventory.txt", base / "stage.stamp")
         before = [path.stat().st_mtime_ns for path in tracked]
         verify({"first": b"first"})
-        assert [path.stat().st_mtime_ns for path in tracked] == before
+        if not ([path.stat().st_mtime_ns for path in tracked] == before):
+            raise AssertionError('[path.stat().st_mtime_ns for path in tracked] == before')
     elif case == "K08":
         run("--install", build, "--prefix", prefix)
         moved = prefix.rename(directory / "moved")
@@ -117,24 +122,31 @@ def exercise(directory):
             f"-DFlowUi_DIR={(moved / 'cmake').as_posix()}")
         metadata = {key: (build / (key + ".txt")).read_text()
                     for key in ("DIRECTORY", "SUBDIRECTORY", "FILES", "INVENTORY")}
-        assert metadata["SUBDIRECTORY"] == "fixture pack"
-        assert Path(metadata["DIRECTORY"]) == moved / "share/fixture pack"
-        assert metadata["FILES"].split(";") == [font, "shaders/first"]
-        assert Path(metadata["INVENTORY"]).read_text().splitlines() == [font, "shaders/first"]
+        if not (metadata['SUBDIRECTORY'] == 'fixture pack'):
+            raise AssertionError("metadata['SUBDIRECTORY'] == 'fixture pack'")
+        if not (Path(metadata['DIRECTORY']) == moved / 'share/fixture pack'):
+            raise AssertionError("Path(metadata['DIRECTORY']) == moved / 'share/fixture pack'")
+        if not (metadata['FILES'].split(';') == [font, 'shaders/first']):
+            raise AssertionError("metadata['FILES'].split(';') == [font, 'shaders/first']")
+        if not (Path(metadata['INVENTORY']).read_text().splitlines() == [font, 'shaders/first']):
+            raise AssertionError("Path(metadata['INVENTORY']).read_text().splitlines() == [font, 'shaders/first']")
     elif case == "K09":
         run("--install", build, "--prefix", prefix)
         (installed / "user-file").write_bytes(b"retained")
         shader.unlink()
         verify({})
         run("--install", build, "--prefix", prefix)
-        assert contents(installed) == {font: b"fixture font", "user-file": b"retained"}
+        if not (contents(installed) == {font: b'fixture font', 'user-file': b'retained'}):
+            raise AssertionError("contents(installed) == {font: b'fixture font', 'user-file': b'retained'}")
         legacy = directory / "legacy"
         run(f"-DSOURCE_DIRECTORY={pack}", f"-DDESTINATION_DIRECTORY={legacy}",
             "-P", modules / "FlowUiStagePack.cmake")
-        assert contents(legacy) == contents(pack)
+        if not (contents(legacy) == contents(pack)):
+            raise AssertionError('contents(legacy) == contents(pack)')
         (pack / font).unlink()
         run("--install", build, "--prefix", prefix, error="Missing or invalid FlowUi resource")
-        assert (installed / font).read_bytes() == b"fixture font"
+        if not ((installed / font).read_bytes() == b'fixture font'):
+            raise AssertionError("(installed / font).read_bytes() == b'fixture font'")
     else:
         raise ValueError(case)
 
@@ -143,9 +155,14 @@ if case == "K01":
     files = contents(Path(current_pack))
     shaders = {f"shaders/flowui_ui_{kind}.{stage}.spv"
                for kind in ("solid", "msdf", "textured") for stage in ("vert", "frag")}
-    assert set(files) == shaders | {font}
-    assert all(files[name] and len(files[name]) % 4 == 0 for name in shaders)
-    assert files[font] == (repo / "assets" / font).read_bytes()
+    if not (set(files) == shaders | {font}):
+        raise AssertionError('set(files) == shaders | {font}')
+    if not (all((files[name] and len(files[name]) % 4 == 0 for name in shaders))):
+        raise AssertionError('all((files[name] and len(files[name]) % 4 == 0 for name in shaders))')
+    if not (files[font] == (repo / 'assets' / font).read_bytes()):
+        raise AssertionError("files[font] == (repo / 'assets' / font).read_bytes()")
 else:
     with tempfile.TemporaryDirectory(dir=work, prefix=case + " ") as scratch:
         exercise(Path(scratch))
+
+print("[checkpoint]", case)

@@ -1,6 +1,6 @@
 #include "devSystems/devAgenticWorkflow/AgenticAdapters.hpp"
-#if FLOWUI_DEV_ERROR_LEVEL >= 2
-#include "FlowUi/Private/Core/application/DevAppAccess.hpp"
+#if FLOWUI_CONFIG_DEV_ERROR_LEVEL >= 2
+#include "FlowUi/Private/Core/Runtime/access/DevAppAccess.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererWorkReports.hpp"
 #endif
 #include "devSystems/devInterface/Memory/Analysis/DevMemorySession.hpp"
@@ -604,7 +604,7 @@ void timing_coverage(AgenticCaptureSnapshot& snapshot, const TimingCaptureSnapsh
 	snapshot.coverage.emplace_back("memory", std::move(coverage));
 	return {};
 }
-#if FLOWUI_DEV_ERROR_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_ERROR_LEVEL >= 2
 void copy_renderer_events(AgenticCaptureSnapshot& snapshot, const AppService& application) {
 	using FlowUi::detail::renderer::RuntimeEvent;
 	using FlowUi::detail::renderer::RuntimeEventKind;
@@ -759,7 +759,7 @@ Status materialize_reporting(AgenticCaptureSnapshot& snapshot,
 		} else
 			snapshot.coverage.emplace_back("performance", SectionCoverage{});
 		if (snapshot.request.runtime_diagnostics != SectionRequirement::omit) {
-			if (FLOWUI_DEV_ERROR_LEVEL == 0) {
+			if (FLOWUI_CONFIG_DEV_ERROR_LEVEL == 0) {
 				SectionCoverage coverage;
 				coverage.status = SectionStatus::disabled;
 				coverage.reasons.emplace_back("compiled_error_producer_disabled");
@@ -966,7 +966,7 @@ Status materialize_reporting(AgenticCaptureSnapshot& snapshot,
 			}
 		} else
 			snapshot.coverage.emplace_back("runtime_diagnostics", SectionCoverage{});
-#if FLOWUI_DEV_ERROR_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_ERROR_LEVEL >= 2
 		if (application && snapshot.request.runtime_diagnostics != SectionRequirement::omit &&
 			monitoring.errors().config().level >= DevErrorCaptureLevel::Causal)
 			copy_renderer_events(snapshot, *application);
@@ -974,7 +974,7 @@ Status materialize_reporting(AgenticCaptureSnapshot& snapshot,
 		if (snapshot.request.memory != SectionRequirement::omit) {
 			const auto memory_status = memory_checkpoint ? memory_checkpoint->live.status
 														 : monitoring.memoryReporting().status();
-			if (FLOWUI_DEV_MEMORY_LEVEL == 0 ||
+			if (FLOWUI_CONFIG_DEV_MEMORY_LEVEL == 0 ||
 				memory_status.runtimeLevel == MemoryMonitoringLevel::Disabled) {
 				SectionCoverage coverage;
 				coverage.status = SectionStatus::disabled;

@@ -1,25 +1,28 @@
 #pragma once
 
 /** @file
- * @brief Development monitoring and tooling configuration; available with FLOW_UI_DEV_MODE.
+ * @brief Development monitoring and tooling configuration; available with FLOWUI_CONFIG_DEV_MODE.
  */
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#include "FlowUi/Public/Core/errorManagement/ErrorCodeTypes.hpp"
-#include "FlowUi/Public/Core/errorManagement/ErrorSites.hpp"
-#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/ErrorCodeTypes.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/ErrorSites.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/ElementID.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
 namespace FlowUi {
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 namespace devSystems::tooling {
 
 /**
- * @brief Hard limits for copied reflection metadata; registration fails when a limit is exhausted.
+ * @brief Bounds for reflection metadata copied into a schema.
+ *
+ * Exceeding the type count or nesting depth can return a zero type ID. Exhausting the constraint
+ * budget emits a capacity diagnostic and keeps the field view-only without its constraint.
  */
 struct DevSchemaLimits {
 	/** @brief Maximum reflected field nesting depth. */
@@ -46,26 +49,29 @@ namespace devSystems {
 enum class CpuTimingLevel : uint8_t {
 	OnlyFrameTime = 0, /**< Record frame duration only. */
 	Summary = 1, /**< Collect summary evidence for this stream. */
-	Balanced = 2, /**< Retain selected scopes and scopes exceeding the configured duration threshold. */
+	Balanced = 2, /**< Keep selected elements and those at or above the duration threshold. */
 	Deep = 3, /**< Collect the deepest detail supported by the compiled recorder. */
 };
 
 /**
  * @brief CPU/GPU timing collection and producer buffer sizes in development builds.
- * Requested detail is capped by FLOWUI_DEV_TIMING_LEVEL; capacities count records or query slots.
+ * Requested detail is capped by FLOWUI_CONFIG_DEV_TIMING_LEVEL; capacities count records or query slots.
  */
 struct DevTimingConfig {
 	/**
 	 * @brief Optional element instance selected for detailed timing; zero selects no instance.
 	 */
 	FlowElementID selectedElementInstance{};
-	/** @brief Minimum element scope duration retained by Balanced timing, in nanoseconds. */
+	/**
+	 * @brief Inclusive duration threshold for unselected elements in Balanced mode.
+	 * The default is 50,000 ns (50 µs). A matching instance or definition bypasses this test.
+	 */
 	uint64_t balancedElementRetentionThresholdNs = 50'000u;
 	/**
 	 * @brief Optional definition selected for detailed timing; zero selects no definition.
 	 */
 	FlowDefinitionID selectedElementDefinition{};
-	/** @brief CPU detail requested up to the compiled FLOWUI_DEV_TIMING_LEVEL. */
+	/** @brief CPU detail requested up to the compiled FLOWUI_CONFIG_DEV_TIMING_LEVEL. */
 	CpuTimingLevel cpuLevel = CpuTimingLevel::Summary;
 	/** @brief Bitmask of timing categories admitted by collection. */
 	uint32_t enabledCategoryMask = 0xFFFFFFFFu;
@@ -78,14 +84,22 @@ struct DevTimingConfig {
 };
 
 /**
- * @brief Timing history retention and rolling statistics; independent of producer detail.
+ * @brief Timing history and rolling statistics, independent of producer detail.
+ *
+ * Compare TimingReportingStatus::configuredCapacity and TimingReportingStatus::effectiveCapacity to
+ * see how the frames-in-flight requirement affects retention.
  */
 struct TimingReportingConfig {
-	/** @brief Maximum application ticks retained in timing history. */
+	/**
+	 * @brief Requested history length in application ticks, with a minimum of one.
+	 * The effective capacity also covers the maximum frames in flight times
+	 * minimumFramesInFlightMultiplier, capped at UINT32_MAX. With two frame slots and the default
+	 * multiplier, requesting one tick retains room for 40.
+	 */
 	uint32_t retainedAppTickCapacity = 4096u;
-	/** @brief Minimum history coverage relative to the frames-in-flight count. */
+	/** @brief Minimum ticks of history per frame slot. A zero multiplier is treated as one. */
 	uint32_t minimumFramesInFlightMultiplier = 20u;
-	/** @brief Maximum duration samples used for rolling statistics. */
+	/** @brief Duration samples per zone type and clock domain, with a minimum of one. */
 	uint32_t rollingSampleCapacity = 2048u;
 	/**
 	 * @brief Requested percentile fractions in [0, 1], such as 0.95 for the 95th percentile.
@@ -94,7 +108,7 @@ struct TimingReportingConfig {
 };
 
 /**
- * @brief Runtime memory detail, capped by FLOWUI_DEV_MEMORY_LEVEL compiled into the library.
+ * @brief Runtime memory detail, capped by FLOWUI_CONFIG_DEV_MEMORY_LEVEL compiled into the library.
  */
 enum class MemoryMonitoringLevel : uint8_t {
 	Disabled = 0, /**< Disable this collection stream. */
@@ -106,14 +120,14 @@ enum class MemoryMonitoringLevel : uint8_t {
 
 /**
  * @brief Memory collection and environment sampling in development builds.
- * Requested detail is capped by FLOWUI_DEV_MEMORY_LEVEL; probes also require platform support.
+ * Requested detail is capped by FLOWUI_CONFIG_DEV_MEMORY_LEVEL; probes also require platform support.
  */
 struct DevMemoryConfig {
 	/** @brief Minimum interval between process-memory probes, in nanoseconds. */
 	uint64_t processSampleIntervalNs = 500'000'000ull;
 	/** @brief Minimum interval between GPU-budget probes, in nanoseconds. */
 	uint64_t gpuBudgetSampleIntervalNs = 250'000'000ull;
-	/** @brief Memory detail requested up to the compiled FLOWUI_DEV_MEMORY_LEVEL. */
+	/** @brief Memory detail requested up to the compiled FLOWUI_CONFIG_DEV_MEMORY_LEVEL. */
 	MemoryMonitoringLevel level = MemoryMonitoringLevel::SubsystemCapacity;
 	/** @brief Maximum memory lifetime events buffered by the producer before draining. */
 	uint32_t producerEventCapacity = 8192u;
@@ -170,10 +184,10 @@ inline constexpr size_t kDevErrorNativeTextCapacity = 160u;
 
 /**
  * @brief Error producer buffers and evidence detail in development builds.
- * Detail is capped by FLOWUI_DEV_ERROR_LEVEL; borrowed providers must outlive monitoring.
+ * Detail is capped by FLOWUI_CONFIG_DEV_ERROR_LEVEL; borrowed providers must outlive monitoring.
  */
 struct DevErrorConfig {
-	/** @brief Error detail requested up to the compiled FLOWUI_DEV_ERROR_LEVEL. */
+	/** @brief Error detail requested up to the compiled FLOWUI_CONFIG_DEV_ERROR_LEVEL. */
 	DevErrorCaptureLevel level = DevErrorCaptureLevel::Causal;
 	/** @brief Maximum records buffered by each producer before draining. */
 	uint32_t producerRecordCapacity = 256u;
@@ -202,8 +216,9 @@ struct DevErrorConfig {
 	/** @brief Maximum retained captured state snapshots. */
 	uint32_t retainedSnapshotCapacity = 256u;
 	/**
-	 * @brief Borrowed optional native stack provider; nullptr leaves native stack evidence
-	 * unavailable.
+	 * @brief Optional native stack provider override, borrowed for the lifetime of monitoring.
+	 * A null pointer selects the platform provider. Stack collection still depends on the capture
+	 * level and platform support.
 	 */
 	DevErrorStackProvider* stackProvider = nullptr;
 };
@@ -274,7 +289,7 @@ struct DevOverrideEngineConfig {
 /**
  * @brief Initial UI-tree reserves and hard capture limits in development builds.
  * Reserves reduce startup growth; maximum counts bound retained evidence. Clay fields require
- * FLOW_UI_DEV_CAPTURE_CLAY.
+ * FLOWUI_CONFIG_DEV_CAPTURE_CLAY.
  */
 struct DevTreeCaptureConfig {
 	/** @brief Initial Flow element node reserve, in nodes. */
@@ -287,7 +302,7 @@ struct DevTreeCaptureConfig {
 	uint32_t maximumFlowNodes = 1u << 20u;
 	/** @brief Maximum captured metadata text, in bytes. */
 	uint32_t maximumStringBytes = 64u * 1024u * 1024u;
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	/** @brief Initial Clay layout node reserve, in nodes. */
 	uint32_t clayNodeReserve = 2048;
 	/** @brief Initial Clay root reserve, in roots. */

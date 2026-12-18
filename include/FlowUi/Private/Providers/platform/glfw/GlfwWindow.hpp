@@ -1,9 +1,9 @@
 #pragma once
 
 #include "FlowUi/Private/Providers/platform/glfw/GlfwRuntime.hpp"
-#include "FlowUi/Private/Core/utility/EnumFlags.hpp"
-#include "FlowUi/Public/Core/configuration/WindowConfig.hpp"
-#include "FlowUi/Public/Core/managers/types/WindowOperationTypes.hpp"
+#include "FlowUi/Private/Core/Service/utility/EnumFlags.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/WindowConfig.hpp"
+#include "FlowUi/Public/Core/Service/windows/WindowOperationTypes.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <new>

@@ -1,7 +1,7 @@
 #pragma once
 #include "devSystems/devInterface/Memory/DevMemoryContentParameters.hpp"
-#if FLOW_UI_DEV_MODE
-#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
+#include "FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp"
 namespace FlowUi::devSystems::interface_elements {
 /* Dataset selection and recording controls shared by the complete Memory surface. */
 struct DevMemoryContextControls {

@@ -1,8 +1,8 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/DevApplication.hpp"
 #pragma once
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_DEV_MODE
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
 #include "FSEL/Button.hpp"
 #include "devSystems/devInterface/Inspect/DevThemeEditorModel.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceIcons.hpp"
@@ -10,8 +10,8 @@
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevActionButton.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 #include <algorithm>
 #include <cctype>
 
@@ -152,7 +152,7 @@ inline void text(UiManager& ui, std::string_view label, uint16_t size = 11,
 }
 [[nodiscard]] inline TextureRef action_icon([[maybe_unused]] AppService* app,
 											[[maybe_unused]] ResourceKey key) {
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 	if (app) {
 		auto& icons = FlowUi::ValueOrThrow(app->icons()).get();
 		if (!FlowUi::ValueOrThrow(icons.contains(key)))

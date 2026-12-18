@@ -2,7 +2,7 @@
 #include "FSEL/internal/SelectableSurfaceBehavior.hpp"
 #include "devSystems/devInterface/Memory/Workbench/DevMemoryWorkbenchData.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceIcons.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 namespace FlowUi::devSystems::interface_elements {
 /* Cached conventional action artwork for memory transport and authoring controls. */
 struct DevMemoryControlResources {

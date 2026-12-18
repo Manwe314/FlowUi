@@ -1,8 +1,8 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #pragma once
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_DEV_MODE
-#include "FlowUi/Public/Core/application/AppService.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
+#include "FlowUi/Public/Core/Service/AppService.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterfaceIcons.hpp"
 #include <array>
 #include <string_view>
@@ -115,7 +115,7 @@ inline constexpr std::array<Descriptor, 24> catalogue = {
 struct Resources {
 	std::array<TextureRef, static_cast<std::size_t>(Icon::Count)> textures{};
 	explicit Resources([[maybe_unused]] AppService& app) {
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 		auto& icons = FlowUi::ValueOrThrow(app.icons()).get();
 		interface_icons::registerDevInterfaceIcons(icons);
 		const auto assign = [&](Icon icon, ResourceKey key) {

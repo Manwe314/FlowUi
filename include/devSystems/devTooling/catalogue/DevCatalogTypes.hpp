@@ -1,17 +1,17 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
 
-#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
-#include "FlowUi/Public/Core/managers/types/FontTypes.hpp"
-#include "FlowUi/Public/Core/identificationTypes/ResourceKey.hpp"
-#include "FlowUi/Public/Core/identificationTypes/TextureHandle.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/Service/managers/types/FontTypes.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/ResourceKey.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/TextureHandle.hpp"
 #include "devSystems/devTooling/schema/DevSchemaTypes.hpp"
 #include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
 
@@ -44,7 +44,7 @@ enum class DevActionKind : std::uint8_t {
 	/** @brief Typed transient UI recipe. */
 	UiActionRecipe
 };
-/** Independent cache observations, matching the query failure-bit positions. */
+/** @brief Independent cache observations, matching the query failure-bit positions. */
 enum class DevCatalogueQuery : std::uint8_t {
 	/** @brief Observation cache for images. */
 	Images,
@@ -64,16 +64,37 @@ enum class DevCatalogueQuery : std::uint8_t {
 	NativeGroups
 };
 
-/** Whether private native graphics cost is unavailable, measured, or estimated. */
-enum class DevNativeCostAccuracy : uint8_t { Unavailable, Measured, Estimated };
-/** Callable-free registered native group observation; no native handles or CPU payloads escape. */
+/** @brief Provenance of the private allocation cost declared for a native group. */
+enum class DevNativeCostAccuracy : uint8_t {
+	Unavailable, /**< No byte count was provided. Ignore allocationBytes. */
+	Measured, /**< The registration reports a measured byte count. */
+	Estimated /**< The registration reports an estimate of private allocation size. */
+};
+/**
+ * @brief Snapshot of one registered native object group, without native handles or CPU payloads.
+ *
+ * The catalogue reports the cost supplied at registration. Consult costAccuracy before including
+ * allocationBytes in totals.
+ */
 struct DevNativeGroupCatalogEntry {
+	/** Optional label borrowed from storage. Copy it before the source changes or is destroyed. */
 	std::string_view debugName{};
+	/** Storage lifetime identity identifying this registration across observations. */
 	uint64_t lifetimeId = 0;
+	/**
+	 * Private graphics allocation size in bytes. Zero can be a valid cost when accuracy is known.
+	 */
 	uint64_t allocationBytes = 0;
+	/**
+	 * Submission serial through which work must complete before retirement. Zero means no serial
+	 * dependency.
+	 */
 	uint64_t retireAfter = 0;
+	/** Owning window, or InvalidWindowId for application-wide groups. */
 	WindowId window = InvalidWindowId;
+	/** Observed storage state. Retiring groups can still have outstanding uses. */
 	DevResourceStatus status = DevResourceStatus::Ready;
+	/** Whether the registration supplied a measurement, an estimate or no cost. */
 	DevNativeCostAccuracy costAccuracy = DevNativeCostAccuracy::Unavailable;
 };
 

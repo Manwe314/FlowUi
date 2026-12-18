@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <memory>
 #include <optional>
@@ -20,10 +20,10 @@ class DevErrorMonitoring;
 struct DevDiagnosticsSnapshot;
 struct DevDiagnosticsInvestigation;
 
-/** Stable identity of an error-triggered retained evidence window. */
+/** @brief Stable identity of an error-triggered retained evidence window. */
 using DevErrorCaptureId = uint64_t;
 
-/** Availability of evidence requested for a diagnostic correlation. */
+/** @brief Availability of evidence requested for a diagnostic correlation. */
 enum class DevErrorCorrelationState : uint8_t {
 	/** Requested evidence is present. */
 	Available = 0u,
@@ -35,7 +35,7 @@ enum class DevErrorCorrelationState : uint8_t {
 	Ambiguous,
 };
 
-/** Basis for associating diagnostic and timing or memory evidence. */
+/** @brief Basis for associating diagnostic and timing or memory evidence. */
 enum class DevErrorCorrelationConfidence : uint8_t {
 	/** Association follows an explicit captured identity. */
 	Explicit = 0u,
@@ -47,7 +47,7 @@ enum class DevErrorCorrelationConfidence : uint8_t {
 	None,
 };
 
-/** Compact attribution of an occurrence to retained timing evidence and its generation. */
+/** @brief Compact attribution of an occurrence to retained timing evidence and its generation. */
 struct DevErrorTimingCorrelation {
 	/** Semantic entity attributed to this timing zone or correlation. */
 	TimingEntityRef entity{};
@@ -67,17 +67,14 @@ struct DevErrorTimingCorrelation {
 	uint64_t reportRevision = 0u;
 	/** Timing capture generation associated with this evidence. */
 	uint64_t capture_generation = 0;
-	/** Sealed evidence is not retried; late records still attach to the occurrence. */
-	/** @var DevErrorTimingCorrelation::sealed
-	 * Whether this capture or correlation is finalized against further evidence admission.
-	 */
-	/** @var DevErrorTimingCorrelation::incomplete
-	 * Whether some expected measurement or evidence failed to arrive.
-	 */
-	bool sealed = false, incomplete = false;
+	bool sealed = false, /**< Stop retrying correlation. Late records can still attach to the occurrence. */
+		incomplete = false; /**< Whether some expected measurement or evidence failed to arrive. */
 };
 
-/** Compact attribution of an occurrence to retained memory evidence and its history generation. */
+/**
+ * @brief Compact attribution of an occurrence to retained memory evidence and its history
+ * generation.
+ */
 struct DevErrorMemoryCorrelation {
 	/** Retained memory operation sequence associated with the occurrence. */
 	MemoryEventSequence eventSequence = 0u;
@@ -95,17 +92,11 @@ struct DevErrorMemoryCorrelation {
 	DevErrorCorrelationConfidence confidence = DevErrorCorrelationConfidence::None;
 	/** Kind of correlated memory operation. */
 	MemoryOperation operation = MemoryOperation::LogicalAllocate;
-	/** Correlation closes after the configured evidence window, independently of retention. */
-	/** @var DevErrorMemoryCorrelation::sealed
-	 * Whether this capture or correlation is finalized against further evidence admission.
-	 */
-	/** @var DevErrorMemoryCorrelation::incomplete
-	 * Whether some expected measurement or evidence failed to arrive.
-	 */
-	bool sealed = false, incomplete = false;
+	bool sealed = false, /**< The evidence window closed independently of history retention. */
+		incomplete = false; /**< Whether some expected measurement or evidence failed to arrive. */
 };
 
-/** Lifecycle of an occurrence while causal and post-event evidence is collected. */
+/** @brief Lifecycle of an occurrence while causal and post-event evidence is collected. */
 enum class DevErrorOccurrenceState : uint8_t {
 	/** Occurrence is still collecting causal evidence. */
 	Open = 0u,
@@ -116,8 +107,8 @@ enum class DevErrorOccurrenceState : uint8_t {
 };
 
 /**
- * Owned retained diagnostic occurrence with causal steps, breadcrumbs, snapshots and evaluated
- * advice.
+ * @brief Owned retained diagnostic occurrence with causal steps, breadcrumbs, snapshots and
+ * evaluated advice.
  */
 struct DevErrorOccurrence {
 	/** Stable identity of this retained entity; zero means unassigned. */
@@ -160,7 +151,11 @@ struct DevErrorOccurrence {
 	std::vector<DevErrorAdviceResult> advice{};
 };
 
-/** Compact chronological presentation row. Action text refers to the static advice catalogue. */
+/**
+ * @brief Compact chronological presentation row.
+ *
+ * Action text refers to the static advice catalogue.
+ */
 struct DevErrorOccurrenceSummary {
 	/** Correlated timing evidence and its availability. */
 	DevErrorTimingCorrelation timing{};
@@ -168,16 +163,11 @@ struct DevErrorOccurrenceSummary {
 	FlowUiError error{};
 	/** Borrowed suggested action text from the static advice catalogue. */
 	std::string_view suggested_action{};
-	/** @var DevErrorOccurrenceSummary::id
-	 * Stable identity of this retained entity; zero means unassigned.
-	 */
-	/** @var DevErrorOccurrenceSummary::last_app_tick
-	 * Last application tick associated with the occurrence.
-	 */
-	uint64_t id = 0, last_app_tick = 0;
+	uint64_t id = 0, /**< Stable identity of this retained entity, or zero if unassigned. */
+		last_app_tick = 0; /**< Last application tick associated with the occurrence. */
 };
 
-/** Whether an error-triggered evidence window is still collecting or complete. */
+/** @brief Whether an error-triggered evidence window is still collecting or complete. */
 enum class DevErrorTriggeredCaptureState : uint8_t {
 	/** Triggered evidence window is still collecting. */
 	Collecting = 0u,
@@ -185,7 +175,7 @@ enum class DevErrorTriggeredCaptureState : uint8_t {
 	Complete,
 };
 
-/** Bounded timing and memory evidence window opened by one diagnostic occurrence. */
+/** @brief Bounded timing and memory evidence window opened by one diagnostic occurrence. */
 struct DevErrorTriggeredCapture {
 	/** Stable identity of this retained entity; zero means unassigned. */
 	DevErrorCaptureId id = 0u;
@@ -205,21 +195,10 @@ struct DevErrorTriggeredCapture {
 	bool timingTruncated = false;
 	/** Whether the memory evidence window was truncated. */
 	bool memoryTruncated = false;
-	/** @var DevErrorTriggeredCapture::timing_generation
-	 * Timing capture generation pinned by the triggered capture.
-	 */
-	/** @var DevErrorTriggeredCapture::timing_retained_ticks
-	 * Number of timing ticks retained for the triggered capture.
-	 */
-	uint64_t timing_generation = 0, timing_retained_ticks = 0;
-	/** Append cursor and generation for explicitly pinned operation evidence. */
-	/** @var DevErrorTriggeredCapture::memory_generation
-	 * Memory history generation pinned by the capture; UINT64_MAX is unassigned.
-	 */
-	/** @var DevErrorTriggeredCapture::memory_cursor
-	 * Append cursor for pinned memory operation evidence.
-	 */
-	uint64_t memory_generation = UINT64_MAX, memory_cursor = 0;
+	uint64_t timing_generation = 0, /**< Timing capture generation pinned by the triggered capture. */
+		timing_retained_ticks = 0; /**< Number of timing ticks retained for the triggered capture. */
+	uint64_t memory_generation = UINT64_MAX, /**< Pinned memory history generation, or UINT64_MAX when unassigned. */
+		memory_cursor = 0; /**< Append cursor for pinned memory operation evidence. */
 	/** Whether memory evidence collection for the capture has closed. */
 	bool memory_sealed = false;
 	/** Availability of timing evidence for the triggered capture. */
@@ -228,7 +207,7 @@ struct DevErrorTriggeredCapture {
 	std::vector<RetainedMemoryEvent> memoryEvents{};
 };
 
-/** Fields used to group retained diagnostic occurrences. */
+/** @brief Fields used to group retained diagnostic occurrences. */
 enum class DevErrorGroupMode : uint8_t {
 	/** Group by error code and site. */
 	Contract = 0u,
@@ -238,7 +217,7 @@ enum class DevErrorGroupMode : uint8_t {
 	Source,
 };
 
-/** Error contract, native code and source fields used by the selected grouping mode. */
+/** @brief Error contract, native code and source fields used by the selected grouping mode. */
 struct DevErrorGroupKey {
 	/** Production error code matched by this rule, query or group. */
 	ErrorCode code = ErrorCode::None;
@@ -249,13 +228,13 @@ struct DevErrorGroupKey {
 	/** Registered diagnostic source identity; zero means unavailable. */
 	uint64_t sourceId = 0u;
 
-	/** Compare identity fields by value. */
+	/** @brief Compare identity fields by value. */
 	[[nodiscard]] friend bool operator==(
 		const DevErrorGroupKey&,
 		const DevErrorGroupKey&) noexcept = default;
 };
 
-/** Aggregate counts and range for one retained diagnostic group. */
+/** @brief Aggregate counts and range for one retained diagnostic group. */
 struct DevErrorGroupSummary {
 	/** Contract, native code and source fields selected by the grouping mode. */
 	DevErrorGroupKey key{};
@@ -272,8 +251,10 @@ struct DevErrorGroupSummary {
 };
 
 /**
- * Filters for retained occurrences. Empty optional fields impose no filter; zero tick limits and
- * maximumResults mean unrestricted.
+ * @brief Filters for retained occurrences.
+ *
+ * Omit an optional field to leave it unconstrained. Zero tick limits and maximumResults impose no
+ * bound.
  */
 struct DevErrorOccurrenceQuery {
 	/** Production error code matched by this rule, query or group. */
@@ -290,9 +271,11 @@ struct DevErrorOccurrenceQuery {
 	uint32_t maximumResults = 0u;
 };
 
-/** Retention, ingestion, correlation and instrumentation state of the diagnostic consumer. */
+/**
+ * @brief Retention, ingestion, correlation and instrumentation state of the diagnostic consumer.
+ */
 struct DevErrorReportingStatus {
-	/** Cumulative diagnostic reporting operation counts and nanosecond costs. */
+	/** @brief Cumulative diagnostic reporting operation counts and nanosecond costs. */
 	struct Overhead {
 		/** Number of consume calls. */
 		uint64_t consumeCalls = 0u;
@@ -310,30 +293,13 @@ struct DevErrorReportingStatus {
 		uint64_t groupingTimeNs = 0u;
 		/** Cumulative drained volume in bytes. */
 		uint64_t drainedBytes = 0u;
-		/** @var Overhead::memoryCorrelationBatches
-		 * Number of memory correlation batches.
-		 */
-		/** @var Overhead::memoryCorrelationQueries
-		 * Number of memory correlation queries.
-		 */
-		uint64_t memoryCorrelationBatches = 0, memoryCorrelationQueries = 0;
-		/** @var Overhead::memoryEventCandidates
-		 * Number of memory event candidates.
-		 */
-		/** @var Overhead::memorySourceChecks
-		 * Number of memory source checks.
-		 */
-		uint64_t memoryEventCandidates = 0, memorySourceChecks = 0;
-		/** @var Overhead::timingCorrelationQueries
-		 * Number of timing correlation queries.
-		 */
-		/** @var Overhead::adviceUpdates
-		 * Number of advice updates.
-		 */
-		/** @var Overhead::sealedCorrelations
-		 * Number of sealed correlations.
-		 */
-		uint64_t timingCorrelationQueries = 0, adviceUpdates = 0, sealedCorrelations = 0;
+		uint64_t memoryCorrelationBatches = 0, /**< Number of memory correlation batches. */
+			memoryCorrelationQueries = 0; /**< Number of memory correlation queries. */
+		uint64_t memoryEventCandidates = 0, /**< Number of memory event candidates. */
+			memorySourceChecks = 0; /**< Number of memory source checks. */
+		uint64_t timingCorrelationQueries = 0, /**< Number of timing correlation queries. */
+			adviceUpdates = 0, /**< Number of advice updates. */
+			sealedCorrelations = 0; /**< Number of sealed correlations. */
 	} overhead{}; /**< Cumulative diagnostic reporting operation counts and nanosecond costs. */
 	/** Number of consumed records. */
 	uint64_t consumedRecords = 0u;
@@ -372,13 +338,14 @@ struct DevErrorReportingStatus {
 };
 
 /**
- * Consumer and bounded retained history of monitored diagnostic evidence. Borrowed monitoring,
- * timing and memory services must outlive it.
+ * @brief Consumer and bounded retained history of monitored diagnostic evidence.
+ *
+ * Borrowed monitoring, timing and memory services must outlive it.
  */
 class DevErrorReporting {
 public:
 	/**
-	 * Consumer and bounded retained history of monitored diagnostic evidence. Borrowed monitoring,
+	 * @brief Consumer and bounded retained history of monitored diagnostic evidence. Borrowed monitoring,
 	 * timing and memory services must outlive it.
 	 */
 	explicit DevErrorReporting(
@@ -386,7 +353,7 @@ public:
 		DevErrorReportingConfig config = {},
 		DevTimingReporting* timing = nullptr,
 		DevMemoryReporting* memory = nullptr);
-	/** Release owned monitoring state after dependent recorders, attachments and scopes are finished. */
+	/** @brief Release owned monitoring state after dependent recorders, attachments and scopes are finished. */
 	~DevErrorReporting();
 	/** Copying is disabled to preserve ownership and producer identity. */
 	DevErrorReporting(const DevErrorReporting&) = delete;
@@ -394,63 +361,60 @@ public:
 	DevErrorReporting& operator=(const DevErrorReporting&) = delete;
 
 	/**
-	 * Apply monitoring or reporting configuration; retained storage and pending work follow the
+	 * @brief Apply monitoring or reporting configuration; retained storage and pending work follow the
 	 * owning service policy.
 	 */
 	void setConfig(const DevErrorReportingConfig& config);
-	/** Return a copy of the current effective configuration. */
+	/** @brief Return a copy of the current effective configuration. */
 	[[nodiscard]] DevErrorReportingConfig config() const;
 	/**
-	 * Drain newly produced evidence and update retained reporting state through the supplied
+	 * @brief Drain newly produced evidence and update retained reporting state through the supplied
 	 * application tick at a consumer safe point.
 	 */
 	void consumeThrough(AppTickId appTick) noexcept;
-	/**
-	 * Return the current scalar progress, retention and quality state; borrowed reference overloads
-	 * remain valid until the controller changes.
-	 */
+	/** @brief Read reporting progress, retention and quality counters without consuming records. */
 	[[nodiscard]] DevErrorReportingStatus status() const noexcept;
-	/** Read all retained start rows and source contexts under one reporting lock. */
+	/** @brief Copy retained occurrence summaries and source contexts under one reporting lock. */
 	[[nodiscard]] Result<DevDiagnosticsSnapshot> diagnostics_snapshot() const noexcept;
-	/** Materialize all retained investigations, or one exact ID, within an owned byte budget. */
-	[[nodiscard]] Result<DevDiagnosticsInvestigation>
 	/**
-	 * Materialize an owned bounded investigation for all occurrences or one exact selected identity.
-	 * Return a Result error when the identity is unavailable or the byte budget is exceeded.
+	 * @brief Copy all retained occurrences or one selected occurrence into an owned investigation.
+	 * @return The investigation or an error if the selected ID is unavailable or the byte budget is
+	 * exceeded.
 	 */
+	[[nodiscard]] Result<DevDiagnosticsInvestigation>
 	diagnostics_investigation(std::optional<DevErrorOccurrenceId> selected_id = std::nullopt,
 							  uint64_t byte_budget = 32u * 1024u * 1024u) const noexcept;
-	/** Read scalar issue rows without copying steps, breadcrumbs, snapshots, or advice buffers. */
+	/** @brief Read scalar issue rows without copying steps, breadcrumbs, snapshots, or advice buffers. */
 	[[nodiscard]] std::vector<DevErrorOccurrenceSummary> occurrence_summaries() const;
-	/** Copy all currently retained diagnostic occurrences and their bounded evidence. */
+	/** @brief Copy all currently retained diagnostic occurrences and their bounded evidence. */
 	[[nodiscard]] std::vector<DevErrorOccurrence> occurrenceSnapshot() const;
-	/** Copy one retained diagnostic occurrence, or return empty when its identity is unavailable. */
+	/** @brief Copy one retained diagnostic occurrence, or return empty when its identity is unavailable. */
 	[[nodiscard]] std::optional<DevErrorOccurrence> occurrence(
 		DevErrorOccurrenceId id) const;
-	/** Copy retained occurrences matching the optional contract, window, tick range and result limit. */
+	/** @brief Copy retained occurrences matching the optional contract, window, tick range and result limit. */
 	[[nodiscard]] std::vector<DevErrorOccurrence> occurrenceRange(
 		const DevErrorOccurrenceQuery& query) const;
-	/** Aggregate retained occurrences by the requested contract, native-code or source grouping. */
+	/** @brief Aggregate retained occurrences by the requested contract, native-code or source grouping. */
 	[[nodiscard]] std::vector<DevErrorGroupSummary> groupSnapshot(
 		DevErrorGroupMode mode = DevErrorGroupMode::Contract) const;
-	/** Copy the retained raw stack with the requested identity, or return empty when unavailable. */
+	/** @brief Copy the retained raw stack with the requested identity, or return empty when unavailable. */
 	[[nodiscard]] std::optional<DevErrorStackTrace> stack(DevErrorStackId id) const;
-	/** Copy retained raw stack traces into owned storage. */
+	/** @brief Copy retained raw stack traces into owned storage. */
 	[[nodiscard]] std::vector<DevErrorStackTrace> stackSnapshot() const;
-	/** Copy all retained error-triggered evidence windows. */
+	/** @brief Copy all retained error-triggered evidence windows. */
 	[[nodiscard]] std::vector<DevErrorTriggeredCapture> captureSnapshot() const;
-	/** Copy a retained error-triggered capture, or return empty when its identity is unavailable. */
+	/** @brief Copy a retained error-triggered capture, or return empty when its identity is unavailable. */
 	[[nodiscard]] std::optional<DevErrorTriggeredCapture> capture(
 		DevErrorCaptureId id) const;
 	/**
-	 * Copy evaluated advice for one retained occurrence; prose views remain backed by the static
+	 * @brief Copy evaluated advice for one retained occurrence; prose views remain backed by the static
 	 * catalogue.
 	 */
 	[[nodiscard]] std::vector<DevErrorAdviceResult> advice(
 		DevErrorOccurrenceId id) const;
-	/** Borrow immutable static advice catalogue entries for the process lifetime. */
+	/** @brief Borrow immutable static advice catalogue entries for the process lifetime. */
 	[[nodiscard]] std::span<const DevErrorAdviceDescriptor> adviceCatalogue() const noexcept;
-	/** Copy the most recent retained fatal capsule, or return empty when unavailable. */
+	/** @brief Copy the most recent retained fatal capsule, or return empty when unavailable. */
 	[[nodiscard]] std::optional<DevErrorFatalCapsule> fatalCapsule() const noexcept;
 
 private:

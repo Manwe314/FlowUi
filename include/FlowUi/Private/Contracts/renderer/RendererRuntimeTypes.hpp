@@ -1,8 +1,8 @@
 #pragma once
 
 #include "FlowUi/Public/Contracts/renderer/GraphicsTypes.hpp"
-#include "FlowUi/Public/Core/configuration/RendererConfig.hpp"
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/RendererConfig.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
 
 #include <array>
 #include <cstdint>

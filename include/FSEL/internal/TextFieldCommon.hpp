@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -10,28 +10,43 @@
 #include <string_view>
 
 #include "FSEL/Theme.hpp"
-#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
-#include "FlowUi/Public/Core/managers/InputFieldManager.hpp"
+#include "FSEL/internal/PointerInteraction.hpp"
+#include "FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp"
 
 namespace FlowUi::FSEL {
 
-/** How a text editor synchronizes its buffer with the borrowed application string. */
+/** @addtogroup flowui_fsel
+ * @{
+ */
+
+/** @brief Choose when the editor exchanges text with its borrowed application string. */
 enum class TextFieldSyncPolicy : uint8_t {
 	/** Publish text edits to the application string during editing. */
 	Live = 0,
-	/** Publish text edits only when the edit session commits. */
+	/** Publish on dirty focus loss or on submit. Editing can precede publication. */
 	OnCommit,
 	/** Synchronize from the application string without editing it. */
 	ReadOnly,
 };
 
-/** Optional action notifications emitted after text field processing. */
+/**
+ * @brief Actions dispatched after TextInput or TextArea processes the field and builds its UI.
+ *
+ * When several events occur together, onChanged runs first, followed by
+ * onFocus, onCommit, onSubmit, onBlur, onUndoRequested and onRedoRequested.
+ * The synchronization policy controls when edits reach the application string.
+ */
 struct TextFieldActions {
-	/** Optional notification after the bound value changes. */
+	/**
+	 * Notify once for a nonempty edit transaction report. Live mode has
+	 * already published the text. In OnCommit mode the model may still have
+	 * its earlier value.
+	 */
 	ActionCall onChanged{};
-	/** Optional notification when the edit or drag transaction commits. */
+	/** Notify on focus loss or submission only if the session has edits to commit. */
 	ActionCall onCommit{};
-	/** Optional notification when the editor receives a submit request. */
+	/** Notify on submit even for a clean session, after any onCommit notification. */
 	ActionCall onSubmit{};
 	/** Optional notification when the editor gains focus. */
 	ActionCall onFocus{};
@@ -43,7 +58,7 @@ struct TextFieldActions {
 	ActionCall onRedoRequested{};
 };
 
-/** Optional colors for one text field state; empty values inherit the active theme. */
+/** @brief Optional colors for one text field state; empty values inherit the active theme. */
 struct TextFieldStateOverrides {
 	/** Surface background color in Clay RGBA channels. Empty inherits the active theme. */
 	std::optional<Clay_Color> backgroundColor = std::nullopt;
@@ -55,7 +70,7 @@ struct TextFieldStateOverrides {
 	std::optional<Clay_Color> borderColor = std::nullopt;
 };
 
-/** Optional caret and selection appearance overrides; empty values inherit InputFieldOverlayStyle. */
+/** @brief Optional caret and selection appearance overrides; empty values inherit InputFieldOverlayStyle. */
 struct TextFieldCaretOverrides {
 	/** Caret shape override. Empty inherits the active theme. */
 	std::optional<InputCaretShape> shape = std::nullopt;
@@ -78,6 +93,8 @@ struct TextFieldCaretOverrides {
 	/** Visible part of each caret blink cycle, in seconds. Empty inherits the active theme. */
 	std::optional<double> blinkVisibleSeconds = std::nullopt;
 };
+
+/** @} */
 
 namespace detail::text_field {
 
@@ -213,6 +230,8 @@ BuildResult requestAndSynchronize(
 	const bool editable = enabled && !params.readOnly &&
 		params.syncPolicy != TextFieldSyncPolicy::ReadOnly;
 
+	if (!enabled)
+		context.uiManager.setPointerPolicy(context.id, detail::pointer::blocked);
 	if (!enabled && state.wasFocused) {
 		manager.requestCaret(context.id, CaretRequestKind::ClearAll);
 	}

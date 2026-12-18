@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../RecordingResourceOps.hpp"
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererCompletionProof.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererReadbackTypes.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererRuntimeTypes.hpp"
@@ -10,9 +10,9 @@
 #include "FlowUi/Private/Contracts/renderer/RendererTransferTypes.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererViewportConcept.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererWorkReports.hpp"
-#include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
-#include "FlowUi/Private/Core/providerSelection/storage/StorageSystemSelection.hpp"
-#include "FlowUi/Public/Core/configuration/AppConfig.hpp"
+#include "FlowUi/Private/Core/Service/managers/storage/StorageBinding.hpp"
+#include "FlowUi/Private/Core/BootStrap/providerSelection/storage/StorageSystemSelection.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/AppConfig.hpp"
 #include "RecordingPlatformBridge.hpp"
 #include "RecordingRendererFwd.hpp"
 #include "RecordingRendererTypes.hpp"
@@ -24,7 +24,7 @@
 #include <span>
 #include <utility>
 #include <vector>
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingTypes.hpp"
 #endif
 
@@ -402,7 +402,7 @@ public:
 									  const RendererConfig&, const UiConfig&, const ResourceConfig&,
 									  PixelExtent, uint64_t, uint32_t, bool) noexcept;
 	[[nodiscard]] Status drainWindow(WindowState&, WindowId
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 									 ,
 									 devSystems::DevGpuTiming* timing = nullptr
 #endif
@@ -413,7 +413,7 @@ public:
 														  const WindowConfig&,
 														  const RendererConfig&, PixelExtent,
 														  storage::SubmissionSerial
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 														  ,
 														  devSystems::DevGpuTiming* timing = nullptr
 #endif
@@ -452,14 +452,14 @@ public:
 	[[nodiscard]] Result<PreparedFrame> prepare(WindowState&, ViewPortManager&,
 												const storage::FrameToken&,
 												const render::PacketTarget&, render::RenderInput
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 												,
 												devSystems::DevTimingRecorder*
 #endif
 												) noexcept;
 	[[nodiscard]] Result<renderer::FrameRecordingResult>
 	recordFrame(WindowState&, WindowId, uint32_t, const PreparedFrame&, ViewPortManager&
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 				,
 				devSystems::DevMonitoringAndReporting&, devSystems::WindowFrameKey,
 				devSystems::AppTickId
@@ -505,8 +505,8 @@ public:
 	[[nodiscard]] Status destroyViewportManager(ViewPortManager&) noexcept;
 	[[nodiscard]] Status beginViewportFrame(ViewPortManager&, uint32_t) noexcept;
 
-#if FLOW_UI_DEV_MODE
-#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 	/** Report actual app-wide owned CPU trace backing separately from per-window payloads. */
 	void appendDomainMemorySamples(devSystems::MemorySampleSink& sink) const noexcept;
 	/** Report per-window slot, binding and in-progress trace backing. */
@@ -521,7 +521,7 @@ public:
 														devSystems::DevGpuTiming&, uint64_t,
 														uint64_t, bool, bool) noexcept;
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	[[nodiscard]] Status configureReadback(bool) noexcept;
 	[[nodiscard]] Status
 	beginReadback(WindowState&, WindowId,
@@ -625,7 +625,7 @@ private:
 	uint32_t pendingPresentationCount_ = 0;
 	renderer::FrameAcquisitionState nextAcquisitionState_ = renderer::FrameAcquisitionState::Ready;
 	bool deferNextPresentation_ = false;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	devSystems::DevMonitoringAndReporting* monitoring_ = nullptr;
 	devSystems::DevTimingRecorder* timingRecorder_ = nullptr;
 #endif

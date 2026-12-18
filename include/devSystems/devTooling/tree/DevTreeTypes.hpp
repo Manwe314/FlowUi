@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <cstdint>
 #include <span>
@@ -11,9 +11,9 @@
 
 #include <clay.h>
 
-#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
-#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
-#include "FlowUi/Private/Core/elementSystem/ElementInstanceKey.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/WindowId.hpp"
+#include "FlowUi/Private/Core/UserInterface/elementSystem/ElementInstanceKey.hpp"
 
 namespace FlowUi::devSystems::tooling {
 
@@ -22,7 +22,7 @@ using DevFlowNodeIndex = uint32_t;
 /** @brief Sentinel indicating that a Flow node link is absent. */
 inline constexpr DevFlowNodeIndex InvalidFlowNode = UINT32_MAX;
 
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 /** @brief Zero-based index in one DevTreeSnapshot Clay node array. */
 using DevClayNodeIndex = uint32_t;
 /** @brief Sentinel indicating that a Clay node link is absent. */
@@ -53,7 +53,7 @@ enum class DevFlowNodeFlag : uint32_t {
 	AutoClosed = 1u << 3u,
 	/** @brief Capture of the invocation was canceled. */
 	CaptureCanceled = 1u << 4u,
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	/** @brief Expected numeric Clay root could not be resolved. */
 	MissingClayRoot = 1u << 5u,
 	/** @brief Multiple Clay nodes claim the expected root ID. */
@@ -117,7 +117,7 @@ struct DevFlowNode {
 	uint32_t sourceLine = 0;
 	/** @brief Invocation source column, or zero when unavailable. */
 	uint32_t sourceColumn = 0;
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	/** @brief First captured Clay emission ordinal belonging to this invocation. */
 	uint32_t emissionBegin = 0;
 	/** @brief Exclusive end of the invocation's Clay emission range. */
@@ -139,13 +139,13 @@ struct DevFlowForest {
 	std::vector<DevFlowNode> nodes{};
 	/** @brief Indices of top-level Flow invocation nodes. */
 	std::vector<DevFlowNodeIndex> roots{};
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	/** @brief Packed directly owned Clay node indices addressed by each Flow node's range. */
 	std::vector<DevClayNodeIndex> directClayNodes{};
 #endif
 };
 
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 /** @brief Presence flags for pointer/callback fields deliberately removed from copied Clay data. */
 struct DevClayPointerPresence {
 	/** @brief Whether source image data was nonnull. */
@@ -279,7 +279,7 @@ enum class DevTreeDiagnosticCode : uint16_t {
 	FlowNodeCapacityExceeded,
 	/** @brief Copied string capacity was exhausted. */
 	StringCapacityExceeded,
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	/** @brief Flow invocation has no matching Clay root. */
 	FlowElementMissingClayRoot,
 	/** @brief Flow invocation root ID matches multiple Clay nodes. */
@@ -309,7 +309,7 @@ struct DevTreeDiagnostic {
 	DevTreeDiagnosticCode code{};
 	/** @brief Associated Flow node, or InvalidFlowNode. */
 	DevFlowNodeIndex flow = InvalidFlowNode;
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	/** @brief Associated Clay node, or InvalidClayNode. */
 	DevClayNodeIndex clay = InvalidClayNode;
 #endif
@@ -325,7 +325,7 @@ struct DevTreeCaptureStats {
 	uint64_t frameNumber = 0;
 	/** @brief Number of copied Flow invocation nodes. */
 	uint32_t flowNodeCount = 0;
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	/** @brief Number of copied Clay layout nodes. */
 	uint32_t clayNodeCount = 0;
 	/** @brief Number of copied Clay attachment roots. */
@@ -363,22 +363,17 @@ struct DevTreeSnapshot {
 	WindowId window = InvalidWindowId;
 	/** @brief Capture frame supplied by the owning window. */
 	uint64_t frameNumber = 0;
-	/** @var uint64_t app_tick
-	 * @brief App-global tick owning this completed capture.
-	 */
-	/** @var uint64_t ui_runtime_frame
-	 * @brief Authoritative runtime window-frame identity associated with this capture.
-	 */
-	uint64_t app_tick = 0, ui_runtime_frame = 0;
+	uint64_t app_tick = 0, /**< Application tick that produced this capture. */
+		ui_runtime_frame = 0; /**< Authoritative runtime window-frame identity associated with this capture. */
 	/** @brief Monotonic publication identity. */
 	uint64_t generation = 0;
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	/** @brief Clay layout element count before synthetic development overlays. */
 	uint32_t authoredClayElementCount = 0;
 #endif
 	/** @brief Copied Flow invocation forest. */
 	DevFlowForest flow{};
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	/** @brief Copied Clay attachment forest when capture support is enabled. */
 	DevClayForest clay{};
 #endif
@@ -396,8 +391,12 @@ struct DevTreeSnapshot {
 	}
 };
 
-#if FLOW_UI_DEV_CAPTURE_CLAY
-/** @brief Borrow the entire contiguous Clay subtree owned by a Flow root; return empty for invalid/unresolved indices. The span expires with snapshot mutation/destruction. */
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
+/**
+ * @brief Borrow the contiguous Clay subtree rooted at a Flow invocation.
+ * @return An empty span for an unresolved root or invalid range. The view expires when the snapshot
+ * changes or is destroyed.
+ */
 [[nodiscard]] inline std::span<const DevClayNode> fullClaySubtree(
 	const DevTreeSnapshot& snapshot, DevFlowNodeIndex flow) noexcept {
 	if (flow >= snapshot.flow.nodes.size()) return {};
@@ -408,7 +407,11 @@ struct DevTreeSnapshot {
 	return std::span<const DevClayNode>(snapshot.clay.nodes).subspan(root, end - root);
 }
 
-/** @brief Borrow packed Clay node indices directly owned by the selected Flow invocation, excluding nested Flow contributions; invalid ranges return an empty span. */
+/**
+ * @brief Borrow Clay indices directly owned by a Flow invocation, excluding nested invocations.
+ * @return An empty span for invalid ranges. The view expires when the snapshot changes or is
+ * destroyed.
+ */
 [[nodiscard]] inline std::span<const DevClayNodeIndex> directClayContribution(
 	const DevTreeSnapshot& snapshot, DevFlowNodeIndex flow) noexcept {
 	if (flow >= snapshot.flow.nodes.size()) return {};

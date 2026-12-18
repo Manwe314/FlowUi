@@ -1,10 +1,10 @@
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticInteractionTargets.hpp"
-#if FLOW_UI_AGENTIC_WORKFLOW
-#include "FlowUi/Public/Core/application/AppService.hpp"
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
+#include "FlowUi/Public/Core/Service/AppService.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -52,7 +52,7 @@ namespace {
 [[nodiscard]] Result<AgenticResolvedInteractionTarget> resolve_error(AgenticError error) noexcept {
 	return unexpectedError(agentic_error(error));
 }
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 [[nodiscard]] AgenticInteractionRegion bounds_of(const tooling::DevClayNode& node) noexcept {
 	return {node.bounds.x, node.bounds.y, node.bounds.width, node.bounds.height};
 }
@@ -251,7 +251,7 @@ Result<AgenticResolvedInteractionTarget> AgenticInteractionTargetRegistry::resol
 				}
 			return resolve_error(AgenticError::unavailable);
 		}
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 		if (!tree.stats.complete || tree.stats.truncated || !tree.generation)
 			return resolve_error(AgenticError::unavailable);
 		const tooling::DevClayNode* selected = nullptr;
@@ -386,7 +386,7 @@ Result<Json> AgenticInteractionTargetRegistry::discover(AppService& application,
 		const auto& tree = FlowUi::detail::requireApiValue(devUi(application, window)).get().devTreeSnapshot();
 		Json rows = Json::make_array();
 		bool truncated = false;
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 		for (const auto& node : tree.clay.nodes) {
 			if (rows.array.size() >= limit) {
 				truncated = true;

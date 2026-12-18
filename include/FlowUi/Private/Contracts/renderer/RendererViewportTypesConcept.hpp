@@ -1,8 +1,8 @@
 #pragma once
 
 #include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#include "FlowUi/Public/Core/identificationTypes/TextureHandle.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/TextureHandle.hpp"
 
 #include <concepts>
 #include <cstdint>
@@ -92,7 +92,7 @@ concept RendererViewportTypesConcept =
 			generation = {}
 		} noexcept -> std::same_as<typename ViewportTypes::TargetGeneration&>;
 	}
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	&&
 	requires {
 		typename ViewportTypes::DevCapture;
@@ -126,7 +126,7 @@ concept RendererViewportTypesConcept =
 		requires std::same_as<decltype(capture.recorded), bool>;
 	}
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	&&
 	requires(typename ViewportTypes::ImageResource& image) {
 		requires std::is_member_object_pointer_v<

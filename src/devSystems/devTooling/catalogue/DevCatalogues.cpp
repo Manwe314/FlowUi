@@ -1,7 +1,7 @@
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 #include "devSystems/devTooling/catalogue/DevCatalogues.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <algorithm>
 #include <filesystem>
@@ -10,12 +10,12 @@
 #include <unordered_map>
 #include <utility>
 
-#include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
-#include "FlowUi/Public/Core/managers/ActionManager.hpp"
-#include "FlowUi/Public/Core/managers/FontManager.hpp"
-#include "FlowUi/Public/Core/managers/IconManager.hpp"
-#include "FlowUi/Public/Core/managers/ImageManager.hpp"
-#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
+#include "FlowUi/Private/Core/Service/managers/storage/StorageBinding.hpp"
+#include "FlowUi/Public/Core/Service/managers/ActionManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/FontManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/IconManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ImageManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ThemeManager.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
 #include "devSystems/devTooling/schema/DevSchemaRegistry.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"

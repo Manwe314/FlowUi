@@ -1,16 +1,16 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <memory>
 #include <utility>
-#include "FlowUi/Public/Core/errorManagement/Error.hpp"
-#include "FlowUi/Public/Core/configuration/DevToolsConfig.hpp"
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
-#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
-#include "FlowUi/Public/Core/managers/types/ShortcutTypes.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Error.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/DevToolsConfig.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/Service/managers/types/ShortcutTypes.hpp"
 
 namespace FlowUi {
 class AppService;
@@ -22,7 +22,7 @@ class StorageBinding;
 
 namespace FlowUi::devSystems {
 struct DevInterfaceState;
-#if FLOW_UI_AGENTIC_WORKFLOW && FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 namespace interface_elements {
 struct MemoryDataset;
 }
@@ -56,7 +56,7 @@ public:
 	/* True while the retained developer window is suspended without UI dispatch. */
 	[[nodiscard]] bool suspended() const noexcept { return suspended_; }
 	[[nodiscard]] WindowId windowId() const noexcept { return windowId_; }
-#if FLOW_UI_AGENTIC_WORKFLOW && FLOWUI_DEV_MEMORY_LEVEL >= 1
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 1
 	/** Offer the exported memory interval in the existing saved-dataset selector. */
 	[[nodiscard]] bool store_memory_capture(interface_elements::MemoryDataset&& dataset) noexcept;
 #endif

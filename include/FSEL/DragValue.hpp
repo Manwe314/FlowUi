@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,7 +19,11 @@
 
 namespace FlowUi::FSEL {
 
-/** Gesture state retained by a DragValue instance between frames. */
+/** @addtogroup flowui_fsel
+ * @{
+ */
+
+/** @brief Gesture state retained by a DragValue instance between frames. */
 enum class DragValueInteractionMode : uint8_t {
 	/** No active pointer gesture or text edit. */
 	Idle = 0,
@@ -32,8 +36,10 @@ enum class DragValueInteractionMode : uint8_t {
 };
 
 /**
- * Per-invocation DragValue configuration. Borrowed models and text must remain valid through the
- * frame; empty visual overrides inherit the active FSELTheme.
+ * @brief Configure a DragValue invocation.
+ *
+ * Keep borrowed models and text alive through the frame. Unset appearance
+ * overrides inherit the active FSELTheme.
  */
 template<NumericValueType T>
 struct DragValueParameters {
@@ -53,7 +59,7 @@ struct DragValueParameters {
 	ActionCall onRedoRequested{};
 	/** Borrowed authoritative native value. Null disables interaction. */
 	T* value = nullptr;
-	/** Maximum UTF-8 byte length accepted by the editor buffer. */
+	/** UTF-8 byte limit on edits. Initialization does not truncate the starting text. */
 	size_t maxBytes = 128;
 
 	/** Appearance when enabled and idle. Empty colors inherit the theme. */
@@ -90,9 +96,13 @@ struct DragValueParameters {
 	std::optional<FontFamilyId> fontFamily = std::nullopt;
 	/** Font weight requested for text, such as 400 for normal. Empty inherits the active theme. */
 	std::optional<uint32_t> fontWeight = std::nullopt;
-	/** Native value delta used by a step button or one drag step. */
+	/**
+	 * Add or subtract this positive finite amount per horizontal drag step.
+	 * Both bounds must be finite and minimum must be at most maximum. Step
+	 * offsets from the value at press saturate at the bounds without overflow.
+	 */
 	T step = T{1};
-	/** Horizontal pointer travel in pixels for one native value step; must be positive. */
+	/** Positive finite horizontal travel in layout pixels for one step. */
 	float pixelsPerStep = 4.0f;
 	/** Horizontal travel in pixels needed to classify a press as a drag. */
 	float dragThreshold = 4.0f;
@@ -109,7 +119,7 @@ struct DragValueParameters {
 	 * theme.
 	 */
 	std::optional<Clay_Padding> padding = std::nullopt;
-	/** Text font size in layout pixels. Empty inherits the active theme. */
+	/** Text font size in points. Empty inherits the active theme. */
 	std::optional<uint16_t> fontSize = std::nullopt;
 	/** Additional spacing between glyphs in layout pixels. Empty inherits the active theme. */
 	std::optional<uint16_t> letterSpacing = std::nullopt;
@@ -134,7 +144,7 @@ struct DragValueParameters {
 	bool clearFocusOnSubmit = true;
 };
 
-/** Per-instance interaction state maintained by the element and retained by ElementManager. */
+/** @brief Per-instance interaction state maintained by the element and retained by ElementManager. */
 template<NumericValueType T>
 struct DragValueState {
 	/** Current gesture classification retained for this element instance. */
@@ -154,14 +164,14 @@ struct DragValueState {
 };
 
 /**
- * Default stable definition identity for the supported native value types; supply an explicit
+ * @brief Default stable definition identity for the supported native value types; supply an explicit
  * definition ID for other NumericValueType specializations.
  */
 template<NumericValueType T>
 struct DefaultDragValueIdentity;
 
 /**
- * Default stable definition identity for the supported native value types; supply an explicit
+ * @brief Default stable definition identity for the supported native value types; supply an explicit
  * definition ID for other NumericValueType specializations.
  */
 template<>
@@ -172,7 +182,7 @@ struct DefaultDragValueIdentity<int> {
 };
 
 /**
- * Default stable definition identity for the supported native value types; supply an explicit
+ * @brief Default stable definition identity for the supported native value types; supply an explicit
  * definition ID for other NumericValueType specializations.
  */
 template<>
@@ -183,7 +193,7 @@ struct DefaultDragValueIdentity<unsigned int> {
 };
 
 /**
- * Default stable definition identity for the supported native value types; supply an explicit
+ * @brief Default stable definition identity for the supported native value types; supply an explicit
  * definition ID for other NumericValueType specializations.
  */
 template<>
@@ -193,18 +203,18 @@ struct DefaultDragValueIdentity<float> {
 		DefinitionID("FSEL.drag-value.float");
 };
 
-/** Build-only native numeric scrub field with click-to-edit text entry. */
+/** @brief Build-only native numeric scrub field with click-to-edit text entry. */
 template<
 	NumericValueType T,
 	FlowDefinitionID Definition = DefaultDragValueIdentity<T>::value>
 struct DragValue {
-	/** Per-invocation configuration copied into ElementBuilder. */
+	/** @brief Per-invocation configuration copied into ElementBuilder. */
 	using Parameters = DragValueParameters<T>;
-	/** Per-instance state owned and retained by ElementManager. */
+	/** @brief Per-instance state owned and retained by ElementManager. */
 	using State = DragValueState<T>;
-	/** Frame-scoped context supplied to the element build hooks. */
+	/** @brief Frame-scoped context supplied to the element build hooks. */
 	using BuildContext = ElementBuildContext<DragValue>;
-	/** Frame-scoped context supplied to pointer and logic hooks. */
+	/** @brief Frame-scoped context supplied to pointer and logic hooks. */
 	using InteractionContext = ElementInteractionContext<DragValue>;
 
 	/** Stable definition identity used for registration, state and semantic parts. */
@@ -212,7 +222,7 @@ struct DragValue {
 	/** Human-readable element name used by development tools. */
 	static constexpr std::string_view debugName = "FSEL DragValue";
 
-	/** Definition-time semantic parts used to address child surfaces and interaction targets. */
+	/** @brief Definition-time semantic parts used to address child surfaces and interaction targets. */
 	struct Parts {
 		/** Semantic identity of the content part relative to its owner instance. */
 		static constexpr FlowElementPart content = Part("content");
@@ -221,8 +231,8 @@ struct DragValue {
 	};
 
 	/**
-	 * ElementBuilder hover hook; requests the enabled control cursor. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Request the edit or drag cursor according to the available interaction.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onHovered(InteractionContext& context) {
 		if (!canStartInteraction(context.params)) {
@@ -241,8 +251,8 @@ struct DragValue {
 	}
 
 	/**
-	 * ElementBuilder press hook; begins the enabled control interaction. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Capture the horizontal press position and native value for a possible drag.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onPressed(InteractionContext& context) {
 		auto& state = context.state();
@@ -254,24 +264,28 @@ struct DragValue {
 			return;
 		}
 
-		const FrameInput& input = context.uiManager.getCurrentFrameInput();
 		state.mode = DragValueInteractionMode::Pending;
-		state.pointerXAtPress = input.mouseX;
+		state.pointerXAtPress = detail::pointer::pressPosition(context).x;
 		state.valueAtPress = *context.params.value;
 	}
 
 	/**
-	 * ElementBuilder release hook; completes or cancels the pending interaction. @param context
-	 * Borrowed context valid for this callback only.
+	 * @brief Start text entry on an eligible click below the drag threshold.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onReleased(InteractionContext& context) {
 		auto& state = context.state();
 		if (state.mode != DragValueInteractionMode::Pending) {
 			return;
 		}
-		// A drag transitions out of Pending while the button is held. If the
-		// gesture is still pending at release, classify it as a click so small
-		// pointer jitter cannot prevent click-to-edit.
+		// The last motion and release can share one poll. Let runLogic apply
+		// the terminal delta before treating the gesture as a click.
+		const auto sample = detail::pointer::dragSample(context);
+		if (sample && canDrag(context.params) &&
+			detail::drag_value::crossedThreshold(sample->position.x - state.pointerXAtPress,
+												 context.params.dragThreshold)) {
+			return;
+		}
 		if (canEditText(context.params)) {
 			state.mode = DragValueInteractionMode::Editing;
 			state.forceTextSynchronization = true;
@@ -284,8 +298,8 @@ struct DragValue {
 	}
 
 	/**
-	 * ElementBuilder logic hook; reconciles retained interaction state with the current input.
-	 * @param context Borrowed context valid for this callback only.
+	 * @brief Apply the sampled drag offset, commit on release or cancel on lost capture or Escape.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void runLogic(InteractionContext& context) {
 		auto& state = context.state();
@@ -293,39 +307,32 @@ struct DragValue {
 			state.mode == DragValueInteractionMode::Editing) {
 			return;
 		}
-		if (!hasUsableBinding(context.params)) {
+		const auto sample = detail::pointer::dragSample(context);
+		if (!sample || !hasUsableBinding(context.params) ||
+			escapeIsDown(context.uiManager.getPreviousFrameInput())) {
 			cancelGesture(context);
 			return;
 		}
 
-		const FrameInput& input = context.uiManager.getCurrentFrameInput();
-		const float horizontalDelta = input.mouseX - state.pointerXAtPress;
+		const float horizontalDelta = sample->position.x - state.pointerXAtPress;
 		if (state.mode == DragValueInteractionMode::Pending) {
-			if (!input.mouseDown[0]) {
-				// Keep the press pending until onReleased classifies it as a
-				// click-to-edit gesture. Clearing it here races the release
-				// callback and makes every short click behave like a cancelled drag.
-				return;
-			}
 			if (!canDrag(context.params) ||
 				!detail::drag_value::crossedThreshold(
 					horizontalDelta,
 					context.params.dragThreshold)) {
+				if (sample->released)
+					state.mode = DragValueInteractionMode::Idle;
 				return;
 			}
 			state.mode = DragValueInteractionMode::Dragging;
 		}
 
-		if (escapeIsDown(input)) {
-			cancelGesture(context);
-			return;
-		}
 		if (!canDrag(context.params)) {
 			cancelGesture(context);
 			return;
 		}
 
-		if (input.mouseDown[0]) {
+		if (!sample->released) {
 			requestDragCursor(context);
 		}
 		const detail::numeric::Bounds<T> bounds = resolveBounds(context.params);
@@ -344,7 +351,7 @@ struct DragValue {
 				state.editSession.lastValidValue = next;
 			}
 		}
-		if (!input.mouseDown[0]) {
+		if (sample->released) {
 			detail::numeric_control::commitEdit(context);
 			state.mode = DragValueInteractionMode::Idle;
 			state.forceTextSynchronization = true;
@@ -352,8 +359,8 @@ struct DragValue {
 	}
 
 	/**
-	 * ElementBuilder draw hook; emits this control and its children for the active frame. @param
-	 * context Borrowed context valid for this callback only.
+	 * @brief Synchronize the numeric editor and draw the formatted value or editable text.
+	 * @param context Build data borrowed for this callback.
 	 */
 	static void buildElement(BuildContext& context) {
 		const FSELDragValueTheme& dragTheme =
@@ -364,6 +371,8 @@ struct DragValue {
 		const detail::numeric::Bounds<T> bounds = resolveBounds(context.params);
 		const bool fieldEnabled = isBoundAndEnabled(context.params) && bounds.valid;
 		const bool textEditable = fieldEnabled && canEditText(context.params);
+		if (!canStartInteraction(context.params))
+			context.uiManager.setPointerPolicy(context.id, detail::pointer::blocked);
 
 		if (state.mode == DragValueInteractionMode::Editing && !textEditable) {
 			const bool hadFocus = state.wasFocused;
@@ -530,6 +539,10 @@ struct DragValue {
 
 		if ((submitted && context.params.clearFocusOnSubmit) ||
 			blurred || cancelled) {
+			// Hand the next press back to the scrub control as soon as editing ends.
+			request.contentElementId = {};
+			request.textElementId = {};
+			field = manager.requestField(context.id, request);
 			detail::numeric_control::invoke(context, context.params.onBlur);
 		}
 		if (editing && detail::text_field::hasCommand(
@@ -768,20 +781,11 @@ private:
 	}
 };
 
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a DragValue<int>. */
 inline constexpr DragValue<int> kDragValueInt{};
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a DragValue<unsigned int>. */
 inline constexpr DragValue<unsigned int> kDragValueUInt{};
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a DragValue<float>. */
 inline constexpr DragValue<float> kDragValueFloat{};
 
 static_assert(validate_flow_element<DragValue<int>>());
@@ -789,5 +793,7 @@ static_assert(DrawableFlowElement<DragValue<int>>);
 static_assert(!ConstructibleFlowElement<DragValue<int>>);
 static_assert(validate_flow_element<DragValue<unsigned int>>());
 static_assert(validate_flow_element<DragValue<float>>());
+
+/** @} */
 
 } // namespace FlowUi::FSEL

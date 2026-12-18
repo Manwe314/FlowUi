@@ -4,7 +4,7 @@
 #include "FlowUi/Private/Contracts/renderer/RendererStorageTypes.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/VulkanGraphicsTypes.hpp"
 #include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
 
 struct VulkanContext;
 

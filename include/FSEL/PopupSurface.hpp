@@ -1,21 +1,22 @@
 #pragma once
 
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 #include <cstdint>
 #include <optional>
 #include <string_view>
 
 #include "FSEL/Theme.hpp"
-#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
-#include "FlowUi/Public/Core/managers/PopupManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/UserInterface/popups/PopupManager.hpp"
 
 namespace FlowUi::FSEL {
 
-/**
- * Per-invocation PopupSurface configuration. Borrowed models and text must remain valid through
- * the frame; empty visual overrides inherit the active FSELTheme.
+/** @addtogroup flowui_fsel
+ * @{
  */
+
+/** @brief Set the popup placement request, dismissal action and optional styling. */
 struct PopupSurfaceParameters {
 	/** Anchor, placement, layer and dismissal configuration passed to PopupManager. */
 	PopupRequest popupRequest{};
@@ -52,16 +53,16 @@ struct PopupSurfaceParameters {
 };
 
 /**
- * Construct-only popup root. The caller controls presence and authors arbitrary
+ * @brief Construct-only popup root. The caller controls presence and authors arbitrary
  * children; PopupManager supplies placement, overflow correction, stacking,
  * measurement, and dismissal behavior.
  */
 struct PopupSurface {
-	/** Per-invocation configuration copied into ElementBuilder. */
+	/** @brief Per-invocation configuration copied into ElementBuilder. */
 	using Parameters = PopupSurfaceParameters;
-	/** Frame-scoped context supplied to the element build hooks. */
+	/** @brief Frame-scoped context supplied to the element build hooks. */
 	using BuildContext = ElementBuildContext<PopupSurface>;
-	/** Frame-scoped context supplied to pointer and logic hooks. */
+	/** @brief Frame-scoped context supplied to pointer and logic hooks. */
 	using InteractionContext = ElementInteractionContext<PopupSurface>;
 
 	/** Stable definition identity used for registration, state and semantic parts. */
@@ -71,8 +72,8 @@ struct PopupSurface {
 	static constexpr std::string_view debugName = "FSEL PopupSurface";
 
 	/**
-	 * ElementBuilder logic hook; reconciles retained interaction state with the current input.
-	 * @param context Borrowed context valid for this callback only.
+	 * @brief Consume the pending popup dismissal, if any, and invoke onDismissed.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void runLogic(InteractionContext& context) {
 		if (context.uiManager.popups().consumeDismissed(context.id)) {
@@ -81,9 +82,9 @@ struct PopupSurface {
 	}
 
 	/**
-	 * ElementBuilder construct hook; returns the themed root declaration for caller-authored
-	 * children. @param context Borrowed context valid for this callback only. @return Root Clay
-	 * declaration; the builder opens it for child composition.
+	 * @brief Request popup placement and build the visible, measuring or inert floating root.
+	 * @param context Build data borrowed for this callback.
+	 * @return The root declaration that construct() opens for child composition.
 	 */
 	static Clay_ElementDeclaration constructElement(BuildContext& context) {
 		const FSELPopupSurfaceTheme& theme =
@@ -135,13 +136,12 @@ private:
 	}
 };
 
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a PopupSurface. */
 inline constexpr PopupSurface kPopupSurface{};
 static_assert(validate_flow_element<PopupSurface>());
 static_assert(ConstructibleFlowElement<PopupSurface>);
 static_assert(!DrawableFlowElement<PopupSurface>);
+
+/** @} */
 
 } // namespace FlowUi::FSEL

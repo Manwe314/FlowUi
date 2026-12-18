@@ -1,8 +1,8 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/devInterface/Performance/Workbench/DevWorkbenchHeader.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
 #include "devSystems/devInterface/Performance/Workbench/DevTimelineViewport.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include <algorithm>
 namespace FlowUi::devSystems::interface_elements {
 namespace {

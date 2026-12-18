@@ -1,8 +1,8 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/devInterface/Diagnostics/Selector/DevDiagnosticsSelector.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include "FSEL/RadioChoice.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsModel.hpp"

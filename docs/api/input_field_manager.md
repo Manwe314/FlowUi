@@ -1,30 +1,26 @@
 # Input Field Manager API
 
-[Public declarations](include/FlowUi/Public/Core/managers/InputFieldManager.hpp) · [Field values](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp)
+[Public declarations](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp) · [Field values](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldTypes.hpp)
 
-The window-owned manager retains editable text by strong Flow ID or window-local InputField `ResourceKey`. An element requests its snapshot once per UI build and draws its Clay text/content nodes. Initial text is copied only for a new field. Typed local/global/part IDs remain distinct identities; `ResourceKey` identities are normalized in the InputField domain.
+The window-owned manager retains editable text by local, global or part ID, or by a named `ResourceKey` in the `InputField` domain. Request each active field with its configuration and Clay text/content IDs every build. A focused field omitted from the build loses primary focus at finalization.
 
-Single-line fields expose contiguous text. Multiline fields expose visible lines and chunked `FieldTextView`; submit each emitted visible text line with the frame-scoped handle. Text, visible-line spans, selections, and edit/command reports borrow manager storage and must be copied before mutation/removal or frame advancement. Reversible transaction reports must be copied into application-owned undo history.
+The first `requestField()` copies `initialText`, even when a previous caret request created state. `maxBytes` limits edits and does not truncate initial text. A newline in initial single-line text selects multiline storage and sets `modeChangeRejected`. Check `snapshot.mode` for the retained mode. Later requests preserve edited text.
+
+Single-line text is contiguous. For multiline text, use `FieldTextView` chunks or `copy()` and submit each emitted visible line with the frame-scoped handle. After synchronizing external text you may request a fresh snapshot in the same build. Copy needed text, visible lines, selections, transactions and command requests before a new request, mutation, removal or frame advancement can invalidate them. Copy reversible transactions into application-owned undo history. `snapshot.commandRequests` reports requests such as undo and redo from [shortcuts](docs/api/shortcut_manager.md#default-shortcuts-and-undoredo-migration).
 
 ## Acquire the manager
 
-`App` getters return `Result<std::reference_wrapper<T>>`. Check the wrapper, then name the borrowed object as a normal reference:
-
-**Example:**
+In the build callback, borrow the current window's manager directly.
 
 ```cpp
-auto result = app.ui();
-if (!result) {
-    throw FlowUi::FlowUiException(result.error());
-}
-FlowUi::UiManager& manager = result->get();
+auto& manager = ui.inputFields();
 ```
 
-Call `ui.inputFields()` on that `UiManager&` to obtain the direct manager reference. The reference is borrowed; the App must outlive it, and window-owned managers must also stay within their owning window lifetime. The examples use an already acquired manager reference and existing field/window identities where needed. Field acquisition and mutations return direct values, booleans or `EditResult`; operational failures throw and must leave the failed invocation. `frameStatus()` and `FieldTextView::copy()` retain checked results. Include the relevant manager/value headers and `FlowUi/Public/Core/graphics/Color.hpp` for the public `ValueOrThrow` convenience.
+The examples use a `fieldId` matching the type shown for each overload. Named operations infer `ResourceDomain::InputField` and the current window when omitted. A zero key raises `FlowUiException` with `InvalidResourceKey`. A different explicit domain or window also fails validation. Even `ClearAll` and operations on missing fields validate the key first. For runtime text use [ResourceKey::fromName](include/FlowUi/Public/Core/Service/identificationTypes/ResourceKey.hpp) and keep the spelling alive while the developer-build key borrows it.
 
-ResourceKey overloads infer the manager's resource domain when unspecified and require this manager's window-local scope; incompatible explicit domains/scopes are errors.
+Field requests and edits return direct values. A `false` answer, empty snapshot or rejected `EditResult` is an ordinary outcome. `frameStatus()` and `FieldTextView::copy()` return checked results. See [result handling](docs/api/result_handling.md) for `ValueOrThrow`.
 
-Direct `bool` return values describe the operation outcome, so `false` is an ordinary rejection/no-change answer. `EditResult` likewise distinguishes applied, no-change and rejected edits without an outer Result. Operational exceptions latch failure and belong to the enclosing frame boundary.
+A throwing field operation latches failure. Library validation and storage failures raise `FlowUiException`. Other exceptions propagate unchanged. Stop building and propagate the exception or return a failed status so managed dispatch can cancel the frame. Catching an exception does not clear a recorded failure. `UiManager::frameStatus()` checks UI, input field and popup errors in that order.
 
 ## Value helpers: FieldTextView
 
@@ -46,7 +42,7 @@ FlowUi::FieldTextView textView;
 const auto isEmpty = textView.empty();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldTypes.hpp).
 
 ### **sizeBytes**
 
@@ -65,7 +61,7 @@ Valid only while the underlying field view remains alive and unmodified.
 const auto byteCount = value.sizeBytes();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldTypes.hpp).
 
 ### **empty**
 
@@ -84,7 +80,7 @@ Valid only while the underlying field view remains alive and unmodified.
 const auto isEmpty = value.empty();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldTypes.hpp).
 
 ### **contiguous**
 
@@ -103,7 +99,7 @@ The borrowed bytes are invalidated by field mutation/removal or manager destruct
 const auto contiguousText = value.contiguous();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldTypes.hpp).
 
 ### **copy**
 
@@ -112,11 +108,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.h
 - **Returns:** `Result<std::string>`; check success before accessing the value; use `.error()` on failure.
 - **Arguments:** none.
 
-Copy a full document or byte range to caller-owned text. Success contains an owning std::string. Bounds are clamped to the document; a detached view successfully copies an empty string. Allocation/storage failures are errors.
-
-The range is half-open in UTF-8 bytes. Copy while the view is valid; the resulting string survives later field mutations.
-
-Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
+Copy the document while its view is valid. The returned `std::string` survives field mutations. A detached view copies an empty string. Allocation and storage failures return `FlowUiError`.
 
 **Example:**
 
@@ -128,7 +120,7 @@ if (!result) {
 std::string text = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldTypes.hpp).
 
 ### **copy**
 
@@ -137,11 +129,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.h
 - **Returns:** `Result<std::string>`; check success before accessing the value; use `.error()` on failure.
 - **Arguments:** `range` half-open UTF-8 byte interval
 
-Copy a full document or byte range to caller-owned text. Success contains an owning std::string. Bounds are clamped to the document; a detached view successfully copies an empty string. Allocation/storage failures are errors.
-
-The range is half-open in UTF-8 bytes. Copy while the view is valid; the resulting string survives later field mutations.
-
-Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
+Copy a half-open range of UTF-8 bytes, clamped to the document, into an owning `std::string`. A detached view copies an empty string. Allocation and storage failures return `FlowUiError`.
 
 **Example:**
 
@@ -153,7 +141,7 @@ if (!result) {
 std::string text = std::move(*result);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldTypes.hpp).
 
 ### **forEachChunk**
 
@@ -166,8 +154,6 @@ Synchronously visit text chunks overlapping a byte range. Makes no callbacks for
 
 Bounds are clamped. Chunks are borrowed only during each call; copy to retain them and do not mutate the field while visiting. Visitor exceptions propagate unchanged; earlier visitor side effects remain visible.
 
-Exceptions: Visitor exceptions propagate unchanged.
-
 **Example:**
 
 ```cpp
@@ -175,7 +161,7 @@ std::string ownedText;
 value.forEachChunk(FlowUi::TextRange{0, value.sizeBytes()}, [&ownedText](std::string_view chunk) { ownedText.append(chunk); });
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldTypes.hpp).
 
 ## Value helpers: FieldHandle
 
@@ -183,7 +169,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.h
 
 #### `[[nodiscard]] constexpr explicit operator bool() const noexcept`
 
-- **Returns:** `explicit operator`
+- **Returns:** `bool`
 - **Arguments:** none.
 
 Test whether the opaque handle contains a field slot. Returns value != 0; it does not validate frameEpoch or current field existence.
@@ -193,17 +179,17 @@ Only submitTextSpan() checks whether a handle is acceptable for the current fram
 **Example:**
 
 ```cpp
-const auto valid = static_cast<bool>(value);
+const bool hasSlot = static_cast<bool>(value);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldTypes.hpp).
 
 ### **operator==**
 
 #### `friend constexpr bool operator==(FieldHandle, FieldHandle) noexcept = default`
 
-- **Returns:** `friend bool`
-- **Arguments:** none.
+- **Returns:** `bool`
+- **Arguments:** Two field handles.
 
 Compare two field tokens by slot identity and frame epoch. Returns true only when both value and frameEpoch match.
 
@@ -215,7 +201,7 @@ Equality does not establish that either token is accepted by the current frame.
 const auto sameHandle = value == other;
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/InputFieldTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldTypes.hpp).
 
 ## Public API
 
@@ -230,8 +216,6 @@ Read the latched failure for the current input-field frame. Success means no fai
 
 A successful later call does not clear an earlier frame failure. UiManager checks this status when completing the frame.
 
-Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
-
 **Example:**
 
 ```cpp
@@ -241,7 +225,7 @@ if (!result) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **requestField**
 
@@ -250,11 +234,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 - **Returns:** `FieldQueryResult`.
 - **Arguments:** `fieldId`, `request` operation configuration
 
-Register or update a field and borrow its current frame snapshot. Returns FieldQueryResult directly; an empty strong ID yields an empty snapshot. New fields copy initialText; later requests preserve edited text.
-
-Call once per field during its active UI build. Update config and Clay text/content IDs each frame. An unrequested focused field loses primary focus at frame finalization. Text, visible lines, selections, and transaction spans are manager-owned; copy data before field mutation/removal or the next frame invalidates it.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
+Register or refresh a field by local element ID and borrow its current snapshot. An empty strong ID yields an empty snapshot.
 
 **Example:**
 
@@ -263,10 +243,10 @@ FlowUi::FieldRequest request{};
 request.initialText = "Search";
 request.textElementId = textElementId;
 request.contentElementId = contentElementId;
-const FlowUi::FieldQueryResult field = manager.requestField(fieldId, request);
+const FlowUi::FieldQueryResult snapshot = manager.requestField(fieldId, request);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **requestField**
 
@@ -275,11 +255,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 - **Returns:** `FieldQueryResult`.
 - **Arguments:** `fieldId`, `request` operation configuration
 
-Register or update a field and borrow its current frame snapshot. Returns FieldQueryResult directly; an empty strong ID yields an empty snapshot. New fields copy initialText; later requests preserve edited text.
-
-Call once per field during its active UI build. Update config and Clay text/content IDs each frame. An unrequested focused field loses primary focus at frame finalization. Text, visible lines, selections, and transaction spans are manager-owned; copy data before field mutation/removal or the next frame invalidates it.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
+Register or refresh a field by global ID in this window. An empty strong ID yields an empty snapshot.
 
 **Example:**
 
@@ -288,10 +264,10 @@ FlowUi::FieldRequest request{};
 request.initialText = "Search";
 request.textElementId = textElementId;
 request.contentElementId = contentElementId;
-const FlowUi::FieldQueryResult field = manager.requestField(fieldId, request);
+const FlowUi::FieldQueryResult snapshot = manager.requestField(fieldId, request);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **requestField**
 
@@ -300,11 +276,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 - **Returns:** `FieldQueryResult`.
 - **Arguments:** `fieldId`, `request` operation configuration
 
-Register or update a field and borrow its current frame snapshot. Returns FieldQueryResult directly; an empty strong ID yields an empty snapshot. New fields copy initialText; later requests preserve edited text.
-
-Call once per field during its active UI build. Update config and Clay text/content IDs each frame. An unrequested focused field loses primary focus at frame finalization. Text, visible lines, selections, and transaction spans are manager-owned; copy data before field mutation/removal or the next frame invalidates it.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
+Register or refresh a field by semantic part ID in this window. An empty strong ID yields an empty snapshot.
 
 **Example:**
 
@@ -313,10 +285,10 @@ FlowUi::FieldRequest request{};
 request.initialText = "Search";
 request.textElementId = textElementId;
 request.contentElementId = contentElementId;
-const FlowUi::FieldQueryResult field = manager.requestField(fieldId, request);
+const FlowUi::FieldQueryResult snapshot = manager.requestField(fieldId, request);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **requestField**
 
@@ -325,24 +297,20 @@ See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 - **Returns:** `FieldQueryResult`.
 - **Arguments:** `key` logical resource identity, `request` operation configuration
 
-Register or update a field and borrow its current frame snapshot. Returns FieldQueryResult directly; an empty strong ID yields an empty snapshot. New fields copy initialText; later requests preserve edited text.
-
-Call once per field during its active UI build. Update config and Clay text/content IDs each frame. An unrequested focused field loses primary focus at frame finalization. Text, visible lines, selections, and transaction spans are manager-owned; copy data before field mutation/removal or the next frame invalidates it. ResourceKey overloads infer the manager's resource domain when unspecified and require this manager's window-local scope; incompatible explicit domains/scopes are errors.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
+Register or refresh a named field and borrow its snapshot. The key must pass domain and window validation.
 
 **Example:**
 
 ```cpp
-const FlowUi::ResourceKey key{.name = "search"};
+const FlowUi::ResourceKey key{"search"};
 FlowUi::FieldRequest request{};
 request.initialText = "Search";
 request.textElementId = textElementId;
 request.contentElementId = contentElementId;
-const FlowUi::FieldQueryResult field = manager.requestField(key, request);
+const FlowUi::FieldQueryResult snapshot = manager.requestField(key, request);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **submitTextSpan**
 
@@ -353,9 +321,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 
 Associate a visible multiline Clay text node with its document range. Returns true when accepted; false means an expired handle, unknown field, invalid text ID/range, or range not matching a visible line.
 
-Submit every emitted VisibleTextLine during the same frame as requestField(). FieldHandle::operator bool only tests its slot and does not validate the epoch.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
+For each emitted `line` in `snapshot.visibleLines`, submit its actual Clay text node ID in the same build. Use `snapshot.field` from the latest `requestField()`. `FieldHandle::operator bool` tests the slot only. Submission validates the epoch.
 
 **Example:**
 
@@ -365,10 +331,10 @@ const FlowUi::FieldTextSpanSubmission span{
     .textElementId = textElementId,
     .visualLineIndex = line.visualLineIndex,
 };
-const auto accepted = manager.submitTextSpan(field, span);
+const auto accepted = manager.submitTextSpan(snapshot.field, span);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **requestCaret**
 
@@ -377,11 +343,9 @@ See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 - **Returns:** `void` (no payload).
 - **Arguments:** `fieldId`, `kind` caret operation
 
-Apply a focus or caret request to persistent field state. Returns normally when the request completes. SetPrimary may create empty state before requestField(); ClearAll clears every field's focus and ignores a strong identity; ResourceKey overloads still validate their key before applying it.
+`SetPrimary` can create empty state before `requestField()`. `ClearAll` clears every field's focus and ignores the strong ID.
 
-SetPrimary is the normal click-focus operation; Add requests an additional caret. Changes take effect immediately in manager state.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
+Use `SetPrimary` for click focus and `Add` for an additional caret. Changes take effect immediately.
 
 **Example:**
 
@@ -389,7 +353,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 manager.requestCaret(fieldId, FlowUi::CaretRequestKind::SetPrimary);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **requestCaret**
 
@@ -398,11 +362,9 @@ See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 - **Returns:** `void` (no payload).
 - **Arguments:** `fieldId`, `kind` caret operation
 
-Apply a focus or caret request to persistent field state. Returns normally when the request completes. SetPrimary may create empty state before requestField(); ClearAll clears every field's focus and ignores a strong identity; ResourceKey overloads still validate their key before applying it.
+`SetPrimary` can create empty state before `requestField()`. `ClearAll` clears every field's focus and ignores the strong ID.
 
-SetPrimary is the normal click-focus operation; Add requests an additional caret. Changes take effect immediately in manager state.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
+Use `SetPrimary` for click focus and `Add` for an additional caret. Changes take effect immediately.
 
 **Example:**
 
@@ -410,7 +372,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 manager.requestCaret(fieldId, FlowUi::CaretRequestKind::SetPrimary);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **requestCaret**
 
@@ -419,11 +381,9 @@ See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 - **Returns:** `void` (no payload).
 - **Arguments:** `fieldId`, `kind` caret operation
 
-Apply a focus or caret request to persistent field state. Returns normally when the request completes. SetPrimary may create empty state before requestField(); ClearAll clears every field's focus and ignores a strong identity; ResourceKey overloads still validate their key before applying it.
+`SetPrimary` can create empty state before `requestField()`. `ClearAll` clears every field's focus and ignores the strong ID.
 
-SetPrimary is the normal click-focus operation; Add requests an additional caret. Changes take effect immediately in manager state.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
+Use `SetPrimary` for click focus and `Add` for an additional caret. Changes take effect immediately.
 
 **Example:**
 
@@ -431,7 +391,7 @@ Operational failures propagate as exceptions and latch the frame failure where m
 manager.requestCaret(fieldId, FlowUi::CaretRequestKind::SetPrimary);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **requestCaret**
 
@@ -440,20 +400,18 @@ See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 - **Returns:** `void` (no payload).
 - **Arguments:** `key` logical resource identity, `kind` caret operation
 
-Apply a focus or caret request to persistent field state. Returns normally when the request completes. SetPrimary may create empty state before requestField(); ClearAll clears every field's focus and ignores a strong identity; ResourceKey overloads still validate their key before applying it.
+Apply a focus or caret request to a named field. `SetPrimary` may create empty state before `requestField()`. Even `ClearAll` validates the key before clearing all focus.
 
-SetPrimary is the normal click-focus operation; Add requests an additional caret. Changes take effect immediately in manager state. ResourceKey overloads infer the manager's resource domain when unspecified and require this manager's window-local scope; incompatible explicit domains/scopes are errors.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
+Use `SetPrimary` for click focus and `Add` for an additional caret. Changes take effect immediately.
 
 **Example:**
 
 ```cpp
-const FlowUi::ResourceKey key{.name = "search"};
+const FlowUi::ResourceKey key{"search"};
 manager.requestCaret(key, FlowUi::CaretRequestKind::SetPrimary);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **removeField**
 
@@ -466,15 +424,13 @@ Remove a field's text, configuration, carets, and selection. Returns true if a f
 
 Removing a focused field clears or transfers primary focus. All borrowed field text/views/reports become invalid.
 
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
-
 **Example:**
 
 ```cpp
 const auto removed = manager.removeField(fieldId);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **removeField**
 
@@ -487,15 +443,13 @@ Remove a field's text, configuration, carets, and selection. Returns true if a f
 
 Removing a focused field clears or transfers primary focus. All borrowed field text/views/reports become invalid.
 
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
-
 **Example:**
 
 ```cpp
 const auto removed = manager.removeField(fieldId);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **removeField**
 
@@ -508,15 +462,13 @@ Remove a field's text, configuration, carets, and selection. Returns true if a f
 
 Removing a focused field clears or transfers primary focus. All borrowed field text/views/reports become invalid.
 
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
-
 **Example:**
 
 ```cpp
 const auto removed = manager.removeField(fieldId);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **removeField**
 
@@ -525,20 +477,18 @@ See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 - **Returns:** `bool`.
 - **Arguments:** `key` logical resource identity
 
-Remove a field's text, configuration, carets, and selection. Returns true if a field was removed or false for an empty strong ID/missing field.
+Remove the named field's text, configuration, carets and selection. Returns `true` if removed and `false` for a valid key with no matching field.
 
-Removing a focused field clears or transfers primary focus. All borrowed field text/views/reports become invalid. ResourceKey overloads infer the manager's resource domain when unspecified and require this manager's window-local scope; incompatible explicit domains/scopes are errors.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
+Removing a focused field clears or transfers primary focus. All borrowed field text/views/reports become invalid.
 
 **Example:**
 
 ```cpp
-const FlowUi::ResourceKey key{.name = "search"};
+const FlowUi::ResourceKey key{"search"};
 const auto removed = manager.removeField(key);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **replaceText**
 
@@ -551,15 +501,13 @@ Replace an existing field's text while retaining its configuration. Returns true
 
 preserveCaret defaults to true: carets/selections are remapped through the smallest differing UTF-8 range and clamped. false clears active carets only after an applied replacement. Programmatic replacement bypasses readOnly, while UTF-8/newline/maxBytes validation still applies. Any field text mutation invalidates borrowed field text/views.
 
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
-
 **Example:**
 
 ```cpp
 const auto changed = manager.replaceText(fieldId, "Updated text", true);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **replaceText**
 
@@ -572,15 +520,13 @@ Replace an existing field's text while retaining its configuration. Returns true
 
 preserveCaret defaults to true: carets/selections are remapped through the smallest differing UTF-8 range and clamped. false clears active carets only after an applied replacement. Programmatic replacement bypasses readOnly, while UTF-8/newline/maxBytes validation still applies. Any field text mutation invalidates borrowed field text/views.
 
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
-
 **Example:**
 
 ```cpp
 const auto changed = manager.replaceText(fieldId, "Updated text", true);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **replaceText**
 
@@ -593,15 +539,13 @@ Replace an existing field's text while retaining its configuration. Returns true
 
 preserveCaret defaults to true: carets/selections are remapped through the smallest differing UTF-8 range and clamped. false clears active carets only after an applied replacement. Programmatic replacement bypasses readOnly, while UTF-8/newline/maxBytes validation still applies. Any field text mutation invalidates borrowed field text/views.
 
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
-
 **Example:**
 
 ```cpp
 const auto changed = manager.replaceText(fieldId, "Updated text", true);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **replaceText**
 
@@ -610,20 +554,18 @@ See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 - **Returns:** `bool`.
 - **Arguments:** `key` logical resource identity, `text` UTF-8 text, `preserveCaret` whether to remap existing carets
 
-Replace an existing field's text while retaining its configuration. Returns true if text changed; false for an empty strong ID, missing field, unchanged text, or a rejected edit (invalid UTF-8/range, newline policy, or maxBytes).
+Replace an existing named field's text and retain its configuration. Returns `true` for changed text. A valid but missing field, unchanged text or rejected edit returns `false`.
 
-preserveCaret defaults to true: carets/selections are remapped through the smallest differing UTF-8 range and clamped. false clears active carets only after an applied replacement. Programmatic replacement bypasses readOnly, while UTF-8/newline/maxBytes validation still applies. Any field text mutation invalidates borrowed field text/views. ResourceKey overloads infer the manager's resource domain when unspecified and require this manager's window-local scope; incompatible explicit domains/scopes are errors.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
+preserveCaret defaults to true: carets/selections are remapped through the smallest differing UTF-8 range and clamped. false clears active carets only after an applied replacement. Programmatic replacement bypasses readOnly, while UTF-8/newline/maxBytes validation still applies. Any field text mutation invalidates borrowed field text/views.
 
 **Example:**
 
 ```cpp
-const FlowUi::ResourceKey key{.name = "search"};
+const FlowUi::ResourceKey key{"search"};
 const auto changed = manager.replaceText(key, "Updated text", true);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **clear**
 
@@ -636,15 +578,13 @@ Clear every field and reset focus, repeat, drag, and frame overrides. Success me
 
 All previously borrowed field views, spans, text, and handles must be discarded.
 
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
-
 **Example:**
 
 ```cpp
 manager.clear();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **hasPrimaryFieldFocus**
 
@@ -663,7 +603,7 @@ This is a direct noexcept query; it does not report initialization errors.
 const auto hasFocus = manager.hasPrimaryFieldFocus();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **canEditPrimaryField**
 
@@ -682,7 +622,7 @@ This is a direct noexcept query.
 const auto editable = manager.canEditPrimaryField();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **getSelectedText**
 
@@ -695,8 +635,6 @@ Borrow the earliest selected range in the primary field. Returns an empty view i
 
 Single-line selections borrow field storage; chunked selections borrow scratch storage reused by a later getSelectedText() call. Copy to std::string immediately to retain it across another query, text mutation, removal, or frame/lifetime change.
 
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
-
 **Example:**
 
 ```cpp
@@ -704,7 +642,7 @@ auto result = manager.getSelectedText();
 const std::string selectedText{result};
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **insertTextAtPrimaryCaret**
 
@@ -717,37 +655,48 @@ Insert UTF-8 text at every caret in the primary field, replacing selections. Ret
 
 The input is consumed synchronously. FieldConfig readOnly/maxBytes rules apply; normal keyboard text already comes through the frame pipeline.
 
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
-
 **Example:**
 
 ```cpp
 const auto changed = manager.insertTextAtPrimaryCaret("Pasted text");
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **enqueueCommand**
 
-#### `[[nodiscard]] bool enqueueCommand(TextCommand command, std::string_view payload = {})`
+#### `[[nodiscard]] bool enqueueCommand(TextCommand command)`
 
-- **Returns:** `bool`.
-- **Arguments:** `command`, `payload`
+- **Returns:** `true` when queued or `false` if no primary field owns focus.
+- **Arguments:** `command` selects a semantic text operation.
 
-Queue a semantic text command for the field focused now. Returns true when queued or false when no primary field owns focus.
-
-payload is copied. The queue captures field identity and selection-extension state; commands execute during field processing, not necessarily at submission.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
-
-**Example:**
+Both overloads capture the focused field and selection-extension state at submission. Commands execute during field processing. Acceptance does not guarantee an edit.
 
 ```cpp
 const FlowUi::TextCommand command = FlowUi::TextCommand::SelectAll;
 const auto queued = manager.enqueueCommand(command);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+With no payload, `Paste` can read the clipboard during processing if the target is writable and the platform supports immediate access.
+
+```cpp
+const bool queued = manager.enqueueCommand(FlowUi::TextCommand::Paste);
+```
+
+### **enqueueCommand**
+
+#### `[[nodiscard]] bool enqueueCommand(TextCommand command, std::string_view payload)`
+
+- **Returns:** `true` on queue acceptance or `false` if no primary field owns focus.
+- **Arguments:** `command` and the text `payload` to copy into the queue.
+
+`Paste` uses only the supplied text. An explicit empty payload skips the clipboard and preserves both the existing text and selection.
+
+```cpp
+const bool queued = manager.enqueueCommand(FlowUi::TextCommand::Paste, {});
+```
+
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **applyEdits**
 
@@ -756,11 +705,9 @@ See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 - **Returns:** `EditResult`.
 - **Arguments:** `fieldId`, `edits` replacement batch in original-document byte coordinates, `origin` edit attribution
 
-Validate and atomically apply a replacement batch to an existing field. Returns EditResult directly: Applied, NoChange, or a Rejected* outcome. Rejection is an ordinary edit outcome; operational failures throw.
+Apply a batch atomically. Returns `EditResult::Applied`, `NoChange` or a rejection. A missing field or empty strong ID returns `RejectedNoField`.
 
 Ranges use original-document UTF-8 byte coordinates, must be in bounds, nonoverlapping, and on codepoint boundaries. Rejections leave text unchanged. No primary focus is needed; readOnly, newline policy, valid UTF-8, and maxBytes are enforced. Input spans/strings are consumed synchronously. origin defaults to Programmatic.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
 
 **Example:**
 
@@ -772,7 +719,7 @@ const std::array edits{FlowUi::TextReplacement{
 const auto edit = manager.applyEdits(fieldId, edits, FlowUi::EditOrigin::Programmatic);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **applyEdits**
 
@@ -781,11 +728,9 @@ See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 - **Returns:** `EditResult`.
 - **Arguments:** `fieldId`, `edits` replacement batch in original-document byte coordinates, `origin` edit attribution
 
-Validate and atomically apply a replacement batch to an existing field. Returns EditResult directly: Applied, NoChange, or a Rejected* outcome. Rejection is an ordinary edit outcome; operational failures throw.
+Apply a batch atomically. Returns `EditResult::Applied`, `NoChange` or a rejection. A missing field or empty strong ID returns `RejectedNoField`.
 
 Ranges use original-document UTF-8 byte coordinates, must be in bounds, nonoverlapping, and on codepoint boundaries. Rejections leave text unchanged. No primary focus is needed; readOnly, newline policy, valid UTF-8, and maxBytes are enforced. Input spans/strings are consumed synchronously. origin defaults to Programmatic.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
 
 **Example:**
 
@@ -797,7 +742,7 @@ const std::array edits{FlowUi::TextReplacement{
 const auto edit = manager.applyEdits(fieldId, edits, FlowUi::EditOrigin::Programmatic);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **applyEdits**
 
@@ -806,11 +751,9 @@ See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 - **Returns:** `EditResult`.
 - **Arguments:** `fieldId`, `edits` replacement batch in original-document byte coordinates, `origin` edit attribution
 
-Validate and atomically apply a replacement batch to an existing field. Returns EditResult directly: Applied, NoChange, or a Rejected* outcome. Rejection is an ordinary edit outcome; operational failures throw.
+Apply a batch atomically. Returns `EditResult::Applied`, `NoChange` or a rejection. A missing field or empty strong ID returns `RejectedNoField`.
 
 Ranges use original-document UTF-8 byte coordinates, must be in bounds, nonoverlapping, and on codepoint boundaries. Rejections leave text unchanged. No primary focus is needed; readOnly, newline policy, valid UTF-8, and maxBytes are enforced. Input spans/strings are consumed synchronously. origin defaults to Programmatic.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
 
 **Example:**
 
@@ -822,7 +765,7 @@ const std::array edits{FlowUi::TextReplacement{
 const auto edit = manager.applyEdits(fieldId, edits, FlowUi::EditOrigin::Programmatic);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).
 
 ### **applyEdits**
 
@@ -831,16 +774,14 @@ See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
 - **Returns:** `EditResult`.
 - **Arguments:** `key` logical resource identity, `edits` replacement batch in original-document byte coordinates, `origin` edit attribution
 
-Validate and atomically apply a replacement batch to an existing field. Returns EditResult directly: Applied, NoChange, or a Rejected* outcome. Rejection is an ordinary edit outcome; operational failures throw.
+Apply a batch atomically to a named field. A valid key with no matching field returns `EditResult::RejectedNoField`. A failed key validation throws.
 
-Ranges use original-document UTF-8 byte coordinates, must be in bounds, nonoverlapping, and on codepoint boundaries. Rejections leave text unchanged. No primary focus is needed; readOnly, newline policy, valid UTF-8, and maxBytes are enforced. Input spans/strings are consumed synchronously. origin defaults to Programmatic. ResourceKey overloads infer the manager's resource domain when unspecified and require this manager's window-local scope; incompatible explicit domains/scopes are errors.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
+Ranges use original-document UTF-8 byte coordinates, must be in bounds, nonoverlapping, and on codepoint boundaries. Rejections leave text unchanged. No primary focus is needed; readOnly, newline policy, valid UTF-8, and maxBytes are enforced. Input spans/strings are consumed synchronously. origin defaults to Programmatic.
 
 **Example:**
 
 ```cpp
-const FlowUi::ResourceKey key{.name = "search"};
+const FlowUi::ResourceKey key{"search"};
 const std::array edits{FlowUi::TextReplacement{
     .oldRange = {0, 0},
     .insertedText = "Hello",
@@ -850,6 +791,6 @@ const auto edit = manager.applyEdits(key, edits, FlowUi::EditOrigin::Programmati
 
 ## Build-gated development hooks
 
-`FLOW_UI_DEV_MODE` and the development memory-level macros expose additional inspection/recording hooks in the header. They are development infrastructure, not the application API described here. Their existing build gates and signatures are unchanged.
+Memory accounting through `appendDevMemorySamples` requires `FLOWUI_CONFIG_DEV_MODE` and `FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2`.
 
-See: [Owning header](include/FlowUi/Public/Core/managers/InputFieldManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/inputFields/InputFieldManager.hpp).

@@ -1,16 +1,16 @@
 #pragma once
 
 /** @namespace FlowUi::devSystems
- * @brief Optional development monitoring, reporting and application extension APIs. Available when FLOW_UI_DEV_MODE is enabled.
+ * @brief Optional development monitoring, reporting and application extension APIs. Available when FLOWUI_CONFIG_DEV_MODE is enabled.
  */
 
 /** @file
  * @brief Application integration declarations for the optional development services.
  */
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevInterface.hpp"
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
@@ -45,6 +45,6 @@
 #include "devSystems/devTooling/schema/DevSchemaTypes.hpp"
 #endif
 
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/AgenticWorkflow.hpp"
 #endif

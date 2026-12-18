@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "profiles": {
+    "browser": {
+      "host": "browser", "buildType": "Release",
+      "presentMode": "default", "frameSlots": 0, "validation": null, "debugUtilities": null,
+      "cmake": {}
+    },
+    "micro": {
+      "host": "micro", "buildType": "Release",
+      "presentMode": "default", "frameSlots": 0, "validation": null, "debugUtilities": null,
+      "cmake": {}
+    },
+    "recording": {
+      "host": "recording", "buildType": "Release",
+      "presentMode": "default", "frameSlots": 0, "validation": null, "debugUtilities": null,
+      "cmake": {}
+    },
+    "native-immediate": {
+      "host": "native", "buildType": "Release",
+      "presentMode": "immediate", "frameSlots": 2, "validation": false, "debugUtilities": false,
+      "cmake": {}
+    },
+    "native-slots-1": {
+      "host": "native", "buildType": "Release",
+      "presentMode": "immediate", "frameSlots": 1, "validation": false, "debugUtilities": false,
+      "cmake": {}
+    },
+    "native-slots-3": {
+      "host": "native", "buildType": "Release",
+      "presentMode": "immediate", "frameSlots": 3, "validation": false, "debugUtilities": false,
+      "cmake": {}
+    },
+    "native-no-fsel": {
+      "host": "native", "buildType": "Release",
+      "presentMode": "immediate", "frameSlots": 2, "validation": false, "debugUtilities": false,
+      "cmake": {"FLOWUI_FSELI": false}
+    },
+    "native-no-icons": {
+      "host": "native", "buildType": "Release",
+      "presentMode": "immediate", "frameSlots": 2, "validation": false, "debugUtilities": false,
+      "cmake": {"FLOWUI_ICON_MANAGER": false}
+    },
+    "native-neither": {
+      "host": "native", "buildType": "Release",
+      "presentMode": "immediate", "frameSlots": 2, "validation": false, "debugUtilities": false,
+      "cmake": {"FLOWUI_ICON_MANAGER": false, "FLOWUI_FSELI": false}
+    },
+    "native-shared": {
+      "host": "native", "buildType": "Release",
+      "presentMode": "immediate", "frameSlots": 2, "validation": false, "debugUtilities": false,
+      "cmake": {"BUILD_SHARED_LIBS": true}
+    },
+    "native-fifo": {
+      "host": "native", "buildType": "Release",
+      "presentMode": "fifo", "frameSlots": 2, "validation": false, "debugUtilities": false,
+      "cmake": {}
+    },
+    "native-defaults": {
+      "host": "native", "buildType": "Release",
+      "presentMode": "default", "frameSlots": 0, "validation": null, "debugUtilities": null,
+      "cmake": {}
+    },
+    "native-runtime-baking": {
+      "host": "native", "buildType": "Release",
+      "presentMode": "immediate", "frameSlots": 2, "validation": false, "debugUtilities": false,
+      "cmake": {"FLOWUI_RUNTIME_FONT_BAKING": true}
+    },
+    "profile-minimal": {
+      "host": "profile", "buildType": "Release",
+      "presentMode": "immediate", "frameSlots": 2, "validation": false, "debugUtilities": false,
+      "cmake": {"FLOWUI_DEV_TIMING_LEVEL": 0, "FLOWUI_DEV_CAPTURE_CLAY": false}
+    },
+    "profile-summary": {
+      "host": "profile", "buildType": "Release",
+      "presentMode": "immediate", "frameSlots": 2, "validation": false, "debugUtilities": false,
+      "cmake": {"FLOWUI_DEV_TIMING_LEVEL": 1, "FLOWUI_DEV_CAPTURE_CLAY": false}
+    },
+    "profile-balanced": {
+      "host": "profile", "buildType": "Release",
+      "presentMode": "immediate", "frameSlots": 2, "validation": false, "debugUtilities": false,
+      "cmake": {"FLOWUI_DEV_TIMING_LEVEL": 2, "FLOWUI_DEV_CAPTURE_CLAY": false}
+    },
+    "profile-deep": {
+      "host": "profile", "buildType": "Release",
+      "presentMode": "immediate", "frameSlots": 2, "validation": false, "debugUtilities": false,
+      "cmake": {"FLOWUI_DEV_TIMING_LEVEL": 3, "FLOWUI_DEV_CAPTURE_CLAY": false}
+    },
+    "profile-tools": {
+      "host": "profile", "buildType": "Release",
+      "presentMode": "immediate", "frameSlots": 2, "validation": false, "debugUtilities": false,
+      "cmake": {"FLOWUI_DEV_TIMING_LEVEL": 2, "FLOWUI_DEV_CAPTURE_CLAY": true}
+    },
+    "symbols": {
+      "host": "native", "buildType": "RelWithDebInfo",
+      "presentMode": "immediate", "frameSlots": 2, "validation": false, "debugUtilities": false,
+      "cmake": {}
+    },
+    "debug": {
+      "host": "native", "buildType": "Debug",
+      "presentMode": "immediate", "frameSlots": 2, "validation": false, "debugUtilities": false,
+      "cmake": {}
+    }
+  }
+}

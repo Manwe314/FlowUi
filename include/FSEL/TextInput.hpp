@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 #include <cstdint>
 #include <limits>
@@ -12,9 +12,15 @@
 
 namespace FlowUi::FSEL {
 
+/** @addtogroup flowui_fsel
+ * @{
+ */
+
 /**
- * Per-invocation TextInput configuration. Borrowed models and text must remain valid through the
- * frame; empty visual overrides inherit the active FSELTheme.
+ * @brief Configure a TextInput invocation.
+ *
+ * Keep borrowed models and text alive through the frame. Unset appearance
+ * overrides inherit the active FSELTheme.
  */
 struct TextInputParameters {
 	/** Optional edit, commit, submit and focus notifications. */
@@ -28,7 +34,7 @@ struct TextInputParameters {
 	 * through the frame.
 	 */
 	std::string* value = nullptr;
-	/** Maximum UTF-8 byte length accepted by the editor buffer. */
+	/** UTF-8 byte limit on edits. Initialization does not truncate the starting text. */
 	size_t maxBytes = std::numeric_limits<size_t>::max();
 
 	/** Appearance when enabled and idle. Empty colors inherit the theme. */
@@ -68,7 +74,7 @@ struct TextInputParameters {
 	 * theme.
 	 */
 	std::optional<Clay_Padding> padding = std::nullopt;
-	/** Text font size in layout pixels. Empty inherits the active theme. */
+	/** Text font size in points. Empty inherits the active theme. */
 	std::optional<uint16_t> fontSize = std::nullopt;
 	/** Additional spacing between glyphs in layout pixels. Empty inherits the active theme. */
 	std::optional<uint16_t> letterSpacing = std::nullopt;
@@ -93,18 +99,18 @@ struct TextInputParameters {
 	bool clearFocusOnSubmit = true;
 };
 
-/** Retained interaction state used by this standard element. */
+/** @brief Retained interaction state used by this standard element. */
 using TextInputState = detail::text_field::State;
 
-/** Single-line, application-bound editor backed entirely by InputFieldManager. */
+/** @brief Single-line, application-bound editor backed entirely by InputFieldManager. */
 struct TextInput {
-	/** Per-invocation configuration copied into ElementBuilder. */
+	/** @brief Per-invocation configuration copied into ElementBuilder. */
 	using Parameters = TextInputParameters;
-	/** Per-instance state owned and retained by ElementManager. */
+	/** @brief Per-instance state owned and retained by ElementManager. */
 	using State = TextInputState;
-	/** Frame-scoped context supplied to the element build hooks. */
+	/** @brief Frame-scoped context supplied to the element build hooks. */
 	using BuildContext = ElementBuildContext<TextInput>;
-	/** Frame-scoped context supplied to pointer and logic hooks. */
+	/** @brief Frame-scoped context supplied to pointer and logic hooks. */
 	using InteractionContext = ElementInteractionContext<TextInput>;
 
 	/** Stable definition identity used for registration, state and semantic parts. */
@@ -112,8 +118,10 @@ struct TextInput {
 		DefinitionID("FSEL.text-input");
 	/** Human-readable element name used by development tools. */
 	static constexpr std::string_view debugName = "FSEL TextInput";
+	/** Content handles selection. The frame consumes hover and blocks presses on padding. */
+	static constexpr PointerPolicy pointerPolicy = detail::pointer::fieldFrame;
 
-	/** Definition-time semantic parts used to address child surfaces and interaction targets. */
+	/** @brief Definition-time semantic parts used to address child surfaces and interaction targets. */
 	struct Parts {
 		/** Semantic identity of the content part relative to its owner instance. */
 		static constexpr FlowElementPart content = Part("content");
@@ -124,8 +132,8 @@ struct TextInput {
 	};
 
 	/**
-	 * ElementBuilder hover hook; requests the enabled control cursor. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Request the editor cursor when the field is enabled and bound.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onHovered(InteractionContext& context) {
 		if (!context.params.enabled || context.params.value == nullptr) {
@@ -139,8 +147,8 @@ struct TextInput {
 	}
 
 	/**
-	 * ElementBuilder draw hook; emits this control and its children for the active frame. @param
-	 * context Borrowed context valid for this callback only.
+	 * @brief Synchronize the string, draw the single-line editor and dispatch pending actions.
+	 * @param context Build data borrowed for this callback.
 	 */
 	static void buildElement(BuildContext& context) {
 		const FSELTextFieldTheme& theme =
@@ -278,13 +286,12 @@ struct TextInput {
 	}
 };
 
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a TextInput. */
 inline constexpr TextInput kTextInput{};
 static_assert(validate_flow_element<TextInput>());
 static_assert(DrawableFlowElement<TextInput>);
 static_assert(!ConstructibleFlowElement<TextInput>);
+
+/** @} */
 
 } // namespace FlowUi::FSEL

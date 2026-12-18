@@ -2,15 +2,15 @@
 
 #include "FlowUi/Private/Providers/renderer/vulkan/VulkanOptions.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanNativeViewportUses.hpp"
-#include "FlowUi/Private/Core/utility/EnumFlags.hpp"
-#include "FlowUi/Public/Core/errorManagement/ErrorValue.hpp"
+#include "FlowUi/Private/Core/Service/utility/EnumFlags.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/ErrorValue.hpp"
 
 #include <atomic>
 #include <cstddef>
 #include <vector>
 #include <vulkan/vulkan.h>
 
-#include "FlowUi/Public/Core/configuration/AppConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/AppConfig.hpp"
 
 #ifndef VK_EXT_swapchain_maintenance1
 #define VK_EXT_swapchain_maintenance1 1
@@ -125,7 +125,7 @@ struct VulkanContext {
 	std::atomic_uint32_t validationErrorCount{0};
 	std::atomic_uint32_t validationWarningCount{0};
 	PFN_vkWaitForPresentKHR waitForPresentKHR = nullptr;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 	PFN_vkGetCalibratedTimestampsEXT getCalibratedTimestampsEXT = nullptr;
 #endif
 

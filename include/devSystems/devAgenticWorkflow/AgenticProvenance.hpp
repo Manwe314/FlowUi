@@ -3,8 +3,8 @@
 /** @file
  * @brief Public AgenticProvenance declarations for optional development services.
  */
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_AGENTIC_WORKFLOW
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/AgenticSnapshot.hpp"
 
 namespace FlowUi {
@@ -16,7 +16,7 @@ class DevTooling;
 } // namespace devSystems
 } // namespace FlowUi
 namespace FlowUi::devSystems::agentic {
-/** Gather bounded provenance before measurement admission. Reads executable and resource files
+/** @brief Gather bounded provenance before measurement admission. Reads executable and resource files
  * using the application's exact resource policy, owns reflected values, and releases every lease
  * before returning. Unavailable facts remain unknown with explicit scope/limitations.
  * On Linux the service prepares its loaded-process executable identity before publishing IPC

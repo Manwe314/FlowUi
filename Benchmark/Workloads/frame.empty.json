@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "frame.empty",
+  "revision": 1,
+  "hosts": ["native", "profile", "recording"],
+  "axis": {"name": "children", "unit": "child nodes", "quantum": 1},
+  "levels": [0],
+  "maximum": 0,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "checks": ["blank_surface", "no_errors"]
+}

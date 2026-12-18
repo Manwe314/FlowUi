@@ -1,8 +1,8 @@
 #pragma once
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_DEV_MODE
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devInterface/Changes/DevChangesContentParameters.hpp"
-#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp"
 namespace FlowUi::devSystems::interface_elements {
 /* Open whole-plan Output review and commit the reviewed manifest with the sole Bake action. */
 struct DevChangesControls {

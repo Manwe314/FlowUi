@@ -1,5 +1,5 @@
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererService.hpp"
-#include "FlowUi/Private/Core/errorManagement/ErrorReporting.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ErrorReporting.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererCompletionProof.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererTeardownAuthority.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/VulkanOptionValidation.hpp"
@@ -7,12 +7,12 @@
 #include "VulkanCpuTiming.hpp"
 #include "VulkanTransferTiming.hpp"
 
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
-#include "FlowUi/Private/Core/application/NativeAppAccess.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Runtime/access/NativeAppAccess.hpp"
 
-#include "FlowUi/Public/Core/defaults/TextureDefaults.hpp"
+#include "FlowUi/Public/Core/Service/defaults/TextureDefaults.hpp"
 
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanAgenticFrameCapture.hpp"
 #endif
 
@@ -21,10 +21,10 @@
 #include <cstring>
 #include <limits>
 #include <utility>
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanAgenticFrameCapture.hpp"
 #endif
 
@@ -43,7 +43,7 @@ namespace {
 	return unexpectedError(makeError(ErrorCode::ObjectNotInitialized, ErrorSite::AppInitialize));
 }
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 struct TransferGpuRecording {
 	VulkanContext& context;
 	devSystems::VulkanGpuTiming& timing;
@@ -174,7 +174,7 @@ Status VulkanRendererService::attachStorage(storage::ActiveStorageSystem& storag
 	storage_ = &storageSystem;
 	snapshot_.storageAttached = true;
 	nativeViewportStorageIdentity_ = storageSystem.storageDomainIdentity();
-	context_.nativeViewportAdmissionOpen = FLOWUI_VIEWPORT_INTEROP && context_.dynamicRenderingEnabled;
+	context_.nativeViewportAdmissionOpen = FLOWUI_CONFIG_VIEWPORT_INTEROP && context_.dynamicRenderingEnabled;
 	return {};
 }
 
@@ -210,12 +210,12 @@ Status VulkanRendererService::destroyDrained() noexcept {
 		(context_.nativeWorkMayHaveEscaped.load(std::memory_order_acquire) &&
 		 !nativeGraphicsRetired_))
 		return invalidState();
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	if (devSystems::agentic::frame_capture::pending_bytes(context_) != 0u)
 		return invalidState();
 #endif
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	releaseDiagnostics();
 #endif
 	terminalSnapshot_.stage = TerminalReleaseStage::Roots;
@@ -344,7 +344,7 @@ Result<TerminalReleasePermit> VulkanRendererService::prepareTerminalRelease() no
 					storage_->noteCompleted(
 						CompletionProofAuthority::observe(frame.storageSubmission));
 					context_.nativeViewportUses.complete(frame.storageSubmission);
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 					if (gpuTiming_) {
 						FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
 							devSystems::TimingZoneRole::DevToolWork, "flowui.dev.resolve_gpu_timing");
@@ -363,7 +363,7 @@ Result<TerminalReleasePermit> VulkanRendererService::prepareTerminalRelease() no
 			}
 		for (auto& pending : pendingTransfers_)
 			if (pending.accepted) {
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 				resolveIndependentGpuTiming(pending.gpuQueries);
 #endif
 				storage_->noteCompleted(CompletionProofAuthority::observe(pending.receipt));
@@ -377,7 +377,7 @@ Result<TerminalReleasePermit> VulkanRendererService::prepareTerminalRelease() no
 			}
 		for (auto& record : readbacks_)
 			if (record->accepted && !record->proved) {
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 				resolveIndependentGpuTiming(record->gpuQueries);
 #endif
 				storage_->noteCompleted(CompletionProofAuthority::observe(record->receipt));
@@ -456,7 +456,7 @@ Status VulkanRendererService::releaseTerminalChildren() noexcept try {
 	terminalSnapshot_.stage = TerminalReleaseStage::ProducerRelease;
 	if (const auto appChildren = context_.nativeViewportUses.releaseChildren(); !appChildren)
 		return appChildren;
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	if (context_.authoritativeDeviceLost())
 		devSystems::agentic::frame_capture::discard_device(context_);
 	else
@@ -816,14 +816,14 @@ Result<ProgressReport> VulkanRendererService::progress(WindowState& window,
 					ErrorCode::VulkanDeviceLost, ErrorSite::AppSubmitFrame,
 					frame.storageSubmission.window, 0, static_cast<std::uint32_t>(status)));
 			}
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 			if (gpuTiming_) {
 				FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
 					devSystems::TimingZoneRole::DevToolWork, "flowui.dev.resolve_gpu_timing");
 				gpuTiming_->resolveCompleted(context_, frame.gpuTiming);
 			}
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 			{
 				FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
 					devSystems::TimingZoneRole::DevToolWork, "flowui.dev.complete_frame_readback");
@@ -901,8 +901,8 @@ Result<ProgressReport> VulkanRendererService::progress(ProgressBudget budget,
 	return report;
 }
 
-#if FLOW_UI_DEV_MODE
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 void VulkanRendererService::resolveIndependentGpuTiming(
 	devSystems::VulkanIndependentGpuQueries& queries) noexcept {
 	if (gpuTiming_ && queries.slot.submitted) {
@@ -926,13 +926,13 @@ Result<std::uint64_t> VulkanRendererService::progressObservations(
 		return unexpectedError(
 			makeError(ErrorCode::ObjectNotInitialized, ErrorSite::AppSubmitFrame, windowId));
 
-#if !FLOW_UI_AGENTIC_WORKFLOW
+#if !FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	if (completeReadbacks)
 		return unexpectedError(
 			makeError(ErrorCode::UnsupportedBuildFeature, ErrorSite::AppSubmitFrame));
 #endif
 	std::uint64_t pendingTimings = 0;
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 	// Core calls this once per window. App-scoped jobs share the domain and only need one poll.
 	if (gpuTiming_ && collectTimings && !activeWindows_.empty() &&
 		activeWindows_.front() == &window) {
@@ -978,10 +978,10 @@ Result<std::uint64_t> VulkanRendererService::progressObservations(
 		}
 	}
 #endif
-#if FLOWUI_DEV_TIMING_LEVEL >= 1 || FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1 || FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	for (std::uint32_t frameSlot = 0; frameSlot < window.frames.frames.size(); ++frameSlot) {
 		auto& frame = window.frames.frames[frameSlot];
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 		auto& timingSlot = frame.gpuTiming;
 		const bool timingRequested = gpuTiming_ && collectTimings && timingSlot.submitted &&
 									 timingSlot.appTick >= firstAppTick &&
@@ -1003,14 +1003,14 @@ Result<std::uint64_t> VulkanRendererService::progressObservations(
 											 windowId, 0,
 											 static_cast<std::uint32_t>(nativeResult)));
 		}
-#if FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 		if (timingRequested) {
 			FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
 				devSystems::TimingZoneRole::DevToolWork, "flowui.dev.resolve_gpu_timing");
 			gpuTiming_->resolveCompleted(context_, timingSlot);
 		}
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 		if (completeReadbacks) {
 			FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::DevTool,
 				devSystems::TimingZoneRole::DevToolWork, "flowui.dev.complete_frame_readback");
@@ -1026,7 +1026,7 @@ Result<std::uint64_t> VulkanRendererService::progressObservations(
 	return pendingTimings;
 }
 #endif
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 RendererReadbackSnapshot VulkanRendererService::readbackSnapshot() const noexcept {
 	return {devSystems::agentic::frame_capture::pending_bytes(context_),
 			devSystems::agentic::frame_capture::failure_count(context_)};
@@ -1061,7 +1061,7 @@ Status VulkanRendererService::initializeSharedResources() noexcept {
 	}
 }
 void VulkanRendererService::releaseSharedResources() noexcept {
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	// Failed drain retains no trustworthy pixels. Drop observer ownership before storage teardown;
 	// accepted/quarantined registry interests remain until their proof or terminal domain cleanup.
 	devSystems::agentic::frame_capture::discard_device(context_);
@@ -1088,18 +1088,18 @@ Status VulkanRendererService::drainDomain() noexcept {
 	if (result == VK_SUCCESS) {
 		nativeGraphicsRetired_ = true;
 		if (context_.authoritativeDeviceLost()) {
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 			devSystems::agentic::frame_capture::discard_device(context_);
 #endif
 			return unexpectedError(
 				makeError(ErrorCode::VulkanDeviceLost, ErrorSite::AppSubmitFrame));
 		}
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 		devSystems::agentic::frame_capture::release_device(context_);
 #endif
 		return {};
 	}
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	if (result == VK_ERROR_DEVICE_LOST)
 		devSystems::agentic::frame_capture::discard_device(context_);
 #endif
@@ -1187,7 +1187,7 @@ VulkanRendererService::submitJobs(WindowState& window, PreparedFrame&& prepared)
 	}
 	context_.nativeViewportUses.accept(lease.frame, receipt);
 	frame.storageSubmission = receipt;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 	if (gpuTiming_)
 		gpuTiming_->markSubmitted(frame.gpuTiming, frame.workReport);
 #endif
@@ -1226,7 +1226,7 @@ Result<ProgressReport> VulkanRendererService::progressTransfers(ProgressBudget b
 												 ErrorSite::ResourceFlushUploads, InvalidWindowId,
 												 0, static_cast<uint32_t>(status)));
 			}
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 			resolveIndependentGpuTiming(pending.gpuQueries);
 #endif
 			storage_->noteCompleted(CompletionProofAuthority::observe(pending.receipt));
@@ -1248,13 +1248,13 @@ Result<ProgressReport> VulkanRendererService::progressTransfers(ProgressBudget b
 			if (!reporting)
 				return unexpectedError(reporting.error());
 			pendingTransfers_.reserve(pendingTransfers_.size() + 1);
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 			devSystems::VulkanIndependentGpuQueries queries;
 #endif
 			auto preparation = [&] {
 				FLOWUI_DEV_TIMING_ZONE_BALANCED_IF(timingRecorder_, devSystems::TimingCategory::Prepare,
 					devSystems::TimingZoneRole::Work, "flowui.storage.prepare_upload");
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 				const auto appTick = timingRecorder_ ? timingRecorder_->currentAppTick() : 0u;
 				if (appTick != 0u && gpuTiming_ && gpuTiming_->enabled()) {
 					TransferGpuRecording recording{context_, *gpuTiming_, queries, appTick};
@@ -1317,7 +1317,7 @@ Result<ProgressReport> VulkanRendererService::progressTransfers(ProgressBudget b
 			// Capacity was reserved before native acceptance; no allocation follows a queue call.
 			pendingTransfers_.emplace_back(
 				PendingTransferCompletion{receipt, completion, std::move(*reporting), work});
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 			pendingTransfers_.back().gpuQueries = std::move(queries);
 #endif
 			if (submitted != VK_SUCCESS) {
@@ -1333,7 +1333,7 @@ Result<ProgressReport> VulkanRendererService::progressTransfers(ProgressBudget b
 				return unexpectedError(committed.error());
 			}
 			pendingTransfers_.back().accepted = true;
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 			if (gpuTiming_)
 				gpuTiming_->markSubmitted(pendingTransfers_.back().gpuQueries.slot, work);
 #endif

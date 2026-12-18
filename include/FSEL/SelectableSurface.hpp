@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 #include <string_view>
 
@@ -10,10 +10,11 @@
 
 namespace FlowUi::FSEL {
 
-/**
- * Per-invocation SelectableSurface configuration. Borrowed models and text must remain valid
- * through the frame; empty visual overrides inherit the active FSELTheme.
+/** @addtogroup flowui_fsel
+ * @{
  */
+
+/** @brief Set the selection state, action and optional styles for a selectable container. */
 struct SelectableSurfaceParameters {
 	/** Invoked only for a completed click while selected is false. */
 	ActionCall onSelected{};
@@ -25,21 +26,21 @@ struct SelectableSurfaceParameters {
 	bool enabled = true;
 };
 
-/** Retained interaction state used by this standard element. */
+/** @brief Retained interaction state used by this standard element. */
 using SelectableSurfaceState = detail::selectable_surface::State;
 
 /**
- * Construct-only selection target. The caller owns its selected value and
+ * @brief Construct-only selection target. The caller owns its selected value and
  * authors presentational children inside the returned surface.
  */
 struct SelectableSurface {
-	/** Per-invocation configuration copied into ElementBuilder. */
+	/** @brief Per-invocation configuration copied into ElementBuilder. */
 	using Parameters = SelectableSurfaceParameters;
-	/** Per-instance state owned and retained by ElementManager. */
+	/** @brief Per-instance state owned and retained by ElementManager. */
 	using State = SelectableSurfaceState;
-	/** Frame-scoped context supplied to the element build hooks. */
+	/** @brief Frame-scoped context supplied to the element build hooks. */
 	using BuildContext = ElementBuildContext<SelectableSurface>;
-	/** Frame-scoped context supplied to pointer and logic hooks. */
+	/** @brief Frame-scoped context supplied to pointer and logic hooks. */
 	using InteractionContext = ElementInteractionContext<SelectableSurface>;
 
 	/** Stable definition identity used for registration, state and semantic parts. */
@@ -49,16 +50,16 @@ struct SelectableSurface {
 	static constexpr std::string_view debugName = "FSEL SelectableSurface";
 
 	/**
-	 * ElementBuilder press hook; begins the enabled control interaction. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Arm a selectable, currently unselected surface.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onPressed(InteractionContext& context) {
 		detail::selectable_surface::onPressed(context, canSelect(context));
 	}
 
 	/**
-	 * ElementBuilder release hook; completes or cancels the pending interaction. @param context
-	 * Borrowed context valid for this callback only.
+	 * @brief Invoke onSelected for an armed release while the surface remains selectable.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onReleased(InteractionContext& context) {
 		if (detail::selectable_surface::onReleased(
@@ -69,17 +70,17 @@ struct SelectableSurface {
 	}
 
 	/**
-	 * ElementBuilder logic hook; reconciles retained interaction state with the current input.
-	 * @param context Borrowed context valid for this callback only.
+	 * @brief Disarm a surface that loses capture or becomes unavailable for selection.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void runLogic(InteractionContext& context) {
 		detail::selectable_surface::runLogic(context, canSelect(context));
 	}
 
 	/**
-	 * ElementBuilder construct hook; returns the themed root declaration for caller-authored
-	 * children. @param context Borrowed context valid for this callback only. @return Root Clay
-	 * declaration; the builder opens it for child composition.
+	 * @brief Resolve the selection and interaction styles for caller-provided children.
+	 * @param context Build data borrowed for this callback.
+	 * @return The root declaration that construct() opens for child composition.
 	 */
 	static Clay_ElementDeclaration constructElement(BuildContext& context) {
 		return detail::selectable_surface::makeDeclaration(
@@ -106,12 +107,11 @@ private:
 	}
 };
 
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a SelectableSurface. */
 inline constexpr SelectableSurface kSelectableSurface{};
 static_assert(validate_flow_element<SelectableSurface>());
 static_assert(ConstructibleFlowElement<SelectableSurface>);
+
+/** @} */
 
 } // namespace FlowUi::FSEL

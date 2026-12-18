@@ -4,9 +4,9 @@
  * @brief Public DevMonitoringAndReporting declarations for optional development services.
  */
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <memory>
 
@@ -23,7 +23,13 @@ class DevMemoryReporting;
 class DevErrorMonitoring;
 class DevErrorReporting;
 
-/** Development-only owner for monitoring collection and derived reporting. */
+/**
+ * @brief Owns development monitoring producers and their derived reports for one running
+ * application.
+ *
+ * Borrow through devMonitoring(). The owner stays at a stable address, and borrowed services expire
+ * with it.
+ */
 class DevMonitoringAndReporting {
 public:
 	/**
@@ -37,12 +43,16 @@ public:
 	 */
 	~DevMonitoringAndReporting();
 
+	/** One owner coordinates the producers and their reports. */
 	DevMonitoringAndReporting(const DevMonitoringAndReporting&) = delete;
+	/** Copy assignment would replace services borrowed by active recorders. */
 	DevMonitoringAndReporting& operator=(const DevMonitoringAndReporting&) = delete;
+	/** The monitoring owner stays at a stable address. */
 	DevMonitoringAndReporting(DevMonitoringAndReporting&&) = delete;
+	/** Move assignment would invalidate outstanding service references. */
 	DevMonitoringAndReporting& operator=(DevMonitoringAndReporting&&) = delete;
 
-	/** App-lifetime Performance capture controller. */
+	/** @brief Borrow the performance capture controller for the lifetime of monitoring. */
 	[[nodiscard]] DevPerformanceCapture& performance_capture() noexcept;
 	/**
 	 * @brief Borrow CPU timing collection; the reference remains valid while this owner lives.

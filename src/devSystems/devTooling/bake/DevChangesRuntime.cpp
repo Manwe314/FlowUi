@@ -1,7 +1,7 @@
 #include "devSystems/devTooling/bake/DevChangesRuntime.hpp"
 #include "devSystems/devTooling/bake/DevBakePipeline.hpp"
-#if FLOW_UI_DEV_MODE
-#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
+#include "FlowUi/Public/Core/Service/managers/ThemeManager.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>

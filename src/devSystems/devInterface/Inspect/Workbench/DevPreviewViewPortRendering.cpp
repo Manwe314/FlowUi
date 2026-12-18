@@ -1,6 +1,6 @@
 #include "devSystems/devInterface/Inspect/Workbench/DevPreviewViewPortRendering.hpp"
-#if FLOW_UI_DEV_MODE
-#include "FlowUi/Private/Core/renderPreparation/CommonViewportCompiler.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
+#include "FlowUi/Private/Core/Runtime/renderPreparation/CommonViewportCompiler.hpp"
 #include "FlowUi/Private/Contracts/renderer/RetainedRenderPacket.hpp"
 #include <algorithm>
 #include <cmath>

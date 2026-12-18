@@ -5,10 +5,10 @@
 
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Context.hpp"
 #include "FlowUi/Private/Contracts/storage/StorageTypes.hpp"
-#include "FlowUi/Public/Core/configuration/VulkanConfig.hpp"
-#include "FlowUi/Public/Core/configuration/WindowConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/VulkanConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/WindowConfig.hpp"
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 namespace FlowUi::devSystems { class DevTimingRecorder; }
 #endif
 
@@ -63,7 +63,7 @@ struct SwapchainGeneration {
 				VkSwapchainKHR oldSwapchain = VK_NULL_HANDLE);
 	/** Retire presentation using fences, present IDs, or the legacy device-idle fallback. */
 	[[nodiscard]] VkResult waitForPresentCompletion(VulkanContext& vk
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 		, FlowUi::devSystems::DevTimingRecorder* recorder = nullptr,
 		FlowUi::WindowId window = FlowUi::InvalidWindowId
 #endif

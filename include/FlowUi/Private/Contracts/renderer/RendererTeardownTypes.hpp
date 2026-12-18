@@ -1,7 +1,7 @@
 #pragma once
 
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
-#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/WindowId.hpp"
 
 #include <cstdint>
 #include <type_traits>

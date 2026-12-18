@@ -3,8 +3,8 @@
 /** @file
  * @brief Public AgenticAdapters declarations for optional development services.
  */
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_AGENTIC_WORKFLOW
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/AgenticSnapshot.hpp"
 #include "devSystems/devMonitoringAndReporting/errors/DevError.hpp"
 #include "devSystems/devMonitoringAndReporting/reporting/DevErrorReporting.hpp"
@@ -24,7 +24,7 @@ namespace FlowUi::devSystems::interface_elements {
 struct MemoryDataset;
 }
 namespace FlowUi::devSystems::agentic {
-/** Baseline counters from the same producer generations, captured before measurement. */
+/** @brief Baseline counters from the same producer generations, captured before measurement. */
 struct AgenticProducerBaseline {
 	/** @brief Error-reporting baseline captured before the measurement interval. */
 	DevErrorReportingStatus diagnostics;
@@ -36,14 +36,29 @@ struct AgenticProducerBaseline {
 	 */
 	MemoryReportingStatus memory;
 };
-/** Memory evidence and retention policy sampled at the end of measurement. */
+/**
+ * @brief Owns the live memory read and reporting policy at the measurement cutoff.
+ *
+ * The read survives later reporting changes. materialize_reporting() may move it into the capture,
+ * so finish inspecting it before passing the checkpoint to that operation.
+ */
 struct AgenticMemoryCheckpoint {
+	/**
+	 * Live inputs without retained history. Disabled monitoring supplies only status. Missing
+	 * samples indicate unavailable evidence and cannot be interpreted as measured zeros.
+	 */
 	MemoryLiveRead live;
+	/**
+	 * Copy of the reporting policy paired with the read, including retention and sampling limits.
+	 */
 	MemoryReportingConfig config;
 };
 /**
  * @brief Copy bounded timing, memory and diagnostic evidence relative to baseline into the owned
  * snapshot.
+ *
+ * An optional memory_checkpoint supplies the cutoff policy and live inputs. The operation may
+ * consume its live read. With a null checkpoint it queries current reporting state.
  */
 [[nodiscard]] Status materialize_reporting(AgenticCaptureSnapshot& snapshot,
 										   DevMonitoringAndReporting& monitoring,
@@ -57,7 +72,7 @@ struct AgenticMemoryCheckpoint {
  */
 [[nodiscard]] Status materialize_tooling(AgenticCaptureSnapshot& snapshot, DevTooling& tooling,
 										 ThemeManager& themes) noexcept;
-/** Retain one exact selected-frame theme/schema revision before scenario cleanup mutates it. */
+/** @brief Retain one exact selected-frame theme/schema revision before scenario cleanup mutates it. */
 [[nodiscard]] Status materialize_theme_revision(AgenticCaptureSnapshot& snapshot,
 												DevTooling& tooling, ThemeManager& themes) noexcept;
 /**

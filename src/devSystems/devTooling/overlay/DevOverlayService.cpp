@@ -1,9 +1,9 @@
 #include "devSystems/devTooling/overlay/DevOverlayService.hpp"
-#include "FlowUi/Private/Core/errorManagement/ErrorSupport.hpp"
-#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
-#include "FlowUi/Private/Core/text/TextLayoutService.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ErrorSupport.hpp"
+#include "FlowUi/Private/Core/Service/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/UserInterface/text/TextLayoutService.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <algorithm>
 #include <array>
@@ -119,7 +119,7 @@ void addLabel(
 	return text;
 }
 
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 struct ResolvedTarget {
 	const DevFlowNode* flow = nullptr;
 	const DevClayNode* clay = nullptr;
@@ -617,7 +617,7 @@ void DevOverlayService::generateOverlayCommands(
 	DevOverlayCommandBuffer& outCommandBuffer,
 	const Clay_RenderCommandArray* renderCommands) noexcept {
 	outCommandBuffer.clear();
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	try {
 		const ResolvedTarget primary = resolveTarget(selection.primaryTarget, treeSnapshot);
 		if (!primary) return;

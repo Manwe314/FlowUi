@@ -1,6 +1,6 @@
 #include "devSystems/devMonitoringAndReporting/memory/DevExternalMemoryScope.hpp"
 
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 
 namespace FlowUi::devSystems {
 namespace {

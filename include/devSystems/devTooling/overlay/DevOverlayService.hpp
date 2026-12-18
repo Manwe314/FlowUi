@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <cstddef>
 #include <memory>
@@ -17,14 +17,20 @@ class TextLayoutService;
 
 namespace FlowUi::devSystems::tooling {
 
-/** Renderer-only visual inspection sidecar. It does not own selection or input state. */
+/**
+ * @brief Renderer-only visual inspection sidecar.
+ *
+ * It does not own selection or input state.
+ */
 class DevOverlayService {
 public:
 	/** @brief Construct an empty overlay cache without allocating provider state. */
 	DevOverlayService() noexcept;
 	/** @brief Release the private text service after overlay consumers finish. */
 	~DevOverlayService() noexcept;
+	/** The private text service has a single owner. */
 	DevOverlayService(const DevOverlayService&) = delete;
+	/** The overlay cache can be moved but cannot be copied. */
 	DevOverlayService& operator=(const DevOverlayService&) = delete;
 	/** @brief Transfer the private cache without relocating its selected provider. */
 	DevOverlayService(DevOverlayService&&) noexcept;
@@ -34,7 +40,11 @@ public:
 	/** @brief Return retained overlay text-layout cache bytes. */
 	[[nodiscard]] size_t memoryFootprintBytes() const noexcept;
 
-	/** @brief Generate visual-only primitives from a snapshot-local selection and viewport extent; output is caller-owned and optional renderCommands are borrowed for this call. */
+	/**
+	 * @brief Generate overlay primitives for a selection in the given snapshot and viewport.
+	 *
+	 * The caller owns outCommandBuffer. Optional renderCommands are borrowed only during this call.
+	 */
 	void generateOverlayCommands(
 		const DevOverlaySelectionSpec& selection,
 		const DevTreeSnapshot& treeSnapshot,
@@ -43,17 +53,17 @@ public:
 		DevOverlayCommandBuffer& outCommandBuffer,
 		const Clay_RenderCommandArray* renderCommands = nullptr) noexcept;
 
-	/** Invalidate the prior packet and reserve visual backing; return the resource upper bound. */
+	/** @brief Invalidate the prior packet and reserve visual backing; return the resource upper bound. */
 	[[nodiscard]] Result<size_t>
 	preparePacketBacking(DevOverlayCommandBuffer& commandBuffer) noexcept;
-	/** Emit sidecar visuals into a builder borrowing the ordinary frame resource context. */
+	/** @brief Emit sidecar visuals into a builder borrowing the ordinary frame resource context. */
 	[[nodiscard]] Status
 	emitPacket(DevOverlayCommandBuffer& commandBuffer,
 			   const ::FlowUi::detail::manager_storage::FontFrameView& fontView,
 			   float pointsToPixelsScale, float uiToFramebufferScaleX, float uiToFramebufferScaleY,
 			   ::FlowUi::detail::render::CheckedPacketBuilder& builder) noexcept;
 
-	/** Compile overlay primitives into a standalone semantic packet using the ordinary text
+	/** @brief Compile overlay primitives into a standalone semantic packet using the ordinary text
 	 * service. */
 	[[nodiscard]] Status
 	compilePacket(DevOverlayCommandBuffer& commandBuffer,

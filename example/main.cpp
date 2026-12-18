@@ -5,8 +5,8 @@
 
 #include <FSEL/Button.hpp>
 #include <FSEL/TextInput.hpp>
-#include <FlowUi/Public/Core/application/Flow.hpp>
-#include <FlowUi/Public/Core/graphics/Color.hpp>
+#include <FlowUi/Public/Core/BootStrap/Flow.hpp>
+#include <FlowUi/Public/Core/Service/graphics/Color.hpp>
 
 namespace {
 

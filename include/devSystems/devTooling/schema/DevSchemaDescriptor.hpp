@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <array>
 #include <cstdint>
@@ -19,8 +19,8 @@
 
 namespace FlowUi::devSystems::tooling {
 
-template <typename T>
 /** @brief ADL customization tag for flowUiDevSchema() or flowUiDevEnumSchema() declarations; T is the reflected C++ type. */
+template <typename T>
 struct DevSchemaTag {};
 
 /** @brief Compile-time field visibility, editor hints, and validation constraints. */
@@ -164,8 +164,8 @@ struct DevMemberOps {
 	};
 };
 
-template <auto Member>
 /** @brief Compile-time declaration of a typed non-static member and its source metadata. */
+template <auto Member>
 struct DevStaticFieldDescriptor {
 	/** @brief Member pointer owner/value traits for this declaration. */
 	using Traits = MemberPointerTraits<decltype(Member)>;
@@ -228,8 +228,8 @@ consteval auto devFieldAt(
 	};
 }
 
-template <typename... Fields>
 /** @brief Compile-time object/semantic-type descriptor produced by devStruct() and related factories. */
+template <typename... Fields>
 struct DevStaticStructDescriptor {
 	/** @brief Borrowed static display name copied during ingestion. */
 	std::string_view name{};
@@ -285,22 +285,26 @@ consteval auto devSemanticStruct(
 	};
 }
 
+/**
+ * @brief Customize reflected non-enum types without an ADL or intrusive declaration.
+ *
+ * Provide a specialization with `enabled = true` and a consteval schema() descriptor.
+ */
 template <typename T>
-/** @brief Fallback customization for reflected non-enum types. Specialize with enabled=true and a consteval schema() descriptor, or provide an ADL/intrusive declaration instead. */
 struct DevTypeAdapter {
 	/** @brief False until a user/built-in specialization supplies an enabled schema adapter. */
 	static constexpr bool enabled = false;
 };
 
-template <typename T>
 /** @brief Fallback customization for reflected enum choices. Specialize with enabled=true and consteval schema(), or provide an ADL enum declaration. */
+template <typename T>
 struct DevEnumAdapter {
 	/** @brief False until a user/built-in specialization supplies an enabled schema adapter. */
 	static constexpr bool enabled = false;
 };
 
-template <typename Enum>
 /** @brief Compile-time named value belonging to a single enum type. */
+template <typename Enum>
 struct DevStaticEnumValueDescriptor {
 	static_assert(std::is_enum_v<Enum>);
 	/** @brief Borrowed static enumerator display name. */
@@ -315,8 +319,8 @@ consteval auto devEnumValue(std::string_view name, Enum value) {
 	return DevStaticEnumValueDescriptor<Enum>{name, value};
 }
 
-template <typename Enum, typename... Values>
 /** @brief Compile-time named enum choices produced by devEnum(). */
+template <typename Enum, typename... Values>
 struct DevStaticEnumDescriptor {
 	static_assert(std::is_enum_v<Enum>);
 	/** @brief Borrowed static enum display name. */
@@ -413,15 +417,15 @@ inline constexpr bool isString =
 
 } // namespace schema_detail
 
+/** @brief Compile-time pack of Flow element types without runtime instances. */
 template <typename... Elements>
-/** @brief Compile-time pack of Flow element definition types; no runtime instances are stored. */
 struct DevElementCatalogue {};
+/** @brief Compile-time pack of theme payload types without runtime instances. */
 template <typename... Themes>
-/** @brief Compile-time pack of theme payload types; no runtime instances are stored. */
 struct DevThemeCatalogue {};
 
+/** @brief Compile-time pack of additional reflected types without runtime instances. */
 template <typename... Structs>
-/** @brief Compile-time pack of additional reflected struct types; no runtime instances are stored. */
 struct DevStructCatalogue {};
 
 /** @brief Create a compile-time pack of element types for devCatalogue(). */
@@ -434,8 +438,8 @@ consteval auto themes() { return DevThemeCatalogue<Themes...>{}; }
 template <typename... Structs>
 consteval auto structs() { return DevStructCatalogue<Structs...>{}; }
 
-template <typename ElementList, typename ThemeList, typename StructList>
 /** @brief Compile-time pack grouping elements, themes, and additional reflected structs. */
+template <typename ElementList, typename ThemeList, typename StructList>
 struct DevCatalogue {
 	/** @brief Element type pack to register. */
 	ElementList elementTypes{};

@@ -1,70 +1,50 @@
 # FlowUi {#mainpage}
 
-FlowUi is a C++23 Vulkan-first UI runtime built around:
+FlowUi is a C++23 UI runtime with three main parts.
 
 - [Clay](https://github.com/nicbarker/clay) for layout and command generation
 - Build-selected rendering with a default Vulkan provider
 - A typed element system for reusable UI components
 
-For source navigation, supported core headers are grouped under [include/FlowUi/Public](../include/FlowUi/Public/), and identity/handle types under [identificationTypes](../include/FlowUi/Public/Core/identificationTypes/). Private declarations and template/constexpr support live under [include/FlowUi/Private](../include/FlowUi/Private/); required consumer support is intentionally installed. Each visibility boundary groups application machinery in `Core`, extension requirements in `Contracts`, and concrete implementations in `Providers`. Out-of-line definitions follow the same roles under [src/FlowUi/Public](../src/FlowUi/Public/) and [src/FlowUi/Private](../src/FlowUi/Private/). See the [repository layout](internals/architecture.md) for the current header and source groups.
+[Public headers](include/FlowUi/Public/) expose the API. [Private headers](include/FlowUi/Private/) hold implementation details and template support. Both trees separate `Core`, `Contracts` and `Providers`. Under `Core`, look in `BootStrap` for launch and configuration, `Runtime` for frame execution, `Service` for managers and [IDs](include/FlowUi/Public/Core/Service/identificationTypes/), and `UserInterface` for layout and elements. See the [repository layout](docs/internals/architecture.md#repository-layout) for the corresponding sources.
 
 ## What is FlowUi?
 
-FlowUi is a runtime library for cross-platform desktop applications. At its core, FlowUi acts as a C++ wrapper around [Clay](https://github.com/nicbarker/clay), paired with a renderer selected for the whole library; [Vulkan](https://www.vulkan.org/) is the included default provider.
+FlowUi pairs [Clay](https://github.com/nicbarker/clay) with a renderer selected for the whole library. The default native build uses GLFW and [Vulkan](https://www.vulkan.org/). The [browser build](docs/portability.md) uses Emscripten, a DOM canvas and WebGL 2.
 
-FlowUi also offers more than that minimal layer. With multiple managers, a custom element system, and developer tooling built around those systems, FlowUi aims to make low-level desktop application development faster to start and easier to iterate on.
+Describe each window in a build callback. FlowUi handles event delivery, frame scheduling and presentation. Share fonts, textures and action bindings across windows while keeping input and element state local to each window.
 
 ## How to Start Using FlowUi
 
-For a full guided setup, start with the [Quick Start tutorial](tutorials/quick_start.md). For a shorter bootstrap, the usual project shape is:
+For a guided setup, start with the [Quick Start tutorial](docs/tutorials/quick_start.md). A single-file application needs only the following layout.
 
 ```text
 MyApp/
 ├── CMakeLists.txt
 ├── external/
 │   └── FlowUi/
-├── include/
-└── src/
+└── main.cpp
 ```
 
-Clone FlowUi into `external/FlowUi` with its submodules:
+Clone FlowUi into `external/FlowUi` with its submodules.
 
 ```bash
-git clone --recursive <flowui-repository-url> external/FlowUi
+git clone --recursive https://github.com/Manwe314/FlowUi.git external/FlowUi
 ```
 
-Add FlowUi to your root `CMakeLists.txt` and link the app target:
+Add FlowUi to your root `CMakeLists.txt`, link the app target and stage its resources.
 
 ```cmake
 cmake_minimum_required(VERSION 3.25)
-
 project(MyApp LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 23)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-
-# Optional, but useful while building custom elements and UI.
-set(FLOW_UI_DEV_MODE ON CACHE BOOL "" FORCE)
-
 add_subdirectory(external/FlowUi)
-
-add_executable(my_app
-    src/main.cpp
-)
-
-target_include_directories(my_app
-    PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
-)
-
-target_link_libraries(my_app
-    PRIVATE
-        FlowUi::FlowUi
-)
+add_executable(my_app main.cpp)
+target_link_libraries(my_app PRIVATE FlowUi::FlowUi)
+flowui_package_resources(my_app)
 ```
 
-Then configure and build:
+Configure and build from the application root.
 
 ```bash
 cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Debug
@@ -75,30 +55,25 @@ The [managed application example](docs/README.md#minimal-managed-application) be
 
 ## Build Options
 
-These options are set before `add_subdirectory(external/FlowUi)`.
+The default native configuration works without extra FlowUi options. To enable developer tools, put these lines before `add_subdirectory(external/FlowUi)` or configure with `-DFLOWUI_DEV_MODE=ON`.
 
-| Option | Default | Description |
-|---|---|---|
-| `FLOWUI_INSTALL` | `ON` | Enable install rules and CMake package export files. |
-| `FLOWUI_BUILD_FONT_BAKER` | `ON` | Build the offline `flowui_font_baker` tool. If install rules are enabled, the tool is installed with FlowUi. |
-| `FLOWUI_ENABLE_RUNTIME_FONT_BAKING` | `OFF` | Link the runtime TTF-to-MSDF atlas generation dependencies and define `FLOWUI_RUNTIME_FONT_BAKING=1`. |
-| `FLOWUI_VIEWPORT_INTEROP` | `ON` | Expose the selected native viewport extension; common viewports remain available when disabled. |
-| `FLOWUI_INCLUDE_ICON_MANAGER` | `ON` | Build IconManager support and link PlutoSVG. |
-| `FLOW_UI_DEV_MODE` | `OFF` | Compile the modern `devSystems` schema, capture, overrides, catalogue, monitoring, and dedicated developer interface. |
-| `FLOWUI_GLFW_PROVIDER` | `auto` | Select the GLFW provider: `auto`, `system`, or `vendored`. |
+```cmake
+include(external/FlowUi/cmake/FlowUi.cmake)
+flowui_configure(DEV_MODE ON)
+```
 
-`FLOWUI_PUBLIC_VULKAN_INTEROP` remains a CMake compatibility alias; `FLOWUI_VIEWPORT_INTEROP` takes precedence when both are supplied. The generated package configuration is fixed for consumers. See [Renderer providers and semantic graphics](RendererProviderArchitecture.md) for whole-library provider selection.
+The standard elements (`FLOWUI_FSELI`), icon manager, baked UI changes and native viewport interop are enabled by default on desktop. Runtime font baking is opt-in. Tests, the offline font baker and SDK installation default to on only for native standalone builds. `FLOWUI_GLFW_SOURCE=AUTO` prefers a populated GLFW submodule and otherwise looks for a system package.
 
-When the selected platform uses GLFW, `FLOWUI_GLFW_PROVIDER=auto` uses the vendored submodule when present, otherwise the system `glfw3` package.
+See [CMake settings](docs/api/cmake-settings.md) for provider selection and migration from earlier caches, and [portability](docs/portability.md) for installed SDKs and browser builds.
 
-The default Vulkan renderer discovers Vulkan and looks for `glslc`, with `glslangValidator` as its shader-compiler fallback. Dependency discovery follows the selected renderer/platform pair; the recording package builds without either native SDK or shader tools.
+The default Vulkan renderer discovers Vulkan and looks for `glslc`, with `glslangValidator` as its shader-compiler fallback. The selected renderer and platform determine which dependencies are required.
 
 ## Minimal managed application
 
 The native package owns the loop. Supply the builder once and inspect the [launch outcome](docs/api/app.md) after retirement.
 
 ```cpp
-#include <FlowUi/Public/Core/application/Flow.hpp>
+#include <FlowUi/Public/Core/BootStrap/Flow.hpp>
 
 int main() {
     FlowUi::AppConfig config{};
@@ -117,7 +92,7 @@ int main() {
 }
 ```
 
-See the [multi-window example](example/main.cpp) for retained state and window requests. The shipped driver blocks until cleanup completes. Integrations that supply a callback driver must keep the host and borrowed application state alive through retirement.
+See the [multi-window example](example/main.cpp) for retained state and window requests. The native driver blocks until cleanup completes. With a callback driver, keep the host and borrowed application state alive through retirement.
 
 ## Core FlowUi Concepts
 
@@ -129,52 +104,59 @@ FlowUi manages event polling, frame admission, presentation and shutdown.
 - **Elements are typed.** Reusable UI uses empty tag structs satisfying `FlowElement`, with optional `Parameters`, `State`, and `Resources` aliases, a strong `definitionId`, and static callbacks.
 - **Managers own specialized systems.** Fonts, images, icons, input fields, shortcuts, popups, viewports, and UI rendering have dedicated managers instead of one large global API.
 - **Actions wire behavior once.** App actions select semantic app operations, while inline UI actions connect local element state without polling or callback modes.
-- **Developer mode is opt-in.** `FLOW_UI_DEV_MODE` compiles `devSystems`; `AppConfig::dev.enabled` activates its dedicated developer interface and runtime collection.
-- **Viewports support common and native authoring.** Common commands are available for every renderer. `FLOWUI_VIEWPORT_INTEROP` enables the selected native extension; Vulkan clients explicitly include its interop header.
+- **Developer mode is opt-in.** `FLOWUI_DEV_MODE` compiles `devSystems`. Set `AppConfig::dev.enabled` to enable the panel. Monitoring levels and agentic capture have separate controls.
+- **Viewports support common and native authoring.** Common commands are available for every renderer. `FLOWUI_VIEWPORT_INTEROP` permits a provider to expose its native extension. [Vulkan clients](docs/tutorials/viewports_vulkan_interop.md) link `FlowUi::VulkanInterop` and include its interop header.
 
 ## Documentation Map
 
 ### Tutorials
 
-- [Quick Start](tutorials/quick_start.md)
-- [Custom Elements](tutorials/custom_elements.md)
-- [Fonts and Text](tutorials/fonts_and_text.md)
-- [Images, Icons, and Texture References](tutorials/images_icons_textures.md)
-- [Input Fields and Shortcuts](tutorials/input_fields_and_shortcuts.md)
-- [Viewports and Vulkan Interop](tutorials/viewports_vulkan_interop.md)
-- [Developer Mode](tutorials/developer_mode.md)
-- [Complete Application Tutorial](tutorials/complete_app.md)
+- [Quick Start](docs/tutorials/quick_start.md)
+- [Custom Elements](docs/tutorials/custom_elements.md)
+- [Fonts and Text](docs/tutorials/fonts_and_text.md)
+- [Images, Icons, and Texture References](docs/tutorials/images_icons_textures.md)
+- [Input Fields and Shortcuts](docs/tutorials/input_fields_and_shortcuts.md)
+- [Viewports and Vulkan Interop](docs/tutorials/viewports_vulkan_interop.md)
+- [Developer Mode](docs/tutorials/developer_mode.md)
 
 ### Concepts
 
-- [Core Mental Model](concepts/mental_model.md)
-- [Frame Lifecycle](concepts/frame_lifecycle.md)
-- [Element System](concepts/element_system.md)
-- [Managers](concepts/managers.md)
+- [Core Mental Model](docs/concepts/mental_model.md)
+- [Frame Lifecycle](docs/concepts/frame_lifecycle.md)
+- [Element System](docs/concepts/element_system.md)
+- [Managers](docs/concepts/managers.md)
 
 ### API Markdown Index
 
-- [All Public API](api/all_public_api.md)
-- [App API](api/app.md)
-- [Configuration API](api/config.md)
-- [Configuration glossary](api/configuration-glossary.md)
-- [Element API](api/elements.md)
-- [UI Manager API](api/ui_manager.md)
-- [Theme Manager API](api/theme_manager.md)
-- [Font Manager API](api/font_manager.md)
-- [Image Manager API](api/image_manager.md)
-- [Icon Manager API](api/icon_manager.md)
-- [Input Field Manager API](api/input_field_manager.md)
-- [Shortcut Manager API](api/shortcut_manager.md)
-- [Popup Manager API](api/popup_manager.md)
-- [Action Manager API](api/action_manager.md)
-- [Viewport Manager API](api/viewport_manager.md)
+- [All Public API](docs/api/all_public_api.md)
+- [App API](docs/api/app.md)
+- [Configuration API](docs/api/config.md)
+- [Configuration glossary](docs/api/configuration-glossary.md)
+- [CMake settings](docs/api/cmake-settings.md)
+- [Identities, errors and results](docs/api/values.md)
+- [Result handling](docs/api/result_handling.md)
+- [Resources and defaults](docs/api/resources.md)
+- [Input translation](docs/api/input.md)
+- [Standard elements](docs/api/standard_elements.md)
+- [Element API](docs/api/elements.md)
+- [UI Manager API](docs/api/ui_manager.md)
+- [Theme Manager API](docs/api/theme_manager.md)
+- [Font Manager API](docs/api/font_manager.md)
+- [Image Manager API](docs/api/image_manager.md)
+- [Icon Manager API](docs/api/icon_manager.md)
+- [Input Field Manager API](docs/api/input_field_manager.md)
+- [Shortcut Manager API](docs/api/shortcut_manager.md)
+- [Popup Manager API](docs/api/popup_manager.md)
+- [Action Manager API](docs/api/action_manager.md)
+- [Viewport Manager API](docs/api/viewport_manager.md)
 
 ### Public API
 
 - @ref flowui_app "App and lifecycle"
 - @ref flowui_config "Configuration structs and public value types"
 - @ref flowui_element_system "Typed element system"
+- @ref flowui_fsel "Standard elements"
+- @ref flowui_action_manager "Action manager"
 - @ref flowui_ui_manager "UI manager"
 - @ref flowui_theme_manager "Theme manager"
 - @ref flowui_font_manager "Font manager"
@@ -182,26 +164,25 @@ FlowUi manages event polling, frame admission, presentation and shutdown.
 - @ref flowui_icon_manager "Icon manager"
 - @ref flowui_input_field_manager "Input field manager"
 - @ref flowui_shortcut_manager "Shortcut manager"
-- [Popup manager](api/popup_manager.md)
+- @ref flowui_popup_manager "Popup manager"
 - @ref flowui_viewport_manager "Viewport manager"
 
 ### Internal and Backend Notes
 
-- [Architecture](internals/architecture.md)
-- [Window Backend](internals/window_backend.md)
-- [Vulkan Context, Frames, and Swapchain](internals/vulkan_context_frames_swapchain.md)
-- [UI Renderer](internals/ui_renderer.md)
-- [Texture Registry](internals/texture_registry.md)
-- [Text Layout Engine](internals/text_layout_engine.md)
-- [Developer Systems](internals/dev_runtime.md)
+- [Architecture](docs/internals/architecture.md)
+- [Renderer provider contract](docs/internals/renderer_provider_contract.md)
+- [UI Renderer](docs/internals/ui_renderer.md)
+- [Developer Systems](docs/internals/dev_runtime.md)
 
-### Troubleshooting
+### Deployment and verification
 
-- [Troubleshooting](concepts/troubleshooting.md)
+- [Resources and portability](docs/portability.md)
+- [Agentic workflow](docs/agentic-workflow.md)
+- [Verification suites](docs/agentic-verification.md)
 
 ## Documentation and generated evidence
 
 Keep authored Markdown documentation and generated Doxygen output in `docs/`.
 Store agentic screenshots, capture files, logs, coverage data and verification
 matrices (including Markdown results) in `.flowui/agentic/`. See the
-[verification guide](agentic-verification.md) for collection and reproduction.
+[verification guide](docs/agentic-verification.md) for collection and reproduction.

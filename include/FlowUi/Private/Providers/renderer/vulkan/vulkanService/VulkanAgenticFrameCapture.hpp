@@ -4,12 +4,12 @@
  * @brief Public AgenticFrameCapture declarations for optional development services.
  */
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 
-#include "FlowUi/Private/Core/providerSelection/storage/StorageSystemSelection.hpp"
-#include "FlowUi/Public/Core/identificationTypes/ResourceKey.hpp"
+#include "FlowUi/Private/Core/BootStrap/providerSelection/storage/StorageSystemSelection.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/ResourceKey.hpp"
 #include "devSystems/devAgenticWorkflow/frameCapture/AgenticFrameCaptureTypes.hpp"
 
 #include <cstdint>

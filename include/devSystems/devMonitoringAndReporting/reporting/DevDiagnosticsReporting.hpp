@@ -1,38 +1,26 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include "devSystems/devMonitoringAndReporting/reporting/DevErrorReporting.hpp"
 #include <string>
 
 namespace FlowUi::devSystems {
 
-/** Owned registered source text, independent of recorder/catalogue storage. */
+/** @brief Owned registered source text, independent of recorder/catalogue storage. */
 struct DevDiagnosticsSource {
-	/** @var DevDiagnosticsSource::name
-	 * Owned name text, independent of recorder storage.
-	 */
-	/** @var DevDiagnosticsSource::file
-	 * Owned file text, independent of recorder storage.
-	 */
-	/** @var DevDiagnosticsSource::function
-	 * Owned function text, independent of recorder storage.
-	 */
-	std::string name{}, file{}, function{};
+	std::string name{}, /**< Owned name text, independent of recorder storage. */
+		file{}, /**< Owned file text, independent of recorder storage. */
+		function{}; /**< Owned function text, independent of recorder storage. */
 	/** Stable identity of this retained entity; zero means unassigned. */
 	uint64_t id = 0;
-	/** @var DevDiagnosticsSource::line
-	 * Source line number; zero means unavailable.
-	 */
-	/** @var DevDiagnosticsSource::column
-	 * Source column number; zero means unavailable.
-	 */
-	uint32_t line = 0, column = 0;
+	uint32_t line = 0, /**< Source line number, or zero if unavailable. */
+		column = 0; /**< Source column number, or zero if unavailable. */
 };
 
-/** Owned breadcrumb descriptor; breadcrumb descriptors do not carry source locations. */
+/** @brief Owned breadcrumb descriptor without a source location. */
 struct DevDiagnosticsBreadcrumbDescriptor {
 	/** Display name for this source, track or descriptor. */
 	std::string name{};
@@ -40,44 +28,27 @@ struct DevDiagnosticsBreadcrumbDescriptor {
 	uint64_t id = 0;
 };
 
-/** Searchable context from every retained step, excluding native/evidence payloads. */
+/** @brief Searchable context from every retained step, excluding native/evidence payloads. */
 struct DevDiagnosticsStepReference {
 	/** Producer context copied when this evidence was captured. */
 	DevErrorContext context{};
-	/** @var DevDiagnosticsStepReference::source_id
-	 * Registered source identity referenced by this diagnostic step.
-	 */
-	/** @var DevDiagnosticsStepReference::sequence
-	 * Monotonic capture sequence used to order retained records.
-	 */
-	uint64_t source_id = 0, sequence = 0;
+	uint64_t source_id = 0, /**< Registered source identity referenced by this diagnostic step. */
+		sequence = 0; /**< Monotonic capture sequence used to order retained records. */
 	/** Producer thread track recorded with this diagnostic step. */
 	uint32_t thread_track = 0;
 };
 
-/** One retained occurrence start, irrespective of its number of captured steps. */
+/** @brief One retained occurrence start, irrespective of its number of captured steps. */
 struct DevDiagnosticsOccurrenceRow {
 	/** Owned retained causal steps or their compact searchable references. */
 	std::vector<DevDiagnosticsStepReference> steps{};
 	/** Production error contract and compact payload captured for this occurrence. */
 	FlowUiError error{};
-	/** @var DevDiagnosticsOccurrenceRow::id
-	 * Stable identity of this retained entity; zero means unassigned.
-	 */
-	/** @var DevDiagnosticsOccurrenceRow::first_app_tick
-	 * First tick admitted to the capture or occurrence.
-	 */
-	/** @var DevDiagnosticsOccurrenceRow::last_app_tick
-	 * Last application tick associated with the occurrence.
-	 */
-	uint64_t id = 0, first_app_tick = 0, last_app_tick = 0;
-	/** @var DevDiagnosticsOccurrenceRow::first_timestamp_ns
-	 * First observed occurrence timestamp in nanoseconds.
-	 */
-	/** @var DevDiagnosticsOccurrenceRow::last_timestamp_ns
-	 * Last observed occurrence timestamp in nanoseconds.
-	 */
-	uint64_t first_timestamp_ns = 0, last_timestamp_ns = 0;
+	uint64_t id = 0, /**< Stable identity of this retained entity, or zero if unassigned. */
+		first_app_tick = 0, /**< First application tick associated with the occurrence. */
+		last_app_tick = 0; /**< Last application tick associated with the occurrence. */
+	uint64_t first_timestamp_ns = 0, /**< First observed occurrence timestamp in nanoseconds. */
+		last_timestamp_ns = 0; /**< Last observed occurrence timestamp in nanoseconds. */
 	/** Resolution applied or reported for the error contract. */
 	ErrorResolution resolution = ErrorResolution::None;
 	/** Retention, correlation or collection state of this record. */
@@ -86,7 +57,11 @@ struct DevDiagnosticsOccurrenceRow {
 	DevErrorRecordFlag flags = DevErrorRecordFlag::None;
 };
 
-/** Coherent non-destructive list read. Timestamps are observations, not coverage guarantees. */
+/**
+ * @brief A coherent copy of retained diagnostic summaries.
+ *
+ * Timestamps bound the observed records. Missing records can leave gaps inside that interval.
+ */
 struct DevDiagnosticsSnapshot {
 	/** Owned chronological diagnostic occurrence rows. */
 	std::vector<DevDiagnosticsOccurrenceRow> rows{};
@@ -102,35 +77,27 @@ struct DevDiagnosticsSnapshot {
 	DevErrorConfig capture_config{};
 	/** Revision identifying the observed metadata, report or safe-point state. */
 	uint64_t revision = 0;
-	/** Whether a stack provider was available when the dataset was materialized. */
+	/**
+	 * True when the caller supplied a stack provider override. The platform provider can collect
+	 * stacks even when this flag is false.
+	 */
 	bool stack_provider_available = false;
 };
 
-/** Prose owned by an investigation; indexed in occurrence/advice order. */
+/**
+ * @brief Owns the text backing advice views in occurrence and advice order.
+ * Rebind the views after copying or replacing the stored strings.
+ */
 struct DevDiagnosticsAdviceText {
-	/** @var DevDiagnosticsAdviceText::title
-	 * Owned title prose; advice views are rebound to this storage.
-	 */
-	/** @var DevDiagnosticsAdviceText::explanation
-	 * Owned explanation prose; advice views are rebound to this storage.
-	 */
-	/** @var DevDiagnosticsAdviceText::suggested_action
-	 * Owned suggested action prose; advice views are rebound to this storage.
-	 */
-	/** @var DevDiagnosticsAdviceText::configuration_key
-	 * Owned configuration key prose; advice views are rebound to this storage.
-	 */
-	/** @var DevDiagnosticsAdviceText::documentation
-	 * Owned documentation prose; advice views are rebound to this storage.
-	 */
-	/** @var DevDiagnosticsAdviceText::limitation
-	 * Owned evidence limitation prose; advice views are rebound to this storage.
-	 */
-	std::string title{}, explanation{}, suggested_action{}, configuration_key{}, documentation{},
-		limitation{};
+	std::string title{}, /**< Advice heading. */
+		explanation{}, /**< Explanation of the diagnostic. */
+		suggested_action{}, /**< Suggested next step. */
+		configuration_key{}, /**< Related configuration setting. */
+		documentation{}, /**< Related documentation reference. */
+		limitation{}; /**< Limits of the available evidence. */
 };
 
-/** Complete bounded dataset shared by Freeze and both export formats. */
+/** @brief Complete bounded dataset shared by Freeze and both export formats. */
 struct DevDiagnosticsInvestigation {
 	/** Owned list view and metadata captured consistently with the investigation. */
 	DevDiagnosticsSnapshot snapshot{};
@@ -152,34 +119,35 @@ struct DevDiagnosticsInvestigation {
 	/** Construct an empty owned investigation dataset. */
 	DevDiagnosticsInvestigation() noexcept = default;
 	/**
-	 * Copy or move owned evidence and ensure descriptor or advice views refer to this dataset's
+	 * @brief Copy or move owned evidence and ensure descriptor or advice views refer to this dataset's
 	 * owned text.
 	 */
 	DevDiagnosticsInvestigation(const DevDiagnosticsInvestigation& other);
 	/**
-	 * Copy or move owned evidence and ensure descriptor or advice views refer to this dataset's
+	 * @brief Copy or move owned evidence and ensure descriptor or advice views refer to this dataset's
 	 * owned text.
 	 */
 	DevDiagnosticsInvestigation(DevDiagnosticsInvestigation&& other) noexcept;
-	/** Assign owned state, transferring moves or rebinding borrowed views after a copy as required. */
+	/** @brief Assign owned state, transferring moves or rebinding borrowed views after a copy as required. */
 	DevDiagnosticsInvestigation& operator=(const DevDiagnosticsInvestigation& other);
-	/** Assign owned state, transferring moves or rebinding borrowed views after a copy as required. */
+	/** @brief Assign owned state, transferring moves or rebinding borrowed views after a copy as required. */
 	DevDiagnosticsInvestigation& operator=(DevDiagnosticsInvestigation&& other) noexcept;
-	/** Rebind captured advice views after materialization or copying owned text. */
+	/** @brief Rebind captured advice views after materialization or copying owned text. */
 	void bind_advice_text() noexcept;
 };
 
-/** Calculate owned vector capacities and descriptor/prose storage, without recorder pointers. */
+/**
+ * @brief Estimate owned bytes in vector capacities, descriptors and advice text, excluding recorder
+ * pointers.
+ */
 [[nodiscard]] uint64_t
-/** Estimate owned vector capacities and descriptor/prose bytes without counting recorder pointers. */
 diagnostics_owned_bytes(const DevDiagnosticsInvestigation& investigation) noexcept;
 
-/** Select one exact retained ID from an owned live/frozen dataset without consulting reporting. */
-[[nodiscard]] Result<DevDiagnosticsInvestigation>
 /**
- * Create an owned investigation for one exact retained identity from an owned dataset. Return a
- * Result error if that identity is unavailable.
+ * @brief Select one exact occurrence from an owned investigation without querying live reporting.
+ * @return An owned investigation or an error if the ID is unavailable.
  */
+[[nodiscard]] Result<DevDiagnosticsInvestigation>
 select_diagnostics_investigation(const DevDiagnosticsInvestigation& investigation,
 								 DevErrorOccurrenceId occurrence_id) noexcept;
 

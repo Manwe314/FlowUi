@@ -1,10 +1,10 @@
 #include "FlowUi/Private/Providers/renderer/webgl/WebGlRendererService.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererConfigurationValidation.hpp"
-#include "FlowUi/Private/Core/errorManagement/ErrorReporting.hpp"
-#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
-#include "FlowUi/Private/Core/managers/storage/StorageBinding.hpp"
-#include "FlowUi/Public/Core/defaults/TextureDefaults.hpp"
-#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ErrorReporting.hpp"
+#include "FlowUi/Private/Core/Service/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/Service/managers/storage/StorageBinding.hpp"
+#include "FlowUi/Public/Core/Service/defaults/TextureDefaults.hpp"
+#include "FlowUi/Public/Core/Service/managers/ViewPortManager.hpp"
 #include <GLES3/gl3.h>
 #include <algorithm>
 #include <cmath>
@@ -1104,8 +1104,23 @@ Status RendererService::applyBindings(WindowState& window,
 	if (bindings.epoch == 0 || bindings.requiredDescriptorCapacity > window.descriptorCapacity)
 		return unexpectedError(errorAt(ErrorCode::RendererCapacityExceeded,
 									   ErrorSite::ResourcePrepareTextureBindings, window.windowId));
-	window.bindings[window.currentFrame].assign(bindings.bindingsByTextureIndex.begin(),
-												bindings.bindingsByTextureIndex.end());
+	auto& samples = window.bindings[window.currentFrame];
+	samples.assign(bindings.bindingsByTextureIndex.begin(), bindings.bindingsByTextureIndex.end());
+	if (!bindings.capacityFallbacks.empty()) {
+		if (samples.empty() || !samples.front().nativeImageView || !samples.front().nativeSampler)
+			return unexpectedError(errorAt(ErrorCode::RendererNativeResourceInvalid,
+										   ErrorSite::RendererPublishDescriptors, window.windowId));
+		// The canvas indexes by handle generation. Alias only this frame's samples.
+		const auto fallback = samples.front();
+		size_t required = samples.size();
+		for (const auto texture : bindings.capacityFallbacks)
+			required = std::max(required, size_t{texture.index} + 1u);
+		samples.resize(required);
+		for (const auto texture : bindings.capacityFallbacks) {
+			samples[texture.index] = fallback;
+			samples[texture.index].textureGeneration = texture.generation;
+		}
+	}
 	window.boundEpoch = bindings.epoch;
 	return {};
 } catch (...) {
@@ -1534,7 +1549,9 @@ StepResult<true> RendererService::cancelWindowInitialization(WindowState& window
 	return RuntimeStep::Ready;
 }
 
-/** Poll without blocking the browser or assuming that a submitted frame has completed. */
+/** @brief Poll the frame fence without blocking the browser.
+ * A timeout leaves the fence pending. A failed wait clears the fence and marks
+ * the renderer lost, so true alone cannot establish successful GPU completion. */
 bool RendererService::completed(FrameState& frame) noexcept {
 	if (!frame.fence)
 		return true;

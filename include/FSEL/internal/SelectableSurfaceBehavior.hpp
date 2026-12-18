@@ -1,9 +1,10 @@
 #pragma once
 
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 #include "FSEL/SelectableSurfaceStyle.hpp"
-#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
+#include "FSEL/internal/PointerInteraction.hpp"
+#include "FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::FSEL::detail::selectable_surface {
 
@@ -60,19 +61,9 @@ void runLogic(Context& context, bool canSelect) {
 		return;
 	}
 
-	const FrameInput& input = context.uiManager.getCurrentFrameInput();
-	if (input.mouseDown[0]) {
-		if (state.mouseUpObserved) {
-			clearInteraction(state);
-		}
-		return;
-	}
-
-	if (state.mouseUpObserved) {
-		clearInteraction(state);
-	} else {
-		state.mouseUpObserved = true;
-	}
+	detail::pointer::reconcilePress(context.previousInteraction, context.id,
+									context.uiManager.getCurrentFrameInput().mouseDown[0],
+									state.isArmed, state.mouseUpObserved);
 }
 
 template <typename Context>
@@ -81,6 +72,7 @@ template <typename Context>
 	bool selected,
 	bool enabled) {
 	if (!enabled) {
+		context.uiManager.setPointerPolicy(context.id, detail::pointer::blocked);
 		return selected ? VisualState::SelectedDisabled : VisualState::Disabled;
 	}
 	if (selected) {
@@ -90,8 +82,7 @@ template <typename Context>
 	const bool hovered = context.uiManager
 		.getPreviousFramesInteraction()
 		.isHovered(context.clayID());
-	const bool pressed = context.state().isArmed && hovered &&
-		context.uiManager.getCurrentFrameInput().mouseDown[0];
+	const bool pressed = context.state().isArmed && hovered && !context.state().mouseUpObserved;
 	if (pressed) {
 		return VisualState::Pressed;
 	}

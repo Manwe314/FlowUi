@@ -1,5 +1,5 @@
 #pragma once
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 
 #include <concepts>
 #include <cstddef>
@@ -10,13 +10,13 @@
 #include <vector>
 
 #include "FlowUi/Public/Contracts/elementSystem/ElementConcepts.hpp"
-#include "FlowUi/Public/Core/managers/types/ActionTypes.hpp"
-#include "FlowUi/Public/Core/managers/types/UiTypes.hpp"
+#include "FlowUi/Public/Core/Service/managers/types/ActionTypes.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiTypes.hpp"
 #include "clay.h"
 
 namespace FlowUi {
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 namespace devSystems { class DevTimingRecorder; }
 #endif
 
@@ -65,9 +65,10 @@ struct ElementBuildContext
 	using ParametersType = ParametersOf<ElementType>;
 
 	/**
-	 * @brief Framework-created callback context bound to an active invocation and its parameter draft. Application elements receive this by reference; do not retain it.
+	 * @brief Borrow the active invocation and its parameter draft for a build hook.
+	 * FlowUi supplies this context by reference for the duration of the callback.
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	ElementBuildContext(
 		detail::element::ElementInvocation<ElementType>& invocation,
@@ -97,11 +98,10 @@ struct ElementBuildContext
 	ParametersType& params;
 
 	/**
-	 * @brief Return a direct mutable or const state reference for this exact element type. Available only with HasState; the template argument cannot select another element type.
+	 * @brief Borrow this instance's mutable state for the current callback.
 	 *
-	 * The reference borrows manager-owned per-window state for this callback through the active invocation lease. State validation failures propagate and latch frame failure; cancel the failed frame.
-	 *
-	 * @see docs/api/elements.md
+	 * Requires HasState for this exact element type. The manager owns the
+	 * per-window state. Validation failures propagate and latch a frame error.
 	 */
 	template <typename E = ElementType>
 		requires HasState<E> && std::same_as<E, ElementType>
@@ -114,11 +114,10 @@ struct ElementBuildContext
 	}
 
 	/**
-	 * @brief Return a direct mutable or const state reference for this exact element type. Available only with HasState; the template argument cannot select another element type.
+	 * @brief Borrow this instance's read-only state for the current callback.
 	 *
-	 * The reference borrows manager-owned per-window state for this callback through the active invocation lease. State validation failures propagate and latch frame failure; cancel the failed frame.
-	 *
-	 * @see docs/api/elements.md
+	 * Requires HasState for this exact element type. The manager owns the
+	 * per-window state. Validation failures propagate and latch a frame error.
 	 */
 	template <typename E = ElementType>
 		requires HasState<E> && std::same_as<E, ElementType>
@@ -131,11 +130,12 @@ struct ElementBuildContext
 	}
 
 	/**
-	 * @brief Lazily initialize and return this exact definition immutable app-wide resources by const reference. Available only with HasResources.
+	 * @brief Lazily initialize and borrow the definition's immutable resources.
 	 *
-	 * The reference borrows manager-owned app-wide data for this callback. Resource-constructor and allocation exceptions propagate and latch frame failure; cancel the failed frame. Resources are shared across all instances of this definition.
-	 *
-	 * @see docs/api/elements.md
+	 * Requires HasResources for this exact type. The manager shares a single
+	 * resource object across all instances and windows. Keep the reference
+	 * within the callback. Constructor and allocation failures propagate and
+	 * latch a frame error.
 	 */
 	template <typename E = ElementType>
 		requires HasResources<E> && std::same_as<E, ElementType>
@@ -148,22 +148,27 @@ struct ElementBuildContext
 
 
 	/**
-	 * @brief Return this element root Clay ID directly. Library failures throw FlowUiException and latch frame failure; abandon the failed frame.
+	 * @brief Return this element's root Clay ID directly.
+	 * @throws FlowUiException on library failure. The frame latches the error.
 	 *
 	 * @par Example
-	 * The complete ExampleCounter definition is provided in the element API reference.
+	 * The @ref md_docs_2api_2elements "Element API" opens with the
+	 * `Counter` definition and its `counter` instance.
 	 * @code{.cpp}
 	 * const Clay_ElementId id = context.clayID();
 	 * @endcode
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] Clay_ElementId clayID() const;
 	/**
-	 * @brief Resolve a local, runtime or indexed/keyed child name under this concrete element and return its strong FlowElementID. Runtime text is hashed, not retained.
+	 * @brief Resolve a child under this instance and return a checked FlowElementID.
+	 * Keep runtime spelling live through resolution. Development labels
+	 * on the returned ID can refer to frame storage.
 	 *
 	 * @par Example
-	 * The complete ExampleCounter definition is provided in the element API reference.
+	 * The @ref md_docs_2api_2elements "Element API" opens with the
+	 * `Counter` definition and its `counter` instance.
 	 * @code{.cpp}
 	 * auto result = context.childID("label");
 	 * if (!result) {
@@ -172,14 +177,17 @@ struct ElementBuildContext
 	 * const FlowUi::FlowElementID id = *result;
 	 * @endcode
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] Result<FlowElementID> childID(LocalElementName name) const noexcept;
 	/**
-	 * @brief Resolve a local, runtime or indexed/keyed child name under this concrete element and return its strong FlowElementID. Runtime text is hashed, not retained.
+	 * @brief Resolve a child under this instance and return a checked FlowElementID.
+	 * Keep runtime spelling live through resolution. Development labels
+	 * on the returned ID can refer to frame storage.
 	 *
 	 * @par Example
-	 * The complete ExampleCounter definition is provided in the element API reference.
+	 * The @ref md_docs_2api_2elements "Element API" opens with the
+	 * `Counter` definition and its `counter` instance.
 	 * @code{.cpp}
 	 * auto result = context.childID(FlowUi::RuntimeName("label"));
 	 * if (!result) {
@@ -188,14 +196,17 @@ struct ElementBuildContext
 	 * const FlowUi::FlowElementID id = *result;
 	 * @endcode
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] Result<FlowElementID> childID(RuntimeElementName name) const noexcept;
 	/**
-	 * @brief Resolve a local, runtime or indexed/keyed child name under this concrete element and return its strong FlowElementID. Runtime text is hashed, not retained.
+	 * @brief Resolve a child under this instance and return a checked FlowElementID.
+	 * Keep runtime spelling live through resolution. Development labels
+	 * on the returned ID can refer to frame storage.
 	 *
 	 * @par Example
-	 * The complete ExampleCounter definition is provided in the element API reference.
+	 * The @ref md_docs_2api_2elements "Element API" opens with the
+	 * `Counter` definition and its `counter` instance.
 	 * @code{.cpp}
 	 * auto result = context.childID(FlowUi::Indexed("row", 0));
 	 * if (!result) {
@@ -204,14 +215,17 @@ struct ElementBuildContext
 	 * const FlowUi::FlowElementID id = *result;
 	 * @endcode
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] Result<FlowElementID> childID(IndexedElementName name) const noexcept;
 	/**
-	 * @brief Resolve and bridge a named child through a checked Result. Invalid child names can be rejected locally; bridge/storage failures latch the frame and require cancellation.
+	 * @brief Resolve a child name to a Clay ID and return a checked result.
+	 * A name can be rejected locally. A bridge or storage failure also
+	 * latches the frame error for managed dispatch.
 	 *
 	 * @par Example
-	 * The complete ExampleCounter definition is provided in the element API reference.
+	 * The @ref md_docs_2api_2elements "Element API" opens with the
+	 * `Counter` definition and its `counter` instance.
 	 * @code{.cpp}
 	 * auto result = context.clayID("label");
 	 * if (!result) {
@@ -220,14 +234,17 @@ struct ElementBuildContext
 	 * const Clay_ElementId id = *result;
 	 * @endcode
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] Result<Clay_ElementId> clayID(LocalElementName name) const noexcept;
 	/**
-	 * @brief Resolve and bridge a named child through a checked Result. Invalid child names can be rejected locally; bridge/storage failures latch the frame and require cancellation.
+	 * @brief Resolve a child name to a Clay ID and return a checked result.
+	 * A name can be rejected locally. A bridge or storage failure also
+	 * latches the frame error for managed dispatch.
 	 *
 	 * @par Example
-	 * The complete ExampleCounter definition is provided in the element API reference.
+	 * The @ref md_docs_2api_2elements "Element API" opens with the
+	 * `Counter` definition and its `counter` instance.
 	 * @code{.cpp}
 	 * auto result = context.clayID(FlowUi::RuntimeName("label"));
 	 * if (!result) {
@@ -236,14 +253,17 @@ struct ElementBuildContext
 	 * const Clay_ElementId id = *result;
 	 * @endcode
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] Result<Clay_ElementId> clayID(RuntimeElementName name) const noexcept;
 	/**
-	 * @brief Resolve and bridge a named child through a checked Result. Invalid child names can be rejected locally; bridge/storage failures latch the frame and require cancellation.
+	 * @brief Resolve a child name to a Clay ID and return a checked result.
+	 * A name can be rejected locally. A bridge or storage failure also
+	 * latches the frame error for managed dispatch.
 	 *
 	 * @par Example
-	 * The complete ExampleCounter definition is provided in the element API reference.
+	 * The @ref md_docs_2api_2elements "Element API" opens with the
+	 * `Counter` definition and its `counter` instance.
 	 * @code{.cpp}
 	 * auto result = context.clayID(FlowUi::Indexed("row", 0));
 	 * if (!result) {
@@ -252,14 +272,15 @@ struct ElementBuildContext
 	 * const Clay_ElementId id = *result;
 	 * @endcode
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] Result<Clay_ElementId> clayID(IndexedElementName name) const noexcept;
 	/**
 	 * @brief Bind a definition-time semantic part declaration to this concrete owner and return its FlowElementPartID.
 	 *
 	 * @par Example
-	 * The complete ExampleCounter definition is provided in the element API reference.
+	 * The @ref md_docs_2api_2elements "Element API" opens with the
+	 * `Counter` definition and its `counter` instance.
 	 * @code{.cpp}
 	 * constexpr auto declaration = FlowUi::Part("label");
 	 * auto result = context.part(declaration);
@@ -269,13 +290,13 @@ struct ElementBuildContext
 	 * const FlowUi::FlowElementPartID id = *result;
 	 * @endcode
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] Result<FlowElementPartID> part(FlowElementPart declaration) const noexcept;
 	/**
 	 * @brief Create a direct child builder at a semantic part address. Validation and parameter-construction exceptions propagate and fail the frame.
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	template <FlowElement PartElement>
 	[[nodiscard]] ElementBuilder<PartElement> createPart(
@@ -285,7 +306,7 @@ struct ElementBuildContext
 	/**
 	 * @brief Create a positional child-name sequence. Names follow position after reordering; use Keyed names for stable data identity.
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] constexpr IndexedElementIDSequence indexedIDs(
 		LocalElementName baseName,
@@ -293,8 +314,8 @@ struct ElementBuildContext
 		return IndexedIDs(baseName, firstIndex);
 	}
 
-#if FLOW_UI_DEV_MODE
-	/** Return the active window frame's development timing recorder, if any. */
+#if FLOWUI_CONFIG_DEV_MODE
+	/** @brief Return the active window frame's development timing recorder, if any. */
 	[[nodiscard]] devSystems::DevTimingRecorder* devTimingRecorder() const noexcept;
 #endif
 private:
@@ -325,9 +346,10 @@ struct ElementInteractionContext
 	using ParametersType = ParametersOf<ElementType>;
 
 	/**
-	 * @brief Framework-created callback context with the previous completed interaction snapshot. Application hooks receive this by reference; do not retain it.
+	 * @brief Borrow the previous completed interaction snapshot for a hook.
+	 * FlowUi supplies this context by reference for the duration of the callback.
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	ElementInteractionContext(
 		detail::element::ElementInvocation<ElementType>& invocation,
@@ -369,11 +391,10 @@ struct ElementInteractionContext
 	const InteractionSnapshot& previousInteraction;
 
 	/**
-	 * @brief Return a direct mutable or const state reference for this exact element type. Available only with HasState; the template argument cannot select another element type.
+	 * @brief Borrow this instance's mutable state for the current callback.
 	 *
-	 * The reference borrows manager-owned per-window state for this callback through the active invocation lease. State validation failures propagate and latch frame failure; cancel the failed frame.
-	 *
-	 * @see docs/api/elements.md
+	 * Requires HasState for this exact element type. The manager owns the
+	 * per-window state. Validation failures propagate and latch a frame error.
 	 */
 	template <typename E = ElementType>
 		requires HasState<E> && std::same_as<E, ElementType>
@@ -386,11 +407,10 @@ struct ElementInteractionContext
 	}
 
 	/**
-	 * @brief Return a direct mutable or const state reference for this exact element type. Available only with HasState; the template argument cannot select another element type.
+	 * @brief Borrow this instance's read-only state for the current callback.
 	 *
-	 * The reference borrows manager-owned per-window state for this callback through the active invocation lease. State validation failures propagate and latch frame failure; cancel the failed frame.
-	 *
-	 * @see docs/api/elements.md
+	 * Requires HasState for this exact element type. The manager owns the
+	 * per-window state. Validation failures propagate and latch a frame error.
 	 */
 	template <typename E = ElementType>
 		requires HasState<E> && std::same_as<E, ElementType>
@@ -403,11 +423,12 @@ struct ElementInteractionContext
 	}
 
 	/**
-	 * @brief Lazily initialize and return this exact definition immutable app-wide resources by const reference. Available only with HasResources.
+	 * @brief Lazily initialize and borrow the definition's immutable resources.
 	 *
-	 * The reference borrows manager-owned app-wide data for this callback. Resource-constructor and allocation exceptions propagate and latch frame failure; cancel the failed frame. Resources are shared across all instances of this definition.
-	 *
-	 * @see docs/api/elements.md
+	 * Requires HasResources for this exact type. The manager shares a single
+	 * resource object across all instances and windows. Keep the reference
+	 * within the callback. Constructor and allocation failures propagate and
+	 * latch a frame error.
 	 */
 	template <typename E = ElementType>
 		requires HasResources<E> && std::same_as<E, ElementType>
@@ -419,22 +440,27 @@ struct ElementInteractionContext
 	}
 
 	/**
-	 * @brief Return this element root Clay ID directly. Library failures throw FlowUiException and latch frame failure; abandon the failed frame.
+	 * @brief Return this element's root Clay ID directly.
+	 * @throws FlowUiException on library failure. The frame latches the error.
 	 *
 	 * @par Example
-	 * The complete ExampleCounter definition is provided in the element API reference.
+	 * The @ref md_docs_2api_2elements "Element API" opens with the
+	 * `Counter` definition and its `counter` instance.
 	 * @code{.cpp}
 	 * const Clay_ElementId id = context.clayID();
 	 * @endcode
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] Clay_ElementId clayID() const;
 	/**
-	 * @brief Resolve a local, runtime or indexed/keyed child name under this concrete element and return its strong FlowElementID. Runtime text is hashed, not retained.
+	 * @brief Resolve a child under this instance and return a checked FlowElementID.
+	 * Keep runtime spelling live through resolution. Development labels
+	 * on the returned ID can refer to frame storage.
 	 *
 	 * @par Example
-	 * The complete ExampleCounter definition is provided in the element API reference.
+	 * The @ref md_docs_2api_2elements "Element API" opens with the
+	 * `Counter` definition and its `counter` instance.
 	 * @code{.cpp}
 	 * auto result = context.childID("label");
 	 * if (!result) {
@@ -443,14 +469,17 @@ struct ElementInteractionContext
 	 * const FlowUi::FlowElementID id = *result;
 	 * @endcode
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] Result<FlowElementID> childID(LocalElementName name) const noexcept;
 	/**
-	 * @brief Resolve a local, runtime or indexed/keyed child name under this concrete element and return its strong FlowElementID. Runtime text is hashed, not retained.
+	 * @brief Resolve a child under this instance and return a checked FlowElementID.
+	 * Keep runtime spelling live through resolution. Development labels
+	 * on the returned ID can refer to frame storage.
 	 *
 	 * @par Example
-	 * The complete ExampleCounter definition is provided in the element API reference.
+	 * The @ref md_docs_2api_2elements "Element API" opens with the
+	 * `Counter` definition and its `counter` instance.
 	 * @code{.cpp}
 	 * auto result = context.childID(FlowUi::RuntimeName("label"));
 	 * if (!result) {
@@ -459,14 +488,17 @@ struct ElementInteractionContext
 	 * const FlowUi::FlowElementID id = *result;
 	 * @endcode
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] Result<FlowElementID> childID(RuntimeElementName name) const noexcept;
 	/**
-	 * @brief Resolve a local, runtime or indexed/keyed child name under this concrete element and return its strong FlowElementID. Runtime text is hashed, not retained.
+	 * @brief Resolve a child under this instance and return a checked FlowElementID.
+	 * Keep runtime spelling live through resolution. Development labels
+	 * on the returned ID can refer to frame storage.
 	 *
 	 * @par Example
-	 * The complete ExampleCounter definition is provided in the element API reference.
+	 * The @ref md_docs_2api_2elements "Element API" opens with the
+	 * `Counter` definition and its `counter` instance.
 	 * @code{.cpp}
 	 * auto result = context.childID(FlowUi::Indexed("row", 0));
 	 * if (!result) {
@@ -475,14 +507,17 @@ struct ElementInteractionContext
 	 * const FlowUi::FlowElementID id = *result;
 	 * @endcode
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] Result<FlowElementID> childID(IndexedElementName name) const noexcept;
 	/**
-	 * @brief Resolve and bridge a named child through a checked Result. Invalid child names can be rejected locally; bridge/storage failures latch the frame and require cancellation.
+	 * @brief Resolve a child name to a Clay ID and return a checked result.
+	 * A name can be rejected locally. A bridge or storage failure also
+	 * latches the frame error for managed dispatch.
 	 *
 	 * @par Example
-	 * The complete ExampleCounter definition is provided in the element API reference.
+	 * The @ref md_docs_2api_2elements "Element API" opens with the
+	 * `Counter` definition and its `counter` instance.
 	 * @code{.cpp}
 	 * auto result = context.clayID("label");
 	 * if (!result) {
@@ -491,14 +526,17 @@ struct ElementInteractionContext
 	 * const Clay_ElementId id = *result;
 	 * @endcode
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] Result<Clay_ElementId> clayID(LocalElementName name) const noexcept;
 	/**
-	 * @brief Resolve and bridge a named child through a checked Result. Invalid child names can be rejected locally; bridge/storage failures latch the frame and require cancellation.
+	 * @brief Resolve a child name to a Clay ID and return a checked result.
+	 * A name can be rejected locally. A bridge or storage failure also
+	 * latches the frame error for managed dispatch.
 	 *
 	 * @par Example
-	 * The complete ExampleCounter definition is provided in the element API reference.
+	 * The @ref md_docs_2api_2elements "Element API" opens with the
+	 * `Counter` definition and its `counter` instance.
 	 * @code{.cpp}
 	 * auto result = context.clayID(FlowUi::RuntimeName("label"));
 	 * if (!result) {
@@ -507,14 +545,17 @@ struct ElementInteractionContext
 	 * const Clay_ElementId id = *result;
 	 * @endcode
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] Result<Clay_ElementId> clayID(RuntimeElementName name) const noexcept;
 	/**
-	 * @brief Resolve and bridge a named child through a checked Result. Invalid child names can be rejected locally; bridge/storage failures latch the frame and require cancellation.
+	 * @brief Resolve a child name to a Clay ID and return a checked result.
+	 * A name can be rejected locally. A bridge or storage failure also
+	 * latches the frame error for managed dispatch.
 	 *
 	 * @par Example
-	 * The complete ExampleCounter definition is provided in the element API reference.
+	 * The @ref md_docs_2api_2elements "Element API" opens with the
+	 * `Counter` definition and its `counter` instance.
 	 * @code{.cpp}
 	 * auto result = context.clayID(FlowUi::Indexed("row", 0));
 	 * if (!result) {
@@ -523,14 +564,15 @@ struct ElementInteractionContext
 	 * const Clay_ElementId id = *result;
 	 * @endcode
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] Result<Clay_ElementId> clayID(IndexedElementName name) const noexcept;
 	/**
 	 * @brief Bind a definition-time semantic part declaration to this concrete owner and return its FlowElementPartID.
 	 *
 	 * @par Example
-	 * The complete ExampleCounter definition is provided in the element API reference.
+	 * The @ref md_docs_2api_2elements "Element API" opens with the
+	 * `Counter` definition and its `counter` instance.
 	 * @code{.cpp}
 	 * constexpr auto declaration = FlowUi::Part("label");
 	 * auto result = context.part(declaration);
@@ -540,13 +582,13 @@ struct ElementInteractionContext
 	 * const FlowUi::FlowElementPartID id = *result;
 	 * @endcode
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] Result<FlowElementPartID> part(FlowElementPart declaration) const noexcept;
 	/**
 	 * @brief Create a direct child builder at a semantic part address. Validation and parameter-construction exceptions propagate and fail the frame.
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	template <FlowElement PartElement>
 	[[nodiscard]] ElementBuilder<PartElement> createPart(
@@ -556,7 +598,7 @@ struct ElementInteractionContext
 	/**
 	 * @brief Create a positional child-name sequence. Names follow position after reordering; use Keyed names for stable data identity.
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] constexpr IndexedElementIDSequence indexedIDs(
 		LocalElementName baseName,
@@ -565,23 +607,24 @@ struct ElementInteractionContext
 	}
 
 	/**
-	 * @brief Invoke this action synchronously with this window/element/hook as source. Return a direct ActionInvocationStatus; callback exceptions propagate unchanged.
+	 * @brief Invoke an action synchronously with this window, element and hook as source.
 	 *
-	 * @see docs/api/elements.md
-
+	 * @return The direct invocation status. Callback exceptions propagate unchanged.
 	 *
-	 * @par Example
 	 * @code{.cpp}
-	 * const FlowUi::ActionInvocationStatus outcome = actions.invoke(call);
+	 * const FlowUi::ActionInvocationStatus outcome = context.invoke(call);
 	 * const bool invoked = outcome == FlowUi::ActionInvocationStatus::Invoked;
 	 * @endcode
 	 */
 	[[nodiscard]] ActionInvocationStatus invoke(ActionCall call);
 	/**
-	 * @brief Return checked effective action availability without invoking the call. Unavailable/empty/unbound calls have enabled=false; structured resolution failures remain distinct errors.
+	 * @brief Query availability without invoking the action.
+	 * Empty, unbound or unavailable calls return enabled=false. A resolution
+	 * failure returns an error.
 	 *
 	 * @par Example
-	 * The complete ExampleCounter definition is provided in the element API reference.
+	 * The @ref md_docs_2api_2elements "Element API" opens with the
+	 * `Counter` definition and its `counter` instance.
 	 * @code{.cpp}
 	 * auto result = context.actionAvailability(call);
 	 * if (!result) {
@@ -590,7 +633,7 @@ struct ElementInteractionContext
 	 * const bool enabled = result->enabled;
 	 * @endcode
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] Result<ActionAvailability> actionAvailability(ActionCall call) const noexcept;
 
@@ -649,7 +692,7 @@ enum class ElementDrawOptions : std::uint8_t {
 /**
  * @brief Combine callback skip flags without throwing. SkipBuildCallback affects draw(), while construct() still calls constructElement().
  *
- * @see docs/api/elements.md
+ * @see @ref md_docs_2api_2elements "Element API"
  */
 [[nodiscard]] constexpr ElementDrawOptions operator|(ElementDrawOptions first_options,
 													 ElementDrawOptions second_options) noexcept {
@@ -660,7 +703,7 @@ enum class ElementDrawOptions : std::uint8_t {
 /**
  * @brief Return whether value and flag share any set bit; Default (zero) is never reported as set.
  *
- * @see docs/api/elements.md
+ * @see @ref md_docs_2api_2elements "Element API"
  */
 [[nodiscard]] constexpr bool elementDrawOptionsHas(ElementDrawOptions value,
 												   ElementDrawOptions flag) noexcept {

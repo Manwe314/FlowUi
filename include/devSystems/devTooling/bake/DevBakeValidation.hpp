@@ -6,7 +6,7 @@
 
 namespace FlowUi::devSystems::tooling {
 
-/** Restrict generated member access to complete C++ identifier segments. */
+/** @brief Restrict generated member access to complete C++ identifier segments. */
 [[nodiscard]] constexpr bool generator_field_path_valid(std::string_view path) noexcept {
 	bool segment_start = true;
 	for (const unsigned char character : path) {
@@ -25,7 +25,7 @@ namespace FlowUi::devSystems::tooling {
 	return !segment_start;
 }
 
-/** Restrict emitted owner names to the registered C++ type vocabulary. */
+/** @brief Restrict emitted owner names to the registered C++ type vocabulary. */
 [[nodiscard]] constexpr bool generator_cpp_type_valid(std::string_view type) noexcept {
 	if (type.empty())
 		return false;
@@ -40,7 +40,7 @@ namespace FlowUi::devSystems::tooling {
 	return true;
 }
 
-/** Header names must fit one preprocessor include directive. */
+/** @brief Header names must fit one preprocessor include directive. */
 [[nodiscard]] constexpr bool generator_source_header_valid(std::string_view header) noexcept {
 	if (header.empty())
 		return false;
@@ -50,7 +50,7 @@ namespace FlowUi::devSystems::tooling {
 	return true;
 }
 
-/** Exact file-content revision shared by the runtime review and generated executable. */
+/** @brief Exact file-content revision shared by the runtime review and generated executable. */
 [[nodiscard]] constexpr std::uint64_t manifest_content_digest(std::string_view contents) noexcept {
 	std::uint64_t digest = 14695981039346656037ull;
 	for (const unsigned char character : contents) {
@@ -60,7 +60,7 @@ namespace FlowUi::devSystems::tooling {
 	return digest;
 }
 
-/** Accept the initializer vocabulary emitted by runtime serialization, including quoted resource
+/** @brief Accept the initializer vocabulary emitted by runtime serialization, including quoted resource
  * keys. */
 [[nodiscard]] constexpr bool generator_cpp_expression_valid(std::string_view expression) noexcept {
 	if (expression.empty())
@@ -121,7 +121,7 @@ namespace FlowUi::devSystems::tooling {
 	return has_token && !quoted && !escaped && delimiter_count == 0;
 }
 
-/** Runtime readiness and the host generator use the same metadata acceptance rules. */
+/** @brief Runtime readiness and the host generator use the same metadata acceptance rules. */
 [[nodiscard]] constexpr bool generator_entry_metadata_valid(std::string_view owner_type,
 															std::string_view field_path,
 															std::string_view source_header,

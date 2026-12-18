@@ -18,3 +18,5 @@ if(WIDTH EQUAL 8)
 else()
     check_target("${SYSTEM}" 8 "${bits}bit")
 endif()
+
+message(STATUS "[checkpoint] C06")

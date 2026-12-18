@@ -8,18 +8,25 @@
 
 namespace FlowUi::detail::storage {
 
-/** Typed logical identity for one provider-defined independently replaceable lifetime unit. */
+/** @brief Identify one independently replaceable native group.
+ * Obtain the handle from its owner. Resolve it in the current preparation
+ * context before use, since retirement can invalidate a well-formed handle. */
 template <typename Group>
 struct NativeObjectGroupHandle {
+	/** Slot and generation of the adopted renderer object. */
 	RendererObjectHandle registration{};
+	/** Nonzero identity of the registry owning this registration. */
 	uint64_t storageDomainIdentity = 0;
+	/** Nonzero graphics domain that can use the native objects. */
 	uint64_t graphicsDomainIdentity = 0;
+	/** Nonzero device generation within that graphics domain. */
 	uint64_t deviceEpoch = 0;
-	/** Whether this handle names an adopted registration. */
+	/** Check registration bits and nonzero domain and epoch values without testing liveness. */
 	[[nodiscard]] constexpr explicit operator bool() const noexcept {
 		return bool(registration) && storageDomainIdentity != 0 && graphicsDomainIdentity != 0 &&
 			   deviceEpoch != 0;
 	}
+	/** Compare the registration, both domains and the device generation. */
 	[[nodiscard]] constexpr bool
 	operator==(const NativeObjectGroupHandle&) const noexcept = default;
 };

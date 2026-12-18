@@ -1,17 +1,21 @@
 # Standard element helpers
 
-Include [FSEL.hpp](include/FSEL.hpp) for `FlowUi::FSEL`. The umbrella is also included by the public Flow header when effective `COMPILE_FSELI` is enabled. Definition tags are passed to `UiManager::createElement()`; use the [element builder and context reference](docs/api/elements.md) for drawing, identity, state and resources. Register `FSELTheme` through the checked [ThemeManager](docs/api/theme_manager.md) API before using themed controls. Model pointers, text views, spans and action resources in parameters remain borrowed through their documented frame/invocation lifetimes.
+Include [FSEL.hpp](include/FSEL.hpp) for `FlowUi::FSEL`. With the `FLOWUI_FSELI` build option enabled, `FLOWUI_CONFIG_FSELI` is true, the public Flow header includes FSEL and startup registers and activates the `"default"` variant of `FSELTheme`. Use the checked [ThemeManager](docs/api/theme_manager.md) API to register your own variants. Theme font sizes use points and layout dimensions use layout pixels.
+
+Pass a definition tag such as `FlowUi::FSEL::kButton` to `UiManager::createElement()`. The [element builder and context reference](docs/api/elements.md) covers drawing, identity, state and resources. Keep model pointers, text views, spans and action resources valid for the frame and for any invocation that uses them.
 
 ## Resource constructors
 
 | Declaration | Behavior |
 | --- | --- |
 | `ComboBoxResources() = default` | Empty open/closed icon references. |
-| `explicit ComboBoxResources(App& app)` | Resolve available semantic disclosure icon keys from the owning app. |
+| `explicit ComboBoxResources(AppService& app)` | Resolve available semantic disclosure icon keys from the owning app. |
 | `NumberInputResources() = default` | Empty increment/decrement icon references. |
-| `explicit NumberInputResources(App& app)` | Resolve available semantic numeric icon keys from the owning app. |
+| `explicit NumberInputResources(AppService& app)` | Resolve available semantic numeric icon keys from the owning app. |
 
-These are direct constructors. With icon support enabled, a failed App/manager result is raised as `FlowUiException`; missing unregistered keys remain empty. With icon support disabled they leave the references empty. They neither own the App nor extend icon/GPU lifetime. Normal element resource preparation creates one immutable app-wide resource payload per definition; construct these values directly only when that ownership/lifetime is appropriate.
+Here `application` is an `AppService&`. These direct constructors throw `FlowUiException` on service or icon lookup errors. Missing keys and builds without icon support leave the corresponding references empty. The references do not extend icon or GPU lifetimes.
+
+Normal resource preparation caches one immutable payload per definition across instances. Register standard artwork before the first request. Removing an icon invalidates its handle. Registering a replacement under the same key leaves the cached handle stale, so supply fresh per-instance overrides when changing artwork later.
 
 ```cpp
 FlowUi::FSEL::ComboBoxResources comboArtwork{application};
@@ -43,6 +47,20 @@ static_assert((trackAndThumb & FlowUi::FSEL::SliderVisualParts::Fill) ==
 
 ## Definition hooks
 
-Standard element tags expose the same `buildElement`/`constructElement`, interaction and logic hooks described by [element concepts](docs/api/elements.md). The framework supplies their callback-scoped contexts and frame state. Application code draws through a builder; each tag's public header documents its supported hooks, exact qualifiers, parameters, state and optional semantic parts. Internal numeric, text and pointer helpers under `FSEL::detail` implement those hooks.
+Standard elements use the `buildElement` or `constructElement` hooks and interaction contexts described in [element concepts](docs/api/elements.md). The framework supplies callback-scoped contexts and frame state. Call `draw()` on the builder for a self-contained control or pair `construct()` with `ui.drawConstructed()` for a container.
 
-The core frame bridge and input authoring operations return their values directly. For retained theme/resource or named-identity Results, standard elements use the public `FlowUi::ValueOrThrow` convenience when no local fallback is selected. Application elements can use the same API without private FlowUi headers. See [result handling](docs/api/result_handling.md) and [implemented boundaries](ResultBoundaryMigration.md).
+| Control family | Behavior |
+| --- | --- |
+| [Box](include/FSEL/Box.hpp), [Spacer](include/FSEL/Spacer.hpp), [Label](include/FSEL/Label.hpp), [ProgressBar](include/FSEL/ProgressBar.hpp) | Lay out children, reserve space, render text or display progress. |
+| [Button](include/FSEL/Button.hpp), [Checkbox](include/FSEL/Checkbox.hpp), [Switch](include/FSEL/Switch.hpp) | Arm on press and activate or toggle on an eligible release while enabled. The separate `FlowUi::Button` invokes on press. |
+| [RadioChoice](include/FSEL/RadioChoice.hpp), [SelectableSurface](include/FSEL/SelectableSurface.hpp) | Select on an eligible release. RadioChoice writes the bound choice before notification. |
+| [ComboBox](include/FSEL/ComboBox.hpp), [PopupSurface](include/FSEL/PopupSurface.hpp) | ComboBox opens a list and commits a released option. PopupSurface hosts custom content using [popup placement and dismissal](docs/api/popup_manager.md). |
+| [TextInput](include/FSEL/TextInput.hpp), [TextArea](include/FSEL/TextArea.hpp) | Single-line and multiline editing. The content owns selection presses. The frame consumes hover and blocks presses on padding. |
+| [NumberInput](include/FSEL/NumberInput.hpp), [DragValue](include/FSEL/DragValue.hpp) | NumberInput routes presses separately to text and step buttons. The frame consumes hover and blocks other presses. DragValue supports horizontal dragging and text editing. Both offer signed, unsigned and floating-point tags. |
+| [Slider](include/FSEL/Slider.hpp), [SplitterHandle](include/FSEL/SplitterHandle.hpp) | Drag a borrowed numeric value or resize a target extent. A missing target disables interaction and blocks pointer input. |
+
+For text controls, `Live` publishes edits before `onChanged`. Under `OnCommit` this notification may precede publication, which happens on dirty focus loss or submission. Only an edited session fires `onCommit`. Submission fires `onSubmit` even for a clean session, after any commit. See [text synchronization and actions](include/FSEL/internal/TextFieldCommon.hpp).
+
+Slider sorts the endpoints and uses [0, 1] if either is nonfinite. It clamps before snapping to a positive finite `roundingStep` measured from the lower bound and preserves both endpoints. A sampled release fires `onCommit` even outside the slider or with an unchanged value. Disablement or lost capture ends the drag without a commit.
+
+Most frame and field operations return direct values. Standard elements use `FlowUi::ValueOrThrow` for checked theme, resource or named-identity results where they have no local fallback. See [checked results and direct calls](docs/api/result_handling.md), [ValueOrThrow](docs/api/values.md#colors-and-valueorthrow) and [element scope cleanup](docs/api/elements.md).

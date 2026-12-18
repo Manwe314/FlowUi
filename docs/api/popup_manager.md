@@ -1,28 +1,26 @@
 # Popup Manager API
 
-[Public declarations](include/FlowUi/Public/Core/managers/PopupManager.hpp) · [Popup values](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp)
+[Public declarations](include/FlowUi/Public/Core/UserInterface/popups/PopupManager.hpp) · [Popup values](include/FlowUi/Public/Core/UserInterface/popups/PopupTypes.hpp)
 
 Submit each open popup once during the active window UI build. `PopupRequest` defaults to parent anchoring, bottom-left to top-left placement, flip/shift overflow handling, hidden first-frame measurement, casual layer, pointer capture, anchor-blocking outside-press dismissal, and Escape dismissal. `expectedSize` supplies an optional positive finite layout-pixel estimate. Missing-anchor, duplicate, and capacity behavior follows the window error policy.
 
-A successful `PopupFrame` can be visible, hidden for measurement (`measureOnly`), or entirely hidden. Emit its floating root for either visible or measure-only frames. Placement/dismissal state commits with the window build and rolls back if the build is canceled; dismissals requested outside a build update committed state immediately.
+Placement uses the last measured size, then a valid `expectedSize`. With neither, the default first build measures the popup while hidden. When size and anchor geometry are known, `request()` adjusts for overflow before returning. Emit a floating root with the popup's ID and returned configuration whenever `visible` or `measureOnly` is set. Layout supplies a measurement for later builds. Omit an entirely hidden popup.
+
+A duplicate normally produces a diagnostic and returns the first frame. `RejectDuplicate` returns `PopupDuplicateSubmission`. A missing anchor can hide the popup, defer it or select the viewport according to `PopupMissingAnchorPolicy`. Skipping discards the previous measurement.
+
+Placement, dismissal and consumption commit with the window build and roll back if it is canceled. Dismissals requested outside a build update committed state immediately.
 
 ## Acquire the manager
 
-`App` getters return `Result<std::reference_wrapper<T>>`. Check the wrapper, then name the borrowed object as a normal reference:
-
-**Example:**
+Borrow the current window's manager directly from the build callback.
 
 ```cpp
-auto result = app.ui();
-if (!result) {
-    throw FlowUi::FlowUiException(result.error());
-}
-FlowUi::UiManager& manager = result->get();
+auto& manager = ui.popups();
 ```
 
-Call `ui.popups()` on that `UiManager&` to obtain the direct manager reference. The reference is borrowed; the App must outlive it, and window-owned managers must also stay within their owning window lifetime. The examples use an already acquired manager reference and existing field/window identities where needed. They choose an application policy of throwing `FlowUiException` after a failed Result; returning/reporting the error is equally possible. Include the relevant manager/value headers and `FlowUi/Public/Core/errorManagement/Exception.hpp`.
+In each example, `popupId` has the type shown in that overload. Keep the manager within its owning window's lifetime. Check every `request()` result, even if `frameStatus()` succeeds. A rejected duplicate can be handled locally.
 
-`request()` retains `Result<PopupFrame>` because configured duplicate rejection can be handled locally. `dismiss()` returns void and `consumeDismissed()` returns bool directly; their operational failures throw and latch frame failure. A false dismissal notification is an ordinary answer.
+`dismiss()` returns `void` and `consumeDismissed()` returns a direct `bool`. An ordinary `false` means there was no notification to consume. Operational failures in these calls throw and latch the frame error. Stop building and propagate the exception or return a failed status. Managed dispatch cancels the build. Application-side changes survive cancellation. Catching an exception leaves the failure recorded. `UiManager::frameStatus()` checks UI, input field and popup errors in that order.
 
 ## Value helpers: FlowUi
 
@@ -43,7 +41,7 @@ This is a constexpr/noexcept value conversion.
 const auto attachment = FlowUi::toClayAttachment(FlowUi::PopupAttachmentPoint::BottomLeft);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupTypes.hpp).
 
 ## Value helpers: PopupAnchor
 
@@ -54,7 +52,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
 - **Returns:** `PopupAnchor`
 - **Arguments:** none.
 
-Create an anchor for the current Clay parent. Returns a value descriptor; placement is resolved during popup layout.
+Create an anchor for the current Clay parent. Returns a value descriptor; placement accounts for the anchor when resolving the request.
 
 This constexpr/noexcept factory owns no UI object.
 
@@ -64,7 +62,7 @@ This constexpr/noexcept factory owns no UI object.
 const auto anchor = FlowUi::PopupAnchor::parent();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupTypes.hpp).
 
 ### **element**
 
@@ -80,10 +78,10 @@ Local, global, and semantic part IDs all resolve in the popup's current window; 
 **Example:**
 
 ```cpp
-const auto anchor = FlowUi::PopupAnchor::element(fieldId);
+const auto anchor = FlowUi::PopupAnchor::element(localId);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupTypes.hpp).
 
 ### **element**
 
@@ -99,10 +97,10 @@ Local, global, and semantic part IDs all resolve in the popup's current window; 
 **Example:**
 
 ```cpp
-const auto anchor = FlowUi::PopupAnchor::element(fieldId);
+const auto anchor = FlowUi::PopupAnchor::element(globalId);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupTypes.hpp).
 
 ### **element**
 
@@ -118,10 +116,10 @@ Local, global, and semantic part IDs all resolve in the popup's current window; 
 **Example:**
 
 ```cpp
-const auto anchor = FlowUi::PopupAnchor::element(fieldId);
+const auto anchor = FlowUi::PopupAnchor::element(partId);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupTypes.hpp).
 
 ### **pointerSnapshot**
 
@@ -140,7 +138,7 @@ This constexpr/noexcept factory does not sample input immediately.
 const auto anchor = FlowUi::PopupAnchor::pointerSnapshot();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupTypes.hpp).
 
 ### **pointerFollow**
 
@@ -159,7 +157,7 @@ This constexpr/noexcept factory owns no pointer state.
 const auto anchor = FlowUi::PopupAnchor::pointerFollow();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupTypes.hpp).
 
 ### **position**
 
@@ -178,7 +176,7 @@ Coordinates use logical layout pixels, not framebuffer pixels.
 const auto anchor = FlowUi::PopupAnchor::position(Clay_Vector2{24.0f, 48.0f});
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupTypes.hpp).
 
 ### **viewport**
 
@@ -187,7 +185,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
 - **Returns:** `PopupAnchor`
 - **Arguments:** none.
 
-Create an anchor for the current window viewport rectangle. Returns a value descriptor resolved during layout.
+Create an anchor for the current window viewport rectangle. Returns a descriptor for the current viewport when the request is resolved.
 
 This constexpr/noexcept factory owns no viewport object.
 
@@ -197,7 +195,7 @@ This constexpr/noexcept factory owns no viewport object.
 const auto anchor = FlowUi::PopupAnchor::viewport();
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupTypes.hpp).
 
 ## Public API
 
@@ -208,11 +206,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/types/PopupTypes.hpp).
 - **Returns:** `Status`; check success before accessing the value; use `.error()` on failure.
 - **Arguments:** none.
 
-Read a caught failure requiring cancellation of the popup frame. Success means no popup frame error has been latched; an error requires cancellation of the surrounding frame.
-
-UiManager checks the latch during frame completion.
-
-Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
+Read the first popup failure recorded for this frame. `UiManager` checks this status during frame completion. A successful status can coexist with a rejected `request()`, so check the request result separately.
 
 **Example:**
 
@@ -223,7 +217,7 @@ if (!result) {
 }
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupManager.hpp).
 
 ### **request**
 
@@ -232,11 +226,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
 - **Returns:** `Result<PopupFrame>`; check success before accessing the value; use `.error()` on failure.
 - **Arguments:** `popupId`, `request` operation configuration
 
-Submit an open popup for the active window UI build. Success contains PopupFrame, which may be hidden or measureOnly; a zero ID yields an empty frame. Inactive frame or configured duplicate/placement failures return errors.
-
-Request each popup once per active build. Emit the floating root when visible or measureOnly, using its floating configuration. Placement/dismissal participate in commit; canceling the build rolls them back. Default unknown-size policy uses a hidden measurement frame.
-
-Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
+Submit a popup using a local element ID. During an active build a zero ID yields an empty frame. An inactive build, a rejected duplicate or an operational failure returns an error.
 
 **Example:**
 
@@ -244,14 +234,14 @@ Recoverable initialization, validation, allocation, and storage failures are ret
 FlowUi::PopupRequest request{};
 request.anchor = FlowUi::PopupAnchor::parent();
 request.expectedSize = Clay_Dimensions{240.0f, 160.0f};
-auto result = manager.request(fieldId, request);
+auto result = manager.request(popupId, request);
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
 }
 const auto popup = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupManager.hpp).
 
 ### **request**
 
@@ -260,11 +250,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
 - **Returns:** `Result<PopupFrame>`; check success before accessing the value; use `.error()` on failure.
 - **Arguments:** `popupId`, `request` operation configuration
 
-Submit an open popup for the active window UI build. Success contains PopupFrame, which may be hidden or measureOnly; a zero ID yields an empty frame. Inactive frame or configured duplicate/placement failures return errors.
-
-Request each popup once per active build. Emit the floating root when visible or measureOnly, using its floating configuration. Placement/dismissal participate in commit; canceling the build rolls them back. Default unknown-size policy uses a hidden measurement frame.
-
-Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
+Submit the popup with a global ID in this window. A zero ID in an active build yields an empty frame. Check for an inactive build, rejected duplicate or operational failure before using the placement.
 
 **Example:**
 
@@ -272,14 +258,14 @@ Recoverable initialization, validation, allocation, and storage failures are ret
 FlowUi::PopupRequest request{};
 request.anchor = FlowUi::PopupAnchor::parent();
 request.expectedSize = Clay_Dimensions{240.0f, 160.0f};
-auto result = manager.request(fieldId, request);
+auto result = manager.request(popupId, request);
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
 }
 const auto popup = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupManager.hpp).
 
 ### **request**
 
@@ -288,11 +274,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
 - **Returns:** `Result<PopupFrame>`; check success before accessing the value; use `.error()` on failure.
 - **Arguments:** `popupId`, `request` operation configuration
 
-Submit an open popup for the active window UI build. Success contains PopupFrame, which may be hidden or measureOnly; a zero ID yields an empty frame. Inactive frame or configured duplicate/placement failures return errors.
-
-Request each popup once per active build. Emit the floating root when visible or measureOnly, using its floating configuration. Placement/dismissal participate in commit; canceling the build rolls them back. Default unknown-size policy uses a hidden measurement frame.
-
-Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
+Submit a popup using a semantic part ID in this window. A zero ID in an active build yields an empty frame. Check for an inactive build, rejected duplicate or operational failure before using the placement.
 
 **Example:**
 
@@ -300,14 +282,14 @@ Recoverable initialization, validation, allocation, and storage failures are ret
 FlowUi::PopupRequest request{};
 request.anchor = FlowUi::PopupAnchor::parent();
 request.expectedSize = Clay_Dimensions{240.0f, 160.0f};
-auto result = manager.request(fieldId, request);
+auto result = manager.request(popupId, request);
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
 }
 const auto popup = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupManager.hpp).
 
 ### **dismiss**
 
@@ -316,19 +298,17 @@ See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
 - **Returns:** `void` (no payload).
 - **Arguments:** `popupId`
 
-Dismiss a popup and record a consumable notification. Success means the dismissal request completed; zero IDs are ignored.
+Dismiss a popup and record a consumable notification. A zero ID is ignored.
 
 During a build the change commits with the frame and is rolled back on cancel. Outside a build it commits immediately. An already submitted popup becomes hidden.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
 
 **Example:**
 
 ```cpp
-manager.dismiss(fieldId);
+manager.dismiss(popupId);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupManager.hpp).
 
 ### **dismiss**
 
@@ -337,19 +317,17 @@ See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
 - **Returns:** `void` (no payload).
 - **Arguments:** `popupId`
 
-Dismiss a popup and record a consumable notification. Success means the dismissal request completed; zero IDs are ignored.
+Dismiss a popup and record a consumable notification. A zero ID is ignored.
 
 During a build the change commits with the frame and is rolled back on cancel. Outside a build it commits immediately. An already submitted popup becomes hidden.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
 
 **Example:**
 
 ```cpp
-manager.dismiss(fieldId);
+manager.dismiss(popupId);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupManager.hpp).
 
 ### **dismiss**
 
@@ -358,19 +336,17 @@ See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
 - **Returns:** `void` (no payload).
 - **Arguments:** `popupId`
 
-Dismiss a popup and record a consumable notification. Success means the dismissal request completed; zero IDs are ignored.
+Dismiss a popup and record a consumable notification. A zero ID is ignored.
 
 During a build the change commits with the frame and is rolled back on cancel. Outside a build it commits immediately. An already submitted popup becomes hidden.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
 
 **Example:**
 
 ```cpp
-manager.dismiss(fieldId);
+manager.dismiss(popupId);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupManager.hpp).
 
 ### **consumeDismissed**
 
@@ -379,19 +355,17 @@ See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
 - **Returns:** `bool`.
 - **Arguments:** `popupId`
 
-Read and consume one pending popup dismissal. Success contains true once per notification, or false for zero, unknown, or already-consumed IDs.
+Read and consume one pending popup dismissal. Returns `true` once per notification. Zero, unknown or already-consumed IDs return `false`.
 
 Consumption during a canceled build is rolled back.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
 
 **Example:**
 
 ```cpp
-const auto dismissed = manager.consumeDismissed(fieldId);
+const auto dismissed = manager.consumeDismissed(popupId);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupManager.hpp).
 
 ### **consumeDismissed**
 
@@ -400,19 +374,17 @@ See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
 - **Returns:** `bool`.
 - **Arguments:** `popupId`
 
-Read and consume one pending popup dismissal. Success contains true once per notification, or false for zero, unknown, or already-consumed IDs.
+Read and consume one pending popup dismissal. Returns `true` once per notification. Zero, unknown or already-consumed IDs return `false`.
 
 Consumption during a canceled build is rolled back.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
 
 **Example:**
 
 ```cpp
-const auto dismissed = manager.consumeDismissed(fieldId);
+const auto dismissed = manager.consumeDismissed(popupId);
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupManager.hpp).
 
 ### **consumeDismissed**
 
@@ -421,20 +393,22 @@ See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
 - **Returns:** `bool`.
 - **Arguments:** `popupId`
 
-Read and consume one pending popup dismissal. Success contains true once per notification, or false for zero, unknown, or already-consumed IDs.
+Read and consume one pending popup dismissal. Returns `true` once per notification. Zero, unknown or already-consumed IDs return `false`.
 
 Consumption during a canceled build is rolled back.
-
-Operational failures propagate as exceptions and latch the frame failure where manager mutation or frame storage is involved. Leave the failed authoring operation; `App::runFrame()` contains it and cancels the frame. Catching an exception does not clear a latched frame error.
 
 **Example:**
 
 ```cpp
-const auto dismissed = manager.consumeDismissed(fieldId);
+const auto dismissed = manager.consumeDismissed(popupId);
 ```
 
 ## Build-gated development hooks
 
-`FLOW_UI_DEV_MODE` and the development memory-level macros expose additional inspection/recording hooks in the header. They are development infrastructure, not the application API described here. Their existing build gates and signatures are unchanged.
+### **has_open_popups**
 
-See: [Owning header](include/FlowUi/Public/Core/managers/PopupManager.hpp).
+#### `[[nodiscard]] bool has_open_popups() const noexcept`
+
+With `FLOWUI_CONFIG_DEV_MODE` enabled, this returns `true` if any popup from the last committed frame was visible and remains undismissed. Missing or unavailable manager state yields `false`. Memory accounting also requires `FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2`.
+
+See: [Owning header](include/FlowUi/Public/Core/UserInterface/popups/PopupManager.hpp).

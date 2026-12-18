@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "gpu.overdraw",
+  "revision": 1,
+  "hosts": ["native", "profile"],
+  "axis": {"name": "layers", "unit": "full-surface layers", "quantum": 1},
+  "levels": [1, 2, 4, 8, 16, 32, 64],
+  "maximum": 64,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {"alpha": 96},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "checks": ["layer_bounds", "layer_count", "no_errors"],
+  "variants": ["alpha", "opaque"]
+}

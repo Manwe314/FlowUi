@@ -7,8 +7,13 @@
 
 namespace FlowUi {
 
-/** Polling device integration. initialize rolls back on failure; shutdown stops all producers.
- * resetTarget releases held/captured SDK state for a removed or suspended route.
+/** @brief Integrate a polling input device with InputTranslatorPack.
+ *
+ * initialize() must release its own partial acquisitions on failure. poll()
+ * samples devices and emits events to the borrowed sink. resetTarget() cancels
+ * external capture for one suspended or removed target. shutdown() must stop
+ * all producers before the sink expires.
+ * @see example/input/DeterministicFootpad.hpp
  */
 template <class Translator>
 concept InputTranslatorConcept =

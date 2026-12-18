@@ -1,10 +1,10 @@
 #pragma once
-#include "FlowUi/Private/Core/memory/capacity/MemoryCapacityManifest.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/capacity/MemoryCapacityManifest.hpp"
 #include <optional>
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <cstddef>
 #include <cstdint>
@@ -12,9 +12,9 @@
 #include <utility>
 #include <vector>
 
-#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/ElementID.hpp"
 #include "devSystems/devTooling/override/DevOverrideTypes.hpp"
-#include "FlowUi/Private/Core/elementSystem/ElementInstanceKey.hpp"
+#include "FlowUi/Private/Core/UserInterface/elementSystem/ElementInstanceKey.hpp"
 
 namespace FlowUi::devSystems::tooling {
 
@@ -72,9 +72,9 @@ struct DevBakeEntry {
 	tooling::DevTypeId themeType = 0;
 	/** @brief Owned name of the theme variant receiving this assignment. */
 	std::string themeVariant{};
-    /** Whether this target is the authored all-variants selector. */
+    /** @brief Whether this target is the authored all-variants selector. */
 	[[nodiscard]] bool wildcard() const noexcept { return !themeVariantKey && themeVariant == "*"; }
-	/** Resolve a numeric selector without changing its name token. */
+	/** @brief Resolve a numeric selector without changing its name token. */
 	[[nodiscard]] ResourceKey selector() const noexcept {
 		return themeVariantKey
 				   ? themeVariantKey
@@ -156,9 +156,9 @@ struct DevBakeStatusSnapshot {
 struct DevBakeDiffEntry {
 	/** @brief Named theme variant for a theme-target row. */
 	std::string themeVariant{};
-    /** Whether this target is the authored all-variants selector. */
+    /** @brief Whether this target is the authored all-variants selector. */
 	[[nodiscard]] bool wildcard() const noexcept { return !themeVariantKey && themeVariant == "*"; }
-	/** Resolve a numeric selector without changing its name token. */
+	/** @brief Resolve a numeric selector without changing its name token. */
 	[[nodiscard]] ResourceKey selector() const noexcept {
 		return themeVariantKey
 				   ? themeVariantKey

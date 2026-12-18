@@ -1,0 +1,4 @@
+# Optional figure generation. The CLI and tables use only the standard library.
+# See requirements.lock for the validated CPython 3.10 Linux x86-64 wheel set.
+numpy==2.2.6
+matplotlib==3.10.8

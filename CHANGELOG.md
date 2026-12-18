@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Standardized CMake inputs under `FLOWUI_*` and generated facts under `FLOWUI_CONFIG_*`. Source builds can use `flowui_configure`, `flowui_configure_advanced` and `flowui_configure_providers`. The standard-element option is `FLOWUI_FSELI`. Start in a fresh build directory and follow the [migration table](CMakeIntegration.md#migrate-a-pre-10-build) for renamed options, provider registrations and removed resource arguments.
+- Embedded builds leave SDK installation, the offline font baker and tests off by default. Native baked changes remain enabled. An absent changes manifest no longer creates a file in the application source directory.
 - Organized core headers/sources under `FlowUi/Public` and `FlowUi/Private`, with public IDs and handles grouped in `identificationTypes`. Split configuration, value, authoring, error, and explicit native headers while preserving public symbols, data fields, defaults, feature gates, and behavior. Canonical includes replace old core paths.
 - Narrowed bounded CPU enums and flags while preserving GPU and resource identity layouts.
 - Added `[[nodiscard]]` to public queries and result-returning operations, and `noexcept` where supported by the implementation.
@@ -26,7 +28,7 @@ All notable changes to this project will be documented in this file.
   - Added `UiManager` theme accessors: `ui.theme<T>()`, `ui.theme<T>("name")`, and `ui.flowTheme()`.
   - Added atomic frame-boundary staged theme mutations (`updateTheme<T>()` and `updateActiveTheme<T>()`) evaluated during `app.pollEvents()` / `beginFrame()`.
   - Extended `FlowStorageSystem` with `ResourceKind::UiTheme` and `ThemeRecordHeader` type-erased persistent payload storage.
-  - Added `include/FlowUi/Private/Core/utility/TypeOperations.hpp` providing compile-time type tokens and 64-bit FNV-1a hashing under `FlowUi::detail`.
+  - Added `include/FlowUi/Private/Core/Service/utility/TypeOperations.hpp` providing compile-time type tokens and 64-bit FNV-1a hashing under `FlowUi::detail`.
   - Added `flowui_theme_manager_tests` unit test suite in `tests/ThemesTests/`.
 - **Multi-Window & Storage Architecture**:
   - Added explicit multi-window lifecycle APIs (`createWindow`, `destroyWindow`, `hasWindow`, `mainWindowId`) and per-window UI/Viewport access based on stable `WindowId` values.

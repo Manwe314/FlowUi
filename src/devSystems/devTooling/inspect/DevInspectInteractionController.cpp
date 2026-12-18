@@ -1,7 +1,7 @@
 #include "devSystems/devTooling/inspect/DevInspectInteractionController.hpp"
 #include "FlowUi/Public/Contracts/input/Key.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include <cmath>
 
 namespace FlowUi::devSystems::tooling {
@@ -14,7 +14,7 @@ namespace {
 		   !hasFlag(node.flags, DevFlowNodeFlag::CaptureCanceled);
 }
 
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 [[nodiscard]] bool contains(const Clay_BoundingBox& bounds, float pointer_x,
 							float pointer_y) noexcept {
 	return std::isfinite(bounds.x) && std::isfinite(bounds.y) && std::isfinite(bounds.width) &&
@@ -71,7 +71,7 @@ DevOverlayTargetSpec resolve_inspect_target(const DevInspectTarget& target,
 											const DevTreeSnapshot& snapshot) noexcept {
 	if (!target || target.window != snapshot.window)
 		return {};
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	if (target.kind == DevInspectTargetKind::Clay) {
 		if (target.clay_index < snapshot.clay.nodes.size()) {
 			const auto& node = snapshot.clay.nodes[target.clay_index];
@@ -130,7 +130,7 @@ DevInspectTarget hit_test_inspect_target(const DevTreeSnapshot& snapshot, float 
 										 float pointer_y, DevInspectPickDomain domain) noexcept {
 	if (!std::isfinite(pointer_x) || !std::isfinite(pointer_y) || !snapshot.stats.complete)
 		return {};
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	// Capture is Clay preorder within each root; later siblings/descendants paint last.
 	const DevClayNode* topmost = nullptr;
 	int16_t top_z = INT16_MIN;
@@ -217,14 +217,14 @@ void DevInspectInteractionController::toggle_primary_pick() noexcept {
 		cancel_pick();
 		return;
 	}
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	if (interface_window_ != InvalidWindowId)
 		pick_mode_ = DevInspectPickMode::Primary;
 #endif
 }
 
 void DevInspectInteractionController::begin_secondary_pick() noexcept {
-#if FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 	if (primary_target_ && interface_window_ != InvalidWindowId) {
 		cancel_pick();
 		pick_mode_ = DevInspectPickMode::Secondary;

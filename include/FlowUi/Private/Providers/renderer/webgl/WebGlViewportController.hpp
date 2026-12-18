@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
-#include "FlowUi/Private/Core/managers/viewports/ViewportRegistry.hpp"
-#include "FlowUi/Private/Core/memory/StorageCalculations.hpp"
+#include "FlowUi/Private/Core/Service/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/Service/managers/viewports/ViewportRegistry.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/StorageCalculations.hpp"
 #include "FlowUi/Private/Providers/renderer/webgl/WebGlViewportTypes.hpp"
 
 namespace FlowUi::detail::webgl {

@@ -1,8 +1,8 @@
 #pragma once
 
 #include "FlowUi/Public/Contracts/renderer/GraphicsTypes.hpp"
-#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
-#include "FlowUi/Public/Core/configuration/PlatformOptions.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/PlatformOptions.hpp"
 #include <cstdint>
 
 namespace FlowUi::detail::platform {

@@ -1,6 +1,6 @@
 #include "devSystems/devTooling/schema/DevSchemaRegistry.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <algorithm>
 #include <memory>

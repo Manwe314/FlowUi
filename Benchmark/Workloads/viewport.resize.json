@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "viewport.resize",
+  "revision": 1,
+  "hosts": ["native", "profile"],
+  "axis": {"name": "resizes", "unit": "output replacements", "quantum": 1},
+  "levels": [1, 4, 8, 16, 32],
+  "maximum": 32,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {"small": 512, "large": 1024},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "checks": ["producer_extent", "producer_count", "preview_bounds", "target_generation", "no_errors"]
+}

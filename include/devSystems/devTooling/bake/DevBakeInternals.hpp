@@ -3,7 +3,7 @@
 #include "devSystems/devTooling/bake/DevBakePipeline.hpp"
 #include "devSystems/devTooling/override/DevOverrideEngine.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 namespace FlowUi::devSystems::tooling::bake_detail {
 /* Directory creation coordinates all runtime and repair writers before check-and-replace. */
 class ManifestWriterLock {

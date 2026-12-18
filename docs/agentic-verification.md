@@ -9,9 +9,9 @@ for authored Markdown documentation and generated Doxygen output. Use
 Verification groups registered scenarios, finite pointer/keyboard plans, assertions,
 and selected screenshots into one sequential job. CLI, authenticated local IPC,
 and MCP use the same five operations. See the
-[request schema](../include/devSystems/devAgenticWorkflow/schemas/v1/VerificationRequest.schema.json),
-[report schema](../include/devSystems/devAgenticWorkflow/schemas/v1/VerificationReport.schema.json),
-and [runtime setup](agentic-workflow.md).
+[request schema](include/devSystems/devAgenticWorkflow/schemas/v1/VerificationRequest.schema.json),
+[report schema](include/devSystems/devAgenticWorkflow/schemas/v1/VerificationReport.schema.json),
+and [runtime setup](docs/agentic-workflow.md#launch-with-evidence-enabled).
 
 | Operation | MCP tool | Behavior |
 | --- | --- | --- |
@@ -21,46 +21,55 @@ and [runtime setup](agentic-workflow.md).
 | `verification.report` | `flowui_verification_query` | Read a terminal report, including after the application exits. |
 | `verification.cancel` | `flowui_verification_cancel` | Request input release and bounded fixture cleanup. |
 
-Enable `FLOW_UI_DEV_MODE` and `AGENTIC_WORKFLOW` when building. The application
+Enable `FLOWUI_DEV_MODE` and `FLOWUI_AGENTIC_WORKFLOW` when building. The application
 must enable the workflow and local attachment; interaction cases additionally
 require `input_control_enabled`, and image checkpoints require
 `visual_capture_enabled`. Initial suite execution supports windowed workloads.
 Independent application processes can execute independently; one instance has
 one control owner.
 
-Save a request such as the following as `suite.json`. These scenario and custom
-target identities belong to the FSEL demo; applications register their own.
+This request uses the [verification editor](tests/cases/agentic/EditorHost.cpp).
+Its setup registers `editor.ready` revision `1` with fixture `editor-1000-v1`
+and seed `17`. Its UI exposes the `editor.activate` target. The
+[live harness](tests/cases/agentic/live.py) launches the editor with
+`--agentic-store` and passes the same directory to the CLI. For a manual run,
+start `flowui_editor_agentic --agentic-store .flowui/agentic/v1` and run the
+CLI from the same working directory with both executables on your path.
+Use the [build steps below](docs/agentic-verification.md#verify-the-editor).
+For another application, substitute its registered scenarios and targets.
+
+Save this request as `suite.json`.
 
 ```json
 {
   "schema": "FlowUi.Agentic.VerificationRequest",
   "schema_version": "1.0",
-  "suite_id": "fsel.smoke",
+  "suite_id": "editor.smoke",
   "suite_revision": "1",
-  "idempotency_key": "fsel-smoke-attempt-001",
+  "idempotency_key": "editor-smoke-attempt-001",
   "wait_timeout_ms": 20000,
   "execution_timeout_ns": "30000000000",
   "failure_policy": "stop_suite",
   "cases": [
     {
-      "case_id": "gallery",
+      "case_id": "records",
       "workload": {
         "kind": "registered_scenario",
-        "scenario_id": "demo.gallery.steady",
+        "scenario_id": "editor.ready",
         "revision": "1",
-        "fixture_id": "gallery-default-v1",
+        "fixture_id": "editor-1000-v1",
         "seed": "17"
       },
       "checkpoints": [
         {
-          "checkpoint_id": "gallery-visible",
+          "checkpoint_id": "records-visible",
           "trigger": "case_verified",
           "evidence": "image_and_tree"
         }
       ]
     },
     {
-      "case_id": "gallery-button",
+      "case_id": "activation",
       "workload": {
         "kind": "interaction_plan",
         "plan": {
@@ -71,7 +80,7 @@ target identities belong to the FSEL demo; applications register their own.
           "steps": [
             {
               "operation": "click",
-              "target": {"custom_id": "demo.primary_button"},
+              "target": {"custom_id": "editor.activate"},
               "expect": ["target_hovered", "target_pressed", "target_released"]
             }
           ]
@@ -195,10 +204,58 @@ separate administration. Requesting an optional contact sheet records a
 limitation and preserves original image selectors. RAM bounds do not impose an
 automatic total store-size ceiling.
 
-The [live CLI suite](../tests/AgenticWorkflowTests/AgenticVerificationLiveTests.py)
-exercises FSEL interactions, the developer Catalogue window, selected image/tree
-evidence, idempotent recovery, cancellation, pagination, and repeated admission.
-The [live MCP suite](../tests/AgenticWorkflowTests/AgenticLiveMcpTests.py) exercises
-the official SDK and every advertised operation. Execute tests in an environment
-with the required display/renderer and optional pinned MCP dependencies; their
-source alone is not evidence that a run passed.
+## Verify the editor
+
+The [live suite](tests/cases/agentic/live.py) launches a private editor instance,
+matches the published PID and authenticates with its local store. Run both cases
+in a native build with Vulkan, GLFW and a working display. The
+[developer test definitions](tests/cases/dev/CMakeLists.txt) register both
+cases when tests, developer mode and agentic support are enabled. Install the pinned MCP SDK in the Python environment selected by
+CMake. The test starts the adapter directly from this checkout.
+
+```sh
+python3 -m pip install -r tools/flowui-agent-mcp/requirements.lock
+cmake -S . -B build -G Ninja -DFLOWUI_BUILD_TESTS=ON -DFLOWUI_DEV_MODE=ON \
+  -DFLOWUI_AGENTIC_WORKFLOW=ON
+cmake --build build --target flowui-agent flowui_editor_agentic
+ctest --test-dir build -R '^flowui[.]agentic[.](live_cli|verification_live)$' \
+  --no-tests=error --output-on-failure
+```
+
+The CLI case checks activation counts, recording and digest-selected replay.
+It then starts an MCP client and server over stdio, rejects a mutation sent to
+a read-only tool, plans and runs one more activation, and checks the sealed
+report against the same editor instance and the observed callback count.
+The verification case enters `suite verification`, checks each byte, probes the
+caret by appending and removing a sentinel and verifies that the document survives
+navigation. It opens Catalogue by pointer, matches completed trees and images,
+tests pagination and cancellation, and reads the sealed report after retirement.
+The [MCP adapter tests](tools/flowui-agent-mcp/tests/test_adapter.py) also
+exercise protocol errors separately from those two CTest cases.
+
+### Review visual references
+
+The [comparator](tests/cases/agentic/visual.py) rejects blank images,
+mismatched payloads and incomplete evidence. When Clay capture is enabled it
+checks the visible text region of each named control. An approved baseline adds
+exact protected-region and whole-window pixel comparisons. Use the same
+renderer, driver, scale, fonts, theme and 1100 × 720 window for each run.
+
+To prepare a candidate, set `first` and `second` to two distinct successful
+verification output directories containing `visual-report.json`. Set `candidate`
+to a fresh directory beneath `.flowui/agentic/verification/`.
+
+```sh
+python3 tests/cases/agentic/visual.py --calibrate "$first" "$second" --output "$candidate"
+```
+
+Calibration requires unchanged protected interiors. It records the largest
+observed whole-window difference and rejects variation above 0.5%. Review the
+images, changed-pixel bounds and tolerance against known defects. Record the
+reason and rendering environment with the review. Only after approval, place
+the two PPMs and the reviewed `candidates.json` as `references.json` in a
+versioned environment directory under `tests/baselines/`. Configure a dedicated
+build with `-DFLOWUI_TEST_VISUAL_BASELINE="$approved"`, where `approved` points
+to that directory. A missing file, stale hash or failed comparison blocks the
+case. The comparison writes a report and a pixel diff on failure. Running the
+suite never changes approved references.

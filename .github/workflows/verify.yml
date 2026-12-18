@@ -1,0 +1,265 @@
+name: Verify FlowUi
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['**']
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      revision: ${{ steps.plan.outputs.revision }}
+      cadence: ${{ steps.plan.outputs.cadence }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      hardware: ${{ steps.plan.outputs.hardware }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          ENABLE_HARDWARE: ${{ vars.FLOWUI_QUALIFIED_GPU }}
+        run: |
+          set -euo pipefail
+          cadence=main
+          hardware=false
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            cadence=pr
+          elif [[ $GITHUB_REF_TYPE == tag ]]; then
+            cadence=release
+            git merge-base --is-ancestor HEAD origin/main
+            if [[ $ENABLE_HARDWARE != true ]]; then
+              echo "::error::Release requires the protected flowui-verification GPU group and approved visual references. Configure FLOWUI_QUALIFIED_GPU only after provisioning."
+            fi
+          elif [[ $GITHUB_EVENT_NAME == schedule || $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            cadence=nightly
+          fi
+          if [[ $ENABLE_HARDWARE == true && $GITHUB_EVENT_NAME != pull_request && ( $GITHUB_REF == refs/heads/main || $cadence == release ) ]]; then
+            git merge-base --is-ancestor HEAD origin/main
+            hardware=true
+          fi
+          python3 -BO tests/ci/aggregate.py self-test
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "cadence=$cadence" >> "$GITHUB_OUTPUT"
+          echo "hardware=$hardware" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(python3 -B tests/ci/aggregate.py matrix --cadence "$cadence")" >> "$GITHUB_OUTPUT"
+
+  hosted:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 100
+    env:
+      PROFILE: ${{ matrix.job }}
+      FLOWUI_EDITOR_ISOLATED_DISPLAY: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.plan.outputs.revision }}
+          submodules: recursive
+          persist-credentials: false
+      - name: Rotate the generated editor sequences on every nightly run
+        if: needs.plan.outputs.cadence == 'nightly'
+        shell: bash
+        run: echo "FLOWUI_TEST_TRACE_SEED=$((GITHUB_RUN_ID % 4294967296))" >> "$GITHUB_ENV"
+      - name: Install Linux toolchain and desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build python3-venv g++-13 clang-18 llvm-18 libclang-rt-18-dev \
+            libvulkan-dev mesa-vulkan-drivers glslc glslang-tools libglfw3-dev libfreetype-dev \
+            libwayland-dev wayland-protocols libxkbcommon-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxi-dev libxtst-dev strace xauth xvfb
+          echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+      - name: Run Linux profile
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/verification"
+          export CC=gcc-13 CXX=g++-13
+          case "$PROFILE" in
+            asan|tsan|coverage|fuzz|fuzz-schema)
+              export CC=clang-18 CXX=clang++-18
+              ;;
+            native-dev|native-dev-no-clay)
+              python3 -m venv "$RUNNER_TEMP/adapter"
+              source "$RUNNER_TEMP/adapter/bin/activate"
+              python3 -m pip install -r tools/flowui-agent-mcp/requirements.lock
+              ;;
+            browser)
+              unset CC CXX
+              git clone https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+              git -C "$RUNNER_TEMP/emsdk" checkout --detach 7f4280111b8477703938110161e480c85229f710
+              "$RUNNER_TEMP/emsdk/emsdk" install 4.0.23
+              "$RUNNER_TEMP/emsdk/emsdk" activate 4.0.23
+              source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+              python3 -m venv "$RUNNER_TEMP/browser"
+              source "$RUNNER_TEMP/browser/bin/activate"
+              python3 -m pip install playwright==1.66.0
+              python3 -m playwright install --with-deps chromium
+              browser=$(python3 - <<'PY'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as playwright:
+              print(playwright.chromium.executable_path)
+          PY
+              )
+              test -x "$browser"
+              ln -s "$browser" "$VIRTUAL_ENV/bin/chromium"
+              chromium --version
+              ;;
+          esac
+          run_profile() {
+            local name=$1
+            shift
+            xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' \
+              python3 -B tests/ci/run.py run --profile "$name" --output "$out" \
+              --build-dir "$out/builds/$name" --jobs 2 "$@"
+          }
+          run_profile "$PROFILE"
+          if [[ $PROFILE == native-release || $PROFILE == native-shared ]]; then
+            cmake --install "$out/builds/$PROFILE" --prefix "$out/initial"
+            tar -C "$out/initial" -czf "$out/sdk.tar.gz" .
+            sha256sum "$out/sdk.tar.gz" | cut -d ' ' -f1 > "$out/sdk.sha256"
+            mv "$out/initial" "$out/unreferenced"
+            sdk="$out/relocated SDK"
+            mkdir "$sdk"
+            tar -C "$sdk" -xzf "$out/sdk.tar.gz"
+            if [[ $PROFILE == native-release ]]; then
+              run_profile installed --sdk "$sdk"
+              run_profile resources-installed --sdk "$sdk"
+            else
+              run_profile installed-shared --sdk "$sdk"
+            fi
+          fi
+      - name: Run Windows recording with MSVC
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+          python -B tests/ci/run.py run --profile recording-debug --output "%RUNNER_TEMP%\verification" --jobs 2
+      - name: Stage allowlisted reports and tested packages
+        if: always()
+        shell: bash
+        run: python -B tests/ci/aggregate.py stage --root "$RUNNER_TEMP/verification" --job "$PROFILE" --output "$RUNNER_TEMP/stage"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: verify-${{ matrix.job }}
+          path: ${{ runner.temp }}/stage
+          if-no-files-found: error
+          retention-days: 7
+
+  # Restrict the group to this reviewed workflow and protect the environment.
+  # Use an ephemeral isolated desktop with no publication credentials.
+  hardware:
+    needs: plan
+    if: github.event_name != 'pull_request' && needs.plan.outputs.hardware == 'true'
+    environment: flowui-verification
+    runs-on:
+      group: flowui-verification
+      labels: [self-hosted, linux, x64]
+    timeout-minutes: 360
+    env:
+      CC: gcc-13
+      CXX: g++-13
+      FLOWUI_EDITOR_ISOLATED_DISPLAY: "1"
+      FLOWUI_TEST_VISUAL_BASELINE: ${{ vars.FLOWUI_TEST_VISUAL_BASELINE }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.plan.outputs.revision }}
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify qualified Vulkan profiles and native pixels
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$FLOWUI_TEST_VISUAL_BASELINE"
+          test -s "$FLOWUI_TEST_VISUAL_BASELINE/references.json"
+          out="$RUNNER_TEMP/verification"
+          for tool in "$CC" "$CXX" cmake ninja strace glslc; do command -v "$tool"; done
+          python3 -m venv "$RUNNER_TEMP/adapter"
+          source "$RUNNER_TEMP/adapter/bin/activate"
+          python3 -m pip install -r tools/flowui-agent-mcp/requirements.lock
+          for profile in native-debug native-release native-dev native-dev-no-clay native-baked native-no-interop; do
+            python3 -B tests/ci/run.py run --profile "$profile" --output "$out" --jobs 3
+          done
+      - name: Measure the qualified revision with the standalone benchmark project
+        if: needs.plan.outputs.cadence != 'main' && hashFiles('Benchmark/run.py') != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          export FLOWUI_BENCH_ROOT="$RUNNER_TEMP/benchmarks"
+          python3 -B Benchmark/run.py run --suite core --tests --no-plots --jobs 3 --output "$FLOWUI_BENCH_ROOT/core"
+          python3 -B - "$FLOWUI_BENCH_ROOT/core/coverage.json" "$RUNNER_TEMP/verification/benchmark.json" <<'PY'
+          import json, subprocess, sys
+          from pathlib import Path
+          report = json.loads(Path(sys.argv[1]).read_text())
+          revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          Path(sys.argv[2]).write_text(json.dumps(dict(revision=revision, counts=report["counts"],
+                                                       planHash=report["planHash"])))
+          PY
+      - name: Stage qualified reports
+        if: always()
+        run: python3 -B tests/ci/aggregate.py stage --root "$RUNNER_TEMP/verification" --job hardware --output "$RUNNER_TEMP/stage"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: verify-hardware
+          path: ${{ runner.temp }}/stage
+          if-no-files-found: error
+          retention-days: 7
+
+  verification:
+    needs: [plan, hosted, hardware]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: verify-*
+          path: ${{ runner.temp }}/results
+      - name: Reconcile required cases and package hashes
+        if: always()
+        env:
+          JOBS: ${{ toJSON(needs) }}
+          CADENCE: ${{ needs.plan.outputs.cadence }}
+          REVISION: ${{ needs.plan.outputs.revision }}
+          GPU: ${{ needs.plan.outputs.hardware }}
+        run: |
+          set -euo pipefail
+          flags=()
+          [[ $GPU == true ]] && flags+=(--hardware)
+          [[ $CADENCE == nightly ]] && flags+=(--trace-seed "$((GITHUB_RUN_ID % 4294967296))")
+          python3 -B tests/ci/aggregate.py check --root "$RUNNER_TEMP/results" \
+            --cadence "$CADENCE" --revision "$REVISION" "${flags[@]}" | tee "$RUNNER_TEMP/ledger.json"
+          jq -e --arg gpu "$GPU" '.plan.result == "success" and .hosted.result == "success" and
+            (.hardware.result == (if $gpu == "true" then "success" else "skipped" end))' <<< "$JOBS"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: verification-ledger
+          path: ${{ runner.temp }}/ledger.json
+          if-no-files-found: error
+          retention-days: 30

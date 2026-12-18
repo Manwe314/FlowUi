@@ -5,7 +5,7 @@
 #include <type_traits>
 
 #include "FlowUi/Private/Contracts/textLayout/TextProviderTypes.hpp"
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
 
 namespace FlowUi::detail::text {
 

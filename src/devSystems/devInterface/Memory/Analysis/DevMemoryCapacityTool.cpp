@@ -1,5 +1,5 @@
 #include "devSystems/devInterface/Memory/Analysis/DevMemoryCapacityTool.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
 #include <algorithm>
 #include <cmath>

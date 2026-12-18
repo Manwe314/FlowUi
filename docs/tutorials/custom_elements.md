@@ -1,19 +1,21 @@
 # Custom Elements
 
-Build a small RGB picker from typed Flow elements and the modern Flow Standard Element Library (FSEL). This example demonstrates borrowed application data, nested identity, immutable resources, constructed containers, and schema descriptors. Enable `COMPILE_FSELI` to use the FSEL controls.
+Build a small RGB picker from typed Flow elements and the Flow Standard Element Library (FSEL). This example demonstrates borrowed application data, nested identity, immutable resources, constructed containers, and schema descriptors. Use the [Quick Start project](docs/tutorials/quick_start.md) with `FLOWUI_FSELI=ON`. For a complete application, put the following C++ blocks in order in `src/main.cpp`.
 
 ## Model and channel row
 
-Keep the authoritative RGB value in application-owned contiguous data. Controls borrow a pointer only while their invocation and actions can use it; the model must outlive those uses.
+Keep the authoritative RGB value in application-owned contiguous data. Retain the model through the last invocation and any actions that borrow it.
 
 ```cpp
-#include <FlowUi/Public/Core/application/Flow.hpp>
+#include <FlowUi/Public/Core/BootStrap/Flow.hpp>
 #include <devSystems/devTooling/schema/DevSchemaDescriptor.hpp>
 #include <FSEL/Slider.hpp>
 
 #include <algorithm>
 #include <array>
 #include <string_view>
+#include <utility>
+#include <variant>
 
 namespace color_tutorial {
 
@@ -138,9 +140,9 @@ static_assert(FlowUi::FlowElement<ColorPicker>);
 } // namespace color_tutorial
 ```
 
-Each row inherits the picker invocation's parent scope. `Indexed("channel", channel_index)` intentionally makes state follow channel position; the channels have a fixed order. Use `Keyed()` for reorderable application objects whose identity should follow a stable key. Child Flow calls take local name tokens, and plain Clay children use `context.clayID("child")`.
+Each row inherits the picker invocation's parent scope. `Indexed("channel", channel_index)` intentionally makes state follow channel position; the channels have a fixed order. Use `Keyed()` for reorderable application objects whose identity should follow a stable key. Child Flow calls take local name tokens. For a named Clay child, check `context.clayID("child")` or unwrap it with `FlowUi::ValueOrThrow`. The no-argument root ID is direct.
 
-Resources are initialized lazily by `App::elements()` and shared across picker instances. No manual resource initialization or static state pool is required. For per-instance behavior, add a `State` alias and access it with `context.state()`; [Quick Start](docs/tutorials/quick_start.md) shows a stateful custom element.
+The runtime owns the element manager. Access it through the checked `AppService::elements()` result during setup or building. The manager initializes picker resources lazily and shares them across instances. A resource type can be default-constructed, as here, or take an `AppService&`. For per-instance behavior, add a `State` alias and access it with `context.state()`. [Quick Start](docs/tutorials/quick_start.md) shows a stateful element.
 
 ## Construct a caller-owned container
 
@@ -172,37 +174,9 @@ static_assert(FlowUi::ConstructibleFlowElement<WorkbenchPanel>);
 } // namespace color_tutorial
 ```
 
-After creating the application, retain a `ColorModel` outside the frame loop. Resolve `body_font` from a registered font family before drawing text. Inside each successful frame:
-
-```cpp
-using namespace color_tutorial;
-auto& ui = FlowUi::ValueOrThrow(application.ui()).get();
-ui.createElement(kWorkbenchPanel, "workbench").construct();
-ui.createElement(kColorPicker, "picker")
-    .setParameters({.model = &color_model, .font_id = body_font})
-    .draw();
-
-Clay_ElementDeclaration preview{};
-preview.layout.sizing = {
-    .width = CLAY_SIZING_FIXED(160.0f),
-    .height = CLAY_SIZING_FIXED(160.0f),
-};
-preview.backgroundColor = {
-    static_cast<float>(std::clamp(color_model.channels[0], 0.0, 255.0)),
-    static_cast<float>(std::clamp(color_model.channels[1], 0.0, 255.0)),
-    static_cast<float>(std::clamp(color_model.channels[2], 0.0, 255.0)),
-    255.0f,
-};
-preview.cornerRadius = CLAY_CORNER_RADIUS(8);
-CLAY(ui.toClaySID("workbench/preview"), preview) {}
-ui.drawConstructed();
-```
-
-`setParameters()` replaces the complete parameter draft. `mergeParams()` mutates an existing draft without dropping earlier values. Builders are invocation objects associated with their captured scope; create them while building the active window frame.
-
 ## Describe developer-visible values
 
-Modern descriptors can expose the model and palette without making borrowed pointers editable:
+Place these descriptors before the first builder instantiation. They expose model and palette metadata while leaving borrowed pointers out of the editor.
 
 ```cpp
 namespace color_tutorial {
@@ -219,4 +193,50 @@ FLOWUI_DEV_SCHEMA(PickerResources, FLOWUI_DEV_FIELD(PickerResources, colors))
 } // namespace color_tutorial
 ```
 
-Place descriptors beside their types before schema instantiation. The macros expand away when developer support is disabled. Normal builder invocation discovers element schemas; explicit `devCatalogue(...)` ingestion can populate offline definitions before first use. See [Developer Systems](docs/tutorials/developer_mode.md) for enum schemas, field constraints, catalogues, safe-point overrides, and durable baking.
+The macros expand away when developer support is disabled. Normal builder invocation discovers element schemas; explicit `devCatalogue(...)` ingestion can populate offline definitions before first use. See [Developer Systems](docs/tutorials/developer_mode.md) for enum schemas, field constraints, catalogues, safe-point overrides, and durable baking.
+
+## Launch the picker
+
+The builder owns its model by value. Moving the callback into the managed run keeps the channels alive even if the host starts drawing after `run()` returns. The startup family supplies the regular face. Resolve it through the shared font manager and use the UI manager supplied for this window.
+
+```cpp
+int main() {
+    using namespace color_tutorial;
+    FlowUi::AppConfig config{};
+    config.window.title = "Color picker";
+    auto build = [colorModel = ColorModel{}](FlowUi::AppService& app,
+                                             FlowUi::UiManager& ui) mutable {
+        auto& fonts = FlowUi::ValueOrThrow(app.fonts()).get();
+        const auto bodyFont = FlowUi::ValueOrThrow(fonts.resolveFont("Default"));
+        ui.createElement(kWorkbenchPanel, "workbench").construct();
+        ui.createElement(kColorPicker, "picker")
+            .setParameters({.model = &colorModel, .font_id = bodyFont})
+            .draw();
+
+        Clay_ElementDeclaration preview{};
+        preview.layout.sizing = {
+            .width = CLAY_SIZING_FIXED(160.0f),
+            .height = CLAY_SIZING_FIXED(160.0f),
+        };
+        preview.backgroundColor = {
+            static_cast<float>(std::clamp(colorModel.channels[0], 0.0, 255.0)),
+            static_cast<float>(std::clamp(colorModel.channels[1], 0.0, 255.0)),
+            static_cast<float>(std::clamp(colorModel.channels[2], 0.0, 255.0)),
+            255.0f,
+        };
+        preview.cornerRadius = CLAY_CORNER_RADIUS(8);
+        CLAY(ui.toClaySID("workbench/preview"), preview) {}
+        ui.drawConstructed();
+    };
+    const auto outcome = FlowUi::run(config, std::move(build));
+    if (std::holds_alternative<FlowUi::RunRejected>(outcome))
+        return 1;
+    if (const auto* completed = std::get_if<FlowUi::RunCompleted>(&outcome))
+        return completed->terminalStatus ? 0 : 1;
+    return 0;
+}
+```
+
+`setParameters()` replaces the complete parameter draft. `mergeParams()` updates an existing draft. Construct the panel in the active builder and match it with one `drawConstructed()` after the preview. If an operation fails, leave the builder so managed dispatch can cancel the frame.
+
+The native driver returns after retirement. With `RunAccepted` the host must continue delivering callbacks through shutdown. See [managed application API](docs/api/app.md).

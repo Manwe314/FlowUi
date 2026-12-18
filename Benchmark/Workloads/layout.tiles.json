@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "layout.tiles",
+  "revision": 1,
+  "hosts": ["native", "profile", "recording"],
+  "axis": {"name": "tiles", "unit": "visible rectangles", "quantum": 1},
+  "levels": [64, 128, 256, 512, 1024, 2048, 4096],
+  "maximum": 4096,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {"columns": 64, "pitchX": 18, "pitchY": 12},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "checks": ["all_tiles_visible", "stable_ids", "pulse_sequence", "no_errors"]
+}

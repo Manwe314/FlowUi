@@ -4,8 +4,8 @@
 
 #include "FlowUi/Private/Contracts/renderer/RendererNativeGroupTypes.hpp"
 #include "FlowUi/Private/Contracts/renderer/RendererResourceAllocationConcept.hpp"
-#include "FlowUi/Private/Core/memory/capacity/MemoryCapacityTargets.hpp"
-#include "FlowUi/Public/Core/errorManagement/Exception.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/capacity/MemoryCapacityTargets.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Exception.hpp"
 #include <algorithm>
 #include <array>
 #include <utility>

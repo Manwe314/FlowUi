@@ -164,3 +164,5 @@ if __name__ == "__main__":
         generate(Path(source), Path(application))
     else:
         verify(operation, Path(source), Path(application), *arguments)
+
+        print("[checkpoint]", operation)

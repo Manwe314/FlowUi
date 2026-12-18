@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#include "FlowUi/Public/Core/application/RunResult.hpp"
-#include "FlowUi/Public/Core/errorManagement/ErrorPolicy.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/RunResult.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/ErrorPolicy.hpp"
 
 namespace FlowUi::detail {
 
@@ -29,6 +29,6 @@ void reportLaunchError(const ErrorObserverConfig& config, FlowUiError error) noe
 /** Distinguish compiled launch entries across independently configured packages. */
 template <std::uint64_t identity>
 struct RunAbiTag final {};
-using SelectedRunAbi = RunAbiTag<FLOWUI_RENDERER_ABI_ID>;
+using SelectedRunAbi = RunAbiTag<FLOWUI_CONFIG_ABI_ID>;
 
 } // namespace FlowUi::detail

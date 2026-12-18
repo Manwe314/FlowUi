@@ -1,7 +1,7 @@
 #include "FlowUi.hpp"
-#include "FlowUi/Public/Core/application/Flow.hpp"
+#include "FlowUi/Public/Core/BootStrap/Flow.hpp"
 
-#if FLOWUI_CONFIG_CUSTOM_RENDERER && __has_include("recording/RecordingRendererService.hpp")
+#if FLOWUI_CONFIG_PROVIDER_RENDERER_CUSTOM && __has_include("recording/RecordingRendererService.hpp")
 #include "recording/RecordingRendererService.hpp"
 #define RESOURCE_TEST_RECORDING_RENDERER 1
 #endif
@@ -111,7 +111,7 @@ void verifyStudio(AppService& app, const fs::path& assets, const FontFamilyCreat
 	const auto logo = require(images.getTexture("logo"));
 	check(hero.handle && logo.handle && hero.sourceWidth == 2 && logo.sourceWidth == 1,
 		  "wrong shipped images");
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 	auto& icons = require(app.icons()).get();
 	check(require(icons.registerFromFile("check", "icons/check.svg")) &&
 			  require(icons.textureRef("check")).handle,
@@ -134,6 +134,7 @@ int main(int argc, char** argv) {
 	AppConfig config;
 	config.resources.use_build_directory = false;
 	config.renderer.enableValidation = false;
+    config.renderer.enableDebugUtils = false;
 	config.prefer_baked_capacities = false;
 	config.window.width = 320;
 	config.window.height = 200;

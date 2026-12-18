@@ -37,7 +37,7 @@ private:
 };
 
 struct VulkanReadbackRecord {
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 	devSystems::VulkanIndependentGpuQueries gpuQueries{};
 #endif
 	OwnedCpuImage image{};

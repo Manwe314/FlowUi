@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 #include <algorithm>
 #include <array>
@@ -20,12 +20,16 @@
 
 namespace FlowUi::FSEL {
 
-/** Numeric text synchronization policy used by NumberInput. */
+/** @addtogroup flowui_fsel
+ * @{
+ */
+
+/** @brief Numeric text synchronization policy used by NumberInput. */
 using NumberInputSyncPolicy = NumericTextSyncPolicy;
-/** Numeric text bounds policy used by NumberInput. */
+/** @brief Numeric text bounds policy used by NumberInput. */
 using NumberInputBoundsPolicy = NumericTextBoundsPolicy;
 
-/** Visibility and trailing arrangement of numeric step buttons. */
+/** @brief Visibility and trailing arrangement of numeric step buttons. */
 enum class NumberInputStepButtons : uint8_t {
 	/** Hide increment and decrement buttons. */
 	None = 0,
@@ -35,12 +39,14 @@ enum class NumberInputStepButtons : uint8_t {
 	TrailingHorizontal,
 };
 
-/** Numeric text classification retained by NumberInput state. */
+/** @brief Numeric text classification retained by NumberInput state. */
 using NumberInputTextStatus = NumericTextStatus;
 
 /**
- * Per-invocation NumberInput configuration. Borrowed models and text must remain valid through
- * the frame; empty visual overrides inherit the active FSELTheme.
+ * @brief Bind a numeric editor to a native value with optional step buttons.
+ *
+ * Keep the value and borrowed text alive through the frame. Unset appearance
+ * overrides inherit the active FSELTheme.
  */
 template<NumericValueType T>
 struct NumberInputParameters {
@@ -70,7 +76,7 @@ struct NumberInputParameters {
 	NumberInputSyncPolicy syncPolicy = NumberInputSyncPolicy::Live;
 	/** Whether out-of-range text remains visible or is clamped immediately. */
 	NumberInputBoundsPolicy boundsPolicy = NumberInputBoundsPolicy::SoftClamp;
-	/** Maximum UTF-8 byte length accepted by the editor buffer. */
+	/** UTF-8 byte limit on edits. Initialization does not truncate the starting text. */
 	size_t maxBytes = 128;
 
 	/** Appearance when enabled and idle. Empty colors inherit the theme. */
@@ -109,7 +115,11 @@ struct NumberInputParameters {
 	std::optional<FontFamilyId> fontFamily = std::nullopt;
 	/** Font weight requested for text, such as 400 for normal. Empty inherits the active theme. */
 	std::optional<uint32_t> fontWeight = std::nullopt;
-	/** Native value delta used by a step button or one drag step. */
+	/**
+	 * Positive finite native delta per increment or decrement press. An invalid
+	 * step disables stepping. Bounds must be finite with minimum at most maximum.
+	 * Arithmetic saturates at the limits without wrapping the native value.
+	 */
 	T step = T{1};
 	/** Arrangement of optional increment and decrement buttons. */
 	NumberInputStepButtons stepButtons =
@@ -123,7 +133,7 @@ struct NumberInputParameters {
 	 * theme.
 	 */
 	std::optional<Clay_Padding> padding = std::nullopt;
-	/** Text font size in layout pixels. Empty inherits the active theme. */
+	/** Text font size in points. Empty inherits the active theme. */
 	std::optional<uint16_t> fontSize = std::nullopt;
 	/** Additional spacing between glyphs in layout pixels. Empty inherits the active theme. */
 	std::optional<uint16_t> letterSpacing = std::nullopt;
@@ -148,7 +158,7 @@ struct NumberInputParameters {
 	bool clearFocusOnSubmit = true;
 };
 
-/** Per-instance interaction state maintained by the element and retained by ElementManager. */
+/** @brief Per-instance interaction state maintained by the element and retained by ElementManager. */
 template<NumericValueType T>
 struct NumberInputState {
 	/** Transaction bookkeeping retained for this element instance. */
@@ -161,7 +171,7 @@ struct NumberInputState {
 	bool forceTextSynchronization = false;
 };
 
-/** App-wide borrowed icon references resolved once for this element definition. */
+/** @brief App-wide borrowed icon references resolved once for this element definition. */
 struct NumberInputResources {
 	/** Borrowed cached increment icon texture; empty if the semantic key was unavailable. */
 	TextureRef incrementIcon{};
@@ -176,15 +186,23 @@ struct NumberInputResources {
 	 */
 	NumberInputResources() = default;
 	/**
-	 * Resolve available standard icons from the app; missing icons remain empty. @param app Owning
-	 * application whose icon resources outlive these references.
-	 * @par Example
+	 * @brief Cache the standard step button artwork when the definition first requests resources.
+	 *
+	 * A missing semantic key or a build without icon support leaves that
+	 * reference empty. The cache is shared across instances. Removing an icon
+	 * invalidates its request handle. Registering a replacement under the same
+	 * key does not refresh this cache. Provide fresh per-instance overrides
+	 * when changing artwork after initialization.
+	 *
+	 * @param app Borrowed application service used to access the icon manager.
+	 * @throws FlowUiException if ValueOrThrow encounters an accessor or lookup error.
+	 *
 	 * @code{.cpp}
-	 * FlowUi::FSEL::NumberInputResources artwork{application};
+	 * FlowUi::FSEL::NumberInputResources artwork{app};
 	 * @endcode
 	 */
 	explicit NumberInputResources(AppService& app) {
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 		IconManager& icons = FlowUi::ValueOrThrow(app.icons()).get();
 		if (FlowUi::ValueOrThrow(icons.contains(standard_icons::kIncrementKey))) {
 			incrementIcon = FlowUi::ValueOrThrow(icons.textureRef(standard_icons::kIncrementKey));
@@ -199,14 +217,14 @@ struct NumberInputResources {
 };
 
 /**
- * Default stable definition identity for the supported native value types; supply an explicit
+ * @brief Default stable definition identity for the supported native value types; supply an explicit
  * definition ID for other NumericValueType specializations.
  */
 template<NumericValueType T>
 struct DefaultNumberInputIdentity;
 
 /**
- * Default stable definition identity for the supported native value types; supply an explicit
+ * @brief Default stable definition identity for the supported native value types; supply an explicit
  * definition ID for other NumericValueType specializations.
  */
 template<>
@@ -217,7 +235,7 @@ struct DefaultNumberInputIdentity<int> {
 };
 
 /**
- * Default stable definition identity for the supported native value types; supply an explicit
+ * @brief Default stable definition identity for the supported native value types; supply an explicit
  * definition ID for other NumericValueType specializations.
  */
 template<>
@@ -228,7 +246,7 @@ struct DefaultNumberInputIdentity<unsigned int> {
 };
 
 /**
- * Default stable definition identity for the supported native value types; supply an explicit
+ * @brief Default stable definition identity for the supported native value types; supply an explicit
  * definition ID for other NumericValueType specializations.
  */
 template<>
@@ -238,28 +256,30 @@ struct DefaultNumberInputIdentity<float> {
 		DefinitionID("FSEL.number-input.float");
 };
 
-/** Native typed numeric text editor backed by InputFieldManager. */
+/** @brief Native typed numeric text editor backed by InputFieldManager. */
 template<
 	NumericValueType T,
 	FlowDefinitionID Definition = DefaultNumberInputIdentity<T>::value>
 struct NumberInput {
-	/** Per-invocation configuration copied into ElementBuilder. */
+	/** @brief Per-invocation configuration copied into ElementBuilder. */
 	using Parameters = NumberInputParameters<T>;
-	/** Per-instance state owned and retained by ElementManager. */
+	/** @brief Per-instance state owned and retained by ElementManager. */
 	using State = NumberInputState<T>;
-	/** Immutable app-wide resources shared by this element definition. */
+	/** @brief Immutable app-wide resources shared by this element definition. */
 	using Resources = NumberInputResources;
-	/** Frame-scoped context supplied to the element build hooks. */
+	/** @brief Frame-scoped context supplied to the element build hooks. */
 	using BuildContext = ElementBuildContext<NumberInput>;
-	/** Frame-scoped context supplied to pointer and logic hooks. */
+	/** @brief Frame-scoped context supplied to pointer and logic hooks. */
 	using InteractionContext = ElementInteractionContext<NumberInput>;
 
 	/** Stable definition identity used for registration, state and semantic parts. */
 	static constexpr FlowDefinitionID definitionId = Definition;
 	/** Human-readable element name used by development tools. */
 	static constexpr std::string_view debugName = "FSEL NumberInput";
+	/** Text and step buttons receive presses. The frame consumes hover and blocks other presses. */
+	static constexpr PointerPolicy pointerPolicy = detail::pointer::fieldFrame;
 
-	/** Definition-time semantic parts used to address child surfaces and interaction targets. */
+	/** @brief Definition-time semantic parts used to address child surfaces and interaction targets. */
 	struct Parts {
 		/** Semantic identity of the content part relative to its owner instance. */
 		static constexpr FlowElementPart content = Part("content");
@@ -274,8 +294,8 @@ struct NumberInput {
 	};
 
 	/**
-	 * ElementBuilder hover hook; requests the enabled control cursor. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Choose the field or step cursor according to the hovered part and step availability.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onHovered(InteractionContext& context) {
 		if (!isBoundAndEnabled(context.params)) {
@@ -303,8 +323,8 @@ struct NumberInput {
 	}
 
 	/**
-	 * ElementBuilder logic hook; reconciles retained interaction state with the current input.
-	 * @param context Borrowed context valid for this callback only.
+	 * @brief Apply one bounded step when exactly one enabled step button was pressed.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void runLogic(InteractionContext& context) {
 		if (!hasStepButtons(context.params)) {
@@ -321,8 +341,8 @@ struct NumberInput {
 	}
 
 	/**
-	 * ElementBuilder draw hook; emits this control and its children for the active frame. @param
-	 * context Borrowed context valid for this callback only.
+	 * @brief Synchronize the native value and render the editor and optional step buttons.
+	 * @param context Build data borrowed for this callback.
 	 */
 	static void buildElement(BuildContext& context) {
 		const FSELNumberInputTheme& numberTheme =
@@ -336,6 +356,8 @@ struct NumberInput {
 		const bool enabled = isBoundAndEnabled(context.params) && bounds.valid;
 		const bool editable = enabled && !context.params.readOnly;
 		const bool buttonsVisible = hasStepButtons(context.params);
+		if (!enabled)
+			context.uiManager.setPointerPolicy(context.id, detail::pointer::blocked);
 		if (!enabled && state.wasFocused) {
 			manager.requestCaret(context.id, CaretRequestKind::ClearAll);
 		}
@@ -346,10 +368,10 @@ struct NumberInput {
 			FlowUi::ValueOrThrow(context.part(Parts::text)));
 		const Clay_ElementId placeholderId = context.uiManager.toClayEID(
 			FlowUi::ValueOrThrow(context.part(Parts::placeholder)));
-		const Clay_ElementId decrementId = context.uiManager.toClayEID(
-			FlowUi::ValueOrThrow(context.part(Parts::decrement)));
-		const Clay_ElementId incrementId = context.uiManager.toClayEID(
-			FlowUi::ValueOrThrow(context.part(Parts::increment)));
+		const auto decrementPart = FlowUi::ValueOrThrow(context.part(Parts::decrement));
+		const auto incrementPart = FlowUi::ValueOrThrow(context.part(Parts::increment));
+		const Clay_ElementId decrementId = context.uiManager.toClayEID(decrementPart);
+		const Clay_ElementId incrementId = context.uiManager.toClayEID(incrementPart);
 		const std::array<Clay_ElementId, 2> focusRetentionIds{
 			decrementId,
 			incrementId,
@@ -534,6 +556,13 @@ struct NumberInput {
 		}
 
 		state.wasFocused = focused;
+		const bool stepEnabled = editable && detail::numeric::validStep(context.params.step) &&
+								 detail::numeric::isFinite(*context.params.value);
+		if (buttonsVisible) {
+			const auto policy = stepEnabled ? detail::pointer::fieldPart : detail::pointer::blocked;
+			context.uiManager.setPointerPolicy(decrementPart, policy);
+			context.uiManager.setPointerPolicy(incrementPart, policy);
+		}
 		drawField(
 			context,
 			field,
@@ -544,6 +573,7 @@ struct NumberInput {
 			placeholderId,
 			decrementId,
 			incrementId,
+			stepEnabled,
 			enabled,
 			focused,
 			numberTheme);
@@ -659,6 +689,7 @@ private:
 		Clay_ElementId placeholderId,
 		Clay_ElementId decrementId,
 		Clay_ElementId incrementId,
+		bool stepEnabled,
 		bool enabled,
 		bool focused,
 		const FSELNumberInputTheme& numberTheme) {
@@ -749,14 +780,14 @@ private:
 						context,
 						incrementId,
 						true,
-						enabled,
+						stepEnabled,
 						buttonWidth,
 						numberTheme);
 					drawStepButton(
 						context,
 						decrementId,
 						false,
-						enabled,
+						stepEnabled,
 						buttonWidth,
 						numberTheme);
 				}
@@ -779,13 +810,9 @@ private:
 		BuildContext& context,
 		Clay_ElementId id,
 		bool increment,
-		bool fieldEnabled,
+		bool enabled,
 		float buttonWidth,
 		const FSELNumberInputTheme& theme) {
-		const bool enabled = fieldEnabled && !context.params.readOnly &&
-			detail::numeric::validStep(context.params.step) &&
-			context.params.value != nullptr &&
-			detail::numeric::isFinite(*context.params.value);
 		const FSELNumberInputStepButtonStateTheme appearance =
 			resolveStepAppearance(context, id, enabled, theme);
 		Clay_ElementDeclaration button{};
@@ -845,20 +872,11 @@ private:
 	}
 };
 
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a NumberInput<int>. */
 inline constexpr NumberInput<int> kNumberInputInt{};
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a NumberInput<unsigned int>. */
 inline constexpr NumberInput<unsigned int> kNumberInputUInt{};
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a NumberInput<float>. */
 inline constexpr NumberInput<float> kNumberInputFloat{};
 
 static_assert(validate_flow_element<NumberInput<int>>());
@@ -866,5 +884,7 @@ static_assert(DrawableFlowElement<NumberInput<int>>);
 static_assert(!ConstructibleFlowElement<NumberInput<int>>);
 static_assert(validate_flow_element<NumberInput<unsigned int>>());
 static_assert(validate_flow_element<NumberInput<float>>());
+
+/** @} */
 
 } // namespace FlowUi::FSEL

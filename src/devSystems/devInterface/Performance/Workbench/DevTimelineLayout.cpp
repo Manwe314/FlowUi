@@ -1,5 +1,5 @@
 #include "devSystems/devInterface/Performance/Workbench/DevTimelineLayout.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include <algorithm>
 #include <array>
 #include <cmath>

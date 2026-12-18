@@ -1,39 +1,43 @@
 # Images, Icons, and Texture References
 
-This tutorial follows one app-level asset story from startup registration to `Clay_ImageElementConfig`. The focus is images, SVG icons, `TextureRef`, and the icon atlas cache that turns size-dependent icon requests into reusable texture variants.
+Draw a thumbnail, a tinted status badge and a toolbar icon using Clay. Copy the C++ blocks in order into a single C++23 source file. Each helper is complete. The last chapter connects the setup and builder callbacks.
 
 ## Contents
 
-- [Chapter 1: The Example App](#chapter-1-the-example-app)
-  - [What We Are Building](#what-we-are-building)
-  - [Asset Discovery](#asset-discovery)
-  - [TextureRef Model](#textureref-model)
-- [Chapter 2: Configure Icon Caching](#chapter-2-configure-icon-caching)
-  - [Atlas Pages](#atlas-pages)
-  - [Size Reuse Tolerance](#size-reuse-tolerance)
-  - [Atlas Padding](#atlas-padding)
-- [Chapter 3: Register Images](#chapter-3-register-images)
-  - [Register Static Image Files](#register-static-image-files)
-  - [Check Existing Images](#check-existing-images)
-  - [Replace and Remove Images](#replace-and-remove-images)
-  - [Get Image Texture References](#get-image-texture-references)
-- [Chapter 4: Register Icons](#chapter-4-register-icons)
-  - [Register SVG Files](#register-svg-files)
-  - [Register SVG Source Text](#register-svg-source-text)
-  - [Check and Remove Icons](#check-and-remove-icons)
-  - [Get Icon Texture Requests](#get-icon-texture-requests)
-- [Chapter 5: Draw Textures in UI](#chapter-5-draw-textures-in-ui)
-  - [Store Texture References for Clay](#store-texture-references-for-clay)
-  - [Draw Image Cards](#draw-image-cards)
-  - [Draw Toolbar Icons](#draw-toolbar-icons)
-- [Chapter 6: How the Icon Cache Works](#chapter-6-how-the-icon-cache-works)
-  - [Registration Is Not Rasterization](#registration-is-not-rasterization)
-  - [Frame Preparation Resolves Requests](#frame-preparation-resolves-requests)
-  - [Cache Lookup and Rasterization](#cache-lookup-and-rasterization)
-  - [Atlas Allocation and Eviction](#atlas-allocation-and-eviction)
-- [Final Shape](#final-shape)
+- [Chapter 1: The Example App](#images-chapter-1-the-example-app)
+  - [What We Are Building](#images-what-we-are-building)
+  - [Asset Discovery](#images-asset-discovery)
+  - [TextureRef Model](#images-textureref-model)
+- [Chapter 2: Configure Icon Caching](#images-chapter-2-configure-icon-caching)
+  - [Atlas Pages](#images-atlas-pages)
+  - [Size Reuse Tolerance](#images-size-reuse-tolerance)
+  - [Atlas Padding](#images-atlas-padding)
+- [Chapter 3: Register Images](#images-chapter-3-register-images)
+  - [Register Static Image Files](#images-register-static-image-files)
+  - [Check Existing Images](#images-check-existing-images)
+  - [Replace and Remove Images](#images-replace-and-remove-images)
+  - [Get Image Texture References](#images-get-image-texture-references)
+- [Chapter 4: Register Icons](#images-chapter-4-register-icons)
+  - [Register SVG Files](#images-register-svg-files)
+  - [Register SVG Source Text](#images-register-svg-source-text)
+  - [Check and Remove Icons](#images-check-and-remove-icons)
+  - [Get Icon Texture Requests](#images-get-icon-texture-requests)
+- [Chapter 5: Draw Textures in UI](#images-chapter-5-draw-textures-in-ui)
+  - [Store Texture References for Clay](#images-store-texture-references-for-clay)
+  - [Draw Image Cards](#images-draw-image-cards)
+  - [Draw Toolbar Icons](#images-draw-toolbar-icons)
+- [Chapter 6: How the Icon Cache Works](#images-chapter-6-how-the-icon-cache-works)
+  - [Registration Is Not Rasterization](#images-registration-is-not-rasterization)
+  - [Frame Preparation Resolves Requests](#images-frame-preparation-resolves-requests)
+  - [Cache Lookup and Rasterization](#images-cache-lookup-and-rasterization)
+  - [Atlas Allocation and Eviction](#images-atlas-allocation-and-eviction)
+- [Final Shape](#images-final-shape)
+
+<a id="images-chapter-1-the-example-app"></a>
 
 ## Chapter 1: The Example App
+
+<a id="images-what-we-are-building"></a>
 
 ### What We Are Building
 
@@ -49,393 +53,322 @@ Assume the app is a small asset browser. It has a toolbar, a project thumbnail g
 +----------------+  +----------------+
 ```
 
-This target naturally touches the full image and icon path:
-
 - Large thumbnails and avatars are normal image files handled by `ImageManager`.
 - Toolbar/status symbols are SVG icons handled by `IconManager`.
 - UI drawing receives `TextureRef` values from those managers.
 - `UiManager::imageData()` copies each `TextureRef` into frame-local storage for Clay image commands.
 
+<a id="images-asset-discovery"></a>
+
 ### Asset Discovery
 
-Pretend the app has project asset discovery functions.
+Supply `assets/images/tree.png` and, for the toolbar, `assets/icons/open.svg`. Use the [Quick Start](docs/tutorials/quick_start.md) target with `flowui_package_resources(rainbow_app ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/assets")`. Development builds read project files in place. The paths below start inside that root. The optional update helpers show how to handle other files as the project grows.
+
+To include SVGs, configure with `-DFLOWUI_ICON_MANAGER=ON`. The generated `FLOWUI_CONFIG_ICON_MANAGER` controls access to `app.icons()`. With icons disabled, this program draws only the thumbnail.
 
 ```cpp
-struct ProjectImageAsset {
+#include <FlowUi/Public/Core/BootStrap/Flow.hpp>
+
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <variant>
+
+struct ProjectAsset {
     std::string key;
     std::filesystem::path path;
 };
-
-struct ProjectIconAsset {
-    std::string key;
-    std::filesystem::path path;
-};
-
-std::vector<ProjectImageAsset> discoverProjectImages();
-std::vector<ProjectIconAsset> discoverProjectIcons();
 ```
 
-For this tutorial, assume the app found these assets:
+Construct a `FlowUi::ResourceKey` from each discovered string with `FlowUi::ResourceKey::fromName(asset.key)`. Keep the spelling alive during use of the key, including development builds that borrow the name. Literal keys convert directly. Pass the native path through to each manager to preserve its encoding.
 
-```cpp
-std::vector<ProjectImageAsset> images = {
-    {"thumbnail/tree", "assets/images/tree.png"},
-    {"thumbnail/house", "assets/images/house.png"},
-    {"avatar/lee", "assets/images/avatars/lee.png"},
-};
-
-std::vector<ProjectIconAsset> icons = {
-    {"toolbar/open", "assets/icons/open.svg"},
-    {"toolbar/save", "assets/icons/save.svg"},
-    {"status/warning", "assets/icons/warning.svg"},
-};
-```
-
-We will also register one inline SVG source for a checkmark status icon.
+<a id="images-textureref-model"></a>
 
 ### TextureRef Model
 
-Images, icons, and viewports all eventually draw through `FlowUi::TextureRef`.
+Images, icons and viewports all supply a logical `FlowUi::TextureRef`. Leave the generation-checked handle, UVs and source dimensions to the manager. A reference does not own the texture. Filtering comes from the associated sampler.
 
-```cpp
-FlowUi::TextureRef ref{};
-```
+Adjust `fitMode` to `Stretch`, `Contain`, `Cover` or `None`. A thumbnail can fill its box with `Cover`. A logo usually needs `Contain` to keep the whole shape visible. Set `tintEnabled` for a monochrome SVG and supply a visible color on the Clay image node.
 
-The manager-owned fields identify the texture:
-
-- `handle`
-- `uv0x`, `uv0y`, `uv1x`, `uv1y`
-- `sourceWidth`, `sourceHeight`
-
-Application code should normally leave those alone. The app-facing options are:
-
-- `fitMode`: `Stretch`, `Contain`, `Cover`, or `None`.
-- `tintEnabled`: whether the image command color should multiply the texture.
-
-```cpp
-FlowUi::TextureRef thumbnail = FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app.images()).get().getTexture("thumbnail/tree"));
-thumbnail.fitMode = FlowUi::TextureFitMode::Cover;
-thumbnail.tintEnabled = false;
-```
-
-Filtering comes from the sampler owned by the logical texture.
-
-For icons, tinting is often useful:
-
-```cpp
-FlowUi::TextureRef saveIcon = FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app.icons()).get().textureRef("toolbar/save"));
-saveIcon.fitMode = FlowUi::TextureFitMode::Contain;
-saveIcon.tintEnabled = true;
-```
+<a id="images-chapter-2-configure-icon-caching"></a>
 
 ## Chapter 2: Configure Icon Caching
 
+<a id="images-atlas-pages"></a>
+
 ### Atlas Pages
 
-Icons are SVG documents. FlowUi rasterizes them on demand and stores rasterized variants inside atlas pages. Configure that before `makeApplication()`.
+FlowUi rasterizes SVGs on demand and stores the results in atlas pages. Define this configuration helper before launch. The example uses up to six square pages, each 2048 pixels wide.
 
 ```cpp
-FlowUi::AppConfig config{};
-config.iconManager.atlasSize = 2048;
-config.iconManager.maxAtlasPages = 6;
-
-FlowUi::App app = FlowUi::makeApplication(config);
+void configureIcons(FlowUi::AppConfig& config) {
+    config.iconManager.atlasSize = 2048;
+    config.iconManager.maxAtlasPages = 6;
+    config.iconManager.sizeBucketStep = 8;
+    config.iconManager.atlasPadding = 1;
+}
 ```
 
-`atlasSize` is the width and height of each icon atlas page. `maxAtlasPages` limits how many pages the cache can allocate before it has to evict old variants.
+<a id="images-size-reuse-tolerance"></a>
 
 ### Size Reuse Tolerance
 
 `sizeBucketStep` controls how aggressively icon variants are reused across close sizes.
 
-```cpp
-config.iconManager.sizeBucketStep = 8;
-```
-
 If an icon was cached at `32x32` and later requested at `34x34`, a tolerance of `8` lets FlowUi reuse the existing cached raster. This avoids creating a new atlas entry for every tiny layout change.
 
 The cache prefers an exact match first. If there is no exact match, it looks for a close-enough larger variant before a close-enough smaller variant, because using a slightly larger raster usually preserves quality better.
+
+<a id="images-atlas-padding"></a>
 
 ### Atlas Padding
 
 `atlasPadding` reserves empty pixels around each cached icon variant.
 
-```cpp
-config.iconManager.atlasPadding = 1;
-```
-
 Padding helps avoid filtering bleed between neighboring icons in the same atlas page.
+
+<a id="images-chapter-3-register-images"></a>
 
 ## Chapter 3: Register Images
 
+<a id="images-register-static-image-files"></a>
+
 ### Register Static Image Files
 
-Use `app.images()` to access the app-owned `FlowUi::ImageManager`.
+In setup, check `app.images()` and borrow the shared manager. File registration decodes the image synchronously and queues an upload. Success indicates insertion (`true`) or replacement (`false`). The upload can still be in flight.
 
 ```cpp
-FlowUi::ImageManager& imageManager = FlowUi::ValueOrThrow(app.images()).get();
-```
-
-Register discovered image files with application-defined keys.
-
-```cpp
-for (const ProjectImageAsset& image : images) {
-    const auto registered = imageManager.register_image_file(image.key, image.path);
-    if (!registered) {
-        throw FlowUi::FlowUiException(registered.error());
-    }
+void registerImageFile(FlowUi::ImageManager& images, const ProjectAsset& asset) {
+    const auto key = FlowUi::ResourceKey::fromName(asset.key);
+    const auto registered = images.register_image_file(key, asset.path);
+    if (!registered) throw FlowUi::FlowUiException(registered.error());
 }
 ```
 
-`registerImage()` decodes the file, uploads it as a Vulkan texture, and registers it under the key. A successful result contains `true` for a new key or `false` when an existing key was replaced. Check the result before dereferencing it; `.error()` describes a registration failure.
+<a id="images-check-existing-images"></a>
 
 ### Check Existing Images
 
-Use `contains()` to check registration. Resource-key normalization may allocate.
+`contains()` checks the registration table. A failed result and a successful lookup with value `false` need separate branches. Here only an absent avatar triggers file access.
 
 ```cpp
-if (!imageManager.contains("avatar/lee")) {
-    const auto registered = imageManager.registerImage("avatar/lee", "assets/images/avatars/lee.png");
-    if (!registered) {
-        throw FlowUi::FlowUiException(registered.error());
+void ensureAvatar(FlowUi::ImageManager& images) {
+    const auto present = images.contains("avatar/lee");
+    if (!present) throw FlowUi::FlowUiException(present.error());
+    if (!*present) {
+        const auto added = images.register_image_file("avatar/lee", "images/avatars/lee.png");
+        if (!added) throw FlowUi::FlowUiException(added.error());
     }
 }
 ```
 
-This does not perform file IO or GPU work. It only checks the current registration table.
+<a id="images-replace-and-remove-images"></a>
 
 ### Replace and Remove Images
 
-Registering an existing image key replaces the texture while keeping the key active.
+A project update can replace the tree thumbnail and remove a different image. Call this helper only when the replacement file is available.
 
 ```cpp
-const auto registered = imageManager.registerImage(
-    "thumbnail/tree",
-    "assets/images/tree_updated.png");
-if (!registered) {
-    throw FlowUi::FlowUiException(registered.error());
-}
+void updateThumbnails(FlowUi::ImageManager& images) {
+    const auto updated = images.register_image_file("thumbnail/tree", "images/tree_updated.png");
+    if (!updated) throw FlowUi::FlowUiException(updated.error());
 
-if (!*registered) {
-    // Existing key was replaced.
+    const auto removed = images.removeImage("thumbnail/house");
+    if (!removed) throw FlowUi::FlowUiException(removed.error());
 }
 ```
 
-Use `removeImage()` when an asset is no longer valid.
+Removal returns `false` on success when the key was already absent. Discard old references on replacement or removal and acquire fresh ones after registration. FlowUi retires the old backing when recorded uses finish.
 
-```cpp
-const auto removal = imageManager.removeImage("thumbnail/house");
-if (!removal) {
-    throw FlowUi::FlowUiException(removal.error());
-}
-const bool removed = *removal;
-```
-
-Removed GPU resources are retired safely through FlowUi's frame cleanup path. Any old `TextureRef` values for that image key should be discarded.
+<a id="images-get-image-texture-references"></a>
 
 ### Get Image Texture References
 
-Use `getTexture()` during UI construction.
+In the builder, unwrap `getTexture()` before setting presentation options.
 
 ```cpp
-FlowUi::TextureRef treeThumbnail = imageManager.getTexture("thumbnail/tree");
-treeThumbnail.fitMode = FlowUi::TextureFitMode::Cover;
-treeThumbnail.tintEnabled = false;
+[[nodiscard]] FlowUi::TextureRef treeThumbnail(FlowUi::ImageManager& images) {
+    auto texture = FlowUi::ValueOrThrow(images.getTexture("thumbnail/tree"));
+    texture.fitMode = FlowUi::TextureFitMode::Cover;
+    texture.tintEnabled = false;
+    return texture;
+}
 ```
 
-If the key is missing, FlowUi returns fallback texture id `0` and logs a warning once for that missing key.
+A missing key can return success with an invalid handle and a once-per-key diagnostic. `ErrorPolicy::missingImage` selects the fallback texture or omission of the visual.
+
+<a id="images-chapter-4-register-icons"></a>
 
 ## Chapter 4: Register Icons
 
+<a id="images-register-svg-files"></a>
+
 ### Register SVG Files
 
-Use `app.icons()` to access the app-owned `FlowUi::IconManager`.
+Borrow the shared icon manager once in setup. SVG registration parses the document immediately and defers rasterization. A successful `false` leaves an existing registration unchanged.
 
 ```cpp
-FlowUi::IconManager& iconManager = FlowUi::ValueOrThrow(app.icons()).get();
-```
-
-Register discovered SVG files with application-defined keys.
-
-```cpp
-for (const ProjectIconAsset& icon : icons) {
-    const auto registered = iconManager.register_file(icon.key, icon.path);
-    if (!registered) {
-        throw FlowUi::FlowUiException(registered.error());
-    }
+#if FLOWUI_CONFIG_ICON_MANAGER
+void registerIconFile(FlowUi::IconManager& icons, const ProjectAsset& asset) {
+    const auto key = FlowUi::ResourceKey::fromName(asset.key);
+    const auto registered = icons.register_file(key, asset.path);
+    if (!registered) throw FlowUi::FlowUiException(registered.error());
 }
+#endif
 ```
 
-`registerFromFile()` parses the SVG immediately and stores the SVG document. It does not rasterize the icon yet.
+<a id="images-register-svg-source-text"></a>
 
 ### Register SVG Source Text
 
-Use `registerSvg()` when the SVG is generated or embedded in code.
+For the status badge, embed a white checkmark so the Clay tint supplies its color.
 
 ```cpp
-constexpr std::string_view kCheckSvg = R"(
+#if FLOWUI_CONFIG_ICON_MANAGER
+void registerCheckmark(FlowUi::IconManager& icons) {
+    constexpr std::string_view checkSvg = R"(
 <svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
-    <path d="M6.2 11.3 2.9 8l1.2-1.2 2.1 2.1 5.7-5.7L13.1 4z"/>
+    <path fill="white" d="M6.2 11.3 2.9 8l1.2-1.2 2.1 2.1 5.7-5.7L13.1 4z"/>
 </svg>
 )";
-
-const auto registered = iconManager.registerSvg("status/check", kCheckSvg);
-if (!registered) {
-    throw FlowUi::FlowUiException(registered.error());
+    const auto registered = icons.registerSvg("status/check", checkSvg);
+    if (!registered) throw FlowUi::FlowUiException(registered.error());
 }
+#endif
 ```
 
-Like file registration, this parses the document immediately and delays rasterization until the icon is actually drawn.
+<a id="images-check-and-remove-icons"></a>
 
 ### Check and Remove Icons
 
-Use `contains()` to test whether an SVG document key is registered.
+An optional toolbar update can add a save icon if missing and retire an obsolete warning. Discard previous references to the removed document.
 
 ```cpp
-if (!iconManager.contains("toolbar/save")) {
-    const auto registered = iconManager.registerFromFile("toolbar/save", "assets/icons/save.svg");
-    if (!registered) {
-        throw FlowUi::FlowUiException(registered.error());
+#if FLOWUI_CONFIG_ICON_MANAGER
+void updateIcons(FlowUi::IconManager& icons) {
+    const auto present = icons.contains("toolbar/save");
+    if (!present) throw FlowUi::FlowUiException(present.error());
+    if (!*present) {
+        registerIconFile(icons, {"toolbar/save", "icons/save.svg"});
     }
+    const auto removed = icons.remove("status/warning");
+    if (!removed) throw FlowUi::FlowUiException(removed.error());
 }
+#endif
 ```
 
-Use `remove()` to remove the SVG document and its cached atlas variants.
-
-```cpp
-const auto removal = iconManager.remove("status/warning");
-if (!removal) {
-    throw FlowUi::FlowUiException(removal.error());
-}
-const bool removed = *removal;
-```
-
-After removal, previously returned `TextureRef` values for that icon key should be discarded.
+<a id="images-get-icon-texture-requests"></a>
 
 ### Get Icon Texture Requests
 
-Use `textureRef()` during UI construction.
+The checked `textureRef()` call yields a logical request. FlowUi selects a raster once the layout determines the icon’s size.
 
 ```cpp
-FlowUi::TextureRef saveIcon = iconManager.textureRef("toolbar/save");
-saveIcon.fitMode = FlowUi::TextureFitMode::Contain;
-saveIcon.tintEnabled = true;
+#if FLOWUI_CONFIG_ICON_MANAGER
+[[nodiscard]] FlowUi::TextureRef tintedIcon(FlowUi::IconManager& icons, FlowUi::ResourceKey key) {
+    auto texture = FlowUi::ValueOrThrow(icons.textureRef(key));
+    texture.fitMode = FlowUi::TextureFitMode::Contain;
+    texture.tintEnabled = true;
+    return texture;
+}
+#endif
 ```
 
-This is a request handle, not necessarily the final atlas texture. FlowUi resolves it after layout, when the icon's rendered size is known.
+<a id="images-chapter-5-draw-textures-in-ui"></a>
 
 ## Chapter 5: Draw Textures in UI
 
+<a id="images-store-texture-references-for-clay"></a>
+
 ### Store Texture References for Clay
 
-Clay image commands carry opaque image data. In FlowUi, pass a frame-stored `TextureRef*`.
+Set `declaration.image.imageData = ui.imageData(texture)` before opening a node. `imageData()` copies the reference into the current frame’s storage. Use the returned pointer only in this frame. A pointer to a local texture variable can dangle before rendering.
 
-```cpp
-Clay_ImageElementConfig image{};
-image.imageData = FlowUi::ValueOrThrow(app.ui()).get().imageData(treeThumbnail);
-```
-
-Do not pass the address of a temporary or local `TextureRef`. `imageData()` copies the ref into `UiManager` frame storage and returns a pointer that stays valid until the frame ends.
+<a id="images-draw-image-cards"></a>
 
 ### Draw Image Cards
 
-The thumbnail card uses an image texture and an icon texture in the same Clay subtree.
+The thumbnail and status badge are separate children of one card. The badge uses a visible green tint.
 
 ```cpp
-FlowUi::TextureRef thumbnail = FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app.images()).get().getTexture("thumbnail/tree"));
-thumbnail.fitMode = FlowUi::TextureFitMode::Cover;
+void drawCard(FlowUi::AppService& app, FlowUi::UiManager& ui) {
+    auto& images = FlowUi::ValueOrThrow(app.images()).get();
+    Clay_ElementDeclaration card{};
+    card.layout.sizing = {.width = CLAY_SIZING_FIXED(220), .height = CLAY_SIZING_FIT(0)};
+    card.layout.padding = CLAY_PADDING_ALL(10);
+    card.layout.childGap = 8;
+    card.layout.layoutDirection = CLAY_TOP_TO_BOTTOM;
+    card.backgroundColor = FlowUi::Flow_Color("#151922ff");
+    card.cornerRadius = CLAY_CORNER_RADIUS(8);
 
-FlowUi::TextureRef status = FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app.icons()).get().textureRef("status/check"));
-status.fitMode = FlowUi::TextureFitMode::Contain;
-status.tintEnabled = true;
+    Clay_ElementDeclaration thumbnail{};
+    thumbnail.layout.sizing = {.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_FIXED(130)};
+    thumbnail.image.imageData = ui.imageData(treeThumbnail(images));
 
-Clay_ImageElementConfig thumbnailImage{};
-thumbnailImage.imageData = FlowUi::ValueOrThrow(app.ui()).get().imageData(thumbnail);
-
-Clay_ImageElementConfig statusImage{};
-statusImage.imageData = FlowUi::ValueOrThrow(app.ui()).get().imageData(status);
-```
-
-Then emit the image nodes:
-
-```cpp
-Clay_ElementDeclaration card{};
-card.layout.sizing = {.width = CLAY_SIZING_FIXED(220.0f), .height = CLAY_SIZING_FIT(0)};
-card.layout.padding = CLAY_PADDING_ALL(10);
-card.layout.childGap = 8;
-card.layout.layoutDirection = CLAY_TOP_TO_BOTTOM;
-card.backgroundColor = FlowUi::Flow_Color("#151922ff");
-card.cornerRadius = CLAY_CORNER_RADIUS(8);
-
-Clay_ElementDeclaration thumbnailBox{};
-thumbnailBox.layout.sizing = {.width = CLAY_SIZING_GROW(0), .height = CLAY_SIZING_FIXED(130.0f)};
-
-Clay_ElementDeclaration statusBox{};
-statusBox.layout.sizing = {.width = CLAY_SIZING_FIXED(18.0f), .height = CLAY_SIZING_FIXED(18.0f)};
-
-CLAY(FlowUi::ValueOrThrow(app.ui()).get().toClaySID("asset-card/tree"), card) {
-    CLAY(FlowUi::ValueOrThrow(app.ui()).get().toClaySID("asset-card/tree/thumbnail"), thumbnailBox) {
-        CLAY_IMAGE(thumbnailImage);
-    }
-    CLAY(FlowUi::ValueOrThrow(app.ui()).get().toClaySID("asset-card/tree/status"), statusBox) {
-        CLAY_IMAGE(statusImage);
+    CLAY(ui.toClaySID("asset-card/tree"), card) {
+        CLAY(ui.toClaySID("asset-card/tree/thumbnail"), thumbnail) {}
+#if FLOWUI_CONFIG_ICON_MANAGER
+        auto& icons = FlowUi::ValueOrThrow(app.icons()).get();
+        Clay_ElementDeclaration badge{};
+        badge.layout.sizing = {.width = CLAY_SIZING_FIXED(18), .height = CLAY_SIZING_FIXED(18)};
+        badge.image.imageData = ui.imageData(tintedIcon(icons, "status/check"));
+        badge.backgroundColor = FlowUi::Flow_Color("#58dc9aff");
+        CLAY(ui.toClaySID("asset-card/tree/status"), badge) {}
+#endif
     }
 }
 ```
 
-The image manager texture is already a concrete texture slot. The icon manager texture is a request that will be resolved after Clay computes `statusBox` bounds.
+<a id="images-draw-toolbar-icons"></a>
 
 ### Draw Toolbar Icons
 
-Toolbar icons are just more image commands. The only difference is that tinting is usually enabled and the bounding boxes are smaller.
+A 32-unit button with 6 units of padding leaves a 20-unit square for the icon. Use a white source SVG if the glyph should take the tint color.
 
 ```cpp
-FlowUi::TextureRef openIcon = FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app.icons()).get().textureRef("toolbar/open"));
-openIcon.fitMode = FlowUi::TextureFitMode::Contain;
-openIcon.tintEnabled = true;
+#if FLOWUI_CONFIG_ICON_MANAGER
+void drawToolbar(FlowUi::IconManager& icons, FlowUi::UiManager& ui) {
+    Clay_ElementDeclaration button{};
+    button.layout.sizing = {.width = CLAY_SIZING_FIXED(32), .height = CLAY_SIZING_FIXED(32)};
+    button.layout.padding = CLAY_PADDING_ALL(6);
+    button.backgroundColor = FlowUi::Flow_Color("#202633ff");
+    button.cornerRadius = CLAY_CORNER_RADIUS(6);
 
-Clay_ImageElementConfig openImage{};
-openImage.imageData = FlowUi::ValueOrThrow(app.ui()).get().imageData(openIcon);
+    Clay_ElementDeclaration glyph{};
+    glyph.layout.sizing = {.width = CLAY_SIZING_FIXED(20), .height = CLAY_SIZING_FIXED(20)};
+    glyph.image.imageData = ui.imageData(tintedIcon(icons, "toolbar/open"));
+    glyph.backgroundColor = FlowUi::Flow_Color("#e0eaffff");
 
-Clay_ElementDeclaration button{};
-button.layout.sizing = {.width = CLAY_SIZING_FIXED(32.0f), .height = CLAY_SIZING_FIXED(32.0f)};
-button.layout.padding = CLAY_PADDING_ALL(6);
-button.backgroundColor = FlowUi::Flow_Color("#202633ff");
-button.cornerRadius = CLAY_CORNER_RADIUS(6);
-
-CLAY(FlowUi::ValueOrThrow(app.ui()).get().toClaySID("toolbar/open"), button) {
-    CLAY_IMAGE(openImage);
+    CLAY(ui.toClaySID("toolbar/open"), button) {
+        CLAY(ui.toClaySID("toolbar/open/glyph"), glyph) {}
+    }
 }
+#endif
 ```
 
-If this icon is drawn at `20x20` inside the padded button, FlowUi requests a cached icon variant close to `20x20` after layout.
+<a id="images-chapter-6-how-the-icon-cache-works"></a>
 
 ## Chapter 6: How the Icon Cache Works
 
+<a id="images-registration-is-not-rasterization"></a>
+
 ### Registration Is Not Rasterization
 
-`registerSvg()` and `registerFromFile()` parse and store SVG documents. They do not allocate atlas space and do not produce a raster image yet.
+`registerSvg()`, `register_file()` and `registerFromFile()` parse and store SVG documents. They do not allocate atlas space and do not produce a raster image yet.
 
 That is important because SVG icons are size-dependent. A save icon drawn at `16x16`, `24x24`, and `48x48` may need different raster variants for good quality.
 
+<a id="images-frame-preparation-resolves-requests"></a>
+
 ### Frame Preparation Resolves Requests
 
-During UI construction, `textureRef("toolbar/save")` returns a request id. The request is stored in the Clay image command through `imageData()`.
+The runtime finishes layout and scans the image commands. For each icon request it converts the final UI box into framebuffer pixels, rounds up the raster dimensions and resolves the cached image and UVs for rendering. The same 20-unit glyph can require different rasters on displays with different scales.
 
-After `endFrame()`, Clay has final bounding boxes for image nodes. FlowUi's icon manager then scans image render commands. For each icon request, it:
-
-- Reads the final UI image bounding box.
-- Converts that box to framebuffer pixels using the UI-to-framebuffer scale.
-- Rounds up to a requested raster width and height.
-- Replaces the request texture ref with the final cached atlas texture slot and UVs.
-
-This is why icon rasterization happens after layout instead of when `textureRef()` is called.
+<a id="images-cache-lookup-and-rasterization"></a>
 
 ### Cache Lookup and Rasterization
 
 For each icon key and requested size, the manager looks for a cached variant.
-
-The lookup order is:
 
 1. Exact size match.
 2. Close-enough larger variant within `IconManagerConfig::sizeBucketStep`.
@@ -444,84 +377,55 @@ The lookup order is:
 
 Larger close variants are preferred before smaller close variants because downsampling is usually better than stretching a smaller raster.
 
-When a cached variant is used, FlowUi marks it as used for the current frame. When a new variant is needed, FlowUi rasterizes the SVG, allocates an atlas rectangle, uploads pixels into that atlas page, and records the texture slot and UV coordinates.
+When a cached variant is used, FlowUi marks it as used for the current frame. When a new variant is needed, FlowUi rasterizes the SVG, allocates an atlas rectangle, uploads pixels into that atlas page, and records the variant and UV coordinates.
+
+<a id="images-atlas-allocation-and-eviction"></a>
 
 ### Atlas Allocation and Eviction
 
 Atlas pages are allocated up to `maxAtlasPages`. Each page has a free-rectangle allocator and uses `atlasPadding` around content.
 
-If a new variant does not fit:
+FlowUi tries free rectangles in existing pages, then opens another page if allowed. When the atlas is full, `ErrorPolicy::descriptorCapacity` defaults to `CacheCapacityPolicy::RejectOperation`. Only `EvictAndRetry` permits eviction of an eligible least-recently-used variant. Variants used this frame are protected. Removed or evicted regions retire before reuse, so a retry may still fail.
 
-- FlowUi first tries available free rectangles in existing pages.
-- If allowed, it creates a new atlas page.
-- If no page can fit and the page limit is reached, it evicts the least-recently-used cached variant that was not referenced this frame.
-- The evicted variant releases its atlas rectangle back to the page, and allocation is tried again.
+`ErrorPolicy::iconGeneration` determines how a generation failure affects drawing. It can select `UseFallbackTexture`, `SkipVisual` or `FailRequest`. See the [policy declarations](include/FlowUi/Public/Core/Service/errorManagement/ErrorPolicy.hpp).
 
-If every cached variant is currently referenced and no space can be freed, the manager throws because the atlas is full and there is no evictable entry.
-
-Removing an icon with `remove()` also removes its request id and cached variants, which frees atlas regions associated with that icon.
+<a id="images-final-shape"></a>
 
 ## Final Shape
 
-The complete resource setup looks like this:
+Append this entry point to the helpers above. Setup registers the project image and optional SVGs once. The builder only looks up resources and draws them. FlowUi owns polling, layout and frame submission.
 
 ```cpp
-FlowUi::AppConfig config{};
-config.iconManager.atlasSize = 2048;
-config.iconManager.maxAtlasPages = 6;
-config.iconManager.sizeBucketStep = 8;
-config.iconManager.atlasPadding = 1;
-
-FlowUi::App app = FlowUi::makeApplication(config);
-
-FlowUi::ImageManager& images = FlowUi::ValueOrThrow(app.images()).get();
-FlowUi::IconManager& icons = FlowUi::ValueOrThrow(app.icons()).get();
-
-for (const ProjectImageAsset& image : discoverProjectImages()) {
-    if (!FlowUi::ValueOrThrow(images.contains(image.key))) {
-        (void)FlowUi::ValueOrThrow(images.registerImage(image.key, image.path.string()));
-    }
+void loadAssets(FlowUi::AppService& app) {
+    auto& images = FlowUi::ValueOrThrow(app.images()).get();
+    registerImageFile(images, {"thumbnail/tree", "images/tree.png"});
+#if FLOWUI_CONFIG_ICON_MANAGER
+    auto& icons = FlowUi::ValueOrThrow(app.icons()).get();
+    registerIconFile(icons, {"toolbar/open", "icons/open.svg"});
+    registerCheckmark(icons);
+#endif
 }
 
-for (const ProjectIconAsset& icon : discoverProjectIcons()) {
-    if (!FlowUi::ValueOrThrow(icons.contains(icon.key))) {
-        (void)FlowUi::ValueOrThrow(icons.registerFromFile(icon.key, icon.path.string()));
-    }
+void drawBrowser(FlowUi::AppService& app, FlowUi::UiManager& ui) {
+#if FLOWUI_CONFIG_ICON_MANAGER
+    drawToolbar(FlowUi::ValueOrThrow(app.icons()).get(), ui);
+#endif
+    drawCard(app, ui);
 }
 
-(void)FlowUi::ValueOrThrow(icons.registerSvg("status/check", kCheckSvg));
-```
-
-The frame loop draws with `TextureRef` and `imageData()`:
-
-```cpp
-while (!FlowUi::ValueOrThrow(app.shouldClose())) {
-    app.beginFrame();
-
-    FlowUi::TextureRef thumbnail = FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app.images()).get().getTexture("thumbnail/tree"));
-    thumbnail.fitMode = FlowUi::TextureFitMode::Cover;
-
-    FlowUi::TextureRef icon = FlowUi::ValueOrThrow(FlowUi::ValueOrThrow(app.icons()).get().textureRef("status/check"));
-    icon.fitMode = FlowUi::TextureFitMode::Contain;
-    icon.tintEnabled = true;
-
-    Clay_ImageElementConfig thumbnailImage{};
-    thumbnailImage.imageData = FlowUi::ValueOrThrow(app.ui()).get().imageData(thumbnail);
-
-    Clay_ImageElementConfig iconImage{};
-    iconImage.imageData = FlowUi::ValueOrThrow(app.ui()).get().imageData(icon);
-
-    CLAY(FlowUi::ValueOrThrow(app.ui()).get().toClaySID("asset/thumbnail"), {.layout = {.sizing = {.width = CLAY_SIZING_FIXED(220.0f), .height = CLAY_SIZING_FIXED(130.0f)}}}) {
-        CLAY_IMAGE(thumbnailImage);
+int main() {
+    FlowUi::AppConfig config{};
+    config.window.title = "Asset Browser";
+#if FLOWUI_CONFIG_ICON_MANAGER
+    configureIcons(config);
+#endif
+    const auto outcome = FlowUi::run(config, drawBrowser, loadAssets);
+    if (std::holds_alternative<FlowUi::RunRejected>(outcome)) return 1;
+    if (const auto* completed = std::get_if<FlowUi::RunCompleted>(&outcome)) {
+        return completed->terminalStatus ? 0 : 1;
     }
-
-    CLAY(FlowUi::ValueOrThrow(app.ui()).get().toClaySID("asset/status"), {.layout = {.sizing = {.width = CLAY_SIZING_FIXED(18.0f), .height = CLAY_SIZING_FIXED(18.0f)}}}) {
-        CLAY_IMAGE(iconImage);
-    }
-
-    app.endFrame();
-    app.drawFrame();
+    return 0;
 }
 ```
 
-The key model is that image textures are uploaded as concrete texture slots when registered, while icon textures start as SVG request handles and become cached atlas variants after layout reveals their final drawn size.
+Close the window to finish or check `app.requestStop()` to request a stop from code. On a callback-driven host, `RunAccepted` means dispatch must continue. Keep borrowed state alive through retirement. Successful acceptance does not guarantee successful startup or completion.

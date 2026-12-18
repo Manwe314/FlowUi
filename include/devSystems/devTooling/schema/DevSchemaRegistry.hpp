@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <algorithm>
 #include <cmath>
@@ -19,12 +19,12 @@
 #include <utility>
 #include <vector>
 
-#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/ElementID.hpp"
 #include "devSystems/DevConfig.hpp"
 #include "devSystems/devTooling/schema/DevSchemaDescriptor.hpp"
 #include "devSystems/devTooling/schema/DevClayTypeAdapters.hpp"
 #include "devSystems/devTooling/schema/DevFlowUiTypeAdapters.hpp"
-#include "FlowUi/Private/Core/utility/TypeOperations.hpp"
+#include "FlowUi/Private/Core/Service/utility/TypeOperations.hpp"
 #include "FlowUi/Public/Contracts/elementSystem/ElementConcepts.hpp"
 
 namespace FlowUi {
@@ -32,10 +32,14 @@ class UiManager;
 }
 namespace FlowUi::devSystems::tooling {
 
-/** @brief Queues typed reflection roots and publishes immutable schema generations. Retained DevSchemaView values pin older generations across later publications. */
+/**
+ * @brief Queue typed reflection roots and publish immutable schema generations.
+ *
+ * Retain a DevSchemaView to keep an earlier generation alive through subsequent publications.
+ */
 class DevSchemaRegistry {
 public:
-	/** Typed, explicitly admitted passive defaults, independent of reflection coverage. */
+	/** @brief Typed, explicitly admitted passive defaults, independent of reflection coverage. */
 	struct ElementPreview {
 		/** @brief Owned catalogue-set membership name. */
 		std::string set_name{};
@@ -43,34 +47,31 @@ public:
 		FlowDefinitionID definition{};
 		/** @brief Typed drawing adapter; invocation requires explicit passive-default admission. */
 		void (*draw)(UiManager&, uint64_t, bool) = nullptr;
-		/** @var bool admitted
-		 * @brief Whether application author explicitly admitted passive default construction.
-		 */
-		/** @var bool has_draw
-		 * @brief Whether this definition provides a draw build path.
-		 */
-		/** @var bool has_construct
-		 * @brief Whether this definition provides a construct build path.
-		 */
-		bool admitted = false, has_draw = false, has_construct = false;
+		bool admitted = false, /**< The author explicitly allowed passive default construction. */
+			has_draw = false, /**< Whether this definition provides a draw build path. */
+			has_construct = false; /**< Whether this definition provides a construct build path. */
 	};
-	/** Discover an adapter without admitting arbitrary application code for execution. */
+	/** @brief Discover an adapter without admitting arbitrary application code for execution. */
 	template <FlowElement Element>
 	void registerElementPreview(std::string_view set_name = {}, bool admitted = false);
-	/** Read registered adapters; mutations are restricted to the UI thread. */
+	/** @brief Read registered adapters; mutations are restricted to the UI thread. */
 	[[nodiscard]] std::span<const ElementPreview> elementPreviews() const noexcept {
 		return element_previews_;
 	}
-	/** Adapter admission and named memberships have their own refresh generation. */
+	/** @brief Adapter admission and named memberships have their own refresh generation. */
 	[[nodiscard]] uint64_t previewRevision() const noexcept { return preview_revision_; }
 	/** @brief Construct an empty registry with copied schema capacity/depth limits. */
 	explicit DevSchemaRegistry(DevSchemaLimits limits = {});
 	/** @brief Release queued roots and this owner's generation references; retained DevSchemaView copies keep published generations alive. */
 	~DevSchemaRegistry();
 
+	/** The registry owns queued roots. Copy a DevSchemaView to retain a generation. */
 	DevSchemaRegistry(const DevSchemaRegistry&) = delete;
+	/** Copy assignment would replace queued roots and publication state. */
 	DevSchemaRegistry& operator=(const DevSchemaRegistry&) = delete;
+	/** The registry stays at a stable address for its consumers. */
 	DevSchemaRegistry(DevSchemaRegistry&&) = delete;
+	/** Move assignment would invalidate existing registry bindings. */
 	DevSchemaRegistry& operator=(DevSchemaRegistry&&) = delete;
 
 	/** @brief Queue this element definition and its parameter/state/resource types once; publishPendingAtSafePoint() performs ingestion. */
@@ -111,7 +112,7 @@ public:
 		(ensureStruct<Structs>(), ...);
 	}
 
-	/** Publish all queued roots. Returns true only when a new generation was made. */
+	/** @brief Publish all queued roots. Returns true only when a new generation was made. */
 	bool publishPendingAtSafePoint();
 
 	/** @brief Return a shared immutable generation handle; retaining it keeps all referenced metadata alive across future publications. */

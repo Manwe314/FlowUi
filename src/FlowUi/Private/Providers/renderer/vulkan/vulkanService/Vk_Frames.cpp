@@ -1,5 +1,5 @@
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/Vk_Frames.hpp"
-#include "FlowUi/Public/Core/errorManagement/Error.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Error.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -72,7 +72,7 @@ void FrameVk::destroy(VulkanContext& vk) {
 	}
 
 	for (auto& frame : frames) {
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 		if (frame.gpuTiming.queryPool != VK_NULL_HANDLE) {
 			vkDestroyQueryPool(vk.device, frame.gpuTiming.queryPool, nullptr);
 			frame.gpuTiming = {};

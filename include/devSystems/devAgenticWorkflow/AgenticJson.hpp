@@ -3,10 +3,10 @@
 /** @file
  * @brief Public AgenticJson declarations for optional development services.
  */
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_AGENTIC_WORKFLOW
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 
-#include "FlowUi/Public/Core/errorManagement/Error.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Error.hpp"
 
 #include <cstdint>
 #include <initializer_list>
@@ -17,7 +17,11 @@
 
 namespace FlowUi::devSystems::agentic {
 
-/** Owned JSON value. Number tokens remain decimal text, avoiding lossy integer conversion. */
+/**
+ * @brief Owned JSON value.
+ *
+ * Number tokens remain decimal text, avoiding lossy integer conversion.
+ */
 struct Json {
 	/**
 	 * @brief Active JSON representation; only its associated payload member is interpreted.
@@ -58,21 +62,21 @@ struct Json {
 	 * @brief Encode a finite double as a JSON number; non-finite input produces JSON null.
 	 */
 	explicit Json(double value);
-	/** Build an owned object, replacing no fields implicitly. */
+	/** @brief Build an owned object, replacing no fields implicitly. */
 	[[nodiscard]] static Json
 	make_object(std::initializer_list<std::pair<std::string, Json>> fields = {});
-	/** Build an owned array. */
+	/** @brief Build an owned array. */
 	[[nodiscard]] static Json make_array(std::initializer_list<Json> values = {});
-	/** Encode a bounded JSON numeric count; identifiers should use decimal(). */
+	/** @brief Encode a bounded JSON numeric count; identifiers should use decimal(). */
 	[[nodiscard]] static Json number(std::uint64_t value);
-	/** Look up an object member without allocating. */
+	/** @brief Look up an object member without allocating. */
 	[[nodiscard]] const Json* find(std::string_view key) const noexcept;
 	/**
 	 * @brief Borrow the first matching member from object storage, or return nullptr when no key
 	 * matches.
 	 */
 	[[nodiscard]] Json* find(std::string_view key) noexcept;
-	/** Insert or replace one member. */
+	/** @brief Insert or replace one member. */
 	void set(std::string key, Json value);
 	/**
 	 * @brief Borrow the string payload or fallback when kind is not Kind::string; the selected
@@ -92,16 +96,16 @@ struct Json {
 	[[nodiscard]] bool bool_or(bool fallback = false) const noexcept;
 };
 
-/** Parse strict JSON, rejecting duplicate fields, excessive nesting and invalid Unicode. */
+/** @brief Parse strict JSON, rejecting duplicate fields, excessive nesting and invalid Unicode. */
 [[nodiscard]] Result<Json> parse_json(std::string_view input,
 									  std::size_t maximum_bytes = 16u * 1024u * 1024u) noexcept;
-/** Serialize canonical compact JSON, with object keys sorted for stable request hashes. */
+/** @brief Serialize canonical compact JSON, with object keys sorted for stable request hashes. */
 [[nodiscard]] std::string write_json(const Json& value);
-/** Encode a lossless unsigned 64-bit field as a schema-constrained decimal string. */
+/** @brief Encode a lossless unsigned 64-bit field as a schema-constrained decimal string. */
 [[nodiscard]] Json decimal(std::uint64_t value);
-/** Decode exactly a canonical decimal unsigned 64-bit string. */
+/** @brief Decode exactly a canonical decimal unsigned 64-bit string. */
 [[nodiscard]] Result<std::uint64_t> parse_decimal(const Json& value) noexcept;
 
 } // namespace FlowUi::devSystems::agentic
 
-#endif // FLOW_UI_AGENTIC_WORKFLOW
+#endif // FLOWUI_CONFIG_AGENTIC_WORKFLOW

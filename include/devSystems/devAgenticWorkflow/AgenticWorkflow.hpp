@@ -1,14 +1,14 @@
 #pragma once
 
 /** @namespace FlowUi::devSystems::agentic
- * @brief Bounded capture, application-declared scenarios and owned evidence APIs. Available when FLOW_UI_AGENTIC_WORKFLOW is enabled.
+ * @brief Bounded capture, application-declared scenarios and owned evidence APIs. Available when FLOWUI_CONFIG_AGENTIC_WORKFLOW is enabled.
  */
 
 /** @file
  * @brief Public AgenticWorkflow declarations for optional development services.
  */
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_AGENTIC_WORKFLOW
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/AgenticAnalysis.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticKnowledge.hpp"
 #include "devSystems/devAgenticWorkflow/AgenticManifest.hpp"

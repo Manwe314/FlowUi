@@ -2,7 +2,7 @@ name: Build and publish Doxygen docs
 
 on:
   push:
-    branches: [main]
+    tags: ['**']
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      eligible: ${{ steps.ancestry.outputs.eligible }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: ancestry
+        run: |
+          if git merge-base --is-ancestor HEAD origin/main; then
+            echo "eligible=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping a revision outside main"
+          fi
+
   build:
+    needs: release
+    if: needs.release.outputs.eligible == 'true'
     runs-on: ubuntu-latest
 
     steps:

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "FlowUi/Private/Contracts/renderer/RendererContractTypes.hpp"
-#include "FlowUi/Public/Core/configuration/RendererConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/RendererConfig.hpp"
 #include "RecordingGraphicsTypes.hpp"
 #include "RecordingViewportTypes.hpp"
 #include <string_view>

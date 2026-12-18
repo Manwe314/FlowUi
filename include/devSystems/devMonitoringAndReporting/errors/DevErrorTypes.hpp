@@ -1,8 +1,8 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <array>
 #include <cstdint>
@@ -10,23 +10,23 @@
 #include <string_view>
 #include <type_traits>
 
-#include "FlowUi/Public/Core/errorManagement/Error.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Error.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingTypes.hpp"
 
 namespace FlowUi::devSystems {
 
-/** Stable diagnostic occurrence identity; zero denotes no occurrence. */
+/** @brief Stable diagnostic occurrence identity; zero denotes no occurrence. */
 using DevErrorOccurrenceId = uint64_t;
-/** Monotonic chronological diagnostic record sequence. */
+/** @brief Monotonic chronological diagnostic record sequence. */
 using DevErrorRecordSequence = uint64_t;
-/** Identity of one retained deduplicated raw stack trace. */
+/** @brief Identity of one retained deduplicated raw stack trace. */
 using DevErrorStackId = uint64_t;
-/** Identity of a registered deferred snapshot provider. */
+/** @brief Identity of a registered deferred snapshot provider. */
 using DevErrorSnapshotSourceId = uint64_t;
 
 class DevErrorStackProvider;
 
-/** Kind of causal step attached to one diagnostic occurrence. */
+/** @brief Kind of causal step attached to one diagnostic occurrence. */
 enum class DevErrorStepKind : uint8_t {
 	/** Initial error raise. */
 	Raised = 0,
@@ -44,7 +44,7 @@ enum class DevErrorStepKind : uint8_t {
 	FatalCapture,
 };
 
-/** Bitmask describing diagnostic provenance, truncation and evidence availability. */
+/** @brief Bitmask describing diagnostic provenance, truncation and evidence availability. */
 enum class DevErrorRecordFlag : uint16_t {
 	/** No flags or entity attribution. */
 	None = 0u,
@@ -80,7 +80,7 @@ enum class DevErrorRecordFlag : uint16_t {
 	SnapshotTruncated = 1u << 14u,
 };
 
-/** Combine capture or quality flags into a single bitmask. */
+/** @brief Combine capture or quality flags into a single bitmask. */
 [[nodiscard]] constexpr DevErrorRecordFlag operator|(
 	DevErrorRecordFlag left,
 	DevErrorRecordFlag right) noexcept {
@@ -88,14 +88,14 @@ enum class DevErrorRecordFlag : uint16_t {
 		static_cast<uint16_t>(left) | static_cast<uint16_t>(right));
 }
 
-/** Add capture or quality flags to the left-hand bitmask and return it. */
+/** @brief Add capture or quality flags to the left-hand bitmask and return it. */
 constexpr DevErrorRecordFlag& operator|=(
 	DevErrorRecordFlag& left,
 	DevErrorRecordFlag right) noexcept {
 	return left = left | right;
 }
 
-/** Borrowed source text and coordinates identifying a diagnostic site. */
+/** @brief Borrowed source text and coordinates identifying a diagnostic site. */
 struct DevErrorSourceLocation {
 	/** Borrowed source file name; storage must outlive the descriptor registration. */
 	std::string_view file{};
@@ -108,8 +108,9 @@ struct DevErrorSourceLocation {
 };
 
 /**
- * Stable diagnostic source identity with borrowed name and location text; strings must outlive
- * monitoring registration.
+ * @brief Stable diagnostic source identity with borrowed name and location text.
+ *
+ * Keep these strings alive for the lifetime of the registration.
  */
 struct DevErrorSourceDescriptor {
 	/** Stable identity of this retained entity; zero means unassigned. */
@@ -120,7 +121,10 @@ struct DevErrorSourceDescriptor {
 	DevErrorSourceLocation location{};
 };
 
-/** Stable breadcrumb identity with a borrowed display name that outlives monitoring registration. */
+/**
+ * @brief Stable breadcrumb identity with a borrowed display name that outlives monitoring
+ * registration.
+ */
 struct DevErrorBreadcrumbDescriptor {
 	/** Stable identity of this retained entity; zero means unassigned. */
 	uint64_t id = 0u;
@@ -152,7 +156,7 @@ inline constexpr uint64_t kHashPrime = 1099511628211ull;
 } // namespace detail::dev_error
 
 /**
- * Hash a diagnostic name, source file and line into a source descriptor. All returned string
+ * @brief Hash a diagnostic name, source file and line into a source descriptor. All returned string
  * views borrow caller storage.
  */
 [[nodiscard]] constexpr DevErrorSourceDescriptor makeDevErrorSource(
@@ -180,7 +184,7 @@ inline constexpr uint64_t kHashPrime = 1099511628211ull;
 	};
 }
 
-/** Hash a breadcrumb name into a stable descriptor; the name storage must outlive registration. */
+/** @brief Hash a breadcrumb name into a stable descriptor; the name storage must outlive registration. */
 [[nodiscard]] constexpr DevErrorBreadcrumbDescriptor makeDevErrorBreadcrumb(
 	std::string_view name) noexcept {
 	return DevErrorBreadcrumbDescriptor{
@@ -189,7 +193,10 @@ inline constexpr uint64_t kHashPrime = 1099511628211ull;
 	};
 }
 
-/** Compact application, frame, submission and entity attribution copied into diagnostic records. */
+/**
+ * @brief Compact application, frame, submission and entity attribution copied into diagnostic
+ * records.
+ */
 struct DevErrorContext {
 	/** Application tick associated with this evidence; zero means unassigned. */
 	AppTickId appTick = 0u;
@@ -207,7 +214,7 @@ struct DevErrorContext {
 	uint16_t phase = 0u;
 };
 
-/** Semantic interpretation of one compact numeric evidence value. */
+/** @brief Semantic interpretation of one compact numeric evidence value. */
 enum class DevErrorEvidenceKey : uint16_t {
 	/** No flags or entity attribution. */
 	None = 0u,
@@ -235,7 +242,7 @@ enum class DevErrorEvidenceKey : uint16_t {
 	Custom,
 };
 
-/** Tagged immediate evidence value with an optional repeated-value index. */
+/** @brief Tagged immediate evidence value with an optional repeated-value index. */
 struct DevErrorEvidenceValue {
 	/** Semantic evidence tag or grouping identity for this value. */
 	DevErrorEvidenceKey key = DevErrorEvidenceKey::None;
@@ -249,8 +256,9 @@ struct DevErrorEvidenceValue {
 inline constexpr size_t kDevErrorImmediateEvidenceCapacity = 8u;
 
 /**
- * Fixed-capacity immediate evidence collection. Overflow preserves existing values and records
- * truncation.
+ * @brief Fixed-capacity immediate evidence collection.
+ *
+ * Overflow preserves existing values and records truncation.
  */
 struct DevErrorEvidenceBlock {
 	/** Fixed-capacity storage; only count or valueCount entries are populated. */
@@ -261,7 +269,7 @@ struct DevErrorEvidenceBlock {
 	bool truncated = false;
 
 	/**
-	 * Append one tagged numeric value. Return false and mark truncation when the fixed evidence
+	 * @brief Append one tagged numeric value. Return false and mark truncation when the fixed evidence
 	 * capacity is exhausted.
 	 */
 	bool append(DevErrorEvidenceKey key, uint64_t value, uint16_t index = 0u) noexcept {
@@ -274,7 +282,7 @@ struct DevErrorEvidenceBlock {
 	}
 };
 
-/** Availability and truncation state of captured raw stack frames. */
+/** @brief Availability and truncation state of captured raw stack frames. */
 enum class DevErrorStackStatus : uint8_t {
 	/** Capture was not requested by the active detail level. */
 	NotRequested = 0u,
@@ -291,7 +299,7 @@ enum class DevErrorStackStatus : uint8_t {
 /** Maximum raw program counters retained in a diagnostic stack trace. */
 inline constexpr size_t kDevErrorMaximumStackFrames = 48u;
 
-/** Owned bounded raw-PC trace with module and build identity for later symbolization. */
+/** @brief Owned bounded raw-PC trace with module and build identity for later symbolization. */
 struct DevErrorStackTrace {
 	/** Stable identity of this retained entity; zero means unassigned. */
 	DevErrorStackId id = 0u;
@@ -309,7 +317,7 @@ struct DevErrorStackTrace {
 	std::array<uintptr_t, kDevErrorMaximumStackFrames> frames{};
 };
 
-/** Availability and revision quality of a deferred subsystem snapshot. */
+/** @brief Availability and revision quality of a deferred subsystem snapshot. */
 enum class DevErrorSnapshotOutcome : uint8_t {
 	/** Requested evidence is present. */
 	Available = 0u,
@@ -323,7 +331,9 @@ enum class DevErrorSnapshotOutcome : uint8_t {
 	StorageLost,
 };
 
-/** Deferred request for one occurrence and snapshot source at an expected subsystem revision. */
+/**
+ * @brief Deferred request for one occurrence and snapshot source at an expected subsystem revision.
+ */
 struct DevErrorSnapshotRequest {
 	/** Diagnostic occurrence identity; zero means no explicit occurrence. */
 	DevErrorOccurrenceId occurrence = 0u;
@@ -339,8 +349,8 @@ struct DevErrorSnapshotRequest {
 inline constexpr size_t kDevErrorSnapshotValueCapacity = 24u;
 
 /**
- * Owned bounded subsystem evidence captured at a safe point, with requested and observed revision
- * identities.
+ * @brief Owned bounded subsystem evidence captured at a safe point, with requested and observed
+ * revision identities.
  */
 struct DevErrorSnapshot {
 	/** Diagnostic occurrence identity; zero means no explicit occurrence. */
@@ -360,15 +370,16 @@ struct DevErrorSnapshot {
 };
 
 /**
- * Borrowed writer into one bounded snapshot. The destination must outlive this sink and its
- * provider callback.
+ * @brief Borrowed writer into one bounded snapshot.
+ *
+ * The destination must outlive this sink and its provider callback.
  */
 class DevErrorSnapshotSink {
 public:
-	/** Bind a writer to the borrowed snapshot destination for the duration of provider capture. */
+	/** @brief Bind a writer to the borrowed snapshot destination for the duration of provider capture. */
 	explicit DevErrorSnapshotSink(DevErrorSnapshot& snapshot) noexcept : snapshot_(&snapshot) {}
 	/**
-	 * Append one tagged numeric value. Return false and mark truncation when the fixed evidence
+	 * @brief Append one tagged numeric value. Return false and mark truncation when the fixed evidence
 	 * capacity is exhausted.
 	 */
 	bool append(DevErrorEvidenceKey key, uint64_t value, uint16_t index = 0u) noexcept {
@@ -380,9 +391,9 @@ public:
 			DevErrorEvidenceValue{.key = key, .index = index, .value = value};
 		return true;
 	}
-	/** Publish the actual subsystem revision observed by the snapshot callback. */
+	/** @brief Publish the actual subsystem revision observed by the snapshot callback. */
 	void setCapturedRevision(uint64_t revision) noexcept { snapshot_->capturedRevision = revision; }
-	/** Set the snapshot availability or revision outcome reported by the provider. */
+	/** @brief Set the snapshot availability or revision outcome reported by the provider. */
 	void setOutcome(DevErrorSnapshotOutcome outcome) noexcept { snapshot_->outcome = outcome; }
 
 private:
@@ -390,15 +401,16 @@ private:
 };
 
 /**
- * Noexcept callback that fills a borrowed snapshot sink at a safe point; the opaque owner and
+ * @brief Noexcept callback that fills a borrowed snapshot sink at a safe point; the opaque owner and
  * request remain valid only during the call.
  */
 using DevErrorSnapshotCapture = bool (*)(
 	const void*, const DevErrorSnapshotRequest&, DevErrorSnapshotSink&) noexcept;
 
 /**
- * Borrowed subsystem snapshot callback and owner. Unregister the provider before destroying its
- * owner.
+ * @brief Borrowed subsystem snapshot callback and owner.
+ *
+ * Unregister the provider before destroying its owner.
  */
 struct DevErrorSnapshotProvider {
 	/** Snapshot source or evidence identity associated with this record. */
@@ -410,8 +422,8 @@ struct DevErrorSnapshotProvider {
 };
 
 /**
- * One owned chronological diagnostic step, including compact causal context and bounded native
- * text.
+ * @brief One owned chronological diagnostic step, including compact causal context and bounded
+ * native text.
  */
 struct DevErrorRecord {
 	/** Monotonic capture sequence used to order retained records. */
@@ -455,7 +467,7 @@ struct DevErrorRecord {
 };
 
 /**
- * One bounded chronological breadcrumb linking numeric values to an optional diagnostic
+ * @brief One bounded chronological breadcrumb linking numeric values to an optional diagnostic
  * occurrence.
  */
 struct DevErrorBreadcrumb {
@@ -477,7 +489,9 @@ struct DevErrorBreadcrumb {
 	uint32_t threadTrack = 0u;
 };
 
-/** Bitmask of evidence and runtime capabilities considered available during fatal capture. */
+/**
+ * @brief Bitmask of evidence and runtime capabilities considered available during fatal capture.
+ */
 enum class DevErrorFatalCapabilityInput : uint32_t {
 	/** No flags or entity attribution. */
 	None = 0u,
@@ -501,7 +515,7 @@ enum class DevErrorFatalCapabilityInput : uint32_t {
 	SubsystemLocksTrusted = 1u << 8u,
 };
 
-/** Combine capture or quality flags into a single bitmask. */
+/** @brief Combine capture or quality flags into a single bitmask. */
 [[nodiscard]] constexpr DevErrorFatalCapabilityInput operator|(
 	DevErrorFatalCapabilityInput left,
 	DevErrorFatalCapabilityInput right) noexcept {
@@ -509,14 +523,14 @@ enum class DevErrorFatalCapabilityInput : uint32_t {
 		static_cast<uint32_t>(left) | static_cast<uint32_t>(right));
 }
 
-/** Add capture or quality flags to the left-hand bitmask and return it. */
+/** @brief Add capture or quality flags to the left-hand bitmask and return it. */
 constexpr DevErrorFatalCapabilityInput& operator|=(
 	DevErrorFatalCapabilityInput& left,
 	DevErrorFatalCapabilityInput right) noexcept {
 	return left = left | right;
 }
 
-/** Return whether inputs contains any bit selected by input; None always returns false. */
+/** @brief Return whether inputs contains any bit selected by input; None always returns false. */
 [[nodiscard]] constexpr bool hasDevErrorFatalCapabilityInput(
 	DevErrorFatalCapabilityInput inputs,
 	DevErrorFatalCapabilityInput input) noexcept {
@@ -524,7 +538,7 @@ constexpr DevErrorFatalCapabilityInput& operator|=(
 }
 
 /**
- * Last published allocation-free summary of monitoring state, reusable when live subsystem
+ * @brief Last published allocation-free summary of monitoring state, reusable when live subsystem
  * inspection is unsafe.
  */
 struct DevErrorFatalSafePointSummary {
@@ -548,7 +562,7 @@ struct DevErrorFatalSafePointSummary {
 	uint64_t errorDroppedEvents = 0u;
 };
 
-/** Compact breadcrumb representation stored inside a fixed fatal capsule. */
+/** @brief Compact breadcrumb representation stored inside a fixed fatal capsule. */
 struct DevErrorFatalBreadcrumb {
 	/** Monotonic capture sequence used to order retained records. */
 	uint64_t sequence = 0u;
@@ -573,7 +587,7 @@ inline constexpr size_t kDevErrorFatalStackCapacity = 24u;
 /** Maximum recent breadcrumbs retained in a fatal capsule. */
 inline constexpr size_t kDevErrorFatalBreadcrumbCapacity = 8u;
 
-/** Fixed, allocation-free evidence written before production termination. */
+/** @brief Fixed, allocation-free evidence written before production termination. */
 struct DevErrorFatalCapsule {
 	/** Owned bounded breadcrumb evidence; only breadcrumbCount entries are valid for fatal capsules. */
 	std::array<DevErrorFatalBreadcrumb, kDevErrorFatalBreadcrumbCapacity> breadcrumbs{};
@@ -627,7 +641,7 @@ struct DevErrorFatalCapsule {
 	uint8_t breadcrumbCount = 0u;
 };
 
-/** Cumulative instrumentation costs and operation counts for diagnostic capture. */
+/** @brief Cumulative instrumentation costs and operation counts for diagnostic capture. */
 struct DevErrorOverheadSnapshot {
 	/** Number of producer calls. */
 	uint64_t producerCalls = 0u;
@@ -651,7 +665,7 @@ struct DevErrorOverheadSnapshot {
 	uint64_t fatalCaptureTimeNs = 0u;
 };
 
-/** Cumulative diagnostic capture, truncation and evidence-loss counters. */
+/** @brief Cumulative diagnostic capture, truncation and evidence-loss counters. */
 struct DevErrorQualitySnapshot {
 	/** Number of recorded events. */
 	uint64_t recordedEvents = 0u;
@@ -703,15 +717,15 @@ struct DevErrorQualitySnapshot {
 
 static_assert(std::is_trivially_copyable_v<DevErrorFatalCapsule>);
 
-/** Return the maximum diagnostic detail level compiled into this build. */
+/** @brief Return the maximum diagnostic detail level compiled into this build. */
 [[nodiscard]] constexpr DevErrorCaptureLevel compiledDevErrorLevel() noexcept {
-#if FLOWUI_DEV_ERROR_LEVEL <= 0
+#if FLOWUI_CONFIG_DEV_ERROR_LEVEL <= 0
 	return DevErrorCaptureLevel::Disabled;
-#elif FLOWUI_DEV_ERROR_LEVEL == 1
+#elif FLOWUI_CONFIG_DEV_ERROR_LEVEL == 1
 	return DevErrorCaptureLevel::Summary;
-#elif FLOWUI_DEV_ERROR_LEVEL == 2
+#elif FLOWUI_CONFIG_DEV_ERROR_LEVEL == 2
 	return DevErrorCaptureLevel::Causal;
-#elif FLOWUI_DEV_ERROR_LEVEL == 3
+#elif FLOWUI_CONFIG_DEV_ERROR_LEVEL == 3
 	return DevErrorCaptureLevel::StackAndState;
 #else
 	return DevErrorCaptureLevel::Deep;

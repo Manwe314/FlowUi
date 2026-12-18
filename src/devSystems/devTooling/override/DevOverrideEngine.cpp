@@ -1,7 +1,7 @@
 #include "devSystems/devTooling/override/DevOverrideEngine.hpp"
-#include "FlowUi/Private/Core/managers/storage/ResourceKeyNormalization.hpp"
+#include "FlowUi/Private/Core/Service/managers/storage/ResourceKeyNormalization.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <algorithm>
 #include <cmath>
@@ -9,7 +9,7 @@
 #include <utility>
 
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
-#include "FlowUi/Public/Core/managers/ThemeManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ThemeManager.hpp"
 
 namespace FlowUi::devSystems::tooling {
 namespace {

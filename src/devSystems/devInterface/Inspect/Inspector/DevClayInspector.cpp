@@ -1,8 +1,8 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Inspect/Inspector/DevClayInspector.hpp"
 
-#if FLOW_UI_DEV_MODE && FLOW_UI_DEV_CAPTURE_CLAY
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_CAPTURE_CLAY
 
 #include <cstdio>
 #include <string>
@@ -11,7 +11,7 @@
 #include "devSystems/devInterface/Inspect/Selector/DevInspectSelectorElements.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
 #include "devSystems/devTooling/tree/DevTreeTypes.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 namespace {
@@ -242,10 +242,10 @@ void DevClayInspector::buildElement(BuildContext& context) {
 
 } // namespace FlowUi::devSystems::interface_elements
 
-#elif FLOW_UI_DEV_MODE
+#elif FLOWUI_CONFIG_DEV_MODE
 
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 
@@ -255,7 +255,7 @@ void DevClayInspector::buildElement(BuildContext& context) {
 	panel.layout.padding = CLAY_PADDING_ALL(12);
 	panel.backgroundColor = interface_theme::kDepth1Panel;
 	CLAY(context.clayID(), panel) {
-		CLAY_TEXT(CLAY_STRING("Clay element inspection requires FLOW_UI_DEV_CAPTURE_CLAY=ON."),
+		CLAY_TEXT(CLAY_STRING("Clay element inspection requires FLOWUI_DEV_CAPTURE_CLAY=ON."),
 				  CLAY_TEXT_CONFIG({
 					  .textColor = interface_theme::kTextMuted,
 					  .fontSize = 12,

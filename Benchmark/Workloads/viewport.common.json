@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "viewport.common",
+  "revision": 1,
+  "hosts": ["native", "profile", "recording"],
+  "axis": {"name": "pixels", "unit": "output side in pixels", "quantum": 1},
+  "levels": [128, 256, 512, 768, 1024, 1536, 2048],
+  "maximum": 2048,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {"previewSize": 128},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "checks": ["producer_extent", "producer_count", "preview_bounds", "no_errors"]
+}

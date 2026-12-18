@@ -1,44 +1,51 @@
 # Developer Systems
 
-FlowUi's developer support lives in `devSystems`. It combines a dedicated developer-interface window with schema-driven inspection, typed overrides, resource catalogues, monitoring, and manifest-driven baking. The obsolete developer subsystem has been removed; current APIs do not provide compatibility aliases.
+FlowUi's developer support lives in `devSystems`. It combines a dedicated developer-interface window with schema-driven inspection, typed overrides, resource catalogues, monitoring, and manifest-driven baking. Use the [Quick Start project](docs/tutorials/quick_start.md). The C++ blocks through **Inspect and edit** form a complete `src/main.cpp` when copied in order.
 
 ## Enable the systems
 
 Compile the feature before adding FlowUi to your CMake project:
 
 ```cmake
-set(FLOW_UI_DEV_MODE ON CACHE BOOL "" FORCE)
+include(external/FlowUi/cmake/FlowUi.cmake)
+flowui_configure(DEV_MODE ON)
 add_subdirectory(external/FlowUi)
 ```
 
-Activate it before creating the application:
+Configure the panel before launch. The native driver manages polling, layout and presentation. The default **Ctrl+Shift+D** chord uses FlowUi key codes, so the platform translates input before matching.
 
 ```cpp
-FlowUi::AppConfig configuration{};
-configuration.dev.enabled = true;
-configuration.dev.excludeInternalDevElementsFromCapture = true;
-configuration.dev.useShortcutManagerForPanelToggle = true;
-configuration.dev.panelToggleChord.ctrl = true;
-configuration.dev.panelToggleChord.shift = true;
-configuration.dev.panelToggleChord.key = 68; // D in the GLFW backend
+#include <FlowUi/Public/Core/BootStrap/Flow.hpp>
+#include <FlowUi/Public/Contracts/input/Key.hpp>
+#include <devSystems/devTooling/schema/DevSchemaDescriptor.hpp>
+#include <cstdint>
+#include <string_view>
+#include <variant>
 
-auto application = FlowUi::makeApplication(configuration);
+FlowUi::AppConfig cardConfiguration() {
+    FlowUi::AppConfig configuration{};
+    configuration.window.title = "Dashboard";
+#if FLOWUI_CONFIG_DEV_MODE
+    configuration.dev.enabled = true;
+    configuration.dev.excludeInternalDevElementsFromCapture = true;
+    configuration.dev.useShortcutManagerForPanelToggle = true;
+    configuration.dev.panelToggleChord.key = FlowUi::keyCode(FlowUi::Key::D);
+    configuration.dev.panelToggleChord.ctrl = true;
+    configuration.dev.panelToggleChord.shift = true;
+#endif
+    return configuration;
+}
 ```
 
-The default toggle is Ctrl+Shift+D. `App` owns the modern `DevInterface`, its dedicated window, and synchronization at the platform safe point. Application code uses the regular frame loop; the interface is not an element drawn into the application's window. Creating the interface window requires the same presentation capabilities as other secondary windows.
+The runtime owns the developer interface and synchronizes its dedicated window at a safe point. Opening it requires secondary-window presentation support. `configuration.dev.enabled` controls panel activation. The monitoring levels, agentic workflow and capture permissions are separate settings.
 
-`configuration.dev.monitoring` controls monitoring collection and retention. `configuration.dev.tooling` controls schema, override, and tree-capture capacities. `capture_timing_on_startup` optionally retains the first timing capture for later investigation. Compile-time feature support and runtime activation are separate choices.
+Use `configuration.dev.monitoring` for collection and retention, and `configuration.dev.tooling` for schema, override and tree-capture capacities. With the panel enabled, `configuration.dev.capture_timing_on_startup` can retain the first timing capture until the ring fills or the panel opens.
 
 ## Describe editable values
 
 Schema descriptors live in [DevSchemaDescriptor.hpp](include/devSystems/devTooling/schema/DevSchemaDescriptor.hpp), in `FlowUi::devSystems::tooling`. Put schema declarations in the same namespace as their C++ types so argument-dependent lookup can find them.
 
 ```cpp
-#include <FlowUi/Public/Core/application/Flow.hpp>
-#include <devSystems/devTooling/schema/DevSchemaDescriptor.hpp>
-
-#include <cstdint>
-
 namespace dashboard {
 
 enum class CardTone : std::uint8_t { Neutral, Warning, Success };
@@ -92,68 +99,88 @@ static_assert(FlowUi::FlowElement<Card>);
 } // namespace dashboard
 ```
 
-These are descriptor macros, not global mutable registration. With the feature disabled they expand away. `FLOWUI_DEV_FIELD` records source metadata; the underlying `devField`, `devFieldAt`, `devStruct`, and `devEnum` factories support explicit descriptors. A type can instead expose `static consteval auto devSchema()`, or a third-party type can use a `DevTypeAdapter`/`DevEnumAdapter`. Use one descriptor route per type.
+The macros describe types at compile time and expand away with developer support disabled. `FLOWUI_DEV_FIELD` records source metadata. The underlying `devField`, `devFieldAt`, `devStruct`, and `devEnum` factories support explicit descriptors. A type can instead expose `static consteval auto devSchema()`, or a third-party type can use a `DevTypeAdapter`/`DevEnumAdapter`. Use one descriptor route per type.
 
 Field options can mark a value read-only or hidden and supply numeric, text, choice, and editor constraints. Unsupported values retain explicit capability reasons instead of being presented as editable scalar data. Clay and FlowUi adapters are provided by [DevClayTypeAdapters.hpp](include/devSystems/devTooling/schema/DevClayTypeAdapters.hpp) and [DevFlowUiTypeAdapters.hpp](include/devSystems/devTooling/schema/DevFlowUiTypeAdapters.hpp).
 
 ## Publish schema and catalogue entries
 
-Normal element invocation discovers its element schema; theme registration discovers theme schemas. Explicitly ingest a catalogue when types should be available before their first invocation, including offline definitions:
+Element invocation discovers its schema, and theme registration discovers theme schemas. To make types available for publication before their first invocation, ingest a catalogue once in ready setup.
 
 ```cpp
-#if FLOW_UI_DEV_MODE
-namespace tooling = FlowUi::devSystems::tooling;
-constexpr auto catalogue = tooling::devCatalogue(
-    tooling::elements<dashboard::Card>(),
-    tooling::themes<>(),
-    tooling::structs<dashboard::CardParameters>());
-application.devTooling().schemas().ingest(catalogue);
+void registerDashboard(FlowUi::AppService& app) {
+#if FLOWUI_CONFIG_DEV_MODE
+    namespace tooling = FlowUi::devSystems::tooling;
+    constexpr auto catalogue = tooling::devCatalogue(
+        tooling::elements<dashboard::Card>(),
+        tooling::themes<>(),
+        tooling::structs<dashboard::CardParameters>());
+    auto result = FlowUi::devSystems::devTooling(app);
+    if (!result)
+        throw FlowUi::FlowUiException(result.error());
+    result->get().schemas().ingest(catalogue);
 #endif
+}
 ```
 
-[DevSchemaRegistry](include/devSystems/devTooling/schema/DevSchemaRegistry.hpp) queues roots and publishes immutable schema generations at the application safe point. `schemas().view()` returns a generation-owning view; snapshots retain their corresponding schema rather than borrowing a mutable global registry.
+[DevSchemaRegistry](include/devSystems/devTooling/schema/DevSchemaRegistry.hpp) queues roots. The runtime publishes immutable generations at a safe point. Retain the view returned by `schemas().view()` while using that generation’s metadata.
 
-`application.devTooling().catalogues()` exposes current element, theme, action, image, icon, font, and atlas metadata. Reflection discovery does not authorize arbitrary application element execution in the catalogue. A passive preview must be explicitly admitted with `registerElementPreview<Element>(set_name, true)` and must be safe to draw with default parameters.
+After checking `result`, use `result->get().catalogues()` for element, theme, action, image, icon, font and atlas metadata. Reflection discovery alone gives no permission to execute an element preview. For a definition safe to draw with default parameters, explicitly opt in with `schemas().registerElementPreview<Element>(set_name, true)`.
 
 ## Inspect and edit
 
-Build the application UI normally:
+Pass the setup function as the third argument to `run()`. The builder receives the active window’s UI manager directly. The managed run calls setup once before the first visible frame.
 
 ```cpp
-FlowUi::ValueOrThrow(application.ui()).get().createElement(dashboard::kCard, "dashboard/summary")
-    .setParameters({.tone = dashboard::CardTone::Warning})
-    .draw();
+int main() {
+    const auto outcome = FlowUi::run(cardConfiguration(),
+        [](FlowUi::AppService&, FlowUi::UiManager& ui) {
+            ui.createElement(dashboard::kCard, "dashboard/summary")
+                .setParameters({.tone = dashboard::CardTone::Warning})
+                .draw();
+        }, registerDashboard);
+    if (std::holds_alternative<FlowUi::RunRejected>(outcome))
+        return 1;
+    if (const auto* completed = std::get_if<FlowUi::RunCompleted>(&outcome))
+        return completed->terminalStatus ? 0 : 1;
+    return 0;
+}
 ```
 
-The modern pipeline is:
+On native builds, launch the app and press **Ctrl+Shift+D**. A callback host that receives `RunAccepted` still owes dispatch through shutdown. The panel and the application exchange data as follows.
 
 1. The builder resolves a strong element identity, applies baked and live parameter overrides, invokes callbacks, and records the effective reflected values.
 2. Each window publishes a `DevTreeSnapshot` with Flow/Clay structure and identity correlation. Internal developer elements are excluded by default.
-3. The developer interface reads those snapshots, schema generations, catalogues, and monitoring data through modern services.
+3. The developer interface reads those snapshots, schema generations, catalogues, and monitoring data through the development services.
 4. Edits enter `DevOverrideEngine` as typed `DevChangeSet` transactions. They are validated and committed at a safe point, with result statuses for unavailable schemas, invalid targets, read-only fields, type mismatches, and rejected constraints.
 
 Definition overrides affect every matching element definition. Exact-instance overrides include window and stable instance identity. Explicit local, keyed, global, or semantic-part identities support durable targeting. Automatic callsite identities are useful for immediate UI but must not be assumed bakeable in every context.
 
-Custom tooling can access `application.devTooling().overrides()`, `schemas()`, `catalogues()`, and `bakePipeline()`. A window's `UiManager` exposes `devTreeSnapshot()`, `devSchemaRegistry()`, and `devOverrideEngine()`. Use these modern services rather than maintaining a second capture or override runtime.
+For custom tools, repeat the checked `FlowUi::devSystems::devTooling(app)` lookup with the callback’s `AppService&`. The borrowed [DevTooling](include/devSystems/devTooling/DevTooling.hpp) exposes `overrides()`, `schemas()`, `catalogues()` and `bakePipeline()`. Keep these accesses inside `#if FLOWUI_CONFIG_DEV_MODE`.
+
+To observe or replay a particular window, check `FlowUi::devSystems::devUi(app, window)` before accessing `result->get()`. The borrowed UI expires at window retirement. Its `devTreeSnapshot()` is replaced on publication. Check the pointers from `devSchemaRegistry()` and `devOverrideEngine()` before use.
 
 ## Review, bake, and rebuild
 
 The Changes interface reviews live edits and durable settings before saving. The canonical durable artifact is `.flowui/changes/active.flowchanges`, separate from agentic capture evidence. It contains typed element/theme entries, source/header provenance, generated C++ values, and supported capacity selections.
 
-For a programmatic bake of current bakeable live edits:
+For an explicit save command, call this helper once on the owner thread. It returns the command result to the tool that requested the save. Check `applied` and inspect `status` and `mayHavePartialEffects` on failure before deciding whether to retry.
 
 ```cpp
-#if FLOW_UI_DEV_MODE
-const auto result = application.devTooling().bakeActiveEdits();
-if (!result.applied) {
-    // Display or record result.status in the application's own tool UI.
+#if FLOWUI_CONFIG_DEV_MODE
+[[nodiscard]] FlowUi::devSystems::tooling::DevCommandResult
+saveDashboardEdits(FlowUi::AppService& app) {
+    auto result = FlowUi::devSystems::devTooling(app);
+    if (!result)
+        throw FlowUi::FlowUiException(result.error());
+    return result->get().bakeActiveEdits();
 }
 #endif
 ```
 
 For revision-checked review, use `bakePipeline().query_review()` and `commit_review()` with the reviewed plan. The interface uses this path to keep staged changes and revision checks consistent. Query `queryBakeStatus()` and `queryBakeDiff()` to inspect diagnostics and authored/live/baked values.
 
-`FLOW_UI_ENABLE_BAKED_CHANGES` enables the [CMake baking integration](cmake/FlowUiBaking.cmake). Its generator reads the active manifest, validates entries, and produces `FlowUiBakedChanges.hpp`/`.cpp` in the build tree. Rebuild to compile durable changes into the application, including production builds. This workflow generates a typed overlay; it does not apply the removed JSON-to-source updater workflow or silently rewrite application source.
+`FLOWUI_BAKED_CHANGES` enables the [CMake baking integration](cmake/FlowUiBaking.cmake). Its generator reads the active manifest, validates entries, and produces `BakedChanges.hpp` and `BakedChanges.cpp` in the build tree. Until the first save, the empty manifest lives in the build tree as well. Rebuild to compile durable changes into the application, including production builds. The generated overlay leaves application source unchanged.
 
 Use `imageData(TextureRef)` for frame-owned Clay image payloads, configure input line behavior with `TextFieldMode`, and traverse `FieldTextView` explicitly with `contiguous()`, `copy()`, or `forEachChunk()`. Current schemas and generated values use these same supported runtime contracts.
 

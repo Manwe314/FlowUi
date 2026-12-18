@@ -1,5 +1,5 @@
 #include "devSystems/devInterface/Memory/Workbench/DevMemoryWorkbenchData.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
 #include <algorithm>
 #include <chrono>
@@ -74,7 +74,7 @@ constexpr Mapping mappings[] = {
 	{Node::Tooling, memory_sources::kDevTooling.id, Recipe::Container},
 	{Node::WindowInspection, memory_sources::kWindowInspection.id, Recipe::Container},
 	{Node::ReplayPublications, memory_sources::kReplayPublications.id, Recipe::Container},
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	{Node::AgenticCpu, memory_sources::kAgenticCpu.id, Recipe::Independent},
 	{Node::AgenticReadback, memory_sources::kAgenticReadback.id, Recipe::Independent},
 #endif
@@ -121,7 +121,7 @@ void append_leaf(DevMemoryWorkbenchState& state, Node node, const DevMemorySelec
 		node == Node::RenderCompilerResourceIndex || node == Node::VulkanInstanceDescriptors ||
 		node == Node::VulkanSampledDescriptors;
 	track.included = included || track.tuning_only;
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	track.included = track.included || node == Node::AgenticReadback;
 #endif
 	track.estimated = entry->recipe == Recipe::Container || entry->recipe == Recipe::Independent;

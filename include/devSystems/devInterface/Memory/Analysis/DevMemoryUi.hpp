@@ -1,11 +1,11 @@
-#include "FlowUi/Private/Core/errorManagement/ApiBoundary.hpp"
+#include "FlowUi/Private/Core/Service/errorManagement/ApiBoundary.hpp"
 #pragma once
 #include "FSEL/ComboBox.hpp"
 #include "FSEL/NumberInput.hpp"
 #include "FSEL/TextInput.hpp"
 #include "devSystems/devInterface/Memory/Workbench/DevMemoryWorkbenchControls.hpp"
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 namespace FlowUi::devSystems::interface_elements::memory_ui {
 inline constexpr FSEL::NumberInput<double, DefinitionID("flowui.dev.memory.number.double")>
 	kDoubleInput{};
@@ -69,7 +69,7 @@ void number(Context& context, LocalElementName identity, std::string_view label,
 	parameters.maximum = maximum;
 	// Stacked text steppers need their natural line height when icons are unavailable.
 	parameters.sizing = Clay_Sizing{.width = CLAY_SIZING_PERCENT(1),
-									.height = FLOWUI_INCLUDE_ICON_MANAGER ? CLAY_SIZING_FIXED(28)
+									.height = FLOWUI_CONFIG_ICON_MANAGER ? CLAY_SIZING_FIXED(28)
 																		  : CLAY_SIZING_FIT(28)};
 	parameters.fontSize = 11;
 	parameters.floatingZIndex = floating_z_index;

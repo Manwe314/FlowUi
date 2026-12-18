@@ -1,6 +1,6 @@
 #pragma once
-#include "FlowUi/Public/Core/configuration/RendererConfig.hpp"
-#include "FlowUi/Public/Core/errorManagement/Error.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/RendererConfig.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Error.hpp"
 namespace FlowUi::detail::renderer {
 /** Reject invalid scheduling/enumeration requests before host or native resource acquisition. */
 [[nodiscard]] inline Status

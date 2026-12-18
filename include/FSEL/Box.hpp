@@ -1,19 +1,20 @@
 #pragma once
 
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 #include <optional>
 #include <string_view>
 
 #include "FSEL/Theme.hpp"
-#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::FSEL {
 
-/**
- * Per-invocation Box configuration. Borrowed models and text must remain valid through the frame;
- * empty visual overrides inherit the active FSELTheme.
+/** @addtogroup flowui_fsel
+ * @{
  */
+
+/** @brief Configure container layout and clipping. Omitted colors and borders inherit the theme. */
 struct BoxParameters {
 	/** Clay width and height sizing rules for the root element. */
 	Clay_Sizing sizing = {
@@ -45,11 +46,11 @@ struct BoxParameters {
 	std::optional<Clay_BorderWidth> borderWidth = std::nullopt;
 };
 
-/** Construct-only themed container for caller-authored child elements. */
+/** @brief Construct-only themed container for caller-authored child elements. */
 struct Box {
-	/** Per-invocation configuration copied into ElementBuilder. */
+	/** @brief Per-invocation configuration copied into ElementBuilder. */
 	using Parameters = BoxParameters;
-	/** Frame-scoped context supplied to the element build hooks. */
+	/** @brief Frame-scoped context supplied to the element build hooks. */
 	using BuildContext = ElementBuildContext<Box>;
 
 	/** Stable definition identity used for registration, state and semantic parts. */
@@ -58,9 +59,9 @@ struct Box {
 	static constexpr std::string_view debugName = "FSEL Box";
 
 	/**
-	 * ElementBuilder construct hook; returns the themed root declaration for caller-authored
-	 * children. @param context Borrowed context valid for this callback only. @return Root Clay
-	 * declaration; the builder opens it for child composition.
+	 * @brief Apply the box theme, sizing, padding and clipping to a container for child elements.
+	 * @param context Build data borrowed for this callback.
+	 * @return The root declaration that construct() opens for child composition.
 	 */
 	static Clay_ElementDeclaration constructElement(BuildContext& context) {
 		Clay_ElementDeclaration declaration{};
@@ -88,11 +89,10 @@ struct Box {
 	}
 };
 
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a Box. */
 inline constexpr Box kBox{};
 static_assert(validate_flow_element<Box>());
+
+/** @} */
 
 } // namespace FlowUi::FSEL

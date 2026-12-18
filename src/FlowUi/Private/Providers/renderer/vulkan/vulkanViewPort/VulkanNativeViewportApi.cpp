@@ -1,5 +1,5 @@
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/VulkanNativeViewportApi.hpp"
-#include "FlowUi/Private/Core/managers/viewports/ViewportManagerAccess.hpp"
+#include "FlowUi/Private/Core/Service/managers/viewports/ViewportManagerAccess.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererService.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/ViewportStorageController.hpp"
 #include "FlowUi/Public/Providers/renderer/vulkan/ExternalImage.hpp"
@@ -95,7 +95,7 @@ VulkanNativeViewportApi::getNativeResources(const ViewPortManager& manager) cons
 bool VulkanNativeViewportApi::nativeViewportsAvailable() const noexcept {
 	return renderer_->viewportCapabilities().nativeViewports;
 }
-#if FLOWUI_VIEWPORT_INTEROP
+#if FLOWUI_CONFIG_VIEWPORT_INTEROP
 static_assert(NativeViewportApiConcept<VulkanNativeViewportApi, VulkanRendererService>);
 #endif
 } // namespace FlowUi::detail::renderer

@@ -1,12 +1,12 @@
 #define FLOWUI_INTERNAL_VIEWPORT_MANAGER 1
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/ViewportStorageController.hpp"
-#include "FlowUi/Private/Core/managers/fonts/FontCatalogController.hpp"
-#include "FlowUi/Private/Core/managers/viewports/NativeResourceAccessFactory.hpp"
+#include "FlowUi/Private/Core/Service/managers/fonts/FontCatalogController.hpp"
+#include "FlowUi/Private/Core/Service/managers/viewports/NativeResourceAccessFactory.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanStorageBridge/StorageFormatConversions.hpp"
-#include "FlowUi/Private/Core/memory/capacity/InitialMemoryCapacity.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/capacity/InitialMemoryCapacity.hpp"
 #include "FlowUi/Public/Providers/renderer/vulkan/Viewport.hpp"
-#include "FlowUi/Public/Core/managers/ImageManager.hpp"
-#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ImageManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ViewPortManager.hpp"
 
 #include <limits>
 #include <ranges>
@@ -25,8 +25,13 @@ struct BorrowContext {
 	const ImageManager& images;
 
 	[[nodiscard]] Result<SampledImage> sampledTexture(TextureHandle publication) const {
+		return sampledTexture(*controller.storage, frame, publication);
+	}
+
+	[[nodiscard]] static Result<SampledImage>
+	sampledTexture(detail::storage::ActiveStorageSystem& storageSystem,
+				   const detail::storage::FrameToken& frame, TextureHandle publication) {
 		using namespace detail::storage;
-		auto& storageSystem = *controller.storage;
 		const auto source = storageSystem.nativeTextureSource(publication);
 		if (!source)
 			return unexpectedError(source.error());
@@ -301,7 +306,7 @@ Result<renderer::ViewportOutputConfiguration> ViewportStorageController::negotia
 	return result;
 }
 bool ViewportStorageController::nativeViewportsAvailable() const noexcept {
-	return FLOWUI_VIEWPORT_INTEROP && owningThread == std::this_thread::get_id() &&
+	return FLOWUI_CONFIG_VIEWPORT_INTEROP && owningThread == std::this_thread::get_id() &&
 		vk && vk->nativeViewportAdmissionOpen &&
 		!vk->authoritativeDeviceLost() && vk->device && vk->phys &&
 		vk->dynamicRenderingEnabled && storage &&
@@ -338,14 +343,18 @@ void ViewportStorageController::prepareNativeInputs(ViewportRecord& record,
 					makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ViewportPrepare));
 			input = current->facadeAddress->textureRef();
 		}
-		const auto resolved = storage->resolveTexture(frame, input.handle);
-		if (resolved.state != detail::storage::ResourceState::Ready)
+		// Native producers need the real sampled source and never consume a UI descriptor.
+		if (input.storageDomainIdentity != 0 && input.storageDomainIdentity != frame.domainIdentity)
 			throw FlowUiException(
 				makeError(ErrorCode::ResourceHandleInvalid, ErrorSite::ViewportPrepare));
+		const auto sampled =
+			vulkan::viewport_detail::BorrowContext::sampledTexture(*storage, frame, input.handle);
+		if (!sampled)
+			throw FlowUiException(sampled.error());
 		producer.preparedInputs.emplace_back(VulkanViewportSampledImage{
 			.texture = input.handle,
-			.imageView = resolved.nativeImageView,
-			.sampler = resolved.nativeSampler,
+			.imageView = sampled->view,
+			.sampler = sampled->sampler,
 			.extent = {static_cast<uint32_t>(std::max(0, input.sourceWidth)),
 					   static_cast<uint32_t>(std::max(0, input.sourceHeight))}});
 		if (std::find(commonTextures.begin(), commonTextures.end(), input.handle) ==
@@ -449,7 +458,7 @@ void ViewportStorageController::encodeCommon(ViewportRecord& record,
 	const std::span<const render::FinalizedRenderPacket> layers{&*record.commonPacket, 1u};
 	record.commonPrepared = record.commonRenderer->prepareFrame(
 		*vk, *storage, frame, record.commonTarget, render::RenderInput{layers}
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 		, timingRecorder_
 #endif
 	);
@@ -466,7 +475,7 @@ ViewportStorageController::~ViewportStorageController() noexcept {
 				NativeViewportReleaseReason::WindowClosed);
 		if (record.commonRenderer)
 			record.commonRenderer->destroy(*vk, *storage);
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 		discard_dev_capture(record.pending_capture);
 		discard_dev_capture(record.published_capture);
 #endif
@@ -488,7 +497,7 @@ ViewportStorageController::~ViewportStorageController() noexcept {
 		destroyCommands(generation.targets.commands);
 		destroyImages(generation.targets.images);
 	}
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	for (auto& capture : retired_dev_captures) {
 		capture.texture = {};
 		discard_dev_capture(capture);
@@ -496,7 +505,7 @@ ViewportStorageController::~ViewportStorageController() noexcept {
 #endif
 }
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 bool ViewportStorageController::supports_dev_capture(
 	storage::PixelFormat semanticFormat) const noexcept {
 	const VkFormat format = storage::toVkFormat(semanticFormat);

@@ -1,12 +1,12 @@
 # Image Manager API
 
-[Public declarations](include/FlowUi/Public/Core/managers/ImageManager.hpp) · [TextureRef](include/FlowUi/Public/Core/graphics/TextureRef.hpp)
+[Public declarations](include/FlowUi/Public/Core/Service/managers/ImageManager.hpp) · [TextureRef](include/FlowUi/Public/Core/Service/graphics/TextureRef.hpp)
 
-Images are App-shared sampled resources. Registration decodes supported stb_image formats to straight RGBA8 sRGB, normalizes GPU pixels to sRGB-encoded premultiplied linear color, and prepares publication; image replacement is supported. A successful registration does not mean the GPU upload has already completed: FlowUi orders the upload before recorded sampling.
+All windows in a run share registered images. Registration decodes supported `stb_image` formats to straight RGBA8 sRGB and normalizes pixels for linear, premultiplied sampling. Registration queues an upload. Neither registration nor lookup waits for GPU completion. Built-in storage can bind the fallback texture while a generation is unavailable.
 
 ## Acquire the manager
 
-`App` getters return `Result<std::reference_wrapper<T>>`. Check the wrapper, then name the borrowed object as a normal reference:
+Use the `AppService& app` supplied to setup or a builder. Check the `Result<std::reference_wrapper<T>>` before borrowing its target.
 
 **Example:**
 
@@ -18,13 +18,15 @@ if (!result) {
 FlowUi::ImageManager& manager = result->get();
 ```
 
-The reference is borrowed; the App must outlive it, and window-owned managers must also stay within their owning window lifetime. The examples use an already acquired manager reference and existing field/window identities where needed. They choose an application policy of throwing `FlowUiException` after a failed Result; returning/reporting the error is equally possible. Include the relevant manager/value headers and `FlowUi/Public/Core/errorManagement/Exception.hpp`.
+The examples use the borrowed `manager` on the owner thread during a ready callback. They throw `FlowUiException` on failure. A callback returning `Status` can instead return `FlowUi::unexpectedError(result.error())`. See [result handling](docs/api/result_handling.md).
 
-ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. Literal names convert directly to ResourceKey; runtime text uses ResourceKey::fromName().
+Use an application-wide [ResourceKey](docs/api/values.md#resource-keys-and-capacity-target-ids) with domain `Image` or `Auto` and no explicit window.
 
 For `Result<bool>`, `if (!result)` tests operational failure; `*result` is the separate operation outcome. Never treat a successful `false` as an error.
 
 ## Public API
+
+The file examples assume `logo.png` is relative to the [application root](docs/api/resources.md) or, if unset, the working directory. If the root already points to `assets`, omit that prefix. Absolute paths are read directly.
 
 ### **registerImage**
 
@@ -35,7 +37,7 @@ For `Result<bool>`, `if (!result)` tests operational failure; `*result` is the s
 
 Load an encoded image and publish its sampled texture. Success contains true for a new key or false when an existing image was replaced; false is a completed replacement, not an error.
 
-The UTF-8 file path is consumed synchronously. Supported stb_image formats are decoded as RGBA8 sRGB. The replacement is prepared before publication; replaced generations retire after their recorded GPU uses. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. Literal names convert directly to ResourceKey; runtime text uses ResourceKey::fromName().
+The UTF-8 file path is consumed synchronously. Supported stb_image formats are decoded as RGBA8 sRGB. The replacement is prepared before publication; replaced generations retire after their recorded GPU uses.
 
 Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
 
@@ -43,14 +45,14 @@ Recoverable initialization, validation, allocation, and storage failures are ret
 
 ```cpp
 const FlowUi::ResourceKey key{"brand/logo"};
-auto result = manager.registerImage(key, "assets/logo.png");
+auto result = manager.registerImage(key, "logo.png");
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
 }
 const auto inserted = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ImageManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ImageManager.hpp).
 
 ### **register_image_file**
 
@@ -61,7 +63,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/ImageManager.hpp).
 
 Load an encoded image from a native filesystem path. Success contains true for insertion or false for a completed replacement; inspect the Result separately from that bool.
 
-Use this overload for native platform paths. Decoding/publication and lifetime rules match registerImage(). ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. Literal names convert directly to ResourceKey; runtime text uses ResourceKey::fromName().
+Use this overload for native platform paths. Decoding/publication and lifetime rules match registerImage().
 
 Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
 
@@ -69,7 +71,7 @@ Recoverable initialization, validation, allocation, and storage failures are ret
 
 ```cpp
 const FlowUi::ResourceKey key{"brand/logo"};
-const std::filesystem::path assetPath{"assets/logo.png"};
+const std::filesystem::path assetPath{"logo.png"};
 auto result = manager.register_image_file(key, assetPath);
 if (!result) {
     throw FlowUi::FlowUiException(result.error());
@@ -77,9 +79,9 @@ if (!result) {
 const auto inserted = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ImageManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ImageManager.hpp).
 
-### **register_image_file**
+### **removeImage**
 
 #### `[[nodiscard]] Result<bool> removeImage(ResourceKey key) noexcept`
 
@@ -88,7 +90,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/ImageManager.hpp).
 
 Unregister an image and retire its texture generation. Success contains true if removed and false if no image was registered.
 
-Previously acquired texture handles no longer identify a published generation; reacquire a texture after registering the key again. GPU resources retire after recorded uses finish. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. Literal names convert directly to ResourceKey; runtime text uses ResourceKey::fromName().
+Previously acquired texture handles no longer identify a published generation; reacquire a texture after registering the key again. GPU resources retire after recorded uses finish.
 
 Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
 
@@ -103,9 +105,9 @@ if (!result) {
 const auto removed = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ImageManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ImageManager.hpp).
 
-### **removeImage**
+### **contains**
 
 #### `[[nodiscard]] Result<bool> contains(ResourceKey key) const noexcept`
 
@@ -114,7 +116,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/ImageManager.hpp).
 
 Test whether an image key is registered. Success contains true when registered or false when absent; an invalid key or detached manager is an error.
 
-No file loading, GPU work, or name interning is performed. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. Literal names convert directly to ResourceKey; runtime text uses ResourceKey::fromName().
+No file loading, GPU work, or name interning is performed.
 
 Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
 
@@ -129,9 +131,9 @@ if (!result) {
 const auto registered = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ImageManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ImageManager.hpp).
 
-### **contains**
+### **getTexture**
 
 #### `[[nodiscard]] Result<TextureRef> getTexture(ResourceKey key) const noexcept`
 
@@ -140,7 +142,7 @@ See: [Owning header](include/FlowUi/Public/Core/managers/ImageManager.hpp).
 
 Resolve an image key to a TextureRef value. A missing key is a successful unavailable reference with an invalid handle. MissingVisualPolicy::SkipVisual requests omission; the fallback policy requests the renderer fallback, and the missing-key diagnostic is reported once.
 
-TextureRef is a value with borrowed source-key metadata and generation-checked resource identity, not ownership of a texture. Reacquire after replacement/removal and keep borrowed metadata within the App lifetime. fit and tint are caller presentation settings. ResourceKey overloads infer the manager's resource domain when unspecified and require app-shared scope; incompatible explicit domains/scopes are errors. Literal names convert directly to ResourceKey; runtime text uses ResourceKey::fromName().
+`TextureRef::sourceKey` stores a numeric selector. Development builds borrow the input spelling during lookup and retain a stable copy when available. The returned handle identifies a generation without owning its GPU resources. Reacquire the reference after replacement or removal. Adjust `fitMode` and `tintEnabled` for presentation and leave the handle, UVs and dimensions intact.
 
 Recoverable initialization, validation, allocation, and storage failures are returned as FlowUiError; no exception escapes this noexcept operation.
 
@@ -155,9 +157,13 @@ if (!result) {
 const auto texture = *result;
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ImageManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ImageManager.hpp).
 
-### **getTexture**
+## Development inspection
+
+Under `FLOWUI_CONFIG_DEV_MODE`, `devRevision()` tracks changes and `devImageCount()` returns the current registration count.
+
+### **visitDevImages**
 
 #### `Result<bool> visitDevImages(void* userData, DevImageVisitor visitor) const noexcept`
 
@@ -165,17 +171,17 @@ See: [Owning header](include/FlowUi/Public/Core/managers/ImageManager.hpp).
 
 Observe development catalogue entries without invoking application operations. Success contains true after visiting the whole catalogue (including an empty catalogue), or false when a visitor stops or for a null visitor. A failed Result is an operational/callback error, not an incomplete-visit bool.
 
-Development-only synchronous observation under FLOW_UI_DEV_MODE. The example counts named image registrations; completed is the separate successful bool payload. Views and their text/pointers/handles are borrowed; copy needed values during the callback, do not mutate the catalogue while visiting, and do not retain callback arguments. Visitor exceptions are converted to FlowUiError. Earlier callback effects, including the counter, are not rolled back on failure.
+Development-only synchronous observation under FLOWUI_CONFIG_DEV_MODE. The example counts registrations with a readable diagnostic spelling. `completed` records whether the visit finished. Views and their text/pointers/handles are borrowed; copy needed values during the callback, do not mutate the catalogue while visiting, and do not retain callback arguments. Visitor exceptions are converted to FlowUiError. Earlier callback effects, including the counter, are not rolled back on failure.
 
 **Example:**
 
 ```cpp
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 std::size_t count = 0;
 auto result = manager.visitDevImages(&count,
     [](void* target, const FlowUi::ImageManager::DevImageView& image) {
         auto& observedCount = *static_cast<std::size_t*>(target);
-        if (!image.key.empty()) {
+        if (!image.key.debugName.empty()) {
             ++observedCount;
         }
         return true;
@@ -187,4 +193,4 @@ const bool completed = *result;
 #endif
 ```
 
-See: [Owning header](include/FlowUi/Public/Core/managers/ImageManager.hpp).
+See: [Owning header](include/FlowUi/Public/Core/Service/managers/ImageManager.hpp).

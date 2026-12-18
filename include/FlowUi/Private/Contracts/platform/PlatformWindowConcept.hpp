@@ -1,8 +1,8 @@
 #pragma once
 #include "FlowUi/Private/Contracts/platform/PlatformTypes.hpp"
-#include "FlowUi/Public/Core/configuration/WindowConfig.hpp"
-#include "FlowUi/Public/Core/errorManagement/Result.hpp"
-#include "FlowUi/Public/Core/managers/types/WindowOperationTypes.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/WindowConfig.hpp"
+#include "FlowUi/Public/Core/Service/errorManagement/Result.hpp"
+#include "FlowUi/Public/Core/Service/windows/WindowOperationTypes.hpp"
 #include <concepts>
 #include <string_view>
 #include <type_traits>

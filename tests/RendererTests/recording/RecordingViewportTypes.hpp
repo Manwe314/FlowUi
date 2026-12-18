@@ -10,7 +10,7 @@
 namespace FlowUi::test::recording_resources {
 
 struct RecordingViewportImageResource {
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	uint64_t agentic_producer_app_tick = 0, agentic_producer_window_frame = 0;
 	uint64_t agentic_producer_submission_serial = 0, agentic_content_revision = 0;
 	uint64_t agentic_pending_app_tick = 0, agentic_pending_window_frame = 0,
@@ -67,7 +67,7 @@ public:
 	uint32_t originatingFrameSlot = 0;
 };
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 struct RecordingViewportDevCapture {
 	RecordingViewportImageResource image{};
 	TextureHandle texture{};
@@ -85,7 +85,7 @@ struct RecordingViewportTypes {
 	using TargetGeneration = RecordingViewportTargetGeneration;
 	using Encoder = RecordingUiEncoder;
 	using PreparedFrame = RecordingViewportPreparedFrame;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	using DevCapture = RecordingViewportDevCapture;
 #endif
 };

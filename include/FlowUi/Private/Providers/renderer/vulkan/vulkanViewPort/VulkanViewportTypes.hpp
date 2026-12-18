@@ -1,5 +1,5 @@
 #pragma once
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 #ifndef FLOWUI_INTERNAL_VIEWPORT_MANAGER
 #define FLOWUI_INTERNAL_VIEWPORT_MANAGER 1
 #define FLOWUI_RESTORE_VIEWPORT_MANAGER_GUARD 1
@@ -15,7 +15,7 @@
 struct VulkanUiRenderer;
 namespace FlowUi::detail::manager_storage {
 struct VulkanViewportImageResource {
-#if FLOW_UI_AGENTIC_WORKFLOW
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 	uint64_t agentic_producer_app_tick = 0;
 	uint64_t agentic_producer_window_frame = 0;
 	uint64_t agentic_producer_submission_serial = 0;
@@ -72,7 +72,7 @@ struct VulkanViewportTargetGeneration {
 	std::vector<TextureHandle> textures{};
 };
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 /* One immutable observation, recorded in its source window's ordinary graphics submission. */
 struct VulkanViewportDevCapture {
 	VulkanViewportImageResource image{};
@@ -90,7 +90,7 @@ struct VulkanViewportTypes {
 	using ImageResource = manager_storage::VulkanViewportImageResource;
 	using FrameCommands = manager_storage::VulkanViewportFrameCommands;
 	using TargetGeneration = manager_storage::VulkanViewportTargetGeneration;
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 	using DevCapture = manager_storage::VulkanViewportDevCapture;
 #endif
 	using Encoder = ::VulkanUiRenderer;

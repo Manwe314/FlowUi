@@ -17,7 +17,7 @@ enum class ElementStateRetention : uint8_t {
 };
 
 /**
- * State lifetime for an element definition. Transient state tolerates graceFrames committed
+ * @brief State lifetime for an element definition. Transient state tolerates graceFrames committed
  * absent frames and expires on the next absent frame; WindowLifetime retains it until the window
  * closes or state is explicitly erased.
  */
@@ -28,9 +28,11 @@ struct ElementStatePolicy {
 	uint32_t graceFrames = DefaultElementStateGraceFrames;
 
 	/**
-	 * @brief Create a transient policy retaining state for expiryFrames successfully committed absent frames, then expiring on the next absent frame. Canceled frames do not advance retention.
+	 * @brief Retain transient state for a grace period of committed absent frames.
+	 * @param expiryFrames Number of such frames to tolerate. State expires
+	 * on the next absent frame. Canceled frames do not advance retention.
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] static constexpr ElementStatePolicy transient(
 		uint32_t expiryFrames = DefaultElementStateGraceFrames) noexcept {
@@ -43,7 +45,7 @@ struct ElementStatePolicy {
 	/**
 	 * @brief Create a policy retaining state until explicit erasure or owning-window destruction.
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] static constexpr ElementStatePolicy windowLifetime() noexcept {
 		return {
@@ -55,7 +57,7 @@ struct ElementStatePolicy {
 	/**
 	 * @brief Compare retention mode and grace period by value.
 	 *
-	 * @see docs/api/elements.md
+	 * @see @ref md_docs_2api_2elements "Element API"
 	 */
 	[[nodiscard]] auto operator<=>(const ElementStatePolicy&) const noexcept = default;
 };

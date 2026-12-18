@@ -23,4 +23,4 @@ Start-to-start cadence includes work and waiting outside the CPU frame scope. Su
 
 Useful commands: `status`, `query performance`, `artifact read --artifact frame_relations`. Invariants are exercised by frame contract and agentic identity tests.
 
-See [FlowUi::run](include/FlowUi/Public/Core/application/Run.hpp) and [AppRuntime::advance](src/FlowUi/Private/Core/application/AppRuntimeTurn.cpp).
+See [FlowUi::run](include/FlowUi/Public/Core/BootStrap/Run.hpp) and [AppRuntime::advance](src/FlowUi/Private/Core/Runtime/AppRuntimeTurn.cpp).

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -13,13 +13,18 @@
 #include "FSEL/TextInput.hpp"
 #include "FSEL/Theme.hpp"
 #include "FSEL/internal/ComboBoxLayout.hpp"
+#include "FSEL/internal/PointerInteraction.hpp"
 #include "FSEL/internal/ScrollIndicatorMath.hpp"
-#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
-#include "FlowUi/Public/Core/managers/PopupManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp"
+#include "FlowUi/Public/Core/UserInterface/popups/PopupManager.hpp"
 
 namespace FlowUi::FSEL {
 
-/** One borrowed display option with a stable unique selection value. */
+/** @addtogroup flowui_fsel
+ * @{
+ */
+
+/** @brief One borrowed display option with a stable unique selection value. */
 struct ComboBoxOption {
 	/** Stable identity and selected value. Values must be unique within options. */
 	uint64_t value = 0;
@@ -31,7 +36,7 @@ struct ComboBoxOption {
 	bool enabled = true;
 };
 
-/** How ComboBox resolves its option popup width. */
+/** @brief How ComboBox resolves its option popup width. */
 enum class ComboBoxPopupWidthPolicy : uint8_t {
 	/** Match the measured trigger width. */
 	MatchTrigger,
@@ -42,8 +47,10 @@ enum class ComboBoxPopupWidthPolicy : uint8_t {
 };
 
 /**
- * Per-invocation ComboBox configuration. Borrowed models and text must remain valid through the
- * frame; empty visual overrides inherit the active FSELTheme.
+ * @brief Configure a ComboBox invocation.
+ *
+ * Keep borrowed models and text alive through the frame. Unset appearance
+ * overrides inherit the active FSELTheme.
  */
 struct ComboBoxParameters {
 	/** Optional notification after the bound value changes. */
@@ -104,7 +111,7 @@ struct ComboBoxParameters {
 	/** Dismissal and anchor-blocking behavior for outside pointer presses. */
 	PopupOutsidePressPolicy outsidePress =
 		PopupOutsidePressPolicy::DismissAndBlockAnchor;
-	/** Text font size in layout pixels. Empty inherits the active theme. */
+	/** Text font size in points. Empty inherits the active theme. */
 	std::optional<uint16_t> fontSize = std::nullopt;
 	/** Viewport edge correction policy passed to PopupManager. */
 	PopupOverflowPolicy overflow{};
@@ -122,7 +129,7 @@ struct ComboBoxParameters {
 	bool showScrollIndicator = true;
 };
 
-/** Per-instance interaction state maintained by the element and retained by ElementManager. */
+/** @brief Per-instance interaction state maintained by the element and retained by ElementManager. */
 struct ComboBoxState {
 	/** Retained popup visibility used when no application open model is supplied. */
 	bool open = false;
@@ -138,7 +145,7 @@ struct ComboBoxState {
 	uint64_t armedOptionValue = 0;
 };
 
-/** App-wide borrowed icon references resolved once for this element definition. */
+/** @brief App-wide borrowed icon references resolved once for this element definition. */
 struct ComboBoxResources {
 	/** Borrowed cached open icon texture; empty if the semantic key was unavailable. */
 	TextureRef openIcon{};
@@ -153,15 +160,23 @@ struct ComboBoxResources {
 	 */
 	ComboBoxResources() = default;
 	/**
-	 * Resolve available standard icons from the app; missing icons remain empty. @param app Owning
-	 * application whose icon resources outlive these references.
-	 * @par Example
+	 * @brief Cache the standard disclosure artwork when the definition first requests resources.
+	 *
+	 * A missing semantic key or a build without icon support leaves that
+	 * reference empty. The cache is shared across instances. Removing an icon
+	 * invalidates its request handle. Registering a replacement under the same
+	 * key does not refresh this cache. Provide fresh per-instance overrides
+	 * when changing artwork after initialization.
+	 *
+	 * @param app Borrowed application service used to access the icon manager.
+	 * @throws FlowUiException if ValueOrThrow encounters an accessor or lookup error.
+	 *
 	 * @code{.cpp}
-	 * FlowUi::FSEL::ComboBoxResources artwork{application};
+	 * FlowUi::FSEL::ComboBoxResources artwork{app};
 	 * @endcode
 	 */
 	explicit ComboBoxResources(AppService& app) {
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 		IconManager& icons = FlowUi::ValueOrThrow(app.icons()).get();
 		if (FlowUi::ValueOrThrow(icons.contains(standard_icons::kComboBoxOpenKey))) {
 			openIcon = FlowUi::ValueOrThrow(icons.textureRef(standard_icons::kComboBoxOpenKey));
@@ -175,17 +190,17 @@ struct ComboBoxResources {
 	}
 };
 
-/** Build-only text/icon combo box. Custom option content is intentionally composed separately. */
+/** @brief Build-only text/icon combo box. Custom option content is intentionally composed separately. */
 struct ComboBox {
-	/** Per-invocation configuration copied into ElementBuilder. */
+	/** @brief Per-invocation configuration copied into ElementBuilder. */
 	using Parameters = ComboBoxParameters;
-	/** Per-instance state owned and retained by ElementManager. */
+	/** @brief Per-instance state owned and retained by ElementManager. */
 	using State = ComboBoxState;
-	/** Immutable app-wide resources shared by this element definition. */
+	/** @brief Immutable app-wide resources shared by this element definition. */
 	using Resources = ComboBoxResources;
-	/** Frame-scoped context supplied to the element build hooks. */
+	/** @brief Frame-scoped context supplied to the element build hooks. */
 	using BuildContext = ElementBuildContext<ComboBox>;
-	/** Frame-scoped context supplied to pointer and logic hooks. */
+	/** @brief Frame-scoped context supplied to pointer and logic hooks. */
 	using InteractionContext = ElementInteractionContext<ComboBox>;
 
 	/** Stable definition identity used for registration, state and semantic parts. */
@@ -193,15 +208,15 @@ struct ComboBox {
 	/** Human-readable element name used by development tools. */
 	static constexpr std::string_view debugName = "FSEL ComboBox";
 
-	/** Definition-time semantic parts used to address child surfaces and interaction targets. */
+	/** @brief Definition-time semantic parts used to address child surfaces and interaction targets. */
 	struct Parts {
 		/** Semantic identity of the popup part relative to its owner instance. */
 		static constexpr FlowElementPart popup = Part("popup");
 	};
 
 	/**
-	 * ElementBuilder hover hook; requests the enabled control cursor. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Request the trigger cursor while the combo box is enabled.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onHovered(InteractionContext& context) {
 		if (!isEnabled(context.params)) return;
@@ -212,8 +227,8 @@ struct ComboBox {
 	}
 
 	/**
-	 * ElementBuilder press hook; begins the enabled control interaction. @param context Borrowed
-	 * context valid for this callback only.
+	 * @brief Arm the enabled trigger so an eligible release can toggle the popup.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onPressed(InteractionContext& context) {
 		if (!isEnabled(context.params)) {
@@ -225,8 +240,8 @@ struct ComboBox {
 	}
 
 	/**
-	 * ElementBuilder release hook; completes or cancels the pending interaction. @param context
-	 * Borrowed context valid for this callback only.
+	 * @brief Toggle the popup if the trigger is armed and still enabled.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void onReleased(InteractionContext& context) {
 		if (!context.state().triggerArmed) return;
@@ -237,8 +252,8 @@ struct ComboBox {
 	}
 
 	/**
-	 * ElementBuilder logic hook; reconciles retained interaction state with the current input.
-	 * @param context Borrowed context valid for this callback only.
+	 * @brief Reconcile popup dismissal and commit a released option to the bound selection.
+	 * @param context Interaction data borrowed for this callback.
 	 */
 	static void runLogic(InteractionContext& context) {
 		auto& state = context.state();
@@ -255,8 +270,16 @@ struct ComboBox {
 			return;
 		}
 
-		const InteractionSnapshot& interaction =
-			context.uiManager.getPreviousFramesInteraction();
+		const auto& interaction = context.previousInteraction;
+		const bool pointerDown = context.uiManager.getCurrentFrameInput().mouseDown[0];
+		detail::pointer::reconcilePress(interaction, context.id, pointerDown, state.triggerArmed,
+										state.triggerMouseUpObserved);
+		if (!resolvedOpen(context)) {
+			clearOption(state);
+			return;
+		}
+
+		bool foundArmedOption = false;
 		for (const ComboBoxOption& option : context.params.options) {
 			if (!option.enabled) continue;
 			const Clay_ElementId optionId = FlowUi::ValueOrThrow(context.clayID(Keyed("option", option.value)));
@@ -265,29 +288,33 @@ struct ComboBox {
 				state.optionMouseUpObserved = false;
 				state.armedOptionValue = option.value;
 			}
-			if (state.optionArmed && state.armedOptionValue == option.value &&
-				interaction.isReleased(optionId)) {
+			if (!state.optionArmed || state.armedOptionValue != option.value)
+				continue;
+			if (interaction.isReleased(optionId)) {
 				const bool changed = *context.params.selectedValue != option.value;
 				*context.params.selectedValue = option.value;
 				clearOption(state);
 				if (changed) (void)context.invoke(context.params.onChanged);
 				setOpen(context, false);
-				break;
+				return;
 			}
+			detail::pointer::reconcilePress(interaction, optionId, pointerDown, state.optionArmed,
+											state.optionMouseUpObserved);
+			foundArmedOption = state.optionArmed;
 		}
-
-		const bool pointerDown = context.uiManager.getCurrentFrameInput().mouseDown[0];
-		maintainArm(pointerDown, state.triggerArmed, state.triggerMouseUpObserved);
-		maintainArm(pointerDown, state.optionArmed, state.optionMouseUpObserved);
+		if (!foundArmedOption)
+			clearOption(state);
 	}
 
 	/**
-	 * ElementBuilder draw hook; emits this control and its children for the active frame. @param
-	 * context Borrowed context valid for this callback only.
+	 * @brief Draw the trigger and submit the option popup when open.
+	 * @param context Build data borrowed for this callback.
 	 */
 	static void buildElement(BuildContext& context) {
 		const auto& theme = FlowUi::ValueOrThrow(context.uiManager.theme<FSELTheme>()).get().comboBoxTheme;
 		const bool enabled = isEnabled(context.params);
+		if (!enabled)
+			context.uiManager.setPointerPolicy(context.id, detail::pointer::blocked);
 		const bool open = context.params.open ? *context.params.open : context.state().open;
 		const ComboBoxOption* selected = selectedOption(context.params);
 		const FSELComboBoxStateTheme appearance = resolveTriggerAppearance(context, enabled, open);
@@ -357,7 +384,7 @@ struct ComboBox {
 			drawDisclosure(context, open, appearance.iconColor, content_layout.icon_size);
 		}
 
-		if (open)
+		if (open && enabled)
 			drawPopup(context, theme);
 	}
 
@@ -395,23 +422,6 @@ private:
 		state.optionArmed = false;
 		state.optionMouseUpObserved = false;
 		state.armedOptionValue = 0;
-	}
-
-	static void maintainArm(bool pointerDown, bool& armed, bool& mouseUpObserved) {
-		if (!armed) return;
-		if (pointerDown) {
-			if (mouseUpObserved) {
-				armed = false;
-				mouseUpObserved = false;
-			}
-			return;
-		}
-		if (mouseUpObserved) {
-			armed = false;
-			mouseUpObserved = false;
-		} else {
-			mouseUpObserved = true;
-		}
 	}
 
 	static Clay_TextElementConfig makeTextConfig(
@@ -644,15 +654,23 @@ private:
 		const ComboBoxOption& option,
 		float height,
 		const FSELComboBoxTheme& theme) {
-		const Clay_ElementId id = FlowUi::ValueOrThrow(context.clayID(Keyed("option", option.value)));
+		const auto optionId = FlowUi::ValueOrThrow(context.childID(Keyed("option", option.value)));
+		const Clay_ElementId id = context.uiManager.toClayEID(optionId);
+		context.uiManager.setPointerPolicy(optionId, option.enabled ? PointerPolicy{}
+																	: detail::pointer::blocked);
 		const InteractionSnapshot& interaction =
 			context.uiManager.getPreviousFramesInteraction();
+		if (option.enabled && interaction.isHovered(id)) {
+			context.uiManager.requestCursor(
+				context.params.cursor.value_or(theme.cursor),
+				context.params.cursorPriority.value_or(theme.cursorPriority));
+		}
 		FSELComboBoxOptionStateTheme appearance = theme.optionIdle;
 		if (!option.enabled) {
 			appearance = theme.optionDisabled;
 		} else if (context.state().optionArmed &&
 				   context.state().armedOptionValue == option.value &&
-				   context.uiManager.getCurrentFrameInput().mouseDown[0]) {
+				   !context.state().optionMouseUpObserved && interaction.isHovered(id)) {
 			appearance = theme.optionPressed;
 		} else if (interaction.isHovered(id)) {
 			appearance = theme.optionHovered;
@@ -730,13 +748,12 @@ private:
 	}
 };
 
-/**
- * Reusable empty definition tag passed to UiManager::createElement(); no per-instance state is
- * stored in this object.
- */
+/** @brief Pass this tag to UiManager::createElement() to build a ComboBox. */
 inline constexpr ComboBox kComboBox{};
 static_assert(validate_flow_element<ComboBox>());
 static_assert(DrawableFlowElement<ComboBox>);
 static_assert(!ConstructibleFlowElement<ComboBox>);
+
+/** @} */
 
 } // namespace FlowUi::FSEL

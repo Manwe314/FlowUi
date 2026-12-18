@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "limits": {
+    "readinessSeconds": 30,
+    "noProgressSeconds": 10,
+    "minimumFps": 5,
+    "campaignSeconds": 21600,
+    "traceBytes": 134217728,
+    "retainedBytes": 4294967296
+  },
+  "protocols": {
+    "pressure": {
+      "hosts": ["native"],
+      "sequence": "staircases", "repeats": 1, "warmupFrames": 60, "intervals": 240
+    },
+    "smoke": {
+      "hosts": ["native", "profile", "recording"],
+      "sequence": "smoke", "repeats": 1, "warmupFrames": 4, "intervals": 12
+    },
+    "survey": {
+      "hosts": ["native", "profile"],
+      "sequence": "ramp-recover", "repeats": 3, "warmupFrames": 60, "intervals": 240
+    },
+    "recording": {
+      "hosts": ["recording"],
+      "sequence": "isolated", "repeats": 5, "warmupFrames": 8, "intervals": 32
+    },
+    "confirm": {
+      "hosts": ["native", "profile"],
+      "sequence": "balanced", "repeats": 5, "warmupFrames": 120, "intervals": 1200
+    },
+    "history": {
+      "hosts": ["native", "profile"],
+      "sequence": "history", "repeats": 3, "warmupFrames": 60, "intervals": 240
+    },
+    "diagnose": {
+      "hosts": ["profile","native"],
+      "sequence": "selected", "repeats": 1, "warmupFrames": 120, "intervals": 240
+    },
+    "soak": {
+      "hosts": ["native"],
+      "sequence": "timed", "repeats": 1, "warmupFrames": 120,
+      "intervals": 0, "durationSeconds": 1800
+    }
+  }
+}

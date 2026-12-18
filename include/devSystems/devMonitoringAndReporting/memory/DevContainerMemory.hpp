@@ -1,17 +1,17 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
-#include "FlowUi/Private/Core/memory/capacity/MemoryDemandPeaks.hpp"
+#include "FlowUi/Private/Core/Runtime/memory/capacity/MemoryDemandPeaks.hpp"
 #include <cstdint>
 #include <string>
 #include <type_traits>
 #include <vector>
 
 #include "devSystems/devMonitoringAndReporting/memory/DevMemoryProbe.hpp"
-#if FLOWUI_DEV_MEMORY_LEVEL >= 2
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
 #include "devSystems/devMonitoringAndReporting/memory/DevMemorySources.hpp"
 #include <array>
 #endif
@@ -19,8 +19,10 @@
 namespace FlowUi::devSystems {
 
 /**
- * Estimate aggregate container payload and backing without owning or allocating source data. Node-
- * container estimates omit allocator/node overhead; strings may use inline storage.
+ * @brief Estimate container payload and backing without retaining or allocating source data.
+ *
+ * Estimates for node containers omit allocator and node overhead. String capacity can include
+ * inline storage.
  */
 struct DevContainerMemoryAccumulator {
 	/** Accumulated live element payload bytes. */
@@ -34,8 +36,8 @@ struct DevContainerMemoryAccumulator {
 	/** Qualifiers applied to samples produced by this accumulator. */
 	MemorySampleFlag flags = MemorySampleFlag::Estimate;
 
+	/** @brief Count vector size and capacity in bytes, excluding nested payloads. */
 	template<class T, class Allocator>
-	/** Accumulate vector size/capacity multiplied by sizeof(T); nested payloads are excluded. */
 	void add(const std::vector<T, Allocator>& value) noexcept {
 		liveBytes += static_cast<uint64_t>(value.size()) * sizeof(T);
 		capacityBytes += static_cast<uint64_t>(value.capacity()) * sizeof(T);
@@ -43,8 +45,8 @@ struct DevContainerMemoryAccumulator {
 		capacityCount += value.capacity();
 	}
 
+	/** @brief Count character storage, including capacity that may be inline. */
 	template<class Char, class Traits, class Allocator>
-	/** Accumulate string character size/capacity; no claim is made about heap versus inline storage. */
 	void add(const std::basic_string<Char, Traits, Allocator>& value) noexcept {
 		liveBytes += static_cast<uint64_t>(value.size()) * sizeof(Char);
 		capacityBytes += static_cast<uint64_t>(value.capacity()) * sizeof(Char);
@@ -52,11 +54,11 @@ struct DevContainerMemoryAccumulator {
 		capacityCount += value.capacity();
 	}
 
-	template<class Container>
 	/**
-	 * Estimate node-container value payload and pointer-sized hash buckets; allocator/node metadata is
-	 * excluded.
+	 * @brief Estimate value payload and pointer-sized hash buckets, excluding allocator and node
+	 * metadata.
 	 */
+	template<class Container>
 	void addNodeContainer(const Container& value) noexcept {
 		liveBytes += static_cast<uint64_t>(value.size()) * sizeof(typename Container::value_type);
 		capacityBytes += static_cast<uint64_t>(value.size()) * sizeof(typename Container::value_type);
@@ -68,7 +70,7 @@ struct DevContainerMemoryAccumulator {
 		}
 	}
 
-	/** Return aggregate values attributed to source and window; zero window indicates app-wide data. */
+	/** @brief Return aggregate values attributed to source and window; zero window indicates app-wide data. */
 	[[nodiscard]] MemoryValueSample sample(
 		MemorySourceId source,
 		WindowId window = InvalidWindowId) const noexcept {
@@ -90,7 +92,7 @@ struct DevContainerMemoryAccumulator {
 	}
 };
 
-/** Sample actual entries, preserving pre-clear demand. Hash buckets remain diagnostic backing. */
+/** @brief Sample actual entries, preserving pre-clear demand. Hash buckets remain diagnostic backing. */
 template <class Container>
 void append_capacity_demand(MemorySampleSink& sink, FlowUi::detail::InitialCapacityTarget target,
 							const Container& container,
@@ -119,7 +121,7 @@ void append_capacity_demand(MemorySampleSink& sink, FlowUi::detail::InitialCapac
 }
 
 /**
- * Append an estimated manager-container sample synchronously; the sink may reject it without changing
+ * @brief Append an estimated manager-container sample synchronously; the sink may reject it without changing
  * the accumulator.
  */
 inline void appendManagerSample(
@@ -130,14 +132,24 @@ inline void appendManagerSample(
 	(void)sink.append(accumulator.sample(source, window));
 }
 
-#if FLOWUI_DEV_MEMORY_LEVEL >= 2
-/** Combine disjoint window and viewport encoders before the reporting key drops duplicates. */
+#if FLOWUI_CONFIG_DEV_MEMORY_LEVEL >= 2
+/**
+ * @brief Combine disjoint encoder samples for a single window before reporting deduplicates them.
+ */
 class DevEncoderMemorySampleSink final : public MemorySampleSink {
 public:
-	/** Borrow the window probe's destination until flush. */
+	/** @brief Borrow the window probe's destination until flush. */
 	explicit DevEncoderMemorySampleSink(MemorySampleSink& destination) noexcept
 		: destination_(destination) {}
 
+	/**
+	 * @brief Buffer or merge a recognized encoder source until flush().
+	 *
+	 * Only samples for the same source and window can be combined. A different window or an
+	 * unrelated source goes directly to the destination. Merging keeps common fields and discards
+	 * independent peaks because they can occur at different times.
+	 * @return True for a buffered sample, otherwise the destination’s acceptance result.
+	 */
 	[[nodiscard]] bool append(const MemoryValueSample& sample) noexcept override {
 		for (std::size_t index = 0; index < sources_.size(); ++index) {
 			if (sample.source != sources_[index])
@@ -173,7 +185,7 @@ public:
 		return destination_.append(sample);
 	}
 
-	/** Publish one sample per observed source for this window. */
+	/** @brief Publish one sample per observed source for this window. */
 	void flush() noexcept {
 		for (auto& sample : totals_) {
 			if (sample.source == 0u)

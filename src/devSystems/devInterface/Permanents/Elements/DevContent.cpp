@@ -1,6 +1,6 @@
 #include "devSystems/devInterface/Permanents/Elements/DevContent.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include "devSystems/devInterface/Permanents/Backend/DevTheme.hpp"
 

@@ -3,8 +3,8 @@
 /** @file
  * @brief Public AgenticCapture declarations for optional development services.
  */
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_AGENTIC_WORKFLOW
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_AGENTIC_WORKFLOW
 #include "devSystems/devAgenticWorkflow/AgenticTypes.hpp"
 
 namespace FlowUi::devSystems::agentic {
@@ -79,7 +79,12 @@ struct AgenticCaptureRequest {
 	 */
 	std::optional<AgenticObjective> objective;
 	/**
-	 * @brief Hard admission and retention bounds; exceeding them returns an explicit failure.
+	 * @brief Bounds for planning, reservation and evidence retention.
+	 *
+	 * Inspect AgenticCapturePlan::feasible and rejected_reasons even when planning succeeds.
+	 * Exhausting frame storage requests a stop, and reaching the tick limit can also leave partial
+	 * evidence. Check AgenticCaptureSnapshot::partial and section coverage before using the
+	 * results.
 	 */
 	AgenticLimits limits;
 	/**
@@ -140,7 +145,11 @@ struct AgenticCapturePlan {
 	/** @brief Whether the capture request passes capability and reservation checks. */
 	bool feasible = false;
 };
-/** Validate and estimate before starting a live operation. */
+/**
+ * @brief Validate the request and estimate reservations before starting a live operation.
+ * @return A plan, which may be infeasible, or an error if planning itself failed. Inspect the
+ * plan’s feasible flag and rejected_reasons before requesting capture.
+ */
 [[nodiscard]] Result<AgenticCapturePlan>
 plan_capture(const AgenticCaptureRequest& request,
 			 const AgenticCapabilities& capabilities) noexcept;
@@ -158,4 +167,4 @@ plan_capture(const AgenticCaptureRequest& request,
 
 } // namespace FlowUi::devSystems::agentic
 
-#endif // FLOW_UI_AGENTIC_WORKFLOW
+#endif // FLOWUI_CONFIG_AGENTIC_WORKFLOW

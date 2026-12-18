@@ -1,9 +1,9 @@
 #pragma once
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_DEV_MODE
-#include "FlowUi/Public/Core/application/AppService.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
+#include "FlowUi/Public/Core/Service/AppService.hpp"
 #include "FlowUi/Public/Contracts/renderer/ViewportTypes.hpp"
-#include "FlowUi/Public/Core/managers/ViewPortManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ViewPortManager.hpp"
 #include "devSystems/DevAppIntegration.hpp"
 #include <memory>
 namespace FlowUi::devSystems {

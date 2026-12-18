@@ -1,8 +1,8 @@
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 #include "devSystems/DevApplication.hpp"
 #include "devSystems/devInterface/Permanents/Elements/DevContentHeader.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <algorithm>
 #include <array>
@@ -11,7 +11,7 @@
 #include "devSystems/devMonitoringAndReporting/reporting/DevPerformanceCapture.hpp"
 #include "devSystems/devInterface/Performance/Inspector/DevPerformanceCapturePolicy.hpp"
 #include "devSystems/devMonitoringAndReporting/reporting/DevPerformanceExport.hpp"
-#include "FlowUi/Public/Core/resources/Resources.hpp"
+#include "FlowUi/Public/Core/Service/resources/Resources.hpp"
 #include <limits>
 #include <string>
 #include <utility>
@@ -30,8 +30,8 @@
 #include "devSystems/devMonitoringAndReporting/DevMonitoringAndReporting.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTiming.hpp"
 #include "devSystems/devTooling/DevTooling.hpp"
-#include "FlowUi/Public/Core/managers/ActionManager.hpp"
-#include "FlowUi/Public/Core/managers/UiManager.hpp"
+#include "FlowUi/Public/Core/Service/managers/ActionManager.hpp"
+#include "FlowUi/Public/Core/UserInterface/UiManager.hpp"
 
 namespace FlowUi::devSystems::interface_elements {
 namespace {
@@ -127,7 +127,7 @@ constexpr auto kBackToChanges =
 constexpr auto kApplyCpuReportingLevel = UiAction(
 	"flowui.dev_interface.apply-cpu-reporting-level", [](AppService& app, DevInterfaceState& state) {
 		state.cpuReportingLevel =
-			std::min<uint64_t>(state.cpuReportingLevel, FLOWUI_DEV_TIMING_LEVEL);
+			std::min<uint64_t>(state.cpuReportingLevel, FLOWUI_CONFIG_DEV_TIMING_LEVEL);
 		DevTimingConfig config = FlowUi::ValueOrThrow(devMonitoring(app)).get().timing().config();
 		config.cpuLevel = static_cast<CpuTimingLevel>(state.cpuReportingLevel);
 		FlowUi::ValueOrThrow(devMonitoring(app)).get().timing().setConfig(config);
@@ -286,7 +286,7 @@ void drawControl(DevContentHeader::BuildContext& context, LocalElementName id,
 				 bool emphasized = false, [[maybe_unused]] ResourceKey icon_key = {}) {
 	auto parameters = controlParameters(label, action, enabled, emphasized);
 	TextureRef icon{};
-#if FLOWUI_INCLUDE_ICON_MANAGER
+#if FLOWUI_CONFIG_ICON_MANAGER
 	if (context.params.app && icon_key.value != 0) {
 		auto& icons = FlowUi::ValueOrThrow(context.params.app->icons()).get();
 		if (!FlowUi::ValueOrThrow(icons.contains(icon_key)))
@@ -343,7 +343,7 @@ void drawCpuReportingSelector(DevContentHeader::BuildContext& context, AppServic
 
 	FSEL::ComboBoxParameters parameters{};
 	parameters.options = std::span<const FSEL::ComboBoxOption>{
-		kCpuReportingOptions.data(), static_cast<std::size_t>(FLOWUI_DEV_TIMING_LEVEL) + 1u};
+		kCpuReportingOptions.data(), static_cast<std::size_t>(FLOWUI_CONFIG_DEV_TIMING_LEVEL) + 1u};
 	parameters.selectedValue = &state.cpuReportingLevel;
 	parameters.enabled = app != nullptr;
 	parameters.onChanged = changedAction;
@@ -361,7 +361,7 @@ void drawCpuReportingSelector(DevContentHeader::BuildContext& context, AppServic
 	constexpr std::array<std::string_view, 4> compiled_labels{"Build: Frame Only", "Build: Summary",
 															  "Build: Balanced", "Build: Deep"};
 	drawReportingText(context, LocalElementName{"cpu-compiled-ceiling"},
-					  compiled_labels[FLOWUI_DEV_TIMING_LEVEL]);
+					  compiled_labels[FLOWUI_CONFIG_DEV_TIMING_LEVEL]);
 	action_button::tooltip(
 		context, kCpuReportingLevel,
 		"CPU detail filters the displayed snapshot and sets future recording detail. "
@@ -478,7 +478,7 @@ void DevContentHeader::buildElement(BuildContext& context) {
 	if (context.params.app) {
 		state->cpuReportingLevel = std::min<uint64_t>(
 			static_cast<uint64_t>(FlowUi::ValueOrThrow(devMonitoring(*context.params.app)).get().timing().config().cpuLevel),
-			static_cast<uint64_t>(FLOWUI_DEV_TIMING_LEVEL));
+			static_cast<uint64_t>(FLOWUI_CONFIG_DEV_TIMING_LEVEL));
 		state->performance_selection.cpu_detail_level =
 			static_cast<CpuTimingLevel>(state->cpuReportingLevel);
 	}

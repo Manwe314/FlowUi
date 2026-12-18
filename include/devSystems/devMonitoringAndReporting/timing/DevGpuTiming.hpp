@@ -1,7 +1,7 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#if FLOW_UI_DEV_MODE
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#if FLOWUI_CONFIG_DEV_MODE
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingTypes.hpp"
 #include <atomic>
 #include <cstdint>
@@ -10,12 +10,16 @@
 
 namespace FlowUi::devSystems {
 class DevTiming;
-/** Semantic measurement points; native stage flag encodings remain provider-owned. */
-enum class GpuTimingStage : uint8_t { Unknown = 0, CommandStart = 1, CommandEnd = 2 };
+/** @brief Semantic timestamp boundaries independent of native stage flag values. */
+enum class GpuTimingStage : uint8_t {
+	Unknown = 0, /**< The provider could not map this boundary to a known stage. */
+	CommandStart = 1, /**< Beginning of the measured command range. */
+	CommandEnd = 2 /**< End of the measured command range. */
+};
 
-/** Bitmask describing GPU query completion and calibration quality. */
+/** @brief Bitmask describing GPU query completion and calibration quality. */
 enum class GpuTimingRecordFlag : uint16_t {
-	/** No flags or entity attribution. */
+	/** No completion or calibration flags set. */
 	None = 0u,
 	/** Measurement completed normally. */
 	Completed = 1u << 0u,
@@ -25,22 +29,29 @@ enum class GpuTimingRecordFlag : uint16_t {
 	DetailTruncated = 1u << 2u,
 };
 
-/** Work scope for a timestamp span, independent of the frame used to present it. */
+/** @brief Work measured by a span, independent of the frame that presents its output. */
 enum class GpuTimingScope : uint8_t {
+	/** Rendering work for a window frame. */
 	WindowFrame,
+	/** A separately submitted viewport production job. */
 	ViewportJob,
+	/** A resource transfer submission. */
 	Transfer,
+	/** An observation submission that copies results for host access. */
 	Readback,
 };
 
-/** Return the underlying integer representation of GPU timing flags. */
+/** @brief Return the underlying integer representation of GPU timing flags. */
 [[nodiscard]] constexpr uint16_t gpuTimingRecordFlags(GpuTimingRecordFlag flag) noexcept {
 	return static_cast<uint16_t>(flag);
 }
 
 /**
- * Resolved GPU timestamp span. Raw device ticks and period are retained alongside nanosecond
- * duration and optional CPU clock alignment.
+ * @brief A completed device timestamp span and its submission identity.
+ *
+ * Device ticks wrap at the reported bit width. The provider converts the wrapped difference using
+ * the period in nanoseconds per tick. When Uncalibrated is set, duration remains useful but the
+ * start cannot be placed on the CPU timeline.
  */
 struct GpuTimingRecord {
 	/** Raw device timestamp at the beginning of the GPU span. */
@@ -59,13 +70,8 @@ struct GpuTimingRecord {
 	uint64_t calibrationMaximumDeviationNs = 0u;
 	/** Renderer submission sequence associated with this evidence. */
 	uint64_t submissionSerial = 0u;
-	/** @var GpuTimingRecord::device_identity
-	 * Opaque device identity used to distinguish GPU timelines.
-	 */
-	/** @var GpuTimingRecord::queue_identity
-	 * Opaque queue identity used to distinguish GPU timelines.
-	 */
-	uint64_t device_identity = 0, queue_identity = 0;
+	uint64_t device_identity = 0, /**< Logical graphics domain identifying this device timeline. */
+		queue_identity = 0; /**< Logical queue ID. Vulkan uses the completion lane plus one. */
 	/** Stable timing descriptor identity; zero is unassigned. */
 	TimingZoneTypeId typeId = 0u;
 	/** Window and frame sequence associated with this evidence. */
@@ -95,21 +101,30 @@ struct GpuTimingRecord {
 	/** Bitmask of completion, provenance and capture-quality conditions. */
 	uint16_t flags = gpuTimingRecordFlags(GpuTimingRecordFlag::Completed) |
 		gpuTimingRecordFlags(GpuTimingRecordFlag::Uncalibrated);
-	/** Owning window for application-tick work with no presented frame. */
+	/** Window associated with the accepted work, or InvalidWindowId for unassociated work. */
 	WindowId window = InvalidWindowId;
-	/** The provider's lifetime and work coordinates, when available. */
+	/** Device lifetime associated with the work. Zero means no epoch was supplied. */
 	uint64_t deviceEpoch = 0u;
+	/** Render target generation used by this work, when it targets a particular surface. */
 	uint64_t targetGeneration = 0u;
+	/** Recording frame epoch carried by the work report. Zero means unspecified. */
 	uint64_t frameEpoch = 0u;
+	/**
+	 * Identity of this work attempt, independent of frame and submission numbers. Zero means
+	 * unspecified.
+	 */
 	uint64_t attemptIdentity = 0u;
 	/** Completion lane of the exact accepted receipt. */
 	uint32_t completionLane = 0u;
+	/** Operation associated with the accepted submission. */
 	GpuTimingScope scope = GpuTimingScope::WindowFrame;
 };
 
 /**
- * GPU capability and query-quality snapshot. Uncalibrated timestamps cannot be placed directly on
- * the CPU timeline.
+ * @brief Timestamp support and cumulative loss counters for this collector.
+ *
+ * Draining records leaves counters intact. Calibration support does not guarantee that any given
+ * span was calibrated. Check each record’s flags before aligning clocks.
  */
 struct GpuTimingQualitySnapshot {
 	/** Number of resolved submissions. */
@@ -138,42 +153,74 @@ struct GpuTimingQualitySnapshot {
 	double timestampPeriodNs = 0.0;
 };
 
-/** Neutral record storage shared by the collector and its selected timestamp producer. */
+/**
+ * @brief State shared by the collector and the selected timestamp producer.
+ *
+ * Set capabilities before concurrent use. Protect every queue access with recordsMutex_. Counters
+ * accumulate from collector construction and survive drains. Individual atomic reads can observe
+ * different instants.
+ */
 struct GpuTimingProducerState {
+	/** Borrowed timing owner supplying capture settings and descriptor registration. */
 	DevTiming* timing_ = nullptr;
+	/** Whether the selected queue supports usable device timestamps. */
 	bool supported_ = false;
+	/** Whether the provider can record ordered timestamp commands. */
 	bool timestampCommandsAvailable_ = false;
+	/** Whether the provider can attempt to align device ticks with the CPU clock. */
 	bool calibratedTimestampsAvailable_ = false;
+	/** Valid low bits per device timestamp, from 1 to 64. Zero indicates no valid width. */
 	uint32_t timestampValidBits_ = 0u;
+	/** Nanoseconds per device tick, or zero when unavailable. */
 	double timestampPeriodNs_ = 0.0;
+	/** Serializes publication and consumption of completedRecords_. */
 	mutable std::mutex recordsMutex_{};
+	/** Resolved records awaiting the next drain, bounded by the producer record capacity. */
 	std::vector<GpuTimingRecord> completedRecords_{};
+	/** Submissions whose timestamp queries were processed. */
 	std::atomic<uint64_t> resolvedSubmissions_{0u};
+	/** Resolved zones before applying the output queue capacity. */
 	std::atomic<uint64_t> recordedZones_{0u};
+	/** Zones omitted when the query plan ran out of capacity. */
 	std::atomic<uint64_t> truncatedZones_{0u};
+	/** Zones missing a usable beginning or ending query result. */
 	std::atomic<uint64_t> unavailableQueries_{0u};
+	/** Failures while preparing timestamp query resources. */
 	std::atomic<uint64_t> queryPoolFailures_{0u};
+	/** Failures while reading back query results. */
 	std::atomic<uint64_t> queryReadFailures_{0u};
+	/** Records lost during resolution or because the completed queue was full. */
 	std::atomic<uint64_t> droppedRecords_{0u};
 };
 struct GpuTimingProviderAccess;
 
-/** Collects provider timestamp observations without importing a graphics SDK. */
+/**
+ * @brief Collects resolved timestamp records for a single timing owner.
+ * Drains consume only completed records and leave quality counters intact.
+ */
 class DevGpuTiming {
 public:
+	/** @brief Register built-in GPU zones and borrow timing for the collector’s lifetime. */
 	explicit DevGpuTiming(DevTiming& timing) noexcept;
+	/** @brief Discard undrained records. Stop producer access before destroying the collector. */
 	~DevGpuTiming();
+	/** A collector owns a single producer queue. */
 	DevGpuTiming(const DevGpuTiming&) = delete;
+	/** Copy assignment would replace pending records and provider state. */
 	DevGpuTiming& operator=(const DevGpuTiming&) = delete;
-	/** Whether the selected producer reported timestamp support. */
+	/** @brief Whether the selected producer reported timestamp support. */
 	[[nodiscard]] bool supported() const noexcept;
-	/** Whether timestamp capture is supported and currently enabled. */
+	/** @brief Whether timestamp capture is supported and currently enabled. */
 	[[nodiscard]] bool enabled() const noexcept;
-	/** Append measured records and consume them from the producer queue. */
+	/**
+	 * @brief Append completed records to caller-owned storage and clear the queue under its lock.
+	 */
 	void drain_completed_records_into(std::vector<GpuTimingRecord>& destination);
-	/** Transfer all measured records into an owned vector. */
+	/** @brief Transfer all completed records to an owned vector under the queue lock. */
 	[[nodiscard]] std::vector<GpuTimingRecord> drainCompletedRecords();
-	/** Observe capability and quality counters without consuming records. */
+	/**
+	 * @brief Read current capabilities and cumulative quality counters without draining the queue.
+	 */
 	[[nodiscard]] GpuTimingQualitySnapshot qualitySnapshot() const noexcept;
 
 private:
@@ -181,8 +228,14 @@ private:
 	GpuTimingProducerState state_{};
 };
 
-/** Typed producer-authoring access; every published record remains owned by the collector. */
+/** @brief Access for the selected renderer’s timestamp producer. */
 struct GpuTimingProviderAccess {
+	/**
+	 * @brief Borrow producer state for at most the lifetime of the collector.
+	 * Only the selected timestamp producer should publish through this interface. Hold
+	 * recordsMutex_ while appending records. Consumers use the collector’s drain and quality
+	 * queries.
+	 */
 	[[nodiscard]] static GpuTimingProducerState& state(DevGpuTiming& collector) noexcept {
 		return collector.state_;
 	}

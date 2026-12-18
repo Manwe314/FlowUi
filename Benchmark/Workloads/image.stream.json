@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "image.stream",
+  "revision": 1,
+  "hosts": ["native", "profile"],
+  "axis": {"name": "images", "unit": "images per frame", "quantum": 1},
+  "levels": [1, 2, 4, 8, 16, 32, 64],
+  "maximum": 64,
+  "seed": 17,
+  "surface": {"width": 1280, "height": 840, "scale": 1},
+  "parameters": {"side": 128, "pool": 256},
+  "schedule": "fixed_frames",
+  "protocol": "survey",
+  "checks": ["unique_handles", "uploads_ready", "live_bindings", "image_geometry", "no_errors"]
+}

@@ -19,7 +19,7 @@ void usage() {
 			  << "       flowui-dev-generate --manifest <file> --inspect\n"
 			  << "       flowui-dev-generate --manifest <file> --remove-entry <zero-based index>\n"
 			  << "Inspection/removal works even when saved C++ metadata is no longer compilable.\n"
-			  << "Build a repair executable with -DFLOW_UI_ENABLE_BAKED_CHANGES=OFF; the active "
+			  << "Build a repair executable with -DFLOWUI_BAKED_CHANGES=OFF. The active "
 				 "file is preserved.\n";
 }
 

@@ -1,17 +1,17 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
 
-#include "FlowUi/Public/Core/managers/types/DevSnapshotTypes.hpp"
-#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
-#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/Service/windows/DevSnapshotTypes.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/WindowId.hpp"
 #include "devSystems/devInterface/Diagnostics/DevDiagnosticsModel.hpp"
 #include "devSystems/devInterface/Changes/DevChangesModel.hpp"
 #include "devSystems/devInterface/Catalogue/DevCatalogueModel.hpp"
@@ -108,7 +108,7 @@ struct DevInterfaceState {
 	uint64_t nextEditTransaction = 1u;
 
 	std::size_t interfaceMemoryBytes = 0;
-	uint64_t cpuReportingLevel = FLOWUI_DEV_TIMING_LEVEL >= 1 ? 1u : 0u;
+	uint64_t cpuReportingLevel = FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1 ? 1u : 0u;
 
 	DevApplicationState applicationState = DevApplicationState::Running;
 

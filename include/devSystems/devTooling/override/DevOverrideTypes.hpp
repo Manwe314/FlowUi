@@ -1,9 +1,9 @@
 #pragma once
 
-#include "FlowUi/Public/Core/configuration/BuildConfig.hpp"
-#include "FlowUi/Public/Core/identificationTypes/ResourceKey.hpp"
+#include "FlowUi/Public/Core/BootStrap/configuration/BuildConfig.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/ResourceKey.hpp"
 
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 
 #include <array>
 #include <cstddef>
@@ -14,10 +14,10 @@
 #include <string_view>
 #include <vector>
 
-#include "FlowUi/Public/Core/identificationTypes/ElementID.hpp"
-#include "FlowUi/Public/Core/identificationTypes/WindowId.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/ElementID.hpp"
+#include "FlowUi/Public/Core/Service/identificationTypes/WindowId.hpp"
 #include "devSystems/devTooling/schema/DevSchemaTypes.hpp"
-#include "FlowUi/Private/Core/elementSystem/ElementInstanceKey.hpp"
+#include "FlowUi/Private/Core/UserInterface/elementSystem/ElementInstanceKey.hpp"
 
 namespace FlowUi::devSystems::tooling {
 
@@ -81,14 +81,14 @@ struct DevThemeOverrideTarget {
 	std::string variant{};
     /** Canonical numeric selector, independent of optional display/authoring spelling. */
 	ResourceKey variantKey{};
-	/** Select a wildcard only when no explicit numeric selector was supplied. */
+	/** @brief Select a wildcard only when no explicit numeric selector was supplied. */
 	[[nodiscard]] bool wildcard() const noexcept { return !variantKey && variant == "*"; }
-	/** Return the explicit selector or construct the legacy readable authoring target once. */
+	/** @brief Return the explicit selector or construct the legacy readable authoring target once. */
 	[[nodiscard]] ResourceKey selector() const noexcept {
 		return variantKey ? variantKey
 						  : ResourceKey::fromName(variant).withDomain(ResourceDomain::Theme);
 	}
-	/** Compare logical type/variant identity, excluding display text. */
+	/** @brief Compare logical type/variant identity, excluding display text. */
 	[[nodiscard]] friend bool operator==(const DevThemeOverrideTarget& first,
 										 const DevThemeOverrideTarget& second) noexcept {
 		if (first.themeType != second.themeType)
@@ -115,10 +115,10 @@ struct DevOverrideFieldKey {
 };
 
 /**
- * Owned, schema-typed value used by commands, retained overrides, and captures.
- * Values with a proven non-throwing transfer stay inline when they fit; other
- * values use stable aligned ownership. Capture requires non-throwing destruction.
- * The object never owns schema descriptors.
+ * @brief Owned reflected value used in commands, retained overrides and captures.
+ *
+ * Small values with a proven nonthrowing transfer can stay inline. Others use stable aligned
+ * storage. Capture requires nonthrowing destruction. Schema descriptors remain borrowed.
  */
 class DevOwnedValue {
 public:
@@ -153,10 +153,14 @@ public:
 
 	/** @brief Destroy the owned value and release its payload/retained text storage. */
 	void reset() noexcept;
-	/** Own a string view inside this value; copies and moves preserve its referent lifetime. */
+	/** @brief Own a string view inside this value; copies and moves preserve its referent lifetime. */
 	[[nodiscard]] bool retain_text_reference(std::string_view& field, std::string text) noexcept;
 
-	/** @brief Copy a correctly typed source using schema/type metadata. Failure is explicit and preserves destination; successful ownership transfer cannot fail. */
+	/**
+	 * @brief Copy a source matching the reflected type into an owned value.
+	 *
+	 * Failure preserves destination. Once copying succeeds the ownership transfer cannot fail.
+	 */
 	static tooling::DevValueOperationStatus copyFrom(
 		const tooling::DevSchemaGeneration& schema,
 		tooling::DevTypeIndex type,
@@ -297,7 +301,7 @@ struct DevCommandResult {
 	bool mayHavePartialEffects = false;
 };
 
-/** Availability of an owned value at a named capture stage. */
+/** @brief Availability of an owned value at a named capture stage. */
 enum class DevValueCaptureStatus : std::uint8_t {
 	/** @brief Owned value is available. */
 	Available,
@@ -331,7 +335,7 @@ struct DevCapturedField {
 	bool overridden = false;
 };
 
-/** Invocation-local owned authored fields, pinned to their originating schema. */
+/** @brief Invocation-local owned authored fields, pinned to their originating schema. */
 struct DevAuthoredElementCapture {
 	/** @brief Shared immutable generation pinning the field indices and operations. */
 	tooling::DevSchemaView schema{};

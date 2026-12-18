@@ -1,11 +1,12 @@
 #pragma once
 
-#include "FlowUi/Public/Core/graphics/Color.hpp"
+#include "FlowUi/Public/Core/Service/graphics/Color.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-#include "FlowUi/Public/Core/elementSystem/ElementBuilder.hpp"
+#include "FSEL/internal/PointerInteraction.hpp"
+#include "FlowUi/Public/Core/UserInterface/elementSystem/ElementBuilder.hpp"
 
 namespace FlowUi::FSEL::detail::boolean_control {
 
@@ -85,19 +86,9 @@ void runLogic(
 		return;
 	}
 
-	const FrameInput& input = context.uiManager.getCurrentFrameInput();
-	if (input.mouseDown[0]) {
-		if (state.mouseUpObserved) {
-			clearInteraction(state);
-		}
-		return;
-	}
-
-	if (state.mouseUpObserved) {
-		clearInteraction(state);
-	} else {
-		state.mouseUpObserved = true;
-	}
+	detail::pointer::reconcilePress(context.previousInteraction, context.id,
+									context.uiManager.getCurrentFrameInput().mouseDown[0],
+									state.isArmed, state.mouseUpObserved);
 }
 
 template <typename Element>
@@ -105,14 +96,14 @@ template <typename Element>
 	ElementBuildContext<Element>& context,
 	ActionCall onToggle) {
 	if (!isEnabled(context, onToggle)) {
+		context.uiManager.setPointerPolicy(context.id, detail::pointer::blocked);
 		return VisualState::Disabled;
 	}
 
 	const bool hovered = context.uiManager
 		.getPreviousFramesInteraction()
 		.isHovered(context.clayID());
-	const bool pressed = context.state().isArmed && hovered &&
-		context.uiManager.getCurrentFrameInput().mouseDown[0];
+	const bool pressed = context.state().isArmed && hovered && !context.state().mouseUpObserved;
 	if (pressed) {
 		return VisualState::Pressed;
 	}

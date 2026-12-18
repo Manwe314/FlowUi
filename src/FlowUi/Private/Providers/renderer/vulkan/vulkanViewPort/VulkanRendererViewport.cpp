@@ -1,6 +1,6 @@
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanService/VulkanRendererService.hpp"
 
-#include "FlowUi/Private/Core/managers/viewports/ViewportManagerAccess.hpp"
+#include "FlowUi/Private/Core/Service/managers/viewports/ViewportManagerAccess.hpp"
 #include "FlowUi/Private/Providers/renderer/vulkan/vulkanViewPort/ViewportStorageController.hpp"
 #include "devSystems/devMonitoringAndReporting/timing/DevTimingZone.hpp"
 
@@ -12,7 +12,7 @@ Status VulkanRendererService::initializeViewportManager(ViewPortManager& viewpor
 														WindowId window, uint32_t frames,
 														MissingVisualPolicy policy) noexcept try {
 	ViewportManagerAccess::initialize(viewports, binding, context_, window, frames, policy);
-#if FLOW_UI_DEV_MODE && FLOWUI_DEV_TIMING_LEVEL >= 1
+#if FLOWUI_CONFIG_DEV_MODE && FLOWUI_CONFIG_DEV_TIMING_LEVEL >= 1
 	ViewportManagerAccess::registry(viewports)->bindTimingRecorder(timingRecorder_);
 #endif
 	return {};
@@ -50,7 +50,7 @@ RendererViewportCapabilities VulkanRendererService::viewportCapabilities() const
 	capabilities.rectangles = capabilities.sampledImages = true;
 	capabilities.positionedGlyphs = capabilities.axisAlignedTransforms =
 		capabilities.rectangularClips = true;
-	capabilities.nativeViewports = FLOWUI_VIEWPORT_INTEROP && snapshot_.storageAttached &&
+	capabilities.nativeViewports = FLOWUI_CONFIG_VIEWPORT_INTEROP && snapshot_.storageAttached &&
 		context_.nativeViewportAdmissionOpen && context_.dynamicRenderingEnabled &&
 		!context_.authoritativeDeviceLost();
 	return capabilities;
@@ -144,7 +144,7 @@ Status VulkanRendererService::recordViewport(ViewPortManager& viewports,
 		return unexpectedError(
 			makeError(ErrorCode::ObjectNotInitialized, ErrorSite::ViewportRecord));
 	ViewportManagerAccess::record(viewports, context_, recording.commandBuffer, recording.frameSlot
-#if FLOW_UI_DEV_MODE
+#if FLOWUI_CONFIG_DEV_MODE
 								  ,
 								  recording.timing, recording.gpuTiming
 #endif
